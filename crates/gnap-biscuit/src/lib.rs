@@ -328,8 +328,7 @@ impl VerifiedToken {
             "PUT" => "write",
             _ => return Err(Error::Denied),
         };
-        let mut authorizer = AuthorizerBuilder::new()
-            .set_limits(DATALOG_LIMITS)
+        let mut authorizer = limited_authorizer()
             .fact(fact("resource", &[string(request.target_uri)]))
             .map_err(|_| Error::Denied)?
             .fact(fact("operation", &[string(action)]))
@@ -343,6 +342,10 @@ impl VerifiedToken {
         authorizer.authorize().map_err(|_| Error::Denied)?;
         Ok(())
     }
+}
+
+fn limited_authorizer() -> AuthorizerBuilder {
+    AuthorizerBuilder::new().set_limits(DATALOG_LIMITS)
 }
 
 fn seconds(value: u64) -> Result<i64, Error> {
@@ -361,10 +364,10 @@ fn datalog_stops_after_one_thousand_steps() {
     use biscuit_auth::error::{RunLimit, Token};
 
     // Isolate the step budget from the wall clock on slower test machines.
-    let mut builder = AuthorizerBuilder::new().set_limits(biscuit_auth::AuthorizerLimits {
-        max_time: Duration::from_secs(10),
-        ..DATALOG_LIMITS
-    });
+    let builder = limited_authorizer();
+    let mut limits = builder.limits().clone();
+    limits.max_time = Duration::from_secs(10);
+    let mut builder = builder.set_limits(limits);
     for i in 0..100 {
         builder = builder.fact(fact("item", &[int(i)])).unwrap();
     }

@@ -150,6 +150,8 @@ fn live_decision_receives_the_alternate_ecdsa_revocation_identifier() {
     );
     assert_ne!(ids[0], ids[1]);
     let child = f.descendant(Some(ONE), None);
+    let bytes = raw(child.value(), f.roots[&7]).to_vec().unwrap();
+    let envelope = biscuit_auth::format::schema::Biscuit::decode(bytes.as_slice()).unwrap();
     let h = headers(&f.signer, child.value(), "GET", ONE, 1010, Some("nonce"));
     let mut called = false;
     let result = child.authorize(
@@ -160,6 +162,10 @@ fn live_decision_receives_the_alternate_ecdsa_revocation_identifier() {
         &mut |chain, _| {
             called = true;
             assert_eq!(chain[0], ids[0]);
+            assert_eq!(
+                chain[1], envelope.blocks[0].signature,
+                "the child block identifier precedes alternate ECDSA signatures"
+            );
             if chain.contains(&ids[1]) {
                 LiveDecision::Denied
             } else {
