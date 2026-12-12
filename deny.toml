@@ -4,10 +4,9 @@
 # every dependency, including MIT and Apache-2.0, which makes the check
 # unusable as a gate. The licences this project accepts are stated here.
 #
-# The advisories section is deliberately left at its defaults: no advisory is
-# ignored and no exception is granted. `cargo deny check advisories` therefore
-# reports RUSTSEC-2026-0387 on `crypto-bigint 0.5.5`, reached only through
-# `biscuit-auth 6.0.0`, which has no released fix. That report is accurate.
+# Keep the default advisory policy. Biscuit 6 still brings in crypto-bigint
+# 0.5.5 and curve25519-dalek 4.1.3. See docs/verification.md for the two
+# RustSec findings and the public API constraint on upgrading to Biscuit 7.
 
 [licenses]
 # Every licence below was observed in the resolved graph. SPDX expressions with

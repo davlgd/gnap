@@ -94,7 +94,14 @@ for app in delegation-demo conformance-web biscuit-files; do
 done
 ```
 
-The licenses, sources, and bans pass on all four workspaces. The advisories of the SDK and of Biscuit files report one vulnerability, [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) on `crypto-bigint` 0.5.5, which `biscuit-auth` 6.0.0 pulls in: `crypto-bigint` 0.7.6 fixes it, but on 2026-11-09 no published Biscuit release drops 0.5.5, and one warning that `proc-macro-error2` is unmaintained, [RUSTSEC-2026-0173](https://rustsec.org/advisories/RUSTSEC-2026-0173.html). The other two applications report no advisory.
+Local checks on 2026-12-12 passed the license, source and ban policies in all four workspaces. The delegation lab and the workbench also passed the advisory check. The SDK workspace and Biscuit files failed it on two dependencies of `biscuit-auth` 6.0.0.
+
+- `crypto-bigint` 0.5.5 has timing variability in arithmetic operations ([RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html)).
+- `curve25519-dalek` 4.1.3 has an arithmetic bug in its AVX-512 backend ([RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)).
+
+The second finding applies to 4.1.3 on nightly Rust with the relevant CPU features. The separate 5.x dependency resolves to 5.1.0. Cargo audit also warns that `proc-macro-error2` 2.0.1 is [unmaintained](https://rustsec.org/advisories/RUSTSEC-2026-0173.html).
+
+Biscuit 7 removes the `KeyPair` type that [`gnap-biscuit`](../crates/gnap-biscuit) accepts in `Issuer::new`. Migrating changes the public API. If you don't need Biscuit, select the individual roles you use instead of the `biscuit` or `full` feature of `gnap`.
 
 ## Hosted acceptance
 
