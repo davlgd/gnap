@@ -14,31 +14,31 @@ license = "Apache-2.0"
 repository = "https://github.com/davlgd/gnap"
 
 [workspace.dependencies]
-gnap-rs = { path = "crates/gnap-rs", version = "0.1.0" }
-gnap-net = { path = "crates/gnap-net", version = "0.1.0" }
+gnap-rs = { path = "crates/gnap-rs", version = "0.1.1" }
+gnap-net = { path = "crates/gnap-net", version = "0.1.1" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-gnap-registry = { path = "crates/gnap-registry", version = "0.1.0" }
-gnap-types = { path = "crates/gnap-types", version = "0.1.0" }
-gnap-core = { path = "crates/gnap-core", version = "0.1.0" }
-gnap-subject = { path = "crates/gnap-subject", version = "0.1.0" }
-gnap-crypto = { path = "crates/gnap-crypto", version = "0.1.0" }
-gnap-client = { path = "crates/gnap-client", version = "0.1.0" }
-gnap-as = { path = "crates/gnap-as", version = "0.1.0" }
-gnap-biscuit = { path = "crates/gnap-biscuit", version = "0.1.0" }
-gnap-conformance = { path = "crates/gnap-conformance", version = "0.1.0" }
+serde_json = "1.0.157"
+gnap-registry = { path = "crates/gnap-registry", version = "0.1.1" }
+gnap-types = { path = "crates/gnap-types", version = "0.1.1" }
+gnap-core = { path = "crates/gnap-core", version = "0.1.1" }
+gnap-subject = { path = "crates/gnap-subject", version = "0.1.1" }
+gnap-crypto = { path = "crates/gnap-crypto", version = "0.1.1" }
+gnap-client = { path = "crates/gnap-client", version = "0.1.1" }
+gnap-as = { path = "crates/gnap-as", version = "0.1.1" }
+gnap-biscuit = { path = "crates/gnap-biscuit", version = "0.1.1" }
+gnap-conformance = { path = "crates/gnap-conformance", version = "0.1.1" }
 sha2 = "0.11"
 sha3 = "0.12"
 base64 = "0.23"
 subtle = "2.6"
-httpsig = "0.0.26"
-sfv = "0.16"
+httpsig = "0.0.27"
+sfv = "0.17"
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 getrandom = { version = "0.4", features = ["sys_rng"] }
 ed25519-dalek = { version = "3.0", default-features = false, features = ["fast", "zeroize", "pem"] }
 p256 = { version = "0.14", default-features = false, features = ["std", "ecdsa", "pem"] }
 zeroize = "1"
-curve25519-dalek = { version = "5.0", default-features = false }
+curve25519-dalek = { version = "5.1", default-features = false }
 # The bounded transport of gnap-conformance, with TLS from rustls.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "signal", "time"] }
