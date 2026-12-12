@@ -11,7 +11,7 @@ mod format;
 mod rights;
 
 use biscuit_auth::{
-    AuthorizerBuilder, Biscuit, BlockBuilder, KeyPair, PublicKey,
+    AuthorizerBuilder, Biscuit, BlockBuilder, PrivateKey, PublicKey,
     builder::{fact, int, string},
 };
 pub use format::{Inspection, inspect};
@@ -31,6 +31,7 @@ pub const PROFILE: &str = "gnap-biscuit-file-v1";
 const DATALOG_LIMITS: biscuit_auth::AuthorizerLimits = biscuit_auth::AuthorizerLimits {
     max_facts: 128,
     max_iterations: 10,
+    max_steps: 1_000,
     max_time: Duration::from_millis(20),
 };
 
@@ -61,7 +62,7 @@ impl std::error::Error for Error {}
 
 /// Root-signed file-token issuer. Keys are configured locally, never fetched.
 pub struct Issuer {
-    root: KeyPair,
+    root: PrivateKey,
     root_key_id: u32,
     grant_uri: String,
     audience: String,
@@ -73,7 +74,7 @@ impl Issuer {
     /// # Errors
     /// Rejects invalid or oversized issuer/audience HTTP(S) URIs.
     pub fn new(
-        root: KeyPair,
+        root: PrivateKey,
         root_key_id: u32,
         issuer: String,
         audience: String,
@@ -195,7 +196,8 @@ impl VerifiedToken {
         &self.value
     }
 
-    /// Native authority and block signatures, in ancestry order, for revocation.
+    /// Native block signatures in ancestry order, followed by any alternate
+    /// ECDSA signatures. Check every identifier when looking up revocations.
     #[must_use]
     pub fn revocation_identifiers(&self) -> Vec<Vec<u8>> {
         self.token.revocation_identifiers()
@@ -352,4 +354,30 @@ fn encode(token: &Biscuit) -> Result<TokenValue, Error> {
         .map_err(|_| Error::Profile)?;
     inspect(&value)?;
     Ok(value)
+}
+
+#[test]
+fn datalog_stops_after_one_thousand_steps() {
+    use biscuit_auth::error::{RunLimit, Token};
+
+    // Isolate the step budget from the wall clock on slower test machines.
+    let mut builder = AuthorizerBuilder::new().set_limits(biscuit_auth::AuthorizerLimits {
+        max_time: Duration::from_secs(10),
+        ..DATALOG_LIMITS
+    });
+    for i in 0..100 {
+        builder = builder.fact(fact("item", &[int(i)])).unwrap();
+    }
+    let mut authorizer = builder
+        .fact("last(1)")
+        .unwrap()
+        .build_unauthenticated()
+        .unwrap();
+    for _ in 0..10 {
+        let matches: Vec<(i64,)> = authorizer.query("result($x) <- item($x)").unwrap();
+        assert_eq!(matches.len(), 100);
+    }
+    assert_eq!(authorizer.elapsed_steps(), 1_000);
+    let next: Result<Vec<(i64,)>, _> = authorizer.query("result($x) <- last($x)");
+    assert_eq!(next.unwrap_err(), Token::RunLimit(RunLimit::TooManySteps));
 }

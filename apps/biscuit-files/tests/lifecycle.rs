@@ -1,5 +1,5 @@
 //! Actual GNAP Session → AS TokenEncoder → native Biscuit → RS authorization.
-use biscuit_auth::KeyPair;
+use biscuit_auth::PrivateKey;
 use gnap_as::{GrantAggregate, GrantSelector, GrantStore, StoreError};
 use gnap_biscuit::{LiveDecision, VerifiedToken};
 use gnap_biscuit_files::{
@@ -45,7 +45,7 @@ struct Fixture {
 fn fixture() -> Fixture {
     let as_origin = Origin::parse("https://as.example").unwrap();
     let rs_origin = Origin::parse("https://rs.example").unwrap();
-    let root = KeyPair::new();
+    let root = PrivateKey::new();
     let roots = BTreeMap::from([(1, root.public())]);
     let store = Arc::new(Store::default());
     let engine = authorization::engine(
@@ -457,7 +457,7 @@ fn disabled_key_rotation_preserves_the_native_token_and_resource_access() {
 fn encoder_preserves_supported_bindings_and_refuses_unrepresentable_contexts() {
     use gnap_as::{TokenEncoder, TokenEncodingContext};
     let encoder = authorization::Encoder::new(
-        KeyPair::new(),
+        PrivateKey::new(),
         "https://as.example/gnap".into(),
         "https://rs.example".into(),
     )

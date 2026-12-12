@@ -1,7 +1,7 @@
 //! An in-process AS → client attenuation → signed RS request → revocation flow.
 //! All keys are ephemeral; no server, network request or persistent state exists.
 
-use biscuit_auth::KeyPair;
+use biscuit_auth::PrivateKey;
 use gnap_biscuit::{
     Error, FileAction, FileRight, Issuer, LiveDecision, RequestContext, VerifiedToken,
 };
@@ -15,7 +15,7 @@ use std::{
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let root = KeyPair::new();
+    let root = PrivateKey::new();
     let roots = BTreeMap::from([(1, root.public())]);
     let grant_uri = "https://as.example/tx";
     let audience = "https://files.example";

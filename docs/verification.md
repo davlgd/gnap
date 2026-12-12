@@ -94,14 +94,9 @@ for app in delegation-demo conformance-web biscuit-files; do
 done
 ```
 
-Local checks on 2026-12-12 passed the license, source and ban policies in all four workspaces. The delegation lab and the workbench also passed the advisory check. The SDK workspace and Biscuit files failed it on two dependencies of `biscuit-auth` 6.0.0.
+Local checks on 2026-12-12 passed the advisory, license, source and ban policies in all four workspaces. Cargo audit reported no vulnerabilities or warnings with the [RustSec database revision used for these checks](https://github.com/RustSec/advisory-db/commit/9af89d8dc6de67777f9d58b78106c8add835ea2b).
 
-- `crypto-bigint` 0.5.5 has timing variability in arithmetic operations ([RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html)).
-- `curve25519-dalek` 4.1.3 has an arithmetic bug in its AVX-512 backend ([RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)).
-
-The second finding applies to 4.1.3 on nightly Rust with the relevant CPU features. The separate 5.x dependency resolves to 5.1.0. Cargo audit also warns that `proc-macro-error2` 2.0.1 is [unmaintained](https://rustsec.org/advisories/RUSTSEC-2026-0173.html).
-
-Biscuit 7 removes the `KeyPair` type that [`gnap-biscuit`](../crates/gnap-biscuit) accepts in `Issuer::new`. Migrating changes the public API. If you don't need Biscuit, select the individual roles you use instead of the `biscuit` or `full` feature of `gnap`.
+Migrating to `biscuit-auth` 7.0.0 removed `crypto-bigint` 0.5.5, `curve25519-dalek` 4.1.3 and `proc-macro-error2` 2.0.1 from the SDK and Biscuit files lockfiles. The [changelog](../CHANGELOG.md) explains how to update callers.
 
 ## Hosted acceptance
 

@@ -3,7 +3,7 @@
 compile_error!("biscuit-files requires Unix file permission modes for its key material");
 
 use crate::http::Origin;
-use biscuit_auth::{Algorithm, KeyPair, PrivateKey, PublicKey};
+use biscuit_auth::{Algorithm, PrivateKey, PublicKey};
 use gnap_crypto::Ps256Signer;
 use rsa::pkcs8::EncodePrivateKey;
 use std::{
@@ -181,14 +181,12 @@ impl Config {
         gnap_crypto::Ps256Verifier::from_public_jwk(&key).map_err(|_| ConfigError::Keys)?;
         Ok(key)
     }
-    pub fn root(&self) -> Result<KeyPair, ConfigError> {
-        Ok(KeyPair::from(
-            &PrivateKey::from_bytes_hex(
-                self.keys.get("root.key").ok_or(ConfigError::Keys)?.trim(),
-                Algorithm::Ed25519,
-            )
-            .map_err(|_| ConfigError::Keys)?,
-        ))
+    pub fn root(&self) -> Result<PrivateKey, ConfigError> {
+        PrivateKey::from_bytes_hex(
+            self.keys.get("root.key").ok_or(ConfigError::Keys)?.trim(),
+            Algorithm::Ed25519,
+        )
+        .map_err(|_| ConfigError::Keys)
     }
     pub fn roots(&self) -> Result<BTreeMap<u32, PublicKey>, ConfigError> {
         Ok(BTreeMap::from([(
@@ -223,11 +221,8 @@ pub fn initialize(path: &Path) -> Result<(), Error> {
             &serde_json::to_vec(&signer.public_jwk()?)?,
         )?;
     }
-    let root = KeyPair::new();
-    write_new(
-        &path.join("root.key"),
-        root.private().to_bytes_hex().as_bytes(),
-    )?;
+    let root = PrivateKey::new();
+    write_new(&path.join("root.key"), root.to_bytes_hex().as_bytes())?;
     write_new(
         &path.join("root.pub"),
         root.public().to_bytes_hex().as_bytes(),

@@ -70,15 +70,13 @@ A deployed RS needs an authenticated, current revocation channel and must retain
 - At most 128 custom symbols across the token, 4096 bytes per symbol, and 2048 bytes per resource, issuer or audience URI
 - At most two terms per authority fact, and one body predicate or term per check
 - Exactly three operations for a deadline
-- Explicit Datalog limits: 128 facts, 10 iterations and 20 ms
+- Explicit Datalog limits: 128 facts, 10 iterations, 1,000 steps and 20 ms
 
 Only the expected scalar terms are accepted: nested terms, closures, external calls, and arbitrary expressions are refused. The protobuf decoder's own recursion limit remains enabled. Byte bounds apply before protobuf parsing; counts and term restrictions are checked after bounded decoding and before conversion/evaluation. Datalog time limits are checked by the engine and **aren't hard preemption**. A network service must bound ingress, worker count and queue length, and hold its worker permit until execution really finishes; a response timeout alone doesn't stop CPU work. TLS, request-body limits, canonical reverse-proxy URI reconstruction and persistent nonce and revocation storage belong to that service.
 
-This profile uses `biscuit-auth` 6.0.0 with defaults disabled and `regex-full,datalog-macro` enabled. The macros bind check parameters and avoid a missing `ToAnyParam` import when the feature is disabled. The profile rejects regex checks. We use `prost` 0.10 to inspect the generated schema before evaluation.
+This profile uses `biscuit-auth` 7.0.0 with default features disabled. The `datalog-macro` feature binds parameters in checks. The profile rejects regex checks even though the library enables `regex-full`. We enable `unsafe-protobuf-access` to inspect the raw schema with `prost` 0.14 before verifying the signature chain. Decoding the schema alone establishes no trust.
 
-Biscuit 7 removes `KeyPair`, which callers pass to `Issuer::new`. The 0.1.x API keeps Biscuit 6. Its dependency graph still includes `crypto-bigint` 0.5.5 through `elliptic-curve` 0.13 ([RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html)) and `curve25519-dalek` 4.1.3 through `ed25519-dalek` 2.2 ([RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)). The latter issue affects the AVX-512 backend, which requires nightly Rust for that version.
-
-The `biscuit-quote` macros also depend on `proc-macro-error2` 2.0.1. RustSec marks it [unmaintained](https://rustsec.org/advisories/RUSTSEC-2026-0173.html), and the compiler separately warns about future incompatibility.
+When upgrading from 0.1.0, pass a Biscuit 7 `PrivateKey` to `Issuer::new` instead of a `KeyPair`. Use `root.public()` to populate the verifier's map of Biscuit 7 public keys. For ECDSA, Biscuit appends alternate signature forms after the per-block revocation identifiers. Check the entire list for revoked identifiers.
 
 The tests exercise native chains and real RSA signatures. They cover tampering, root selection, same-`kid` key substitution, exact token presentation, live revocation, deadlines, rights correlation and structural rejection of hostile blocks. They are regression/self-interop tests, not independent certification. Public RSA fixture provenance is recorded in `gnap-crypto/tests/README.md`.
 

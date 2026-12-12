@@ -12,8 +12,8 @@ readme = "README.md"
 documentation = "https://docs.rs/gnap-biscuit"
 
 [dependencies]
-biscuit-auth = { version = "=6.0.0", default-features = false, features = ["regex-full", "datalog-macro"] }
-prost = "0.10"
+biscuit-auth = { version = "=7.0.0", default-features = false, features = ["regex-full", "datalog-macro", "unsafe-protobuf-access"] }
+prost = "0.14"
 base64.workspace = true
 serde_json.workspace = true
 gnap-crypto.workspace = true

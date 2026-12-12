@@ -9,7 +9,7 @@ use axum::{
     extract::{Request, State},
     routing::any,
 };
-use biscuit_auth::{KeyPair, PublicKey};
+use biscuit_auth::{PrivateKey, PublicKey};
 use gnap_as::{
     AuthorizationServer, Decision, EncodedToken, Endpoints, GrantAggregate, GrantId, GrantSelector,
     GrantSnapshot, GrantStore, KeyResolver, MemoryStorage, NonceStore, Policy, Revision,
@@ -64,7 +64,7 @@ pub struct Encoder {
     roots: BTreeMap<u32, PublicKey>,
 }
 impl Encoder {
-    pub fn new(root: KeyPair, grant: String, audience: String) -> Result<Self, String> {
+    pub fn new(root: PrivateKey, grant: String, audience: String) -> Result<Self, String> {
         let roots = BTreeMap::from([(1, root.public())]);
         Ok(Self {
             issuer: Issuer::new(root, 1, grant.clone(), audience)
@@ -306,7 +306,7 @@ pub type Engine = AuthorizationServer<FilePolicy, KnownClient, Arc<Store>, OsNon
 pub fn engine(
     origin: &Origin,
     rs: &Origin,
-    root: KeyPair,
+    root: PrivateKey,
     client: Map<String, Value>,
     store: Arc<Store>,
 ) -> Result<Engine, String> {

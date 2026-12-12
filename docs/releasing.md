@@ -45,7 +45,7 @@ Cargo downloads the dependencies again, leaving your cache alone. The prefix als
 
 Account details stay out of public files. A path dependency also carries the version of the crate it names, such as `version = "0.1.1"`, which Cargo uses on the registry, as its [dependency rules](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#multiple-locations) explain.
 
-The [verification guide](verification.md#dependencies) runs the dependency checks, and lists the advisories that remain in the graph of `gnap-biscuit`. The pinned lockfile doesn't validate the dependency resolution of a new consumer, so test a fresh one. Review warnings rather than suppressing them to get a clean release. Publishing a crate doesn't establish GNAP conformance or provide production identity and storage services. Public release evidence names the reviewed revision and the checks you ran.
+The [verification guide](verification.md#dependencies) describes the dependency checks for all four workspaces. The pinned lockfile doesn't validate the dependency resolution of a new consumer, so test a fresh one. Review warnings rather than suppressing them to get a clean release. Publishing a crate doesn't establish GNAP conformance or provide production identity and storage services. Public release evidence names the reviewed revision and the checks you ran.
 
 ## Rehearse the release
 

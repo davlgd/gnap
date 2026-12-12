@@ -1,4 +1,4 @@
-use biscuit_auth::KeyPair;
+use biscuit_auth::PrivateKey;
 use gnap_biscuit_files::config::{Config, ConfigError, Role};
 use rsa::pkcs8::{EncodePrivateKey, LineEnding};
 use std::{cell::RefCell, collections::BTreeMap, sync::OnceLock};
@@ -6,9 +6,9 @@ use std::{cell::RefCell, collections::BTreeMap, sync::OnceLock};
 fn materials() -> &'static BTreeMap<String, String> {
     static MATERIALS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
     MATERIALS.get_or_init(|| {
-        let root = KeyPair::new();
+        let root = PrivateKey::new();
         let mut values = BTreeMap::from([
-            ("root.key".into(), root.private().to_bytes_hex()),
+            ("root.key".into(), root.to_bytes_hex()),
             ("root.pub".into(), root.public().to_bytes_hex()),
         ]);
         for role in ["client", "rs"] {
