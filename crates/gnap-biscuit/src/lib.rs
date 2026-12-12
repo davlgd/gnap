@@ -239,12 +239,16 @@ impl VerifiedToken {
     /// Verifies the actual request, evaluates its rights and all carried checks,
     /// then requests a live decision. No positive decision is cached.
     ///
-    /// The callback receives native block identifiers and the authenticated
-    /// parameters of the signature actually accepted by the verifier. It can
-    /// consult revocation state and atomically reserve that signature's nonce
-    /// centrally, without receiving the access token. It runs only after proof
-    /// and Datalog checks succeed. Do not reconstruct its parameters from the
-    /// first signature header: another candidate may have been accepted.
+    /// The callback receives the identifiers from [`Self::revocation_identifiers`].
+    /// One identifier per block appears in ancestry order, followed by any
+    /// alternate ECDSA signatures. The list can be longer than the block count.
+    /// Check every identifier for revocation.
+    ///
+    /// The callback runs only after proof and Datalog checks succeed. It also
+    /// receives the authenticated parameters of the signature the verifier
+    /// accepted. Use them to reserve that signature's nonce atomically in a
+    /// central store without exposing the access token. The verifier may accept
+    /// a later signature, so don't reconstruct parameters from the first header.
     ///
     /// The clock is read before proof verification and again after evaluation
     /// and the live callback. Failure or backwards movement denies access. The

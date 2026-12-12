@@ -50,7 +50,11 @@ The caller independently configures expected issuer and audience. A fallible clo
 
 ## Revocation and boundaries
 
-The mandatory callback receives `(&[Vec<u8>], &gnap_biscuit::ReceivedParams)`: Biscuit's native revocation identifiers for every block, including all ancestors, and the authenticated parameters of the signature actually accepted. It runs after cryptographic and Datalog checks. A rejected first signature never supplies its nonce or timestamp to this decision; applications must not reparse the first signature header to reconstruct those parameters.
+After cryptographic and Datalog checks, `VerifiedToken::authorize` calls the mandatory callback with `(&[Vec<u8>], &gnap_biscuit::ReceivedParams)`.
+
+The first argument lists one revocation identifier per block, from the authority to the newest block, followed by any alternate ECDSA signatures. The list can contain more entries than the token has blocks. Check every identifier for revocation. The last entry may be an alternate signature for an ancestor.
+
+The second argument contains the authenticated parameters of the signature the verifier accepted. Use its nonce and timestamp directly. The verifier may reject the first signature and accept a later one, so don't reconstruct these parameters from the first signature header.
 
 The callback returns `LiveDecision::Allowed`, `Denied` or `Unavailable`. `Denied` covers both revocation and a refused central one-use nonce reservation, and maps to `Error::Denied`. Unknown state must return `Unavailable`. The callback receives no access token. Its authenticated parameters let a deployment combine live revocation checks with an atomic, correctly scoped central replay decision. Scope a shared reservation store by the trusted resolved client key, not by the `keyid` string alone: different keys can use the same identifier, and the same key can be configured under more than one identifier.
 
