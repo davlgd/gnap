@@ -103,6 +103,14 @@ class SdkEvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(sdk.ledger.LedgerError, "Commit SDK"):
                 sdk.inputs(root)
 
+            # Replacing HEAD can hide a staged addition from ordinary status.
+            git("add", "--", "crates/new.rs")
+            head = git("rev-parse", "HEAD")
+            git("replace", head, git("commit-tree", git("write-tree"), "-m", "replacement"))
+            self.assertEqual(git("status", "--porcelain"), "")
+            with self.assertRaisesRegex(sdk.ledger.LedgerError, "Commit SDK"):
+                sdk.inputs(root)
+
     def test_verify_rejects_files_outside_the_run_directory_before_reading(self):
         with mock.patch.object(sys, "argv", ["sdk_evidence.py", "--verify", "conformance/README.md"]), \
                 mock.patch.object(sdk.ledger, "read_json") as read, \
