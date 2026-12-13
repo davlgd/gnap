@@ -420,6 +420,10 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// request. Only the initial POST carries a supplied, verified referrer.
     /// Treat this header as a hint. It is not covered by the SDK signature.
     ///
+    /// Read `now` after the local review, just before calling this method,
+    /// as for [`Self::start`]. It dates the proof and starts local lifetimes.
+    /// A timestamp from the original challenge can already be too old.
+    ///
     /// # Errors
     ///
     /// Fails as [`Self::start`] does. Refuses a different grant endpoint or

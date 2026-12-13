@@ -36,6 +36,11 @@ impl ResourceChallenge {
     /// The semicolon syntax in the RFC 9635 §9.1 example is ambiguous because
     /// a semicolon can be part of a URI.
     ///
+    /// The example challenge gives the RS origin but its follow-up request
+    /// includes a path. This profile requires `referrer` to match the full
+    /// requested URI, including path and query. An origin alone fails when
+    /// the request includes a path or query.
+    ///
     /// # Errors
     ///
     /// Rejects invalid HTTPS endpoints, a status other than 401, missing or

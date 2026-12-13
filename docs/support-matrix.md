@@ -120,6 +120,8 @@ Parse the 401 response with `ResourceChallenge::parse`. The [parser](../crates/g
 
 Use quoted URIs and comma-separated parameters as in [HTTP authentication](https://www.rfc-editor.org/rfc/rfc9110.html#section-11.2). The SDK declines the semicolon syntax in the [§9.1 example](https://www.rfc-editor.org/rfc/rfc9635.html#section-9.1) because semicolons can occur inside URIs.
 
+The SDK compares `referrer` with the full requested URI, including the path and query. The §9.1 challenge example supplies only the RS origin, while its follow-up request includes a path. For a request to `https://rs.example/doc`, this profile rejects `referrer="https://rs.example"` and accepts the following challenge.
+
 ```http
 WWW-Authenticate: GNAP as_uri="https://as.example/tx", access="read", referrer="https://rs.example/doc"
 ```
@@ -128,7 +130,9 @@ Call `discover` on the pinned endpoint. The [client](../crates/gnap-client/tests
 
 Review the rights and the disclosure of the resource URI before starting a grant. A reference can cover more than the attempted operation. Include it unchanged once in the chosen token's access list. `Session::start_from_challenge` sends a verified `referrer` as `Referer` on the initial POST only. The SDK leaves that header unsigned. The AS must make its own authorization decision.
 
-The example maps a revoked token to a fresh bare challenge, insufficient write rights to HTTP 403 and an unavailable introspection service to HTTP 503. These mappings are application policy. The exchange uses this SDK for all roles.
+The example route returns HTTP 401 and a bare GNAP challenge on a denied read with a token. The tests cover a wrong key and a revoked token. Unavailable introspection gives HTTP 503.
+
+A denied write carrying an `Authorization` header gets HTTP 403 without a challenge. The tests cover a read-only token before and after revocation. A write signed with the wrong key would get the same response, since `AuthorizationError::Denied` does not distinguish these cases. The route avoids offering a read grant for a write. For invalid tokens on writes this differs from the §9.1 recommendation to challenge. The exchange uses this SDK for all roles.
 
 ## Diagnostics and deployment
 
