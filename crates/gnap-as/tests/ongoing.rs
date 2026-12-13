@@ -906,3 +906,64 @@ fn a_reference_after_approval_closes_only_continuation() {
         assert!(rs_accepts(&server, &access.value, "write", 1_020));
     }
 }
+
+#[test]
+fn approved_reference_precedes_other_post_fields() {
+    use gnap_registry::ErrorCode::{InvalidRequest, TooFast, TooManyAttempts, UnknownUser};
+    use serde_json::json;
+
+    for (fields, without) in [
+        (json!({"access_token":{"access":["read"]}}), InvalidRequest),
+        (json!({"user":"unknown-user"}), UnknownUser),
+        (
+            json!({"interact":{"start":["redirect"],"finish":{
+                "method":"unknown","uri":"https://client.example/finish","nonce":"finish-test"
+            }}}),
+            InvalidRequest,
+        ),
+    ] {
+        for (method, with_reference, early, expected) in [
+            ("PATCH", true, false, without.clone()),
+            ("POST", false, false, without),
+            ("POST", true, false, TooManyAttempts),
+            ("POST", true, true, TooFast),
+        ] {
+            let (server, control) = server();
+            let (callback, current, access) = approve_redirect(&server, &control);
+            let credential = &current.access_token.value;
+            let before = server
+                .storage()
+                .lookup(GrantSelector::Continuation(credential.as_str()))
+                .unwrap()
+                .unwrap();
+            assert_eq!(before.aggregate.record.grant.state(), State::Approved);
+            let mut body = fields.clone();
+            if with_reference {
+                body["interact_ref"] = callback.interact_ref.into();
+            }
+            let now = 1_005 + current.effective_wait() - u64::from(early);
+            let response = call(
+                &server,
+                method,
+                CONTINUE,
+                credential,
+                Some(serde_json::to_vec(&body).unwrap()),
+                now,
+            );
+            assert_eq!(response.status, 400);
+            let returned: GrantResponse = serde_json::from_slice(&response.body).unwrap();
+            assert_eq!(
+                returned.error.unwrap().code,
+                expected,
+                "{method} {fields}, reference={with_reference}, early={early}"
+            );
+            assert!(
+                returned.r#continue.is_none()
+                    && returned.access_token.is_none()
+                    && returned.subject.is_none()
+            );
+            assert_closed(&server, credential, before.id, false);
+            assert!(rs_accepts(&server, &access.value, "write", 1_020));
+        }
+    }
+}
