@@ -1,14 +1,17 @@
 use super::*;
 
-fn exercise(observe: Observe) -> Report {
+fn keys() -> &'static (Ps256Signer, Ps256Signer) {
     static KEYS: std::sync::OnceLock<(Ps256Signer, Ps256Signer)> = std::sync::OnceLock::new();
-    let keys = KEYS.get_or_init(|| {
+    KEYS.get_or_init(|| {
         (
             Ps256Signer::generate(KEY_BITS, "client").unwrap(),
             Ps256Signer::generate(KEY_BITS, "issuer").unwrap(),
         )
-    });
-    run_cases(42, Some(keys), observe)
+    })
+}
+
+fn exercise(observe: Observe) -> Report {
+    run_cases(42, Some(keys()), observe)
 }
 
 fn both(report: &Report, check: &str, expected: Outcome) {
@@ -57,10 +60,12 @@ fn failures_are_specific_to_the_observations_and_redacted() {
         });
     });
     assert_eq!(report.exit_code(), 1);
-    for id in ["c1-allow-as-id-token", "c1-allow-client-id-token"] {
-        assert_eq!(outcome(&report, id), Outcome::Failed, "{id}");
-    }
-    assert_eq!(report.summary.failed, 2);
+    assert_eq!(outcome(&report, "c1-allow-as-id-token"), Outcome::Failed);
+    assert_eq!(
+        outcome(&report, "c1-allow-client-id-token"),
+        Outcome::Inconclusive
+    );
+    assert_eq!(report.summary.failed, 1);
     assert_eq!(
         outcome(&report, "c1-allow-client-decision"),
         Outcome::Passed
@@ -78,15 +83,13 @@ fn failures_are_specific_to_the_observations_and_redacted() {
             }
         });
     });
-    for id in [
-        "c1-allow-as-opaque",
-        "c1-allow-client-opaque",
-        "c1-deny-as-decision",
-        "c1-deny-client-decision",
-    ] {
+    for id in ["c1-allow-as-opaque", "c1-deny-as-decision"] {
         assert_eq!(outcome(&report, id), Outcome::Failed, "{id}");
     }
-    assert_eq!(report.summary.failed, 4);
+    for id in ["c1-allow-client-opaque", "c1-deny-client-decision"] {
+        assert_eq!(outcome(&report, id), Outcome::Inconclusive, "{id}");
+    }
+    assert_eq!(report.summary.failed, 2);
     assert_eq!(
         outcome(&report, "c1-allow-client-id-token"),
         Outcome::Passed
@@ -128,11 +131,15 @@ fn approval_needs_a_presentation_key_and_denial_distinguishes_identifiers_from_a
     let report = exercise(Observe {
         reply: |reply| {
             change(reply, |data| {
-                if let Some(token) = data.get_mut("access_token") {
-                    token["key"] = json!("other-key");
-                }
                 if data.get("error").is_some() {
                     data["subject"] = json!({"sub_ids":[{"format":"opaque", "id":"other-owner"}]});
+                }
+            });
+        },
+        received: |reply| {
+            change(reply, |data| {
+                if let Some(token) = data.get_mut("access_token") {
+                    token["key"] = json!("other-key");
                 }
             });
         },
@@ -312,6 +319,21 @@ fn each_negative_callback_trial_must_run_and_refuse() {
     }
 }
 
+fn corrupt_signature(req: &mut HttpRequest) {
+    let (_, signature) = req
+        .headers
+        .iter_mut()
+        .find(|(name, _)| name.eq_ignore_ascii_case("signature"))
+        .unwrap();
+    let index = signature.find(':').unwrap() + 1;
+    let changed = if signature[index..].starts_with('A') {
+        "B"
+    } else {
+        "A"
+    };
+    signature.replace_range(index..=index, changed);
+}
+
 #[test]
 fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
     let sent = |sent| exercise(Observe { sent, ..UNCHANGED });
@@ -328,18 +350,7 @@ fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
 
     let bad_signature = sent(|req, _| {
         if req.url == GRANT {
-            let (_, signature) = req
-                .headers
-                .iter_mut()
-                .find(|(name, _)| name.eq_ignore_ascii_case("signature"))
-                .unwrap();
-            let index = signature.find(':').unwrap() + 1;
-            let changed = if signature[index..].starts_with('A') {
-                "B"
-            } else {
-                "A"
-            };
-            signature.replace_range(index..=index, changed);
+            corrupt_signature(req);
         }
     });
     both(&bad_signature, "client-ps256", Outcome::Failed);
@@ -408,7 +419,10 @@ fn a_denial_cannot_release_access_or_assertions_or_leave_continuation_open() {
     for (index, &reply) in edits.iter().enumerate() {
         let report = exercise(Observe { reply, ..UNCHANGED });
         assert_eq!(outcome(&report, "c1-deny-as-decision"), Outcome::Failed);
-        assert_eq!(outcome(&report, "c1-deny-client-decision"), Outcome::Failed);
+        assert_eq!(
+            outcome(&report, "c1-deny-client-decision"),
+            Outcome::Inconclusive
+        );
         assert_eq!(outcome(&report, "c1-deny-as-opaque"), Outcome::Passed);
         let assertion = if index == 2 {
             Outcome::Failed
@@ -425,4 +439,292 @@ fn a_denial_cannot_release_access_or_assertions_or_leave_continuation_open() {
                 .contains("PRIVATE_SENTINEL")
         );
     }
+}
+
+fn no_role_failure(report: &Report, role: &str) {
+    for finding in &report.findings {
+        if finding.id.contains(role) {
+            assert_ne!(finding.outcome, Outcome::Failed, "{}", finding.id);
+        }
+    }
+}
+
+#[test]
+fn the_grant_must_request_each_feature() {
+    fn alter(request: &mut HttpRequest, pointer: &str, value: Value) {
+        if request.url == GRANT {
+            let mut sent = body(request);
+            *sent.pointer_mut(pointer).unwrap() = value;
+            request.body = Some(serde_json::to_vec(&sent).unwrap());
+        }
+    }
+    type Sent = fn(&mut HttpRequest, &Cell<usize>);
+    let edits: &[(&str, Sent)] = &[
+        ("client-opaque", |r, _| {
+            alter(r, "/subject/sub_id_formats", json!(["email"]));
+        }),
+        ("client-id-token", |r, _| {
+            alter(r, "/subject/assertion_formats", json!(["saml2"]));
+        }),
+        ("client-sha256", |r, _| {
+            alter(r, "/interact/finish/hash_method", json!("sha3-512"));
+        }),
+        ("client-finish", |r, _| {
+            alter(r, "/interact/finish/method", json!("push"));
+        }),
+        ("client-finish", |r, _| {
+            alter(
+                r,
+                "/interact/finish/uri",
+                json!("https://client.example/other"),
+            );
+        }),
+        ("client-finish", |r, _| {
+            alter(r, "/interact/finish/nonce", json!("different"));
+        }),
+        ("client-httpsig", |r, _| {
+            alter(r, "/client/key/proof", json!({"method":"httpsig"}));
+        }),
+        ("client-start", |r, _| {
+            alter(r, "/access_token/access", json!(["write"]));
+        }),
+    ];
+    for &(id, sent) in edits {
+        let report = exercise(Observe { sent, ..UNCHANGED });
+        both(&report, id, Outcome::Failed);
+        no_role_failure(&report, "-as-");
+    }
+}
+
+fn remove(headers: &mut Vec<(String, String)>, header: &str) {
+    headers.retain(|(name, _)| !name.eq_ignore_ascii_case(header));
+}
+
+#[test]
+fn bad_requests_delivered_to_the_server_do_not_fail_its_checks() {
+    let run = |before| {
+        exercise(Observe {
+            before,
+            ..UNCHANGED
+        })
+    };
+    let bad_grant = run(|request| {
+        if request.url == GRANT {
+            remove(&mut request.headers, "Signature");
+        }
+    });
+    both(&bad_grant, "client-ps256", Outcome::Failed);
+    both(&bad_grant, "client-httpsig", Outcome::Failed);
+    both(&bad_grant, "as-jwk", Outcome::Inconclusive);
+    both(&bad_grant, "as-start", Outcome::Inconclusive);
+    no_role_failure(&bad_grant, "-as-");
+
+    let grant_type = run(|request| {
+        if request.url == GRANT {
+            remove(&mut request.headers, "Content-Type");
+        }
+    });
+    both(&grant_type, "client-start", Outcome::Failed);
+    no_role_failure(&grant_type, "-as-");
+
+    let bad_proof = run(|request| {
+        if request.url == CONTINUATION {
+            remove(&mut request.headers, "Signature");
+        }
+    });
+    both(&bad_proof, "client-ps256", Outcome::Failed);
+    both(&bad_proof, "client-httpsig", Outcome::Failed);
+    both(&bad_proof, "client-finish", Outcome::Passed);
+    let invalid_signature = run(|request| {
+        if request.url == CONTINUATION {
+            corrupt_signature(request);
+        }
+    });
+    both(&invalid_signature, "client-httpsig", Outcome::Passed);
+    both(&invalid_signature, "client-ps256", Outcome::Failed);
+    let bad_type = run(|request| {
+        if request.url == CONTINUATION {
+            remove(&mut request.headers, "Content-Type");
+        }
+    });
+    both(&bad_type, "client-finish", Outcome::Failed);
+    both(&bad_type, "client-ps256", Outcome::Passed);
+    for report in [&bad_proof, &bad_type, &invalid_signature] {
+        no_role_failure(report, "-as-");
+        for id in [
+            "as-httpsig",
+            "as-ps256",
+            "as-decision",
+            "as-opaque",
+            "as-id-token",
+        ] {
+            both(report, id, Outcome::Inconclusive);
+        }
+    }
+}
+
+#[test]
+fn a_signed_bad_reference_or_credential_is_a_client_failure() {
+    use gnap_types::token::TokenValue;
+
+    fn resign(request: &mut HttpRequest, wrong_reference: bool) {
+        if request.url != CONTINUATION {
+            return;
+        }
+        let (token, body) = if wrong_reference {
+            let auth = request.header_value("Authorization").unwrap();
+            (
+                auth.strip_prefix("GNAP ").unwrap(),
+                br#"{"interact_ref":"other"}"#.to_vec(),
+            )
+        } else {
+            ("other", request.body.clone().unwrap())
+        };
+        let token = TokenValue::new(token).unwrap();
+        *request = gnap_client::sign_request(
+            HttpRequest::new("POST", CONTINUATION).json_body(body),
+            &keys().0,
+            Some(&token),
+            START + gnap_types::message::Continue::DEFAULT_WAIT,
+        )
+        .unwrap();
+    }
+    let run = |before| {
+        exercise(Observe {
+            before,
+            ..UNCHANGED
+        })
+    };
+    let wrong_reference = run(|req| resign(req, true));
+    let wrong_token = run(|req| resign(req, false));
+    for report in [&wrong_reference, &wrong_token] {
+        both(report, "client-ps256", Outcome::Passed);
+        both(report, "client-finish", Outcome::Failed);
+        both(report, "as-decision", Outcome::Inconclusive);
+        no_role_failure(report, "-as-");
+    }
+    both(&wrong_reference, "as-ps256", Outcome::Passed);
+    both(&wrong_reference, "as-httpsig", Outcome::Passed);
+    both(&wrong_token, "as-ps256", Outcome::Inconclusive);
+}
+
+fn final_only(reply: &mut HttpResponse, header: &str) {
+    let data: Value = serde_json::from_slice(&reply.body).unwrap();
+    if data.get("interact").is_none() {
+        remove(&mut reply.headers, header);
+    }
+}
+
+#[test]
+fn the_final_reply_needs_json_and_no_store_in_both_cases() {
+    let edits: &[fn(&mut HttpResponse)] = &[
+        |r| final_only(r, "Content-Type"),
+        |r| final_only(r, "Cache-Control"),
+    ];
+    for &reply in edits {
+        let report = exercise(Observe { reply, ..UNCHANGED });
+        both(&report, "as-start", Outcome::Passed);
+        both(&report, "as-decision", Outcome::Failed);
+        both(&report, "client-decision", Outcome::Inconclusive);
+        no_role_failure(&report, "-client-");
+        assert_eq!(report.exit_code(), 1);
+    }
+    let repeated = exercise(Observe {
+        reply: |reply| {
+            if reply.status == 400 {
+                reply.body = br#"{"error":"user_denied","error":"user_denied"}"#.to_vec();
+            }
+        },
+        ..UNCHANGED
+    });
+    assert_eq!(outcome(&repeated, "c1-deny-as-decision"), Outcome::Failed);
+    no_role_failure(&repeated, "-client-");
+
+    // The same refusal of a correctly delivered response is a client defect.
+    let report = exercise(Observe {
+        received: |r| final_only(r, "Content-Type"),
+        ..UNCHANGED
+    });
+    both(&report, "as-decision", Outcome::Passed);
+    both(&report, "client-decision", Outcome::Failed);
+    for id in ["c1-allow-client-opaque", "c1-allow-client-id-token"] {
+        assert_eq!(outcome(&report, id), Outcome::Failed, "{id}");
+    }
+    no_role_failure(&report, "-as-");
+}
+
+#[test]
+fn the_approved_token_is_bound_and_expires() {
+    fn token(reply: &mut HttpResponse, field: &str, value: Value) {
+        change(reply, |data| {
+            if let Some(token) = data.get_mut("access_token") {
+                assert_eq!(token["expires_in"], LIFETIME);
+                token[field] = value;
+            }
+        });
+    }
+    let edits: &[fn(&mut HttpResponse)] = &[
+        |r| token(r, "expires_in", json!(0)),
+        |r| token(r, "key", json!("other-key")),
+        |r| token(r, "flags", json!(["bearer"])),
+        |r| token(r, "flags", json!(["durable", "durable"])),
+        |r| {
+            change(r, |data| {
+                if data.get("access_token").is_some() {
+                    data["instance_id"] = json!(false);
+                }
+            });
+        },
+        |r| token(r, "access", json!(["write"])),
+    ];
+    for &reply in edits {
+        let report = exercise(Observe { reply, ..UNCHANGED });
+        assert_eq!(outcome(&report, "c1-allow-as-decision"), Outcome::Failed);
+        assert_eq!(
+            outcome(&report, "c1-allow-client-decision"),
+            Outcome::Inconclusive
+        );
+        no_role_failure(&report, "-client-");
+    }
+
+    // A client accepting a different lifetime fails at one of the boundaries.
+    let shifted: &[fn(&mut HttpResponse)] = &[
+        |r| token(r, "expires_in", json!(LIFETIME - 1)),
+        |r| token(r, "expires_in", json!(LIFETIME + 1)),
+    ];
+    for &received in shifted {
+        let report = exercise(Observe {
+            received,
+            ..UNCHANGED
+        });
+        assert_eq!(outcome(&report, "c1-allow-as-decision"), Outcome::Passed);
+        assert_eq!(
+            outcome(&report, "c1-allow-client-decision"),
+            Outcome::Failed
+        );
+    }
+}
+
+#[test]
+fn rejecting_an_unreadable_assertion_is_not_a_client_failure() {
+    let report = exercise(Observe {
+        reply: |reply| {
+            change(reply, |data| {
+                if let Some(subject) = data.get_mut("subject") {
+                    subject["assertions"][0]["value"] = json!(false);
+                }
+            });
+        },
+        ..UNCHANGED
+    });
+    assert_eq!(outcome(&report, "c1-allow-as-opaque"), Outcome::Passed);
+    assert_eq!(outcome(&report, "c1-allow-as-id-token"), Outcome::Failed);
+    for id in [
+        "c1-allow-client-decision",
+        "c1-allow-client-id-token",
+        "c1-allow-client-opaque",
+    ] {
+        assert_eq!(outcome(&report, id), Outcome::Inconclusive, "{id}");
+    }
+    assert_eq!(report.summary.failed, 1);
 }

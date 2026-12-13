@@ -14,11 +14,12 @@ use gnap_registry::ErrorCode;
 use gnap_subject::{Issuance, Trust};
 use gnap_types::{
     GrantRequest, GrantResponse, access::AccessItem, client::Client, interact::InteractCallback,
-    user::SubjectResponse,
+    token::AccessToken, user::SubjectResponse,
 };
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::num::NonZeroU64;
 use std::rc::Rc;
 
 const GRANT: &str = "https://as.example/gnap";
@@ -46,13 +47,15 @@ pub fn c1(started: u64) -> Report {
     run_cases(started, keys.as_ref().ok(), UNCHANGED)
 }
 
-// Private observation points for negative controls. Requests are inspected
-// only after the AS handles them, preserving the real signatures and grants.
+// Alter the request delivered to the AS or just the local observation.
+// The latter preserves signatures and grants while testing a single criterion.
 #[derive(Clone, Copy)]
 struct Observe {
+    before: fn(&mut HttpRequest),
     sent: fn(&mut HttpRequest, &Cell<usize>),
     reply: fn(&mut HttpResponse),
     offer: fn(Result<Step, ClientError>) -> Result<Step, ClientError>,
+    received: fn(&mut HttpResponse),
     callback: fn(String) -> String,
     rejection: ObserveRejection,
 }
@@ -66,9 +69,11 @@ enum Trial {
 }
 
 const UNCHANGED: Observe = Observe {
+    before: |_| {},
     sent: |_, _| {},
     reply: |_| {},
     offer: std::convert::identity,
+    received: |_| {},
     callback: std::convert::identity,
     rejection: |_, result| result,
 };
@@ -136,9 +141,9 @@ checks! {
         "Request id_token but retain no assertion on denial.";
     as_assertion => "as-id-token", "Issue one valid ID Token for this subject, client and interaction.",
         "Withhold assertions on denial.";
-    client_decision => "client-decision", "Accept one unexpired read token with a known signing key.",
+    client_decision => "client-decision", "Accept one read token with a known signing key until its expiry.",
         "Recognize user_denied and retain no access token." => TOKEN, DENIAL;
-    as_decision => "as-decision", "Return HTTP 200 with a read token after consent.",
+    as_decision => "as-decision", "Return HTTP 200 with a client-bound read token and the lifetime set by local policy.",
         "Return HTTP 400 with user_denied and no access or identity." => TOKEN, DENIAL;
 }
 
@@ -187,6 +192,10 @@ struct Consent<'a> {
 impl Policy for Consent<'_> {
     fn evaluate(&self, _: &GrantRequest) -> Decision {
         Decision::RequireInteraction
+    }
+
+    fn token_lifetime(&self, _: &GrantRequest) -> Option<NonZeroU64> {
+        NonZeroU64::new(LIFETIME)
     }
 
     fn evaluate_after_interaction(&self, request: &GrantRequest) -> Decision {
@@ -286,10 +295,12 @@ impl HttpTransport for Local<'_> {
     type Error = std::convert::Infallible;
 
     fn send(&self, mut request: HttpRequest) -> Result<HttpResponse, Self::Error> {
+        (self.observe.before)(&mut request);
         let mut response = self.server.handle(&request, self.now.get());
         (self.observe.sent)(&mut request, &self.verified);
         (self.observe.reply)(&mut response);
         self.messages.borrow_mut().push((request, response.clone()));
+        (self.observe.received)(&mut response);
         Ok(response)
     }
 }
@@ -347,17 +358,7 @@ impl Case {
         }))
         .ok()?;
         let pending = (observe.offer)(session.start(&request, START));
-        let sent = {
-            let messages = local.messages.borrow();
-            let (initial, _) = messages.first()?;
-            body(initial)
-        };
-        self.client_start = Some(sent["interact"]["start"] == json!(["redirect"]));
-        self.client_key = Some(
-            sent["client"]["key"]["jwk"].as_object() == Some(&jwk)
-                && jwk.get("alg").is_some_and(|alg| alg == "PS256"),
-        );
-        self.as_key = Some(local.verified.get() == 1);
+        let sent = self.initial(&local, &jwk, &nonce)?;
         let (reply, result) = self.redirect(&local, &mut session, &pending, &sent)?;
         let at = now.get();
         let trust = Trust {
@@ -379,12 +380,61 @@ impl Case {
         } else {
             self.denial(&outcome);
         }
-        self.client_subject =
-            Some(self.client_subject? && sent["subject"]["sub_id_formats"] == json!(["opaque"]));
-        self.client_assertion = Some(
-            self.client_assertion? && sent["subject"]["assertion_formats"] == json!(["id_token"]),
-        );
         Some(())
+    }
+
+    // A bad declaration is observable even when the AS refuses the grant.
+    // The client earns a pass on a multi-step check only after completing it.
+    fn initial(
+        &mut self,
+        local: &Local<'_>,
+        jwk: &serde_json::Map<String, Value>,
+        nonce: &str,
+    ) -> Option<Value> {
+        let messages = local.messages.borrow();
+        let (first, _) = messages.first()?;
+        let sent = body(first);
+        let key = &sent["client"]["key"];
+        let finish = &sent["interact"]["finish"];
+        let start = first.url == GRANT
+            && first.has_json_content_type()
+            && sent["interact"]["start"] == json!(["redirect"])
+            && sent["access_token"]["access"] == json!([RIGHT]);
+        let public =
+            key["jwk"].as_object() == Some(jwk) && jwk.get("alg").is_some_and(|alg| alg == "PS256");
+        self.client_start = Some(start);
+        self.client_key = Some(public);
+        self.client_proof = (key["proof"] != "httpsig" || !signed_post(first)).then_some(false);
+        self.client_finish = (finish["method"] != "redirect"
+            || finish["uri"] != CALLBACK
+            || finish["nonce"] != nonce)
+            .then_some(false);
+        self.client_hash = (finish["hash_method"] != "sha-256").then_some(false);
+        self.client_subject =
+            (sent["subject"]["sub_id_formats"] != json!(["opaque"])).then_some(false);
+        self.client_assertion =
+            (sent["subject"]["assertion_formats"] != json!(["id_token"])).then_some(false);
+        let verified = local.verified.get() == 1;
+        if !public || (!verified && !valid_signatures([(first, START)], &key["jwk"])) {
+            self.client_algorithm = Some(false);
+        }
+        if !start
+            || [
+                self.client_algorithm,
+                self.client_proof,
+                self.client_finish,
+                self.client_hash,
+                self.client_subject,
+                self.client_assertion,
+            ]
+            .contains(&Some(false))
+        {
+            self.as_key = verified.then_some(true);
+            self.as_start = local.offer().is_some().then_some(true);
+            return None;
+        }
+        self.as_key = Some(verified);
+        Some(sent)
     }
 
     fn redirect(
@@ -419,7 +469,7 @@ impl Case {
         let uri = (local.observe.callback)(uri);
         let callback = InteractCallback::from_redirect(&uri).ok()?;
         let finish = &sent["interact"]["finish"];
-        self.as_finish = Some(uri.split_once('?')?.0 == CALLBACK && finish["uri"] == CALLBACK);
+        self.as_finish = Some(uri.split_once('?')?.0 == CALLBACK);
         self.as_hash = Some(false);
         let expected = interaction_hash(
             &InteractionHashInput {
@@ -442,35 +492,38 @@ impl Case {
         {
             return None;
         }
-        self.client_hash = Some(finish["hash_method"] == "sha-256");
+        self.client_hash = Some(true);
         let result = session.continue_grant(at);
         let messages = local.messages.borrow();
         self.client_finish = Some(false);
         let [(first, _), (second, reply)] = messages.as_slice() else {
             return None;
         };
-        self.client_finish = Some(
-            finish["method"] == "redirect"
-                && first.url == GRANT
-                && second.url == continuation.uri
-                && body(second)["interact_ref"] == callback.interact_ref,
+        let authorization = format!("GNAP {}", continuation.access_token.value.as_str());
+        let continued = second.url == continuation.uri
+            && second.has_json_content_type()
+            && second
+                .header_values("Authorization")
+                .eq([authorization.as_str()]);
+        let reference = body(second) == json!({"interact_ref": callback.interact_ref});
+        self.client_finish = Some(continued && reference);
+        self.client_proof = Some(signed_post(second));
+        let signed = valid_signatures(
+            [(first, START), (second, at)],
+            &sent["client"]["key"]["jwk"],
         );
-        self.client_proof = Some(
-            sent["client"]["key"]["proof"] == "httpsig"
-                && [first, second].iter().all(|req| {
-                    req.method == "POST"
-                        && req.header_value("Signature").is_some()
-                        && req.header_value("Signature-Input").is_some()
-                }),
-        );
-        self.as_proof =
-            Some(local.verified.get() == 2 && local.server.storage().remembered_nonces() == Ok(2));
-        self.as_algorithm = Some(self.as_key == Some(true) && local.verified.get() == 2);
-        self.client_algorithm = Some(
-            self.client_key == Some(true)
-                && valid_signatures(first, second, &sent["client"]["key"]["jwk"], at),
-        );
-
+        self.client_algorithm = Some(signed);
+        // An invalid proof or credential can legitimately stop verification.
+        // A signed but wrong reference still lets us observe the AS proofs.
+        let verified = local.verified.get() == 2;
+        let valid = continued && signed_post(second) && signed;
+        if verified || valid {
+            self.as_proof = Some(verified && local.server.storage().remembered_nonces() == Ok(2));
+            self.as_algorithm = Some(self.as_key == Some(true) && verified);
+        }
+        if !valid || !reference {
+            return None;
+        }
         Some((reply.clone(), result))
     }
 
@@ -483,43 +536,74 @@ impl Case {
             at,
         } = outcome;
         let response = serde_json::from_slice::<Value>(&reply.body).unwrap_or_default();
+        let issued = serde_json::from_value::<AccessToken>(response["access_token"].clone()).ok();
         self.as_decision = Some(
             reply.status == 200
+                && reply.has_json_content_type()
+                && reply.has_no_store()
                 && response.get("error").is_none()
                 && response.get("continue").is_none()
-                && response["access_token"]["access"] == json!([RIGHT])
-                && response["access_token"]["value"]
-                    .as_str()
-                    .is_some_and(|v| !v.is_empty()),
-        );
-        self.client_decision = Some(
-            matches!(result, Ok(Step::Approved(_)))
-                && session.signer_for(None).is_ok()
-                && matches!(session.usable_tokens(*at).as_deref(), Some([token])
-                if token.access.as_deref() == Some(&[AccessItem::Reference(RIGHT.into())])),
+                && response.get("interact").is_none()
+                && issued.as_ref().is_some_and(|t| {
+                    t.validate().is_ok()
+                        && t.access.as_deref() == Some(&[AccessItem::Reference(RIGHT.into())])
+                        && t.expires_in == Some(LIFETIME)
+                        && t.key.is_none()
+                        && !t.is_bearer()
+                }),
         );
         self.as_subject =
             Some(response["subject"]["sub_ids"] == json!([{"format":"opaque", "id":owner}]));
-        self.as_assertion = Some(
-            serde_json::from_value::<SubjectResponse>(response["subject"].clone()).is_ok_and(|s| {
-                trust
-                    .verify_subject(&s, GRANT, audience, nonce, *at)
-                    .is_ok_and(|id| id.subject() == *owner)
-            }),
-        );
-        self.client_subject = Some(session.subject().is_some_and(|subject| {
-            let Some([id]) = subject.subject.sub_ids.as_deref() else {
-                return false;
-            };
-            subject.as_endpoint == GRANT
-                && id.format == "opaque"
-                && id.value.get("id").is_some_and(|value| value == *owner)
-        }));
-        self.client_assertion = Some(session.verify_subject(trust, *at).is_ok_and(|v| {
-            v.as_endpoint == GRANT
-                && v.identity.issuer() == ISSUER
-                && v.identity.subject() == *owner
-        }));
+        let identity = serde_json::from_value::<SubjectResponse>(response["subject"].clone())
+            .ok()
+            .and_then(|s| trust.verify_subject(&s, GRANT, audience, nonce, *at).ok());
+        self.as_assertion = Some(identity.as_ref().is_some_and(|id| id.subject() == *owner));
+        // Field checks cannot detect a malformed envelope, e.g. a duplicate field.
+        // Attribute a bad subject to its own check even if it prevents parsing.
+        if self.as_decision == Some(true)
+            && serde_json::from_slice::<GrantResponse>(&reply.body).is_err()
+        {
+            self.as_decision =
+                (self.as_subject == Some(true) && self.as_assertion == Some(true)).then_some(false);
+        }
+        if result.is_err()
+            && [self.as_decision, self.as_subject, self.as_assertion].contains(&Some(false))
+        {
+            return;
+        }
+        if self.as_decision == Some(true) {
+            self.client_decision = Some(
+                matches!(result, Ok(Step::Approved(_)))
+                    && session.signer_for(None).is_ok()
+                    && matches!(session.usable_tokens(*at).as_deref(), Some([token])
+                        if issued.as_ref().is_some_and(|t| t.value == token.value && t.access == token.access))
+                    && session
+                        .usable_tokens(at.saturating_add(LIFETIME - 1))
+                        .is_some()
+                    && session.usable_tokens(at.saturating_add(LIFETIME)).is_none(),
+            );
+        }
+        if self.as_subject == Some(true) {
+            self.client_subject = Some(session.subject().is_some_and(|subject| {
+                let Some([id]) = subject.subject.sub_ids.as_deref() else {
+                    return false;
+                };
+                subject.as_endpoint == GRANT
+                    && id.format == "opaque"
+                    && id.value.get("id").is_some_and(|value| value == *owner)
+            }));
+        }
+        let verified = session.verify_subject(trust, *at);
+        self.client_assertion = if self.as_assertion == Some(true) {
+            Some(verified.is_ok_and(|v| {
+                v.as_endpoint == GRANT
+                    && v.identity.issuer() == ISSUER
+                    && v.identity.subject() == *owner
+            }))
+        } else {
+            // The client has no independent knowledge of the simulated owner.
+            (identity.is_none() && verified.is_ok()).then_some(false)
+        };
     }
 
     fn denial(&mut self, outcome: &Final<'_>) {
@@ -533,17 +617,19 @@ impl Case {
         let response = serde_json::from_slice::<Value>(&reply.body).unwrap_or_default();
         self.as_decision = Some(
             reply.status == 400
-                && serde_json::from_value::<gnap_types::GnapError>(response["error"].clone())
-                    .is_ok_and(|e| e.code == ErrorCode::UserDenied)
-                && response.get("access_token").is_none()
-                && response.get("subject").is_none()
-                && response.get("continue").is_none(),
+                && reply.has_json_content_type()
+                && reply.has_no_store()
+                && response.as_object().is_some_and(|fields| fields.len() == 1)
+                && serde_json::from_slice::<GrantResponse>(&reply.body)
+                    .is_ok_and(|r| r.error.is_some_and(|e| e.code == ErrorCode::UserDenied)),
         );
-        self.client_decision = Some(
-            matches!(result, Err(ClientError::Server(e)) if e.code == ErrorCode::UserDenied)
-                && session.usable_tokens(*at).is_none()
-                && session.continuation().is_none(),
-        );
+        if self.as_decision == Some(true) {
+            self.client_decision = Some(
+                matches!(result, Err(ClientError::Server(e)) if e.code == ErrorCode::UserDenied)
+                    && session.usable_tokens(*at).is_none()
+                    && session.continuation().is_none(),
+            );
+        }
         let withheld = |field: &str| {
             response.is_object()
                 && response
@@ -575,9 +661,15 @@ struct Final<'a> {
     at: u64,
 }
 
+fn signed_post(request: &HttpRequest) -> bool {
+    request.method == "POST"
+        && request.header_value("Signature").is_some()
+        && request.header_value("Signature-Input").is_some()
+}
+
 // An AS verification counter alone cannot establish what the client sent.
 // Recheck the two recorded requests with a separate nonce history.
-fn valid_signatures(first: &HttpRequest, second: &HttpRequest, jwk: &Value, at: u64) -> bool {
+fn valid_signatures<const N: usize>(requests: [(&HttpRequest, u64); N], jwk: &Value) -> bool {
     let Some(key) = jwk
         .as_object()
         .and_then(|jwk| Ps256Verifier::from_public_jwk(jwk).ok())
@@ -585,26 +677,24 @@ fn valid_signatures(first: &HttpRequest, second: &HttpRequest, jwk: &Value, at: 
         return false;
     };
     let seen = RefCell::new(HashSet::new());
-    [(first, START), (second, at)]
-        .into_iter()
-        .all(|(req, now)| {
-            verify_request(
-                &SignedRequest {
-                    method: &req.method,
-                    target_uri: &req.url,
-                    headers: &req.headers,
-                    body: req.body.as_deref(),
-                },
-                &key,
-                &Expectations {
-                    now,
-                    max_clock_skew: 0,
-                    key_id: key.expected_key_id(),
-                },
-                &|nonce: &str, _: u64| seen.borrow_mut().insert(nonce.to_owned()),
-            )
-            .is_ok()
-        })
+    requests.into_iter().all(|(req, now)| {
+        verify_request(
+            &SignedRequest {
+                method: &req.method,
+                target_uri: &req.url,
+                headers: &req.headers,
+                body: req.body.as_deref(),
+            },
+            &key,
+            &Expectations {
+                now,
+                max_clock_skew: 0,
+                key_id: key.expected_key_id(),
+            },
+            &|nonce: &str, _: u64| seen.borrow_mut().insert(nonce.to_owned()),
+        )
+        .is_ok()
+    })
 }
 
 fn body(request: &HttpRequest) -> Value {
