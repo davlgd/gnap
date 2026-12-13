@@ -142,7 +142,11 @@ Restart discards keys, grants and sets and reruns the bounded bootstrap. Old ref
 
 ## Security and lifecycle limits
 
-The client accepts interaction callbacks for at most five minutes from each interaction response, or less if the AS announces a shorter duration. This local policy is separate from the AS's ten-minute interaction lifetime and the browser's twenty-minute session. It doesn't discard an already validated reference, revoke a grant or add a polling fallback after a refused callback. Start a fresh request if the finish window has elapsed. The callback HTTP handler keeps its generic error response rather than reflecting untrusted callback data. The SDK distinguishes client timeout, AS expiry and a callback clock value preceding the interaction response. It doesn't detect every intervening clock change; clock reliability remains the caller's responsibility. The [deadline tests](src/finish_timeout_tests.rs) advance the callback clock and check both the SDK and the lab's `/callback` route. A valid callback succeeds at 299 seconds and fails at 300. Both route checks inspect the trace before continuation.
+The client accepts interaction callbacks for at most five minutes from each interaction response, or less if the AS announces a shorter duration. This local policy is separate from the AS's ten-minute interaction lifetime and the browser's twenty-minute session. It doesn't discard an already validated reference, revoke a grant or add a polling fallback after a refused callback. Start a fresh request if the finish window has elapsed.
+
+The callback route returns a generic error to keep untrusted callback data out of the response. The SDK distinguishes client timeout, AS expiry and a callback clock value preceding the interaction response. You must supply a reliable clock.
+
+The [deadline tests](src/finish_timeout_tests.rs) advance the callback clock and check both the SDK and the lab's `/callback` route. A valid callback succeeds at 299 seconds and fails at 300. Both route checks inspect the trace before continuation.
 
 One ephemeral 2048-bit RSA key represents the client application; browser sessions are isolated client references, not independent cryptographic client owners. Three further, distinct ephemeral RSA keys identify RS1, RS2 and the reports RS. RS1 also uses its own key as the client of the downstream grant and resource request; the reports RS never acts as a client. Restart invalidates all keys, grants and tokens. No token values appear in the browser or application logs.
 
