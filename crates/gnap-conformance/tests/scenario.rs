@@ -2068,3 +2068,54 @@ fn polling_warns_once_and_shows_each_new_interaction_link() {
     assert!(messages[2].ends_with(second));
     assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
 }
+
+/// The time in transit of either approval cannot shorten the cleanup wait.
+#[test]
+fn cleanup_waits_from_receipt_of_a_slow_grant_or_poll_response() {
+    const CONTINUE: &str = "https://as.example/continue";
+    const TRANSIT: u64 = 3;
+    const WAIT: u64 = 10;
+    for delayed in [GRANT, CONTINUE] {
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let server = server(delayed == CONTINUE, false);
+        let (report, sent) = run_on(
+            &clock,
+            &server,
+            &plan("httpsig", "EdDSA", false, false),
+            &|message| {
+                let handle = message.rsplit('/').next().unwrap();
+                server.complete_interaction(handle, clock.now()).unwrap();
+            },
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.method != "POST" || request.url != delayed {
+                    return response;
+                }
+                assert_eq!(response.status, 200);
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                body["continue"]["wait"] = WAIT.into();
+                clock.pause(clock.now() + TRANSIT);
+                json_answer(200, &body)
+            },
+        );
+        let requested_at = sent
+            .iter()
+            .find(|(method, uri, _)| method == "POST" && uri == delayed)
+            .unwrap()
+            .2;
+        let deletes: Vec<_> = sent
+            .iter()
+            .filter(|(method, uri, _)| method == "DELETE" && uri == CONTINUE)
+            .map(|(_, _, at)| *at)
+            .collect();
+        assert_eq!(
+            deletes,
+            [requested_at + TRANSIT + WAIT],
+            "{delayed}: {sent:?}"
+        );
+        assert_eq!(outcome(&report, "token-issued"), Some(Outcome::Passed));
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        assert_eq!(report.exit_code(), 0, "{}", report.text());
+    }
+}

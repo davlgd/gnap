@@ -336,6 +336,7 @@ fn lifecycle(endpoint: &str, options: &Lifecycle, local: bool, json: bool) -> Re
 #[cfg(test)]
 mod tests {
     use super::SystemClock;
+    use gnap_conformance::scenario::Clock as _;
     use std::time::{Duration, Instant};
 
     /// A wait ends on a monotonic instant, within its cap, whatever second
@@ -349,5 +350,30 @@ mod tests {
         assert!(far <= Instant::now() + Duration::from_secs(5));
         assert!(far >= before + Duration::from_secs(4));
         assert!(clock.deadline(now.saturating_sub(100), 5) <= Instant::now());
+    }
+
+    #[test]
+    fn a_pending_interrupt_cancels_the_wait_immediately() {
+        let clock = SystemClock(std::sync::Arc::default(), Instant::now());
+        clock.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        let before = Instant::now();
+        assert!(!clock.sleep_for(5));
+        assert!(before.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_clock_keeps_subsecond_precision() {
+        let origin = Instant::now()
+            .checked_sub(Duration::from_millis(1500))
+            .unwrap();
+        let clock = SystemClock(std::sync::Arc::default(), origin);
+        let before = origin.elapsed();
+        let measured = clock.elapsed_duration();
+        let after = origin.elapsed();
+        assert!(
+            (before..=after).contains(&measured),
+            "{before:?}..={after:?}, got {measured:?}"
+        );
+        assert_ne!(measured.subsec_nanos(), 0);
     }
 }
