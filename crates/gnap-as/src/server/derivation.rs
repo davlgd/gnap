@@ -114,7 +114,7 @@ impl<P: Policy, K: KeyResolver, S: Storage + DerivedGrantStore, N: Nonces>
             return response;
         }
         let Ok(body) = serde_json::from_slice::<GrantRequest>(bytes) else {
-            return error(ErrorCode::InvalidRequest, "invalid downstream request");
+            return error(super::request_error_code(bytes), "invalid grant request");
         };
         let Some(value) = body.existing_access_token.as_ref() else {
             return derivation_denied();

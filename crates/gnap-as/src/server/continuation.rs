@@ -91,19 +91,20 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
         let has_content = !content.is_empty();
         let continuation: ContinueRequest = if revoking || !has_content {
             ContinueRequest::default()
+        } else if let Ok(request) = serde_json::from_slice(content) {
+            request
         } else {
-            match Self::parse(content) {
-                Ok(c) => c,
-                Err(_) => {
-                    return self.recover(
-                        record,
-                        ErrorCode::InvalidRequest,
-                        "the continuation request is not a JSON object this server can \
-                         read (RFC 9635 §5)",
-                        now,
-                    );
-                }
-            }
+            let code = if modifying {
+                super::request_error_code(content)
+            } else {
+                ErrorCode::InvalidRequest
+            };
+            return self.recover(
+                record,
+                code,
+                "invalid continuation request (RFC 9635 §5)",
+                now,
+            );
         };
         // §5.3-Y05 — a modification may bring new interaction capabilities, and
         // §2.5.2 applies to them exactly as it does to the initial request.

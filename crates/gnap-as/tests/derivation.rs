@@ -1094,3 +1094,26 @@ fn es256_and_ed25519_resource_servers_derive_and_manage_their_own_children() {
         assert_eq!(server.handle(&delete(registered), 1001).status, 204);
     }
 }
+
+#[test]
+fn repeated_flags_in_a_downstream_request_have_their_own_error() {
+    let server = server();
+    let parent = issue(&server).access_token.unwrap().tokens.remove(0);
+    let mut request = body(&parent);
+    request["access_token"]["flags"] = json!(["x", "x"]);
+    let response = server.handle_grant_with_derivation(
+        &signed(&request, rs1(), 1000),
+        &RsKeys,
+        &Mapping,
+        &MemoryStorage::new(),
+        &|| 1000,
+    );
+    assert_eq!(response.status, 400);
+    let decoded: GrantResponse = serde_json::from_slice(&response.body).unwrap();
+    assert_eq!(
+        decoded.error.unwrap().code,
+        gnap_registry::ErrorCode::InvalidFlag
+    );
+    assert!(decoded.access_token.is_none());
+    assert!(!String::from_utf8_lossy(&response.body).contains(parent.value.as_str()));
+}

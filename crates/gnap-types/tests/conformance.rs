@@ -955,3 +955,39 @@ fn a_callback_query_is_percent_decoded_or_refused() {
         assert!(matches!(e, CallbackError::Malformed(_)), "{bad}: {e}");
     }
 }
+
+#[test]
+fn repeated_flags_are_refused_when_serializing_a_constructed_request() {
+    use gnap_types::message::GrantRequest;
+    let mut request: GrantRequest = serde_json::from_str(
+        r#"{"client":"client","access_token":{"access":["read"],"flags":["bearer"]}}"#,
+    )
+    .unwrap();
+    assert!(serde_json::to_vec(&request).is_ok());
+    request.access_token.as_mut().unwrap().tokens[0]
+        .flags
+        .push(AccessTokenFlag::Unregistered("bearer".into()));
+    assert!(
+        serde_json::to_vec(&request)
+            .unwrap_err()
+            .to_string()
+            .contains("invalid_flag")
+    );
+}
+
+#[test]
+fn repeated_flags_cannot_hide_in_request_extensions() {
+    use gnap_types::message::{ContinueRequest, GrantRequest};
+    let mut grant: GrantRequest = serde_json::from_str(r#"{"client":"client"}"#).unwrap();
+    let mut patch = ContinueRequest::default();
+    let token = serde_json::json!({"access":["read"],"flags":["x","x"]});
+    grant.extra.insert("extension".into(), token.clone());
+    patch.extra.clone_from(&grant.extra);
+    assert_eq!(serde_json::to_value(&grant).unwrap()["extension"], token);
+    assert_eq!(serde_json::to_value(&patch).unwrap()["extension"], token);
+    grant.extra.insert("access_token".into(), token);
+    patch.extra.clone_from(&grant.extra);
+    for result in [serde_json::to_value(grant), serde_json::to_value(patch)] {
+        assert!(result.unwrap_err().to_string().contains("access_token"));
+    }
+}
