@@ -174,9 +174,9 @@ Keep previous files unchanged when you rerun a case. These local runs leave the 
 
 ## SDK results in CI
 
-The [claims job](../.github/workflows/ci.yml) runs the six cases in a fresh build. It checks the export and adds the JSON to the job summary only on success. Keep the link to the run and its attempt alongside the JSON. Share only the JSON. The private receipt and logs can contain local paths, environment details and raw output.
+The [claims job](../.github/workflows/ci.yml) runs the six cases in a fresh build. It checks the export and adds the JSON to the job summary only on success. Share the JSON with a link to the run and its attempt. The private receipt and logs can contain local paths, environment details and raw output.
 
-To run the same check locally, start from the exact commit shown in the result. A pull request run can use a merge commit. Use a new file each time.
+Check out the recorded revision, which can be a merge commit on a pull request. Use a fresh file for each run.
 
 ```bash
 result=$(mktemp)
