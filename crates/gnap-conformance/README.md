@@ -6,11 +6,17 @@ Install the command with `cargo install gnap-conformance`, or add the library wi
 
 ## Exercise Web redirection locally
 
-Run `gnap-conformance c1 --json` to check the client and authorization server in memory. Omit `--json` for text. The command accepts no endpoint or network options. Two sessions simulate approval and denial with a virtual clock and direct callbacks.
+The `c1` command checks the client and authorization server in memory. Version 0.2.2 and earlier lack this command. From the repository root, run
+
+```bash
+cargo run --locked -p gnap-conformance -- c1 --json
+```
+
+With a binary that includes the command, run `gnap-conformance c1 --json`. Omit `--json` for text. The command accepts no endpoint or network options. Two sessions simulate approval and denial with a virtual clock and direct callbacks.
 
 Each ID names the case (`allow` or `deny`), role (`client` or `as`) and check. Both roles report the eight [Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1) features and a decision. Missing observations stay inconclusive.
 
-For denial, this scenario requires HTTP 400 and a JSON object whose only member is `error` with the code `user_denied`. The status and the single-member response are local expectations. [Section 5.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1) shows a refusal with a continuation. The server must withhold access and identity. The client must recognize the refusal and retain no usable access token, continuation, identifier or assertion.
+For denial, this scenario requires HTTP 400 and a JSON object whose only member is `error` with the code `user_denied`. The status and the absence of `continue` are local requirements. [Section 3.6](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6) allows `continue` alongside `error` while the grant is pending and forbids other response fields. [Section 5.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1) shows a refusal with a continuation. The server must withhold access and identity. The client must recognize the refusal and retain no usable access token, continuation, identifier or assertion.
 
 The scenario checks that the client sends the intended grant request without extra fields. Both outcomes require a final JSON response with `Cache-Control: no-store` and no continuation. On approval, the scenario expects HTTP 200 without an error or further interaction. It checks that the client can use the read token just before its local lifetime ends and stops at expiry. It makes no resource request. An invalid client proof can leave the server's decision inconclusive.
 

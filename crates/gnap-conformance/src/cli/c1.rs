@@ -51,6 +51,7 @@ pub fn c1(started: u64) -> Report {
 // The latter preserves signatures and grants while testing a single criterion.
 #[derive(Clone, Copy)]
 struct Observe {
+    supported: &'static [&'static str],
     before: fn(&mut HttpRequest),
     sent: fn(&mut HttpRequest, &Cell<usize>),
     reply: fn(&mut HttpResponse),
@@ -79,6 +80,7 @@ enum Trial {
 }
 
 const UNCHANGED: Observe = Observe {
+    supported: &["redirect"],
     before: |_| {},
     sent: |_, _| {},
     reply: |_| {},
@@ -142,7 +144,9 @@ macro_rules! checks {
 
 checks! {
     client_start => "client-start", "Send the intended redirect request without extra fields and accept a valid offer.";
-    as_start => "as-start", "Offer a redirect usable at the first allowed continuation without releasing identity or access.";
+    as_start => "as-start", "Return HTTP 200 with a JSON Content-Type and Cache-Control: no-store. \
+        Offer redirect alone, a finish nonce and the expected continuation URI and credential. \
+        Keep the redirect usable at the first allowed continuation and withhold identity and access.";
     client_finish => "client-finish", "Request redirect finish and continue once with the returned reference.";
     as_finish => "as-finish", "Send the callback to the exact requested URI.";
     client_hash => "client-sha256", "Reject an altered hash and accept the SHA-256 callback once.";
@@ -162,8 +166,10 @@ checks! {
         "Withhold assertions on denial.";
     client_decision => "client-decision", "Accept one read token with a known signing key until its expiry.",
         "Recognize user_denied and retain neither usable access nor a continuation." => TOKEN, DENIAL;
-    as_decision => "as-decision", "Return HTTP 200 with a client-bound read token, the local lifetime and no error, interaction or continuation.",
-        "Return HTTP 400 with only the user_denied error and no access or identity." => TOKEN, DENIAL;
+    as_decision => "as-decision", "Return HTTP 200 with a JSON Content-Type and Cache-Control: no-store. \
+        Issue one client-bound read token with the local lifetime and no error, interaction or continuation.",
+        "Return HTTP 400 with a JSON Content-Type and Cache-Control: no-store. \
+        Include only the user_denied error, without a continuation, access or identity." => TOKEN, DENIAL;
 }
 
 /// Import only the key presented in the grant. Observe successful PS256
@@ -372,7 +378,7 @@ impl Case {
             observe,
             verified,
         };
-        let mut session = Session::new(&local, signer, GRANT).supporting(&["redirect"]);
+        let mut session = Session::new(&local, signer, GRANT).supporting(observe.supported);
         let jwk = signer.public_jwk().ok()?;
         let intended = json!({
             "client": {"key": {"proof": "httpsig", "jwk": jwk}},
@@ -432,11 +438,11 @@ impl Case {
         intended: &Value,
     ) -> Option<Value> {
         let messages = local.messages.borrow();
+        // This transport records every request. Once start was attempted,
+        // missing or unreadable request content is a client failure.
+        self.client_start = Some(false);
         let (first, _) = messages.first()?;
-        let Some(sent) = message_object(first.body.as_deref().unwrap_or_default()) else {
-            self.client_start = Some(false);
-            return None;
-        };
+        let sent = message_object(first.body.as_deref().unwrap_or_default())?;
         let key = &sent["client"]["key"];
         let finish = &sent["interact"]["finish"];
         let start = first.url == GRANT
@@ -446,7 +452,7 @@ impl Case {
             && !extra_fields(&sent, intended);
         let public =
             key["jwk"].as_object() == Some(jwk) && jwk.get("alg").is_some_and(|alg| alg == "PS256");
-        self.client_start = Some(start);
+        self.client_start = (!start).then_some(false);
         self.client_key = Some(public);
         self.client_proof = (key["proof"] != "httpsig" || !signed_post(first)).then_some(false);
         self.client_finish = (finish["method"] != "redirect"
@@ -459,11 +465,14 @@ impl Case {
         self.client_assertion =
             (sent["subject"]["assertion_formats"] != json!(["id_token"])).then_some(false);
         let verified = local.verified.get() == 1;
-        if !public || (!verified && signature_nonces([(first, START)], &key["jwk"]).is_none()) {
+        // A different key can still verify the signature on this request.
+        let confirmed = public && verified;
+        if !confirmed && signature_nonces([(first, START)], &key["jwk"]).is_none() {
             self.client_algorithm = Some(false);
         }
         if !start
             || [
+                self.client_key,
                 self.client_algorithm,
                 self.client_proof,
                 self.client_finish,
@@ -502,6 +511,7 @@ impl Case {
             self.client_start = Some(false);
             return None;
         }
+        self.client_start = Some(true);
         let interact = offer.interact?;
         let handle = interaction_handle(&interact)?;
         let continuation = offer.r#continue?;

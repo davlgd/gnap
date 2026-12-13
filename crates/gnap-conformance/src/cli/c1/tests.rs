@@ -162,6 +162,21 @@ fn approval_needs_a_presentation_key_and_denial_distinguishes_identifiers_from_a
 }
 
 #[test]
+fn not_sending_a_valid_request_is_an_observed_client_failure() {
+    let report = exercise(Observe {
+        // Make the session itself refuse redirect before transport.
+        supported: &[],
+        before: |_| panic!("unexpected request"),
+        ..UNCHANGED
+    });
+    both(&report, "client-start", Outcome::Failed);
+    no_role_failure(&report, "-as-");
+    assert_eq!(report.summary.failed, 2);
+    assert_eq!(report.summary.inconclusive, 34);
+    assert_eq!(report.exit_code(), 1);
+}
+
+#[test]
 fn a_refused_valid_offer_is_a_client_failure() {
     let report = exercise(Observe {
         offer: |result, _| {
@@ -263,7 +278,7 @@ fn the_stored_redirect_must_outlast_the_announced_wait() {
         ..UNCHANGED
     });
     both(&expired, "as-start", Outcome::Failed);
-    both(&expired, "client-start", Outcome::Passed);
+    both(&expired, "client-start", Outcome::Inconclusive);
     both(&expired, "as-finish", Outcome::Inconclusive);
     assert_eq!(expired.summary.failed, 2);
 }
@@ -294,7 +309,7 @@ fn the_offer_must_outlast_the_announced_wait() {
         ..UNCHANGED
     });
     both(&expired, "as-start", Outcome::Failed);
-    both(&expired, "client-start", Outcome::Passed);
+    both(&expired, "client-start", Outcome::Inconclusive);
     both(&expired, "as-finish", Outcome::Inconclusive);
     assert_eq!(expired.summary.failed, 2);
 }
@@ -381,7 +396,7 @@ fn a_damaged_offer_is_an_as_failure_before_finish() {
     for &reply in damage {
         let report = exercise(Observe { reply, ..UNCHANGED });
         both(&report, "as-start", Outcome::Failed);
-        both(&report, "client-start", Outcome::Passed);
+        both(&report, "client-start", Outcome::Inconclusive);
         both(&report, "as-finish", Outcome::Inconclusive);
         assert_eq!(report.summary.failed, 2);
         assert_eq!(report.exit_code(), 1);
@@ -1190,6 +1205,32 @@ fn repeated_request_members_cannot_establish_client_success() {
 }
 
 #[test]
+fn a_different_signing_key_does_not_make_its_signature_invalid() {
+    let report = exercise(Observe {
+        before: |request| {
+            assert_eq!(request.url, GRANT);
+            let mut sent = body(request);
+            let other = &keys().1;
+            sent["client"]["key"]["jwk"] = Value::Object(other.public_jwk().unwrap());
+            *request = gnap_client::sign_request(
+                HttpRequest::new("POST", GRANT).json_body(serde_json::to_vec(&sent).unwrap()),
+                other,
+                None,
+                START,
+            )
+            .unwrap();
+        },
+        ..UNCHANGED
+    });
+    both(&report, "client-jwk", Outcome::Failed);
+    both(&report, "client-ps256", Outcome::Inconclusive);
+    both(&report, "client-start", Outcome::Inconclusive);
+    both(&report, "as-jwk", Outcome::Inconclusive);
+    no_role_failure(&report, "-as-");
+    assert_eq!(report.summary.failed, 2);
+}
+
+#[test]
 fn extra_grant_fields_are_attributed_to_the_client() {
     fn add(request: &mut HttpRequest, edit: fn(&mut Value)) {
         if request.url == GRANT {
@@ -1228,7 +1269,10 @@ fn extra_grant_fields_are_attributed_to_the_client() {
     });
     both(&extra_key, "client-start", Outcome::Failed);
     both(&extra_key, "client-jwk", Outcome::Failed);
+    both(&extra_key, "as-jwk", Outcome::Passed);
+    both(&extra_key, "client-ps256", Outcome::Inconclusive);
     no_role_failure(&extra_key, "-as-");
+    assert_eq!(extra_key.summary.failed, 4);
 
     for before in changes {
         let report = exercise(Observe {
@@ -1286,7 +1330,7 @@ fn the_grant_must_request_each_feature() {
         let report = exercise(Observe { sent, ..UNCHANGED });
         both(&report, id, Outcome::Failed);
         if id != "client-start" {
-            both(&report, "client-start", Outcome::Passed);
+            both(&report, "client-start", Outcome::Inconclusive);
         }
         no_role_failure(&report, "-as-");
     }
@@ -1294,6 +1338,35 @@ fn the_grant_must_request_each_feature() {
 
 fn remove(headers: &mut Vec<(String, String)>, header: &str) {
     headers.retain(|(name, _)| !name.eq_ignore_ascii_case(header));
+}
+
+#[test]
+fn the_continuation_must_be_a_post_with_signature_input() {
+    let method = exercise(Observe {
+        before: |request| {
+            if request.url == CONTINUATION {
+                request.method = "PUT".into();
+                signed_at(request, Some("other-method"), 0);
+            }
+        },
+        ..UNCHANGED
+    });
+    both(&method, "client-ps256", Outcome::Passed);
+    let missing_input = exercise(Observe {
+        before: |request| {
+            if request.url == CONTINUATION {
+                remove(&mut request.headers, "Signature-Input");
+            }
+        },
+        ..UNCHANGED
+    });
+    both(&missing_input, "client-ps256", Outcome::Failed);
+    for report in [&method, &missing_input] {
+        both(report, "client-start", Outcome::Passed);
+        both(report, "client-httpsig", Outcome::Failed);
+        both(report, "as-decision", Outcome::Inconclusive);
+        no_role_failure(report, "-as-");
+    }
 }
 
 #[test]
