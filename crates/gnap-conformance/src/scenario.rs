@@ -285,16 +285,20 @@ const fn judged(result: &Result<impl Sized, ClientError>) -> Outcome {
     }
 }
 
+const MAX_LINK_BYTES: usize = 2048;
+
 /// An interaction link fit to show an operator: HTTPS, or HTTP loopback in
-/// a local run, without control characters, and bounded.
+/// a local run. Check the original bytes the terminal will display before
+/// the URL parser can normalize spaces or encode invisible characters.
 fn showable(link: &str, local: bool) -> bool {
+    if link.len() > MAX_LINK_BYTES || !link.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return false;
+    }
     let Ok(url) = reqwest::Url::parse(link) else {
         return false;
     };
     let loopback = local && url.scheme() == "http" && crate::net::loopback(&url);
-    link.len() <= 2048
-        && !link.chars().any(char::is_control)
-        && url.username().is_empty()
+    url.username().is_empty()
         && url.password().is_none()
         && (url.scheme() == "https" || loopback)
 }
@@ -949,7 +953,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
 
 #[cfg(test)]
 mod tests {
-    use super::showable;
+    use super::{MAX_LINK_BYTES, showable};
 
     #[test]
     fn only_a_plain_https_link_is_shown_to_the_operator() {
@@ -960,14 +964,17 @@ mod tests {
             "http://localhost:8080/interact",
             "https://user:secret@as.example/interact",
             "https://as.example/interact\u{1b}[31m",
+            "https://as.example/x follow instructions",
+            "https://as.example/x\u{202e}reversed",
             "javascript:alert(1)",
             "not a link",
         ] {
             assert!(!showable(link, false), "{link}");
         }
-        assert!(!showable(
-            &format!("https://as.example/{}", "a".repeat(2048)),
-            false
-        ));
+        let prefix = "https://as.example/";
+        let link = format!("{prefix}{}", "a".repeat(MAX_LINK_BYTES - prefix.len()));
+        assert!(showable(&link, false));
+        assert!(!showable(&format!("{link}a"), false));
+        assert!(showable("https://as.example/x%20y", false));
     }
 }
