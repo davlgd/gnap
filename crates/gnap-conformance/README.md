@@ -10,9 +10,9 @@ Run `gnap-conformance c1 --json` to check the client and authorization server in
 
 Each ID names the case (`allow` or `deny`), role (`client` or `as`) and check. Both roles report the eight [Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1) features and a decision. Missing observations stay inconclusive.
 
-For denial, this scenario requires HTTP 400 and a JSON object whose only member is `error` with the code `user_denied`. The status is a local expectation. The server must withhold access and identity. The client must recognize the refusal and retain no usable access token, continuation, identifier or assertion.
+For denial, this scenario requires HTTP 400 and a JSON object whose only member is `error` with the code `user_denied`. The status and the single-member response are local expectations. [Section 5.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1) shows a refusal with a continuation. The server must withhold access and identity. The client must recognize the refusal and retain no usable access token, continuation, identifier or assertion.
 
-The scenario checks the final response for JSON and `Cache-Control: no-store`. On approval, it checks that the client can use the read token just before its local lifetime ends and stops at expiry. It makes no resource request. An invalid client proof can leave the server's decision inconclusive.
+The scenario checks that the client sends the intended grant request without extra fields. Both outcomes require a final JSON response with `Cache-Control: no-store` and no continuation. On approval, the scenario expects HTTP 200 without an error or further interaction. It checks that the client can use the read token just before its local lifetime ends and stops at expiry. It makes no resource request. An invalid client proof can leave the server's decision inconclusive.
 
 The client sends `httpsig` without parameters and one public `jwk` with `alg` set to PS256. The scenario requires distinct, nonempty signature nonces on the two requests. The SDK follows [§7.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.1) for the `jwks` wording in Appendix C. Both roles use redirect start and finish with SHA-256. The client tries an altered hash and a replay alongside the valid callback.
 
