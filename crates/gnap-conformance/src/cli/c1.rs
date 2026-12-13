@@ -63,6 +63,8 @@ struct Observe {
     #[cfg(test)]
     recorded: fn(&mut Vec<(HttpRequest, HttpResponse)>),
     #[cfg(test)]
+    jwk: fn(&mut serde_json::Map<String, Value>),
+    #[cfg(test)]
     continued: fn(Result<Step, ClientError>, &HttpResponse) -> Result<Step, ClientError>,
 }
 
@@ -88,6 +90,8 @@ const UNCHANGED: Observe = Observe {
     trial_result: |_, result| result,
     #[cfg(test)]
     recorded: |_| {},
+    #[cfg(test)]
+    jwk: |_| {},
     #[cfg(test)]
     continued: |result, _| result,
 };
@@ -137,7 +141,7 @@ macro_rules! checks {
 }
 
 checks! {
-    client_start => "client-start", "Request redirect alone and accept the offer when valid.";
+    client_start => "client-start", "Send the intended redirect request without extra fields and accept a valid offer.";
     as_start => "as-start", "Offer a redirect usable at the first allowed continuation without releasing identity or access.";
     client_finish => "client-finish", "Request redirect finish and continue once with the returned reference.";
     as_finish => "as-finish", "Send the callback to the exact requested URI.";
@@ -158,7 +162,7 @@ checks! {
         "Withhold assertions on denial.";
     client_decision => "client-decision", "Accept one read token with a known signing key until its expiry.",
         "Recognize user_denied and retain neither usable access nor a continuation." => TOKEN, DENIAL;
-    as_decision => "as-decision", "Return HTTP 200 with a client-bound read token and the lifetime set by local policy.",
+    as_decision => "as-decision", "Return HTTP 200 with a client-bound read token, the local lifetime and no error, interaction or continuation.",
         "Return HTTP 400 with only the user_denied error and no access or identity." => TOKEN, DENIAL;
 }
 
@@ -370,21 +374,27 @@ impl Case {
         };
         let mut session = Session::new(&local, signer, GRANT).supporting(&["redirect"]);
         let jwk = signer.public_jwk().ok()?;
-        let request = serde_json::from_value(json!({
+        let intended = json!({
             "client": {"key": {"proof": "httpsig", "jwk": jwk}},
             "access_token": {"access": [RIGHT]},
             "subject": {"sub_id_formats": ["opaque"], "assertion_formats": ["id_token"]},
             "interact": {"start": ["redirect"], "finish": {
                 "method": "redirect", "uri": CALLBACK, "nonce": nonce, "hash_method": "sha-256"
             }}
-        }))
-        .ok()?;
+        });
+        let request = serde_json::from_value(intended.clone()).ok()?;
         let pending = session.start(&request, START);
-        let sent = self.initial(&local, &jwk, &nonce)?;
+        #[cfg(test)]
+        let jwk = {
+            let mut key = jwk;
+            (observe.jwk)(&mut key);
+            key
+        };
+        let sent = self.initial(&local, &jwk, &nonce, &intended)?;
         let (reply, result) = self.redirect(&local, &mut session, pending, &sent)?;
         // A last-wins JSON map cannot establish what identity the AS sent.
         // Apply the same recursive ambiguity check to both final outcomes.
-        let Some(response) = final_object(&reply.body) else {
+        let Some(response) = message_object(&reply.body) else {
             self.as_decision = Some(false);
             return None;
         };
@@ -419,10 +429,14 @@ impl Case {
         local: &Local<'_>,
         jwk: &serde_json::Map<String, Value>,
         nonce: &str,
+        intended: &Value,
     ) -> Option<Value> {
         let messages = local.messages.borrow();
         let (first, _) = messages.first()?;
-        let sent = body(first);
+        let Some(sent) = message_object(first.body.as_deref().unwrap_or_default()) else {
+            self.client_start = Some(false);
+            return None;
+        };
         let key = &sent["client"]["key"];
         let finish = &sent["interact"]["finish"];
         let start = first.url == GRANT
@@ -460,6 +474,12 @@ impl Case {
         {
             self.as_key = verified.then_some(true);
             self.as_start = local.offer().is_some().then_some(true);
+            return None;
+        }
+        // Preserve the feature-specific results above. Extra fields, even
+        // inside a token request, can legitimately change the AS decision.
+        if sent != *intended {
+            self.client_start = Some(false);
             return None;
         }
         self.as_key = Some(verified);
@@ -540,7 +560,8 @@ impl Case {
             && second
                 .header_values("Authorization")
                 .eq([authorization.as_str()]);
-        let reference = body(second) == json!({"interact_ref": callback.interact_ref});
+        let reference = message_object(second.body.as_deref().unwrap_or_default())
+            == Some(json!({"interact_ref": callback.interact_ref}));
         self.client_finish = Some(continued && reference);
         let nonces = signature_nonces(
             [(first, START), (second, at)],
@@ -704,7 +725,7 @@ impl Case {
     }
 }
 
-fn final_object(bytes: &[u8]) -> Option<Value> {
+fn message_object(bytes: &[u8]) -> Option<Value> {
     let raw = std::str::from_utf8(bytes).ok()?;
     if !crate::rs_import::unambiguous(raw) {
         return None;
@@ -788,6 +809,7 @@ fn signature_nonces<const N: usize>(
     Some(seen.len())
 }
 
+#[cfg(test)]
 fn body(request: &HttpRequest) -> Value {
     serde_json::from_slice(request.body.as_deref().unwrap_or_default()).unwrap_or_default()
 }
