@@ -180,7 +180,10 @@ pub trait Clock {
     /// measure full waits and token lifetimes across second boundaries.
     /// Leave this false for readings truncated to seconds. Polling then
     /// requests the full delay after notification and cleanup discounts one
-    /// second of uncertain elapsed time. The CLI uses precise readings.
+    /// second of uncertain elapsed time. With whole-second readings, also
+    /// override [`Self::sleep_for`] with a full relative wait. Polling can't
+    /// detect a fractional early wake on that clock. The CLI uses precise
+    /// readings and interruptible monotonic timers.
     fn precise_elapsed_time(&self) -> bool {
         false
     }
@@ -202,9 +205,11 @@ pub trait Clock {
     /// Seconds elapsed since an origin of the clock's choosing, which a
     /// change of the wall clock doesn't move: deadlines use it.
     fn elapsed(&self) -> u64;
-    /// Monotonic time since the same origin as [`Self::elapsed`]. Override
-    /// this for clocks with subsecond precision so polling and cleanup
-    /// measure whole seconds between readings, even across a second boundary.
+    /// Monotonic time since the same origin as [`Self::elapsed`]. If your
+    /// clock measures fractions of a second, override this and return true
+    /// from [`Self::precise_elapsed_time`] to use that precision for polling
+    /// and cleanup. Otherwise cleanup can skip a grant DELETE when it
+    /// cannot confirm the wait within its budget.
     fn elapsed_duration(&self) -> Duration {
         Duration::from_secs(self.elapsed())
     }
@@ -1032,16 +1037,14 @@ pub fn lifecycle<T: HttpTransport>(
             }
             Ok(Step::Pending(response)) => pending = Some(response),
             Ok(Step::Recoverable(_)) => {
-                // §3.6 — such as too_fast, though the scenario waited as
-                // asked. Even if the scenario can poll again, the
-                // interaction's outcome can't be read as clean.
+                // §3.6 — even if the scenario can poll again, the error
+                // leaves the interaction's outcome inconclusive.
                 if run.findings.iter().all(|f| f.id != "continuation-error") {
                     run.push(
                         "continuation-error",
                         Outcome::Inconclusive,
                         CONTINUATION,
-                        "The AS answered a poll with a GNAP error and a new continuation, \
-                         after the scenario waited as asked.",
+                        "The AS answered a poll with a GNAP error and a new continuation.",
                     );
                 }
             }
@@ -1319,10 +1322,14 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         .map(gnap_types::message::Continue::effective_wait);
     // If even the full pause cannot satisfy the wait, only a managed
     // token gives cleanup work to do. Its DELETE can take more time.
-    let remaining = continuation.map(|wait| run.cleanup_wait(wait));
-    if (managed && !run.management_refused.delete)
-        || remaining.is_some_and(|delay| delay <= CLEANUP_WAIT)
-    {
+    let uncertainty = clock_uncertainty(run.clock);
+    // Compare before rounding the elapsed lower bound down to zero. A
+    // coarse clock starting in the receipt second needs one extra tick.
+    let fits = continuation.is_some_and(|wait| {
+        u128::from(wait) + u128::from(uncertainty.as_secs())
+            <= u128::from(run.seconds_since_receipt()) + u128::from(CLEANUP_WAIT)
+    });
+    if (managed && !run.management_refused.delete) || fits {
         // Cleanup waits before its first request, for at most CLEANUP_WAIT,
         // so that the wait never spends its network budget: until a second
         // no earlier request was signed at, so that a retried revocation
@@ -1333,10 +1340,9 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
             .saturating_add(1);
         // An absolute wake can land just short of the elapsed second.
         // Reserve that tick up front when we cannot measure the fraction.
-        let uncertainty = clock_uncertainty(run.clock);
-        let delay = remaining
-            .filter(|&s| s > 0)
-            .map_or(0, |s| s.saturating_add(uncertainty.as_secs()));
+        let delay = continuation.map_or(0, |wait| {
+            run.cleanup_wait(wait).saturating_add(uncertainty.as_secs())
+        });
         let ready = fresh
             .max(now.saturating_add(delay))
             .max(continuation.map_or(now, |wait| run.requested_at.saturating_add(wait)));
@@ -1362,7 +1368,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         let (outcome, detail) = if run.cleanup_wait(wait) > 0 {
             (
                 Outcome::Inconclusive,
-                "The continuation wait exceeded the cleanup budget. The scenario sent no grant DELETE. The grant may remain active at the AS.",
+                "The scenario couldn't confirm within the cleanup budget that the continuation wait had elapsed. The scenario sent no grant DELETE. The grant may remain active at the AS.",
             )
         } else if u128::from(revoke_at) < u128::from(run.requested_at) + u128::from(wait) {
             (

@@ -1252,8 +1252,7 @@ thread_local! {
     static CONTINUATION: std::cell::RefCell<serde_json::Value> = const { std::cell::RefCell::new(serde_json::Value::Null) };
 }
 
-/// A GNAP error with a new continuation, such as too_fast after the
-/// scenario waited as asked, is followed and recorded as inconclusive.
+/// A GNAP error with a new continuation is followed and remains inconclusive.
 #[test]
 fn a_recoverable_error_while_polling_is_inconclusive() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1294,6 +1293,16 @@ fn a_recoverable_error_while_polling_is_inconclusive() {
         Some(Outcome::Inconclusive),
         "{}",
         report.text()
+    );
+    let detail = report
+        .findings
+        .iter()
+        .find(|f| f.id == "continuation-error")
+        .unwrap()
+        .detail;
+    assert_eq!(
+        detail,
+        "The AS answered a poll with a GNAP error and a new continuation."
     );
     assert_eq!(outcome(&report, "token-issued"), Some(Outcome::Passed));
     assert_eq!(report.exit_code(), 2);
@@ -4794,6 +4803,14 @@ fn check_rounded_grant(wait: u64, expected: Option<u64>) {
         },
     );
     assert_eq!(deleted.get(), expected, "wrong grant DELETE time");
+    if expected.is_none() {
+        assert_eq!(
+            clock.pauses.get(),
+            0,
+            "paused for an unconfirmable grant wait"
+        );
+        check_uncertain_wait(&report);
+    }
     assert!(
         clock.ms.get() <= 1000 * scenario::CLEANUP_WAIT,
         "cleanup exceeded its budget"
@@ -4808,23 +4825,39 @@ fn check_rounded_grant(wait: u64, expected: Option<u64>) {
     );
 }
 
+fn check_uncertain_wait(report: &gnap_conformance::cli::Report) {
+    let detail = report
+        .findings
+        .iter()
+        .find(|f| f.id == "grant-revocation")
+        .unwrap()
+        .detail;
+    assert!(
+        detail.contains("couldn't confirm")
+            && detail.contains("no grant DELETE")
+            && detail.contains("may remain active"),
+        "missing uncertainty: {detail}"
+    );
+}
+
 /// The Unix second can change before the elapsed counter does.
 #[test]
 fn rounded_cleanup_never_extends_a_full_pause() {
-    check_offset_pause(scenario::CLEANUP_WAIT, false);
+    check_offset_pause(scenario::CLEANUP_WAIT, 1100, false);
+    check_offset_pause(scenario::CLEANUP_WAIT - 1, 100, false);
 }
 
 #[test]
 fn rounded_cleanup_corrects_a_short_pause_within_budget() {
-    check_offset_pause(5, true);
+    check_offset_pause(5, 100, true);
 }
 
-fn check_offset_pause(wait: u64, revoke: bool) {
+fn check_offset_pause(wait: u64, stop_ms: u64, revoke: bool) {
     let clock = Rounded {
         ms: Cell::new(0),
         pauses: Cell::new(0),
         wall_offset: 100,
-        stop_ms: if revoke { 100 } else { 1100 },
+        stop_ms,
     };
     let (report, sent) = run_on(
         &clock,
@@ -4860,6 +4893,8 @@ fn check_offset_pause(wait: u64, revoke: bool) {
     assert_eq!(sent.len(), 1 + usize::from(revoke), "{sent:?}");
     if revoke {
         assert_eq!(sent[1].0, "DELETE");
+    } else {
+        check_uncertain_wait(&report);
     }
     assert_eq!(
         outcome(&report, "grant-revocation"),
