@@ -516,9 +516,56 @@ impl JwkSigner for Alias<'_> {
     }
 }
 
-/// What the profile refuses: proof parameters, a client named by reference
-/// sending an attached JWS, a JOSE client switching to JSON content, and a
-/// key change of a token bound to a JOSE key.
+/// Enabling JOSE still requires an HTTP signature for a known client reference.
+#[test]
+fn a_client_named_by_reference_must_prove_with_httpsig() {
+    struct Registered(gnap_crypto::Es256Verifier);
+    impl KeyResolver for Registered {
+        fn resolve(&self, client: &Client) -> Option<Box<dyn Verifier>> {
+            (client.as_reference() == Some("client-reference"))
+                .then(|| Box::new(self.0.clone()) as Box<dyn Verifier>)
+        }
+    }
+
+    let signer = Es256Signer::generate("registered-key").unwrap();
+    let server = AuthorizationServer::new(
+        Approve::default(),
+        Registered(signer.verifier()),
+        MemoryStorage::new(),
+        Counted::default(),
+        endpoints(),
+    )
+    .with_jose_proofs(true);
+    let body = serde_json::to_vec(&json!({
+        "client": "client-reference", "access_token": {"access": ["read"]}
+    }))
+    .unwrap();
+    for method in [JwsMethod::Jws, JwsMethod::Jwsd] {
+        let response = server.handle(&grant_call(&body).signed(method, &signer), NOW);
+        assert_eq!(response.status, 400, "{}", method.name());
+        let reply: Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(
+            reply["error"]["code"],
+            "invalid_client",
+            "{}",
+            method.name()
+        );
+        assert_eq!(
+            reply["error"]["description"],
+            gnap_crypto::verify::VerifyError::Unsigned.to_string(),
+            "{}",
+            method.name()
+        );
+    }
+
+    let request = HttpRequest::new("POST", GRANT).json_body(body);
+    let request = gnap_client::sign_request(request, &signer, None, NOW).unwrap();
+    let grant = granted(&server.handle(&request, NOW));
+    assert!(grant.access_token.is_some());
+}
+
+/// What the profile refuses: proof parameters, a JOSE client switching to
+/// JSON content, and a key change of a token bound to a JOSE key.
 #[test]
 fn the_profile_boundaries_are_refused() {
     let signer = &signers()[1];
@@ -536,16 +583,6 @@ fn the_profile_boundaries_are_refused() {
     );
     assert_eq!(error_code(&response), "invalid_client");
     assert!(String::from_utf8_lossy(&response.body).contains("no parameters"));
-
-    let reference = serde_json::to_vec(&json!({
-        "client": "client-reference", "access_token": {"access": ["read"]}
-    }))
-    .unwrap();
-    let response = server.handle(
-        &grant_call(&reference).signed(JwsMethod::Jws, signer.as_ref()),
-        NOW,
-    );
-    assert_eq!(error_code(&response), "invalid_client");
 
     let body = grant_body(signer.as_ref(), &json!("jws"));
     let response = granted(&server.handle(
