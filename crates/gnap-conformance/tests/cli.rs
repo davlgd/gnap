@@ -206,3 +206,117 @@ fn an_unknown_command_takes_precedence_over_a_lifecycle_option() {
         "{error}"
     );
 }
+
+/// Check the transport selected by the binary. The ordinary 8 KiB bound
+/// would lose both the discovery document and the resource's status.
+#[test]
+fn lifecycle_uses_the_scenario_transport_for_discovery_and_resource_reads() {
+    use std::io::ErrorKind;
+    use std::time::{Duration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    let endpoint = format!("{root}/as");
+    let discovery = serde_json::json!({
+        "grant_request_endpoint": endpoint, "padding": "x".repeat(10_240)
+    });
+    let large = serde_json::json!({"file": "x".repeat(40_960)}).to_string();
+    let token = |value, credential| {
+        serde_json::json!({"access_token": {
+            "value": value, "access": ["read"],
+            "manage": {"uri": format!("{root}/manage"), "access_token": {"value": credential}}
+        }})
+        .to_string()
+    };
+    let mut replies = [
+        ("OPTIONS /as", "200 OK", discovery.to_string()),
+        ("POST /as", "200 OK", token("first", "manage-first")),
+        ("GET /file", "200 OK", large.clone()),
+        ("POST /manage", "200 OK", token("next", "manage-next")),
+        ("GET /file", "200 OK", large.clone()),
+        ("DELETE /manage", "204 No Content", String::new()),
+        ("GET /file", "401 Unauthorized", large),
+    ]
+    .into_iter();
+    let binary = std::thread::spawn(move || {
+        cli()
+            .args([
+                "lifecycle",
+                &endpoint,
+                "--allow-loopback-http",
+                "--access",
+                "read",
+                "--rotate-key",
+                "--resource",
+                &format!("{root}/file"),
+                "--wait",
+                "0",
+                "--json",
+            ])
+            .output()
+            .unwrap()
+    });
+
+    // A command that exits early must not strand the server in accept().
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !binary.is_finished() {
+        assert!(Instant::now() < deadline, "lifecycle timed out");
+        let (stream, _) = match listener.accept() {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            result => result.unwrap(),
+        };
+        let (expected, status, body) = replies.next().expect("unexpected request");
+        answer_request(stream, expected, status, &body);
+    }
+    let output = binary.join().unwrap();
+    assert_eq!(replies.len(), 0, "missing lifecycle requests");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    let outcome = |id| &findings.iter().find(|f| f["id"] == id).unwrap()["outcome"];
+    assert_eq!(outcome("key-rotation"), "skipped");
+    assert_eq!(outcome("resource-access"), "passed");
+    assert_eq!(outcome("resource-access-before-revocation"), "passed");
+    assert_eq!(outcome("revoked-token-refused"), "passed");
+    assert_eq!(output.status.code(), Some(0), "{report}");
+}
+
+fn answer_request(mut stream: std::net::TcpStream, expected: &str, status: &str, body: &str) {
+    use std::io::{BufRead, BufReader};
+    use std::time::Duration;
+
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut reader = BufReader::new(&stream);
+    let mut lines = reader.by_ref().lines();
+    assert_eq!(
+        lines.next().unwrap().unwrap(),
+        format!("{expected} HTTP/1.1")
+    );
+    let mut length = 0;
+    for line in lines {
+        let line = line.unwrap();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap();
+        }
+    }
+    std::io::copy(&mut reader.take(length), &mut std::io::sink()).unwrap();
+    // A resource read can close the connection after the headers.
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
