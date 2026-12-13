@@ -65,7 +65,11 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
             aggregate.record.user_code = None;
             aggregate.record.interact_ref = None;
             aggregate.record.interact_expires_at = None;
-            aggregate.record.grant.withhold_continuation();
+            if response.status >= 400 {
+                aggregate.record.grant.finalize_on_error();
+            } else {
+                aggregate.record.grant.withhold_continuation();
+            }
         }
         match self
             .storage
@@ -158,10 +162,8 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
         // gnap-core owns the guards: wait period, one-time references, the
         // states a modification is allowed from, and the absorbing finalized.
         if let Err(e) = record.grant.apply(event, now) {
-            // A recoverable refusal keeps a continuation in the candidate:
-            // being told `too_fast` must not cost the client its request.
-            // The exception is a guard that finalizes, where §5.1 wants the
-            // request invalidated and no way back offered.
+            // A guard that finalizes the grant rules out recovery (§5.1).
+            // Only a pending grant can otherwise survive a refusal (§3.6).
             if e.finalizes {
                 return error(e.code, &e.reason);
             }
@@ -320,9 +322,9 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
     /// a grant that neither side may touch again.
     ///
     /// §3.6 allows `error` and `continue` together only while the grant is
-    /// pending. When it is not, there is no way to say "carry on", so the
-    /// record is dropped and the next call gets `invalid_continuation` — which
-    /// is exactly what §5-M14 asks for.
+    /// pending. Otherwise the committed record loses its continuation but
+    /// keeps previously issued tokens. The next call gets `invalid_continuation`
+    /// (§5-M14).
     fn recover(
         &self,
         record: &mut GrantRecord,

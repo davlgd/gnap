@@ -22,6 +22,8 @@ Omit `access_token` instead of sending an empty array. A single token structure 
 
 Omit `error` on success. A null value fails decoding. An error accompanied by unrelated fields, even null, no longer closes the client session.
 
+A terminal grant error without continuation now leaves the session in `Finalized`. If you implement a grant handler, call `Grant::finalize_on_error` to close negotiation while preserving issued tokens. A failed grant deletion leaves the token's rotated signer available. Only an empty HTTP 204 confirms revocation.
+
 ## 0.1.1
 
 All twelve SDK crates retain Rust 1.95 as their minimum. The optional Biscuit profile has a breaking API change in 0.1.1.

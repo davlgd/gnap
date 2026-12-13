@@ -597,3 +597,32 @@ fn null_fields_in_errors_do_not_end_a_grant() {
         assert!(session.continuation().is_none());
     }
 }
+
+#[test]
+fn too_fast_cannot_move_an_approved_grant_back_to_pending() {
+    let key = signer();
+    let transport = Script::new(vec![
+        Ok(response(200, APPROVED)),
+        Ok(response(
+            400,
+            r#"{"error":"too_fast","continue":{"uri":"https://as.example/new","access_token":{"value":"replacement"},"wait":5}}"#,
+        )),
+        Ok(response(400, r#"{"error":"too_fast"}"#)),
+    ]);
+    let mut session = Session::new(&transport, &key, ENDPOINT);
+    session.start(&request(), 1000).unwrap();
+    let before = session.protocol.clone();
+    let result = session.modify_grant(&ContinueRequest::default(), 1005);
+    assert!(
+        matches!(&result, Err(ClientError::Protocol(reason)) if reason.contains("too_fast")),
+        "{result:?}"
+    );
+    assert_eq!(session.protocol, before);
+    assert!(matches!(
+        session.modify_grant(&ContinueRequest::default(), 1006),
+        Err(ClientError::Server(_))
+    ));
+    assert_eq!(session.state(), State::Finalized);
+    assert!(session.continuation().is_none());
+    assert_eq!(session.protocol.issued, before.issued);
+}

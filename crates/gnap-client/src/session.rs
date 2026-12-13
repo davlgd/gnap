@@ -465,7 +465,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             crate::signing::check_jose_proof(&http, method, presented, now)?;
         }
         let response = self.round_trip(http)?;
-        self.absorb(&response, now)
+        self.absorb(response::grant_response(&response)?, now)
     }
 
     /// Calls the continuation API (§5).
@@ -553,15 +553,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         let response = self.round_trip(http)?;
         let before = self.protocol.grant.clone();
         self.protocol.grant = attempt;
-        let step = match self.absorb(&response, now) {
-            Err(error @ ClientError::Server(_)) => {
-                // A terminal GNAP error removed continuation; this reference
-                // can no longer be submitted, whether or not the AS spent it.
-                self.protocol.validated_ref = None;
-                return Err(error);
-            }
-            result => result?,
-        };
+        let step = self.absorb(response::grant_response(&response)?, now)?;
 
         if matches!(step, Step::Recoverable(_)) {
             self.rewind(before, now);
@@ -649,7 +641,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         let response = self.round_trip(http)?;
         let before = self.protocol.grant.clone();
         self.protocol.grant = attempt;
-        let step = match self.absorb(&response, now) {
+        let step = match self.absorb(response::grant_response(&response)?, now) {
             Err(ClientError::Server(error)) => {
                 // The error closes continuation, not acceptance of the fields
                 // proposed by this refused PATCH. Keep their previous context.
@@ -664,6 +656,20 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         };
 
         if matches!(step, Step::Recoverable(_)) {
+            // A timing refusal precedes re-evaluation. An approved grant
+            // cannot have become pending through that PATCH (§§3.6, 5).
+            if before.state() == State::Approved
+                && step
+                    .response()
+                    .error
+                    .as_ref()
+                    .is_some_and(|e| e.code == gnap_registry::ErrorCode::TooFast)
+            {
+                return Err(ClientError::Protocol(
+                    "too_fast cannot offer continuation on an approved grant (RFC 9635 §3.6)"
+                        .into(),
+                ));
+            }
             // A refused PATCH did not install the offered request context.
             let continuation = self.protocol.continuation.clone();
             let received = self.protocol.continuation_received;
@@ -712,8 +718,11 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         )?;
         let response = self.round_trip(request)?;
         if response.status != 204 {
-            let step = self.absorb(&response, now)?;
-            if let Step::Recoverable(response) = step
+            let message = response::grant_response(&response)?;
+            // Only a GNAP error can update a grant here. Absorbing a token
+            // lot would clear rotated signers before we reject the reply.
+            if message.error.is_some()
+                && let Step::Recoverable(response) = self.absorb(message, now)?
                 && let Some(error) = response.error
             {
                 return Err(ClientError::Server(error));

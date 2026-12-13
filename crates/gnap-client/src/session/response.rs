@@ -75,11 +75,12 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         Ok(())
     }
 
-    /// Parses a response, checks what the client must check, and advances the
-    /// grant.
-    pub(super) fn absorb(&mut self, http: &HttpResponse, now: u64) -> Result<Step, ClientError> {
-        let response = grant_response(http)?;
-
+    /// Checks the response before advancing the grant.
+    pub(super) fn absorb(
+        &mut self,
+        response: GrantResponse,
+        now: u64,
+    ) -> Result<Step, ClientError> {
         self.check_tokens(&response)?;
         self.check_interaction(&response)?;
 
@@ -151,7 +152,12 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             self.protocol.continuation_received =
                 self.continuation_clock.as_ref().map(|clock| clock());
         } else {
-            self.protocol.grant.withhold_continuation();
+            if response.error.is_some() {
+                self.protocol.grant.finalize_on_error();
+                self.protocol.validated_ref = None;
+            } else {
+                self.protocol.grant.withhold_continuation();
+            }
             self.protocol.continuation = None;
             self.protocol.continuation_received = None;
         }
