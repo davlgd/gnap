@@ -51,6 +51,7 @@ pub fn c1(started: u64) -> Report {
 // The latter preserves signatures and grants while testing a single criterion.
 #[derive(Clone, Copy)]
 struct Observe {
+    supported: &'static [&'static str],
     before: fn(&mut HttpRequest),
     sent: fn(&mut HttpRequest, &Cell<usize>),
     reply: fn(&mut HttpResponse),
@@ -79,6 +80,7 @@ enum Trial {
 }
 
 const UNCHANGED: Observe = Observe {
+    supported: &["redirect"],
     before: |_| {},
     sent: |_, _| {},
     reply: |_| {},
@@ -372,7 +374,7 @@ impl Case {
             observe,
             verified,
         };
-        let mut session = Session::new(&local, signer, GRANT).supporting(&["redirect"]);
+        let mut session = Session::new(&local, signer, GRANT).supporting(observe.supported);
         let jwk = signer.public_jwk().ok()?;
         let intended = json!({
             "client": {"key": {"proof": "httpsig", "jwk": jwk}},
@@ -432,11 +434,11 @@ impl Case {
         intended: &Value,
     ) -> Option<Value> {
         let messages = local.messages.borrow();
+        // This transport records every request. Once start was attempted,
+        // missing or unreadable request content is a client failure.
+        self.client_start = Some(false);
         let (first, _) = messages.first()?;
-        let Some(sent) = message_object(first.body.as_deref().unwrap_or_default()) else {
-            self.client_start = Some(false);
-            return None;
-        };
+        let sent = message_object(first.body.as_deref().unwrap_or_default())?;
         let key = &sent["client"]["key"];
         let finish = &sent["interact"]["finish"];
         let start = first.url == GRANT
@@ -446,7 +448,7 @@ impl Case {
             && !extra_fields(&sent, intended);
         let public =
             key["jwk"].as_object() == Some(jwk) && jwk.get("alg").is_some_and(|alg| alg == "PS256");
-        self.client_start = Some(start);
+        self.client_start = (!start).then_some(false);
         self.client_key = Some(public);
         self.client_proof = (key["proof"] != "httpsig" || !signed_post(first)).then_some(false);
         self.client_finish = (finish["method"] != "redirect"
@@ -502,6 +504,7 @@ impl Case {
             self.client_start = Some(false);
             return None;
         }
+        self.client_start = Some(true);
         let interact = offer.interact?;
         let handle = interaction_handle(&interact)?;
         let continuation = offer.r#continue?;
