@@ -92,7 +92,7 @@ thread_local! {
 struct Virtual(Cell<u64>);
 impl Clock for Virtual {
     // All operations on this clock advance by exact whole seconds.
-    fn precise_poll_timing(&self) -> bool {
+    fn precise_elapsed_time(&self) -> bool {
         true
     }
     fn now(&self) -> u64 {
@@ -1410,6 +1410,9 @@ impl Jumping {
     }
 }
 impl Clock for Jumping {
+    fn precise_elapsed_time(&self) -> bool {
+        true
+    }
     fn now(&self) -> u64 {
         self.now.get()
     }
@@ -1509,6 +1512,9 @@ struct ExactSecond {
 }
 
 impl Clock for ExactSecond {
+    fn precise_elapsed_time(&self) -> bool {
+        true
+    }
     fn now(&self) -> u64 {
         1_700_000_000 + self.millis.get() / 1000
     }
@@ -3901,7 +3907,7 @@ fn truncated_key_rotation_reply() {
 /// called partway through a wall second. Advancing this clock never blocks.
 struct FractionClock(Cell<u64>);
 impl Clock for FractionClock {
-    fn precise_poll_timing(&self) -> bool {
+    fn precise_elapsed_time(&self) -> bool {
         true
     }
     fn now(&self) -> u64 {
@@ -4619,4 +4625,174 @@ fn no_pending_claim_without_a_continuation() {
             }
         }
     }
+}
+
+/// Whole-second readings with precise control of interruption and absolute wakes.
+struct Rounded {
+    ms: Cell<u64>,
+    stop_ms: u64,
+}
+impl Clock for Rounded {
+    fn now(&self) -> u64 {
+        1_700_000_000 + self.elapsed()
+    }
+    fn elapsed(&self) -> u64 {
+        self.ms.get() / 1000
+    }
+    fn interrupted(&self) -> bool {
+        self.ms.get() >= self.stop_ms
+    }
+    fn sleep_until(&self, _: u64) -> bool {
+        self.ms.set(self.stop_ms);
+        false
+    }
+    fn pause(&self, at: u64) {
+        self.ms.set(self.ms.get().max((at - 1_700_000_000) * 1000));
+    }
+}
+
+/// Receipt at 900 ms and interruption at 1,100 ms straddle a second
+/// boundary, but only 200 ms of the advertised lifetime have elapsed.
+fn check_rounded_cleanup(managed: bool, stop_ms: u64, lifetime: u64, live: bool) {
+    let clock = Rounded {
+        ms: Cell::new(900),
+        stop_ms,
+    };
+    let (report, sent) = run_on(
+        &clock,
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if request.url != GRANT {
+                return response;
+            }
+            assert_eq!(response.status, 200);
+            let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            body.as_object_mut().unwrap().remove("continue");
+            body["access_token"]["expires_in"] = lifetime.into();
+            if !managed {
+                assert!(
+                    body["access_token"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("manage")
+                        .is_some()
+                );
+            }
+            json_answer(200, &body)
+        },
+    );
+    assert_eq!(
+        outcome(&report, "operator-interrupt"),
+        (lifetime != 0).then_some(Outcome::Inconclusive),
+        "{}",
+        report.text()
+    );
+    assert!(sent.iter().all(|(m, _, _)| m != "GET"));
+    assert_eq!(
+        sent.iter()
+            .filter(|(method, uri, _)| method == "DELETE" && uri.contains("/manage/"))
+            .count(),
+        usize::from(managed && live),
+        "missing or unexpected management DELETE: {sent:?}"
+    );
+    assert_eq!(
+        outcome(&report, "token-cleanup"),
+        match (managed, live) {
+            (true, true) => Some(Outcome::Passed),
+            (false, true) => Some(Outcome::Inconclusive),
+            (_, false) => None,
+        },
+        "unexpected token cleanup: {}",
+        report.text()
+    );
+}
+
+#[test]
+fn rounded_cleanup_managed() {
+    check_rounded_cleanup(true, 1100, 1, true);
+}
+
+#[test]
+fn rounded_cleanup_unmanaged() {
+    check_rounded_cleanup(false, 1100, 1, true);
+}
+
+#[test]
+fn rounded_cleanup_expired() {
+    for managed in [false, true] {
+        check_rounded_cleanup(managed, 2100, 1, false);
+        check_rounded_cleanup(managed, 1100, 0, false);
+    }
+}
+
+#[test]
+fn rounded_cleanup_grant() {
+    check_rounded_grant(5, Some(6000));
+    check_rounded_grant(
+        scenario::CLEANUP_WAIT - 1,
+        Some(1000 * scenario::CLEANUP_WAIT),
+    );
+}
+
+#[test]
+fn rounded_cleanup_grant_cap() {
+    check_rounded_grant(scenario::CLEANUP_WAIT, None);
+}
+
+#[test]
+fn rounded_cleanup_grant_zero() {
+    check_rounded_grant(0, Some(1000));
+}
+
+fn check_rounded_grant(wait: u64, expected: Option<u64>) {
+    let clock = Rounded {
+        ms: Cell::new(900),
+        stop_ms: u64::MAX,
+    };
+    let deleted = Cell::new(None);
+    let (report, _) = run_on(
+        &clock,
+        &server(false, false),
+        &plan("httpsig", "EdDSA", false, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if request.method == "DELETE" && request.url.contains("/continue") {
+                assert!(deleted.replace(Some(clock.ms.get())).is_none());
+                // The fixture AS still enforces its original five-second wait.
+                if wait == 0 {
+                    return HttpResponse {
+                        status: 204,
+                        headers: vec![],
+                        body: vec![],
+                    };
+                }
+            }
+            if request.url == GRANT {
+                assert_eq!(response.status, 200);
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                body["continue"]["wait"] = wait.into();
+                return json_answer(200, &body);
+            }
+            response
+        },
+    );
+    assert_eq!(deleted.get(), expected, "wrong grant DELETE time");
+    assert!(
+        clock.ms.get() <= 1000 * scenario::CLEANUP_WAIT,
+        "cleanup exceeded its budget"
+    );
+    assert_eq!(
+        outcome(&report, "grant-revocation"),
+        Some(if expected.is_some() {
+            Outcome::Passed
+        } else {
+            Outcome::Inconclusive
+        })
+    );
 }
