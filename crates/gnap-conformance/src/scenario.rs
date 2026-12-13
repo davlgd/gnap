@@ -367,13 +367,20 @@ enum Read {
     Status(u16),
 }
 
+/// A policy may refuse the next poll but allow cleanup at the same URI.
+#[derive(Default)]
+struct Refused {
+    post: bool,
+    delete: bool,
+}
+
 /// The state the scenario keeps besides the session.
 struct Run<'a, T: HttpTransport> {
     session: Session<&'a T, Key>,
     plan: &'a Plan,
     admission: &'a dyn Admission,
-    /// Cleanup uses the current destinations, which a poll or rotation can replace.
-    grant_delete_refused: bool,
+    /// A poll or rotation can replace the current destinations.
+    continuation_refused: Refused,
     token_delete_refused: bool,
     clock: &'a dyn Clock,
     findings: Vec<Finding>,
@@ -474,23 +481,27 @@ impl<T: HttpTransport> Run<'_, T> {
 
     /// Admits the exact continuation and management URIs the session holds.
     fn admit_held(&mut self) {
-        let mut outside_profile = false;
-        let mut delete_refused = |uri: &str| {
-            let post = self.admission.admit("POST", uri);
-            let delete = self.admission.admit("DELETE", uri);
-            outside_profile |= !post || !delete;
-            !delete
+        let refusals = |uri: &str| Refused {
+            post: !self.admission.admit("POST", uri),
+            delete: !self.admission.admit("DELETE", uri),
         };
-        self.grant_delete_refused = self
+        self.continuation_refused = self
             .session
             .continuation()
-            .is_some_and(|offer| delete_refused(&offer.uri));
+            .map(|offer| refusals(&offer.uri))
+            .unwrap_or_default();
         // The plan requests a single token.
-        self.token_delete_refused = self
+        let management = self
             .session
             .usable_tokens(self.clock.now())
             .and_then(|tokens| tokens.first()?.manage.as_ref())
-            .is_some_and(|manage| delete_refused(&manage.uri));
+            .map(|manage| refusals(&manage.uri))
+            .unwrap_or_default();
+        self.token_delete_refused = management.delete;
+        let outside_profile = self.continuation_refused.post
+            || self.continuation_refused.delete
+            || management.post
+            || management.delete;
         if outside_profile && self.findings.iter().all(|f| f.id != "destination-profile") {
             self.push(
                 "destination-profile",
@@ -662,7 +673,7 @@ pub fn lifecycle<T: HttpTransport>(
         session: Session::new(transport, Arc::clone(&key), plan.endpoint.as_str()),
         plan,
         admission,
-        grant_delete_refused: false,
+        continuation_refused: Refused::default(),
         token_delete_refused: false,
         clock,
         findings: Vec::new(),
@@ -725,7 +736,7 @@ pub fn lifecycle<T: HttpTransport>(
             issued = response.access_token.is_some();
             true
         }
-        Ok(Step::Pending(response)) => {
+        Ok(Step::Pending(response)) if !run.continuation_refused.post => {
             notices.show(response, local, notify);
             false
         }
@@ -756,6 +767,15 @@ pub fn lifecycle<T: HttpTransport>(
         .saturating_add(Duration::from_secs(plan.wait))
         .saturating_add(POLL_WAKE_SLACK);
     while !approved {
+        if run.continuation_refused.post {
+            run.push(
+                "interaction-outcome",
+                Outcome::Inconclusive,
+                CONTINUATION,
+                "Polling this continuation is outside the scenario's profile. The scenario sent no poll for this offer.",
+            );
+            return finish(run, transport, started);
+        }
         let Some(wait) = run
             .session
             .continuation()
@@ -787,11 +807,13 @@ pub fn lifecycle<T: HttpTransport>(
             // A poll can bring the interaction, as after a recoverable first
             // answer: its link is shown once.
             Ok(Step::Pending(response)) => {
-                notices.show(&response, local, notify);
+                if !run.continuation_refused.post {
+                    notices.show(&response, local, notify);
+                }
             }
             Ok(Step::Recoverable(_)) => {
                 // §3.6 — such as too_fast, though the scenario waited as
-                // asked: the scenario follows the new continuation, and the
+                // asked. Even if the scenario can poll again, the
                 // interaction's outcome can't be read as clean.
                 if run.findings.iter().all(|f| f.id != "continuation-error") {
                     run.push(
@@ -799,7 +821,7 @@ pub fn lifecycle<T: HttpTransport>(
                         Outcome::Inconclusive,
                         CONTINUATION,
                         "The AS answered a poll with a GNAP error and a new continuation, \
-                         after the scenario waited as asked; it followed the new continuation.",
+                         after the scenario waited as asked.",
                     );
                 }
             }
@@ -1040,7 +1062,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
     let continuation = run
         .session
         .continuation()
-        .filter(|_| !run.grant_delete_refused)
+        .filter(|_| !run.continuation_refused.delete)
         .map(gnap_types::message::Continue::effective_wait);
     // If even the full pause cannot satisfy the wait, only a managed
     // token gives cleanup work to do. Its DELETE can take more time.
@@ -1096,7 +1118,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
             (judged(&revoked), detail)
         };
         run.push("grant-revocation", outcome, GRANT_REVOCATION, detail);
-    } else if run.grant_delete_refused {
+    } else if run.continuation_refused.delete {
         run.push(
             "grant-revocation",
             Outcome::Inconclusive,

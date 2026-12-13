@@ -2215,16 +2215,55 @@ fn cleanup_waits_from_receipt_of_a_slow_grant_or_poll_response() {
     }
 }
 
+struct DeleteOnly<'a>(&'a Admitted);
+impl Admission for DeleteOnly<'_> {
+    fn admit(&self, method: &'static str, url: &str) -> bool {
+        method == "DELETE" && self.0.admit_same_origin(method, url)
+    }
+    fn clean_up(&self) {}
+}
+
+#[test]
+fn a_refused_poll_still_allows_grant_cleanup() {
+    let admitted = Admitted::new(GRANT, false).unwrap();
+    admitted.allow("POST", GRANT);
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let transport = InMemory {
+        server: &server(true, false),
+        clock: &clock,
+        admitted: &admitted,
+        sent: RefCell::new(Vec::new()),
+        resource: live_tokens,
+        tamper: &untouched,
+    };
+    let report = scenario::lifecycle(
+        &transport,
+        &DeleteOnly(&admitted),
+        &clock,
+        &|_| panic!("a refused poll prompted the operator"),
+        &plan("httpsig", "EdDSA", false, false),
+        false,
+    );
+    let sent = transport.sent.into_inner();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(
+        sent[1],
+        (
+            "DELETE".into(),
+            "https://as.example/continue".into(),
+            1_700_000_005
+        )
+    );
+    assert_eq!(
+        outcome(&report, "interaction-outcome"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+}
+
 /// A policy may refuse rotations and still allow both DELETE requests.
 #[test]
 fn a_refused_post_never_prevents_an_admitted_delete() {
-    struct DeleteOnly<'a>(&'a Admitted);
-    impl Admission for DeleteOnly<'_> {
-        fn admit(&self, method: &'static str, url: &str) -> bool {
-            method == "DELETE" && self.0.admit_same_origin(method, url)
-        }
-        fn clean_up(&self) {}
-    }
     let admitted = Admitted::new(GRANT, false).unwrap();
     admitted.allow("POST", GRANT);
     let clock = Virtual(Cell::new(1_700_000_000));
@@ -2331,5 +2370,70 @@ fn zero_wait_polls_never_repeat_the_previous_proof() {
             outcome(&report, "interaction-outcome"),
             Some(Outcome::Inconclusive)
         );
+    }
+}
+
+/// A refusal can concern the first offer or a replacement returned by a poll.
+#[test]
+fn a_refused_continuation_never_prompts_or_waits_for_a_poll() {
+    for (initial, recoverable) in [(true, false), (false, false), (false, true)] {
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let start = clock.now();
+        let notices = RefCell::new(Vec::new());
+        let (report, sent) = run_on(
+            &clock,
+            &server(true, false),
+            &plan("httpsig", "EdDSA", false, false),
+            &|message| notices.borrow_mut().push(message.to_owned()),
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.method != "POST" || (!initial && request.url == GRANT) {
+                    return response;
+                }
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                body["continue"]["uri"] = "https://elsewhere.example/continue".into();
+                body["continue"]["wait"] = 20.into();
+                if recoverable {
+                    return json_answer(
+                        400,
+                        &serde_json::json!({"error":"too_fast", "continue":body["continue"]}),
+                    );
+                }
+                body["interact"] = serde_json::json!({"redirect":"https://as.example/unused"});
+                json_answer(200, &body)
+            },
+        );
+        let prior = usize::from(!initial);
+        assert_eq!(sent.len(), 1 + prior, "{sent:?}");
+        assert_eq!(clock.now() - start, if initial { 0 } else { 5 }, "{sent:?}");
+        let notices = notices.into_inner();
+        assert_eq!(notices.len(), prior, "{notices:?}");
+        assert!(notices.iter().all(|notice| !notice.contains("unused")));
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "interaction-outcome")
+            .unwrap();
+        assert_eq!(finding.outcome, Outcome::Inconclusive);
+        assert!(
+            finding.detail.contains("outside") && finding.detail.contains("no poll"),
+            "{}",
+            report.text()
+        );
+        assert_eq!(
+            outcome(&report, "destination-profile"),
+            Some(Outcome::Inconclusive)
+        );
+        assert_eq!(
+            outcome(&report, "grant-revocation"),
+            Some(Outcome::Inconclusive)
+        );
+        if recoverable {
+            assert_eq!(
+                outcome(&report, "continuation-error"),
+                Some(Outcome::Inconclusive)
+            );
+        }
     }
 }
