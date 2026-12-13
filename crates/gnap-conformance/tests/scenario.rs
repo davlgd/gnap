@@ -3738,3 +3738,122 @@ fn the_final_grant_exchange_counts_toward_the_token_lifetime() {
         assert_eq!(cleanup.detail.contains("may remain active"), lifetime == 8);
     }
 }
+
+/// Lose the reply only after the AS replaces the token. The last token
+/// the client accepted expires before the error reaches it.
+fn check_lost_rotation_reply(key: bool, truncated: bool) {
+    struct LostReply<'a> {
+        server: &'a Server,
+        clock: &'a Virtual,
+        admitted: &'a Admitted,
+        key: bool,
+        truncated: bool,
+        replacement: RefCell<Option<String>>,
+    }
+
+    impl HttpTransport for LostReply<'_> {
+        type Error = &'static str;
+
+        fn send(&self, request: HttpRequest) -> Result<HttpResponse, Self::Error> {
+            assert!(self.admitted.permits(&request.method, &request.url));
+            if request.method == "DELETE" {
+                return Ok(json_answer(
+                    400,
+                    &serde_json::json!({"error":"invalid_client"}),
+                ));
+            }
+            let mut response = self.server.handle(&request, self.clock.now());
+            assert_eq!(response.status, 200);
+            if request.method == "OPTIONS" {
+                return Ok(response);
+            }
+            assert_eq!(request.method, "POST");
+            if request.url == GRANT || (self.key && request.body.is_none()) {
+                return Ok(with_lifetime(response, 1));
+            }
+            assert!(request.url.contains("/manage/"));
+            assert_eq!(request.body.is_some(), self.key);
+            assert!(response.has_json_content_type());
+            let body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            let value = body["access_token"]["value"].as_str().unwrap();
+            assert!(self.replacement.replace(Some(value.to_owned())).is_none());
+            self.clock.pause(self.clock.now() + 1);
+            if self.truncated {
+                assert_eq!(response.body.pop(), Some(b'}'));
+                Ok(response)
+            } else {
+                Err("lost rotation reply")
+            }
+        }
+    }
+
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let admitted = Admitted::new(GRANT, false).unwrap();
+    admitted.allow("POST", GRANT);
+    admitted.allow("OPTIONS", GRANT);
+    let server = server(false, false);
+    let transport = LostReply {
+        server: &server,
+        clock: &clock,
+        admitted: &admitted,
+        key,
+        truncated,
+        replacement: RefCell::new(None),
+    };
+    let report = scenario::lifecycle(
+        &transport,
+        &Admit(&admitted),
+        &clock,
+        &|_| {},
+        &plan("httpsig", "EdDSA", false, key),
+        false,
+    );
+    let value = transport.replacement.into_inner().unwrap();
+    assert!(
+        server
+            .storage()
+            .lookup(GrantSelector::AccessToken(&value))
+            .unwrap()
+            .is_some()
+    );
+    assert!(!report.text().contains(&value));
+    let step = if key {
+        "key-rotation"
+    } else {
+        "token-rotation"
+    };
+    let finding = report.findings.iter().find(|f| f.id == step).unwrap();
+    assert_eq!(
+        finding.outcome,
+        if truncated {
+            Outcome::Failed
+        } else {
+            Outcome::Inconclusive
+        }
+    );
+    assert!(
+        finding.detail.contains("replacement") && finding.detail.contains("may remain active"),
+        "{}",
+        finding.detail
+    );
+}
+
+#[test]
+fn lost_value_rotation_reply() {
+    check_lost_rotation_reply(false, false);
+}
+
+#[test]
+fn lost_key_rotation_reply() {
+    check_lost_rotation_reply(true, false);
+}
+
+#[test]
+fn truncated_value_rotation_reply() {
+    check_lost_rotation_reply(false, true);
+}
+
+#[test]
+fn truncated_key_rotation_reply() {
+    check_lost_rotation_reply(true, true);
+}
