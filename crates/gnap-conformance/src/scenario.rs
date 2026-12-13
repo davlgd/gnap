@@ -547,20 +547,15 @@ impl<T: HttpTransport> Run<'_, T> {
         }
     }
 
-    /// A successful revocation removes the token from the session. If the
-    /// revocation step was skipped, cleanup must report an unmanaged token.
-    fn needs_token_cleanup(&mut self) -> bool {
-        let Some(token) = self
-            .token
-            .as_ref()
-            .filter(|held| !held.lifetime_elapsed(self.clock))
-        else {
-            return false;
-        };
-        if token.management.is_some() {
-            return true;
-        }
-        if self.last_revocation.get().is_none() {
+    /// Recheck the lifetime after cleanup has spent its actual wait.
+    /// The normal revocation step reports its own outcome if it ran.
+    fn report_unmanaged(&mut self) {
+        if self.last_revocation.get().is_none()
+            && self
+                .token
+                .as_ref()
+                .is_some_and(|held| held.management.is_none() && !held.lifetime_elapsed(self.clock))
+        {
             self.push(
                 "token-cleanup",
                 Outcome::Inconclusive,
@@ -568,7 +563,6 @@ impl<T: HttpTransport> Run<'_, T> {
                 "The token has no management API. The scenario sent no token DELETE. The token may remain active.",
             );
         }
-        false
     }
 
     /// Revoke a token still held after the scenario's own attempt.
@@ -1144,7 +1138,10 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
     }
     skip_unreached(&mut run.findings);
     let now = run.clock.now();
-    let managed = run.needs_token_cleanup();
+    let managed = run
+        .token
+        .as_ref()
+        .is_some_and(|held| held.management.is_some() && !held.lifetime_elapsed(run.clock));
     let continuation = run
         .session
         .continuation()
@@ -1220,6 +1217,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
              ended the negotiation.",
         );
     }
+    run.report_unmanaged();
     Report::scenario(
         &run.plan.endpoint,
         started,
