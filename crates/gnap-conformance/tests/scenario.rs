@@ -290,12 +290,19 @@ fn the_whole_lifecycle_passes_for_every_method() {
                 report.text()
             );
         }
-        assert!(
-            report
-                .findings
-                .iter()
-                .any(|f| f.id == "key-rotation" && f.detail.contains("AS bound the token"))
-        );
+        for (id, detail) in [
+            ("token-rotation", "AS rotated the token's value"),
+            ("key-rotation", "AS bound the token"),
+        ] {
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|f| f.id == id && f.detail.contains(detail)),
+                "{proof} {alg} {id}: {}",
+                report.text()
+            );
+        }
         assert_eq!(report.exit_code(), 0, "{proof} {alg}");
     }
 }
