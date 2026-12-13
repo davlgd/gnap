@@ -584,15 +584,16 @@ impl<T: HttpTransport> Run<'_, T> {
         // scenario doesn't send it.
         let retry_at = self.clock.now();
         // The wait for the grant may have outlasted the token.
-        let expired = self
-            .token
-            .as_ref()
-            .is_some_and(|held| held.lifetime_elapsed(self.clock));
+        let expired = || {
+            self.token
+                .as_ref()
+                .is_some_and(|held| held.lifetime_elapsed(self.clock))
+        };
         let repeats = self.last_revocation.get().is_some_and(|at| retry_at <= at);
         let (outcome, detail) = if self.management_refused.delete {
             (
                 Outcome::Inconclusive,
-                if expired {
+                if expired() {
                     "The management URI is outside the scenario's profile. The last token accepted by the client had already expired."
                 } else {
                     "The management URI is outside the scenario's profile. The token may remain active."
@@ -601,14 +602,17 @@ impl<T: HttpTransport> Run<'_, T> {
         } else if repeats {
             (
                 Outcome::Inconclusive,
-                "The wall clock went back past the previous token revocation attempt. The \
-                 scenario couldn't sign a fresh proof and the token may remain active.",
+                if expired() {
+                    "The clock rollback prevented a fresh proof. The last token accepted by the client has expired."
+                } else {
+                    "The clock rollback prevented a fresh proof. The token may remain active."
+                },
             )
         } else {
             let revoked = self.session.revoke_token(None, retry_at);
             let detail = if revoked.is_ok() {
                 "The AS confirmed token revocation with HTTP 204."
-            } else if expired {
+            } else if expired() {
                 "The scenario couldn't confirm token revocation. The last token accepted by the client had already expired."
             } else {
                 "The scenario couldn't confirm token revocation. The token may remain active."

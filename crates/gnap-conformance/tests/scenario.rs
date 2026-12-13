@@ -3514,3 +3514,57 @@ fn an_uncertain_rotation_survives_expiry_of_the_old_token() {
         assert_eq!(warning, committed, "{}", report.text());
     }
 }
+
+/// A clock rollback can prevent retries. A refused retry can itself
+/// consume the remaining lifetime. Check the warning at the decision.
+#[test]
+fn cleanup_uses_elapsed_lifetime_even_when_a_retry_is_impossible_or_slow() {
+    for rollback in [true, false] {
+        let elapsed = if rollback { 5 } else { 7 };
+        for ttl in [elapsed, elapsed + 1] {
+            let clock = Jumping::by(if rollback { -20 } else { 0 });
+            let attempts = Cell::new(0);
+            let (report, _) = run_on(
+                &clock,
+                &server(false, false),
+                &plan("httpsig", "EdDSA", false, false),
+                &|_| {},
+                live_tokens,
+                &|request, forward| {
+                    if request.url.contains("/manage/") {
+                        if request.method == "POST" {
+                            return with_lifetime(forward(), ttl);
+                        }
+                        attempts.set(attempts.get() + 1);
+                        if attempts.get() == 2 {
+                            clock.pause(clock.now() + 2);
+                        }
+                        return json_answer(400, &serde_json::json!({"error":"invalid_client"}));
+                    }
+                    forward()
+                },
+            );
+            assert_eq!(outcome(&report, "token-rotation"), Some(Outcome::Passed));
+            assert_eq!(attempts.get(), if rollback { 1 } else { 2 });
+            assert_eq!(clock.elapsed(), elapsed);
+            let cleanup = report
+                .findings
+                .iter()
+                .find(|f| f.id == "token-cleanup")
+                .unwrap();
+            assert_eq!(cleanup.outcome, Outcome::Inconclusive);
+            assert_eq!(
+                cleanup.detail.contains("expired"),
+                ttl == elapsed,
+                "{}",
+                cleanup.detail
+            );
+            assert_eq!(
+                cleanup.detail.contains("may remain active"),
+                ttl > elapsed,
+                "{}",
+                cleanup.detail
+            );
+        }
+    }
+}
