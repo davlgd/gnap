@@ -179,14 +179,14 @@ The [claims job](../.github/workflows/ci.yml) runs the six cases in a fresh buil
 Check out the recorded revision. A clone can lack the temporary pull request merge commit. Run `git fetch origin <revision>` with its SHA while available. Prefer `main` for lasting evidence. Use a fresh file each time.
 
 ```bash
-result=$(mktemp)
-python3 -B tools/sdk_evidence.py --export > "$result"
-python3 -B tools/sdk_evidence.py --verify-export < "$result"
+result=$(mktemp) &&
+  python3 -B tools/sdk_evidence.py --export > "$result" &&
+  python3 -B tools/sdk_evidence.py --verify-export < "$result"
 ```
 
 The export writes each target to standard error before running it, then prints the private receipt path on the same stream. On failure it names the targets and any selected tests the harness marked `FAILED`. If Cargo fails without test output, check the build and downloads.
 
-The export suppresses Cargo diagnostics and keeps harness output private because they can contain sensitive data. CI discards the receipt with the runner. For details, rerun locally without `--export` and inspect the receipt.
+The export suppresses Cargo diagnostics and keeps harness output private because they can contain sensitive data. CI discards the receipt with the runner. For details, rerun locally without `--export`. Cargo prints build and download errors to the terminal. The receipt records the exit code and test output for each target.
 
 To check a CI result offline, copy the JSON from the summary into a UTF-8 file. Preserve the indentation and LF line endings, including the final newline. Pass `--github-run` with the run ID and attempt from GitHub, for example `--github-run 125/2`. Without it, `--verify-export` expects a local result.
 
