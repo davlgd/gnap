@@ -352,6 +352,8 @@ struct Run<'a, T: HttpTransport> {
     findings: Vec<Finding>,
     /// The token the scenario presents, and the key that presents it.
     token: Option<Held>,
+    /// Wall time passed to the session for the request that obtained this offer.
+    requested_at: u64,
     /// Monotonic time at receipt of the current continuation.
     continued_at: Duration,
     /// Whether the AS answered the grant request, so that it may hold state
@@ -547,6 +549,7 @@ pub fn lifecycle<T: HttpTransport>(
         clock,
         findings: Vec::new(),
         token: None,
+        requested_at: started,
         continued_at: clock.elapsed_duration(),
         obtained: false,
         current: Arc::clone(&key),
@@ -591,8 +594,8 @@ pub fn lifecycle<T: HttpTransport>(
     if run.clock.interrupted() {
         return finish(run, transport, started);
     }
-    let issued_at = clock.now();
-    let result = run.session.start(&request, issued_at);
+    run.requested_at = clock.now();
+    let result = run.session.start(&request, run.requested_at);
     run.continued_at = clock.elapsed_duration();
     run.obtained = result.is_ok();
     run.admit_held();
@@ -657,8 +660,10 @@ pub fn lifecycle<T: HttpTransport>(
         if !clock.sleep_until(clock.now().saturating_add(wait.max(1))) {
             return finish(run, transport, started);
         }
-        let polled = run.session.continue_grant(clock.now());
+        let requested_at = clock.now();
+        let polled = run.session.continue_grant(requested_at);
         if polled.is_ok() {
+            run.requested_at = requested_at;
             run.continued_at = clock.elapsed_duration();
         }
         run.admit_held();
@@ -936,7 +941,10 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
             .saturating_add(1);
         let ready = continuation.map_or(fresh, |wait| {
             let elapsed = run.seconds_since_receipt();
-            fresh.max(now.saturating_add(wait.saturating_sub(elapsed)))
+            // The session also enforces a wall-clock deadline from the request.
+            fresh
+                .max(now.saturating_add(wait.saturating_sub(elapsed)))
+                .max(run.requested_at.saturating_add(wait))
         });
         run.clock.pause(ready.min(now.saturating_add(CLEANUP_WAIT)));
     }
@@ -965,13 +973,19 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
     }
     if let Some(wait) = continuation {
         // Token cleanup may itself have taken the remainder of the wait.
+        let revoke_at = run.clock.now();
         let (outcome, detail) = if run.seconds_since_receipt() < wait {
             (
                 Outcome::Inconclusive,
                 "The continuation wait exceeded the cleanup budget. The scenario sent no grant DELETE. The grant may remain active at the AS.",
             )
+        } else if u128::from(revoke_at) < u128::from(run.requested_at) + u128::from(wait) {
+            (
+                Outcome::Inconclusive,
+                "The wall clock fell behind the continuation deadline. The scenario sent no grant DELETE. The grant may remain active at the AS.",
+            )
         } else {
-            let revoked = run.session.revoke_grant(run.clock.now());
+            let revoked = run.session.revoke_grant(revoke_at);
             let detail = if revoked.is_ok() {
                 "The AS confirmed grant revocation with HTTP 204."
             } else {

@@ -1480,7 +1480,7 @@ fn an_interaction_a_poll_brings_is_shown() {
 /// the second of the read before it: the scenario waits past it.
 #[test]
 fn a_read_after_revocation_never_repeats_a_proof_second() {
-    for (set_back, fresh) in [(1, true), (60, false)] {
+    for (set_back, fresh, poll) in [(1, true, false), (1, true, true), (60, false, false)] {
         let clock = Jumping::by(0);
         let reads = Cell::new(0);
         let created: RefCell<Vec<u64>> = RefCell::new(Vec::new());
@@ -1506,15 +1506,26 @@ fn a_read_after_revocation_never_repeats_a_proof_second() {
             }
             response
         };
-        let server = server(false, false);
-        let (report, _) = run_on(
+        let server = server(poll, false);
+        let (report, sent) = run_on(
             &clock,
             &server,
             &plan("httpsig", "ES256", true, false),
-            &|_| {},
+            &|message| {
+                let handle = message.rsplit('/').next().unwrap();
+                server.complete_interaction(handle, clock.now()).unwrap();
+            },
             live_tokens,
             &tamper,
         );
+        let grant_delete = sent
+            .iter()
+            .any(|(m, url, _)| m == "DELETE" && url.contains("/continue"));
+        let cleanup = report
+            .findings
+            .iter()
+            .find(|f| f.id == "grant-revocation")
+            .unwrap();
         let created = created.into_inner();
         assert!(
             created.windows(2).all(|pair| pair[1] > pair[0]),
@@ -1523,11 +1534,20 @@ fn a_read_after_revocation_never_repeats_a_proof_second() {
         let refused = outcome(&report, "revoked-token-refused");
         if fresh {
             // The scenario waited past the second of the read before.
+            assert!(grant_delete, "poll={poll}: {sent:?}");
+            assert_eq!(cleanup.outcome, Outcome::Passed);
             assert_eq!(created.len(), 3, "{created:?}");
             assert_eq!(refused, Some(Outcome::Passed), "{}", report.text());
         } else {
             // Too far back to wait for: the read isn't sent, and decides
             // nothing.
+            assert!(!grant_delete);
+            assert_eq!(cleanup.outcome, Outcome::Inconclusive);
+            assert!(
+                cleanup.detail.contains("wall clock") && cleanup.detail.contains("no grant DELETE"),
+                "{}",
+                cleanup.detail
+            );
             assert_eq!(created.len(), 2, "{created:?}");
             assert_eq!(refused, Some(Outcome::Inconclusive), "{}", report.text());
             assert!(clock.elapsed.get() < 60, "{} seconds", clock.elapsed.get());
