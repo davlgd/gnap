@@ -91,6 +91,10 @@ thread_local! {
 /// A clock the scenario moves forward by waiting.
 struct Virtual(Cell<u64>);
 impl Clock for Virtual {
+    // All operations on this clock advance by exact whole seconds.
+    fn precise_poll_timing(&self) -> bool {
+        true
+    }
     fn now(&self) -> u64 {
         self.0.get()
     }
@@ -425,6 +429,17 @@ fn a_refused_client_leaves_the_scenario_inconclusive() {
         &plan("httpsig", "ES256", false, false),
         false,
     );
+    let detail = report
+        .findings
+        .iter()
+        .find(|f| f.id == "grant-request")
+        .unwrap()
+        .detail;
+    assert!(
+        detail.contains("a GNAP error") && !detail.contains("continuation"),
+        "{detail}"
+    );
+    assert!(report.text().contains("resource read not requested"));
     assert_eq!(
         outcome(&report, "grant-request"),
         Some(Outcome::Inconclusive)
@@ -1377,6 +1392,8 @@ struct Jumping {
     jumped: Cell<bool>,
     jump: i64,
     timer_error: i64,
+    // A wall-clock change between checking a deadline and arming the timer.
+    before_timer: Cell<u64>,
 }
 
 impl Jumping {
@@ -1388,6 +1405,7 @@ impl Jumping {
             jumped: Cell::new(false),
             jump,
             timer_error: 0,
+            before_timer: Cell::new(0),
         }
     }
 }
@@ -1396,10 +1414,11 @@ impl Clock for Jumping {
         self.now.get()
     }
     fn sleep_until(&self, at: u64) -> bool {
-        self.pause(at);
-        true
+        self.now.set(self.now() - self.before_timer.replace(0));
+        self.sleep_for(at.saturating_sub(self.now()))
     }
     fn sleep_for(&self, seconds: u64) -> bool {
+        self.now.set(self.now() - self.before_timer.replace(0));
         self.pause(self.now() + seconds);
         self.elapsed
             .set(self.elapsed().saturating_add_signed(self.timer_error));
@@ -1728,6 +1747,15 @@ fn a_recoverable_first_answer_is_inconclusive() {
         &|_| {},
         live_tokens,
         &too_fast_first,
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.id == "grant-request"
+                && f.detail.contains("a GNAP error with a continuation")),
+        "{}",
+        report.text()
     );
     assert_eq!(
         outcome(&report, "grant-request"),
@@ -3869,6 +3897,437 @@ fn truncated_key_rotation_reply() {
     check_lost_rotation_reply(true, true);
 }
 
+/// As with SystemClock, sleep_for waits a relative duration, including when
+/// called partway through a wall second. Advancing this clock never blocks.
+struct FractionClock(Cell<u64>);
+impl Clock for FractionClock {
+    fn precise_poll_timing(&self) -> bool {
+        true
+    }
+    fn now(&self) -> u64 {
+        1_700_000_000 + self.0.get() / 1000
+    }
+
+    fn elapsed(&self) -> u64 {
+        self.0.get() / 1000
+    }
+
+    fn elapsed_duration(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.0.get())
+    }
+
+    fn interrupted(&self) -> bool {
+        INTERRUPTED.with(Cell::get)
+    }
+
+    fn sleep_until(&self, at: u64) -> bool {
+        self.sleep_for(at.saturating_sub(self.now()))
+    }
+
+    fn sleep_for(&self, seconds: u64) -> bool {
+        self.0.set(self.0.get() + 1000 * seconds);
+        true
+    }
+
+    fn sleep_duration(&self, delay: std::time::Duration) -> bool {
+        self.0
+            .set(self.0.get() + u64::try_from(delay.as_millis()).unwrap());
+        true
+    }
+
+    fn pause(&self, at: u64) {
+        self.sleep_until(at);
+    }
+}
+
+#[test]
+fn polling_credits_the_time_spent_showing_an_offer() {
+    for (notice, budget, expected) in [
+        (4250, 5, Some(5000)),
+        (4000, 5, Some(5000)),
+        (4250, 10, Some(5000)),
+        (5000, 5, Some(5000)),
+        (5050, 5, Some(5050)),
+        (5051, 5, None),
+        (6000, 5, None),
+        (6000, 10, Some(6000)),
+    ] {
+        let clock = FractionClock(Cell::new(0));
+        let server = server(true, false);
+        let mut plan = plan("httpsig", "EdDSA", false, false);
+        plan.wait = budget;
+        let poll_ms = Cell::new(None);
+        let (report, _) = run_on(
+            &clock,
+            &server,
+            &plan,
+            &|message| {
+                clock.0.set(notice);
+                server
+                    .complete_interaction(message.rsplit('/').next().unwrap(), clock.now())
+                    .unwrap();
+            },
+            live_tokens,
+            &|request, forward| {
+                if request.method == "POST" && request.url == "https://as.example/continue" {
+                    assert_eq!(poll_ms.replace(Some(clock.0.get())), None);
+                }
+                forward()
+            },
+        );
+        assert_eq!(poll_ms.get(), expected, "notice {notice}, budget {budget}");
+        if expected.is_none() {
+            let interaction = report
+                .findings
+                .iter()
+                .find(|f| f.id == "interaction-outcome")
+                .unwrap();
+            assert_eq!(interaction.outcome, Outcome::Inconclusive);
+            assert!(
+                interaction.detail.contains("time spent showing")
+                    && interaction.detail.contains("no poll"),
+                "{}",
+                interaction.detail
+            );
+        }
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        assert_eq!(
+            report.exit_code(),
+            if expected.is_some() { 0 } else { 2 },
+            "{}",
+            report.text()
+        );
+    }
+}
+
+#[test]
+fn an_interrupt_during_the_notice_stops_even_an_immediately_due_poll() {
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let (report, sent) = run_on(
+        &clock,
+        &server(true, false),
+        &plan("httpsig", "EdDSA", false, false),
+        &|_| {
+            clock.pause(clock.now() + 5);
+            INTERRUPTED.with(|flag| flag.set(true));
+        },
+        live_tokens,
+        &untouched,
+    );
+    INTERRUPTED.with(|flag| flag.set(false));
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[1].0, "DELETE");
+    assert_eq!(
+        outcome(&report, "operator-interrupt"),
+        Some(Outcome::Inconclusive)
+    );
+}
+
+#[test]
+fn whole_second_clocks_round_a_partial_wait_up() {
+    let clock = Virtual(Cell::new(0));
+    assert!(clock.sleep_duration(std::time::Duration::from_millis(750)));
+    assert_eq!(clock.now(), 1);
+}
+
+#[test]
+fn the_resource_wait_is_bounded_even_if_wall_time_changes_while_arming_it() {
+    for rollback in [0, 20] {
+        let clock = Jumping::by(0);
+        clock.before_timer.set(rollback);
+        let rotation = Cell::new(None);
+        let (report, _) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("httpsig", "EdDSA", true, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method == "POST" && request.url.contains("/manage/") {
+                    rotation.set(Some(clock.elapsed()));
+                }
+                forward()
+            },
+        );
+        assert_eq!(rotation.get(), Some(1), "rollback {rollback}");
+        let expected = if rollback == 0 {
+            Outcome::Passed
+        } else {
+            Outcome::Inconclusive
+        };
+        assert_eq!(outcome(&report, "resource-access"), Some(expected));
+        assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+        // A 20-second step also exceeds the separate grant cleanup budget.
+        assert_eq!(outcome(&report, "grant-revocation"), Some(expected));
+    }
+}
+
+#[test]
+fn a_resource_proof_can_wait_at_most_five_seconds_for_a_fresh_timestamp() {
+    for (rollback, expected) in [(4, Outcome::Passed), (5, Outcome::Inconclusive)] {
+        let clock = Jumping::by(0);
+        let first = Cell::new(true);
+        let (report, _) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("httpsig", "EdDSA", true, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.url == RESOURCE && first.replace(false) {
+                    clock.now.set(clock.now() - rollback);
+                }
+                response
+            },
+        );
+        assert_eq!(outcome(&report, "resource-access"), Some(Outcome::Passed));
+        assert_eq!(
+            outcome(&report, "resource-access-before-revocation"),
+            Some(expected),
+            "rollback {rollback}"
+        );
+    }
+}
+
+/// The resource fixture checks liveness alone. A 2xx there cannot tell us
+/// which key, if any, the client can use to present the token.
+#[test]
+fn resource_reads_and_management_use_the_keys_available_to_the_session() {
+    for (bearer, requested, rotate) in [
+        (true, true, true),
+        (true, false, true),
+        (false, true, true),
+        (true, true, false),
+        (false, true, false),
+        (true, false, false),
+        (false, false, false),
+    ] {
+        let (report, sent) = run_with(
+            &server(false, false),
+            &plan("httpsig", "EdDSA", requested, rotate),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.method != "POST"
+                    || (request.url != GRANT && !request.url.contains("/manage/"))
+                {
+                    return response;
+                }
+                assert_eq!(response.status, 200);
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                if bearer {
+                    body["access_token"]["flags"] = serde_json::json!(["bearer"]);
+                } else {
+                    body["access_token"]["key"] = "unresolved-resource-key".into();
+                }
+                json_answer(200, &body)
+            },
+        );
+        assert_eq!(outcome(&report, "token-issued"), Some(Outcome::Passed));
+        assert!(
+            !sent.iter().any(|(m, _, _)| m == "GET"),
+            "unexpected GET {sent:?}"
+        );
+        let expected = if requested {
+            Outcome::Inconclusive
+        } else {
+            Outcome::Skipped
+        };
+        for id in ["resource-access", "resource-access-before-revocation"] {
+            let finding = report.findings.iter().find(|f| f.id == id).unwrap();
+            assert_eq!(finding.outcome, expected);
+            assert_eq!(finding.detail.contains("presentation key"), requested);
+        }
+        check_management_without_presentation_key(&report, &sent, bearer, rotate, expected);
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        assert_eq!(
+            report.exit_code(),
+            if requested || rotate || !bearer { 2 } else { 0 }
+        );
+    }
+}
+
+fn check_management_without_presentation_key(
+    report: &gnap_conformance::cli::Report,
+    sent: &[(String, String, u64)],
+    bearer: bool,
+    rotate: bool,
+    expected: Outcome,
+) {
+    let rotation = report
+        .findings
+        .iter()
+        .find(|f| f.id == "key-rotation")
+        .unwrap();
+    if rotate {
+        assert_eq!(rotation.outcome, Outcome::Inconclusive);
+        assert!(
+            rotation.detail.contains("no key rotation request")
+                && rotation.detail.contains("presentation key"),
+            "{}",
+            rotation.detail
+        );
+    } else {
+        assert_eq!(rotation.outcome, Outcome::Skipped);
+    }
+    let posts = sent
+        .iter()
+        .filter(|(m, u, _)| m == "POST" && u.contains("/manage/"))
+        .count();
+    assert_eq!(posts, usize::from(bearer));
+    if bearer {
+        assert_eq!(outcome(report, "token-rotation"), Some(Outcome::Passed));
+        assert_eq!(outcome(report, "token-revocation"), Some(Outcome::Passed));
+        let last = report
+            .findings
+            .iter()
+            .find(|f| f.id == "revoked-token-refused")
+            .unwrap();
+        assert_eq!(last.outcome, expected);
+        assert_eq!(
+            last.detail.contains("presentation key"),
+            expected == Outcome::Inconclusive,
+            "{}",
+            last.detail
+        );
+        assert!(
+            sent.iter()
+                .any(|(m, u, _)| m == "DELETE" && u.contains("/manage/"))
+        );
+    } else {
+        assert!(
+            sent.iter().all(|(_, u, _)| !u.contains("/manage/")),
+            "unexpected management call {sent:?}"
+        );
+        assert_eq!(
+            outcome(report, "token-rotation"),
+            Some(Outcome::Inconclusive)
+        );
+        assert_eq!(
+            outcome(report, "token-revocation"),
+            Some(Outcome::Inconclusive)
+        );
+        assert_eq!(
+            outcome(report, "revoked-token-refused"),
+            Some(Outcome::Skipped)
+        );
+        let cleanup = report
+            .findings
+            .iter()
+            .find(|f| f.id == "token-cleanup")
+            .unwrap();
+        assert!(cleanup.detail.contains("may remain active"));
+        assert!(
+            !report
+                .text()
+                .contains("replacement token may remain active")
+        );
+    }
+}
+
+/// A legacy clock that rounds its readings down but waits full seconds.
+/// A 200 ms notice crossing a second boundary must never earn a full second.
+#[test]
+fn a_whole_second_clock_cannot_shorten_a_poll_by_rounding() {
+    struct Coarse(Cell<u64>);
+    impl Clock for Coarse {
+        fn now(&self) -> u64 {
+            1_700_000_000 + self.elapsed()
+        }
+        fn elapsed(&self) -> u64 {
+            self.0.get() / 1000
+        }
+        fn interrupted(&self) -> bool {
+            false
+        }
+        fn sleep_for(&self, seconds: u64) -> bool {
+            self.0.set(self.0.get() + 1000 * seconds);
+            true
+        }
+        fn sleep_until(&self, at: u64) -> bool {
+            self.sleep_for(at.saturating_sub(self.now()))
+        }
+        fn pause(&self, at: u64) {
+            self.sleep_until(at);
+        }
+    }
+    let clock = Coarse(Cell::new(900));
+    let server = server(true, false);
+    let at = Cell::new(None);
+    let (report, _) = run_on(
+        &clock,
+        &server,
+        &plan("httpsig", "EdDSA", false, false),
+        &|message| {
+            clock.0.set(1100);
+            server
+                .complete_interaction(message.rsplit('/').next().unwrap(), clock.now())
+                .unwrap();
+        },
+        live_tokens,
+        &|request, forward| {
+            if request.method == "POST" && request.url.contains("/continue") {
+                at.set(Some(clock.0.get()));
+            }
+            forward()
+        },
+    );
+    assert_eq!(
+        at.get(),
+        Some(6100),
+        "the clock must wait five full seconds"
+    );
+    assert_eq!(report.exit_code(), 0, "{}", report.text());
+}
+
+#[test]
+fn subject_alone_cannot_decide_the_requested_token_lifecycle() {
+    for pending in [false, true] {
+        let (report, sent) = run_with(
+            &server(pending, false),
+            &plan("httpsig", "EdDSA", true, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method == "POST"
+                    && request.url
+                        == if pending {
+                            "https://as.example/continue"
+                        } else {
+                            GRANT
+                        }
+                {
+                    return json_answer(
+                        200,
+                        &serde_json::json!({"subject": {"sub_ids": [{"format": "opaque", "id": "test-subject"}]}}),
+                    );
+                }
+                forward()
+            },
+        );
+        assert_eq!(sent.len(), if pending { 2 } else { 1 });
+        let grant = report
+            .findings
+            .iter()
+            .find(|f| f.id == "grant-request")
+            .unwrap();
+        assert_eq!(grant.outcome, Outcome::Passed);
+        assert_eq!(
+            outcome(&report, "token-issued"),
+            Some(Outcome::Inconclusive)
+        );
+        assert!(
+            grant
+                .detail
+                .contains(if pending { "pending" } else { "approved" })
+        );
+        assert_eq!(outcome(&report, "resource-access"), Some(Outcome::Skipped));
+        assert_eq!(report.exit_code(), 2);
+    }
+}
+
 /// A wait arms a single clock change just after the pre-signing reading.
 /// No other operation advances monotonic time between that check and send.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -4013,4 +4472,151 @@ fn an_interrupt_on_the_delete_answer_stops_the_last_read() {
 #[test]
 fn expiry_during_signing_prevents_the_get() {
     check_stopped_read(ReadEvent::Expiry);
+}
+
+/// Check the declared key IDs on the wire. The resource fixture itself
+/// checks liveness and does not verify signatures.
+#[test]
+fn the_resource_reads_follow_the_rotated_key() {
+    let ids = RefCell::new(Vec::new());
+    let (report, _) = run_with(
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, true),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            if (request.method == "POST" && request.url == GRANT)
+                || (request.method == "GET" && request.url == RESOURCE)
+            {
+                let id = request
+                    .headers
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("signature-input"))
+                    .and_then(|(_, value)| value.split_once(";keyid=\""))
+                    .and_then(|(_, rest)| rest.split_once('"'))
+                    .unwrap()
+                    .0;
+                ids.borrow_mut().push(id.to_owned());
+            }
+            forward()
+        },
+    );
+    assert_eq!(outcome(&report, "key-rotation"), Some(Outcome::Passed));
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    let ids = ids.into_inner();
+    let [grant, first, before, after] = ids.as_slice() else {
+        panic!("expected a grant and three GETs");
+    };
+    assert_eq!(first, grant);
+    assert_eq!(before, &format!("{grant}-next"), "read after key rotation");
+    assert_eq!(after, before);
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// Even a 2xx is undecidable without a successful read of the same
+/// token and key immediately before revocation.
+#[test]
+fn a_success_after_revocation_requires_prior_acceptance() {
+    let (report, sent) = run_with(
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, false),
+        &|_| {},
+        |_, live| Some(if live { 401 } else { 200 }),
+        &untouched,
+    );
+    assert_eq!(
+        sent.iter()
+            .filter(|(m, u, _)| m == "GET" && u == RESOURCE)
+            .count(),
+        3
+    );
+    assert_eq!(
+        outcome(&report, "resource-access-before-revocation"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.id == "revoked-token-refused")
+        .unwrap();
+    assert_eq!(
+        finding.outcome,
+        Outcome::Inconclusive,
+        "missing prior acceptance"
+    );
+    assert!(finding.detail.contains("prior acceptance"));
+    assert_eq!(report.exit_code(), 2);
+}
+
+/// A response with neither an approval nor a continuation can end a
+/// negotiation, even though the session returns a Pending step.
+#[test]
+fn no_pending_claim_without_a_continuation() {
+    for after_poll in [false, true] {
+        for body in [
+            serde_json::json!({}),
+            serde_json::json!({"instance_id":"example"}),
+        ] {
+            let notices = Cell::new(0);
+            let (report, sent) = run_with(
+                &server(after_poll, false),
+                &plan("httpsig", "EdDSA", false, false),
+                &|_| notices.set(notices.get() + 1),
+                live_tokens,
+                &|request, forward| {
+                    if request.method == "POST"
+                        && request.url
+                            == if after_poll {
+                                "https://as.example/continue"
+                            } else {
+                                GRANT
+                            }
+                    {
+                        return json_answer(200, &body);
+                    }
+                    forward()
+                },
+            );
+            let finding = |id| report.findings.iter().find(|f| f.id == id).unwrap();
+            let grant = finding("grant-request");
+            if after_poll {
+                assert_eq!(grant.outcome, Outcome::Passed);
+                assert!(grant.detail.contains("pending"));
+            } else {
+                assert_eq!(
+                    grant.outcome,
+                    Outcome::Inconclusive,
+                    "grant without a continuation"
+                );
+                assert!(grant.detail.contains("no approval") && !grant.detail.contains("pending"));
+            }
+            let interaction = finding("interaction-outcome");
+            assert_eq!(notices.get(), usize::from(after_poll));
+            if after_poll {
+                // In an already pending session the client rejects the same
+                // reply. Cleanup still has the original continuation.
+                assert_eq!(interaction.outcome, Outcome::Failed);
+                assert!(interaction.detail.contains("refused by the client"));
+                assert_eq!(sent.len(), 3);
+                assert_eq!(sent[2].0, "DELETE");
+                assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+                assert_eq!(report.exit_code(), 1);
+            } else {
+                assert_eq!(interaction.outcome, Outcome::Inconclusive);
+                assert!(
+                    interaction.detail.contains("no continuation")
+                        && !interaction.detail.contains("pending"),
+                    "{}",
+                    interaction.detail
+                );
+                assert_eq!(sent.len(), 1);
+                assert_eq!(
+                    outcome(&report, "grant-revocation"),
+                    Some(Outcome::NotApplicable)
+                );
+                assert_eq!(report.exit_code(), 2);
+            }
+        }
+    }
 }

@@ -23,17 +23,25 @@ gnap-conformance lifecycle https://as.example/gnap \
   --proof jwsd --alg EdDSA --access read --resource https://rs.example/files --rotate-key
 ```
 
-Use these options only with `lifecycle`. Choose `httpsig` with PS256, ES256 or EdDSA, or `jws` or `jwsd` with RS256, ES256 or EdDSA. Pass `--access` up to eight times, with a string or a JSON object for each right.
+Use these options only with `lifecycle`. Choose `httpsig` with PS256, ES256 or EdDSA, or `jws` or `jwsd` with RS256, ES256 or EdDSA. Pass `--access` up to eight times, with a nonempty string or a JSON object for each right. If a right matches a command line option, use the attached form. For example, `--access=--rotate-key` requests the literal right `--rotate-key` without enabling key rotation.
 
 The scenario requests a token with a redirect start and no finish. While the grant is pending, it polls for up to `--wait` seconds (120 by default, at most 600). It never follows the interaction link. It shows the link only if the profile allows the next poll and its delay fits in the remaining time. To appear on standard error, the link must pass the URL checks and contain only visible ASCII without spaces.
 
-With a management API, the scenario tries to rotate the token's value and then revoke it. Only HTTP 204 confirms revocation. Without a management API, the scenario can't rotate or revoke the token. The report warns if the token may remain active.
+Time spent showing an interaction counts toward the next poll's delay. The CLI measures the remaining delay with a monotonic timer. An approval without the requested token leaves the token check inconclusive, even if the AS returned subject information.
 
-With `--rotate-key`, the scenario also tries to change the key before revocation if the AS announces support. Discovery accepts up to 32 KiB. Failed discovery leaves key rotation inconclusive. A valid document that omits support or declares it false skips the check.
+With a management API and a usable signing key, the scenario tries to rotate the token's value and then revoke it. Only HTTP 204 confirms revocation. Without a management API, the scenario can't rotate or revoke the token. The report warns if the token may remain active.
 
-With `--resource`, the scenario tries a GET after issuance, just before revocation and again after confirmed revocation. Each request uses a fresh proof. The checks use the HTTP status and discard the body. A refusal after revocation counts only if the resource accepted the same token and key just before revocation.
+With `--rotate-key`, the scenario tries to change the token's key before revocation if the AS announces support and the client knows the presentation key. Discovery accepts up to 32 KiB. Failed discovery leaves key rotation inconclusive. A valid document that omits support or declares it false skips the check.
 
-For resource reads, the client counts `expires_in` from the request that obtained the token. The scenario sends each GET inside that window. To establish acceptance before revocation or refusal afterwards, the response must arrive inside it too. Expiry can explain a late refusal. A 2xx after confirmed revocation still fails the check even if it arrives late, provided the same token and key were accepted just before revocation.
+With `--resource`, the scenario tries a GET after issuance, just before revocation and again after confirmed revocation. Each request uses a fresh proof. A requested read stays inconclusive if the client has no presentation key for the token. In that case the scenario sends no GET.
+
+For a bearer token, the client can use its own key to rotate the token's value and revoke it. A bearer token has no presentation key to change. Even if the AS announces key rotation, `--rotate-key` sends no key rotation request for that token and the check stays inconclusive.
+
+If the AS supplies an explicit token key the session can't resolve, the scenario sends neither a rotation request nor a token DELETE. The token may remain active. The scenario still tries to revoke the grant if it has a usable continuation.
+
+The checks use the HTTP status and discard the body. A refusal after revocation counts only if the resource accepted the same token and key just before revocation. A 2xx after confirmed revocation then fails the check even if it arrives late.
+
+For resource reads, the client counts `expires_in` from the request that obtained the token. The scenario sends each GET inside that window. To establish acceptance before revocation or refusal afterwards, the response must arrive inside it too. A refusal that arrives later could be due to expiry alone.
 
 Cleanup counts the advertised lifetime from receipt, since a slow response can leave the token active after the client stops using it. The report checks that lifetime after the final cleanup response.
 

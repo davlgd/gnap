@@ -2,8 +2,8 @@
 //! a real exchange through the bounded transport with a loopback server.
 
 use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::process::Command;
+use std::net::{TcpListener, TcpStream};
+use std::process::{Command, Output};
 
 fn cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_gnap-conformance"))
@@ -66,7 +66,9 @@ fn usage_errors_exit_with_two_before_any_network() {
     }
     let help = cli().arg("--help").output().unwrap();
     assert_eq!(help.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&help.stdout).contains("discover"));
+    let usage = String::from_utf8_lossy(&help.stdout);
+    assert!(usage.contains("discover"));
+    assert!(usage.contains("--access=--rotate-key"));
 }
 
 #[test]
@@ -118,6 +120,7 @@ fn only_lifecycle_accepts_scenario_options_even_with_default_values() {
         &["--proof", "httpsig"],
         &["--alg", "ES256"],
         &["--access", "read"],
+        &["--access=--rotate-key"],
         &["--resource", "http://127.0.0.1:0/files"],
         &["--rotate-key"],
         &["--wait", "120"],
@@ -159,6 +162,119 @@ fn only_lifecycle_accepts_scenario_options_even_with_default_values() {
         .map(|finding| finding["outcome"].as_str().unwrap())
         .collect();
     assert_eq!(rotation, ["inconclusive"]);
+    let grant = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == "grant-request")
+        .unwrap();
+    assert_eq!(grant["outcome"], "inconclusive");
+    assert!(
+        grant["detail"]
+            .as_str()
+            .unwrap()
+            .contains("couldn't complete the grant exchange")
+    );
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn an_option_cannot_supply_a_missing_value() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}/as", listener.local_addr().unwrap());
+    let check = |options: &[&str]| {
+        let output = cli()
+            .args([
+                "lifecycle",
+                &endpoint,
+                "--allow-loopback-http",
+                "--access",
+                "read",
+            ])
+            .args(options)
+            .output()
+            .unwrap();
+        assert!(
+            matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "{options:?} opened a connection"
+        );
+        assert_eq!(output.status.code(), Some(2), "{options:?}");
+        assert!(output.stdout.is_empty(), "{options:?} printed a report");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.starts_with("gnap-conformance: an option needs a value\n"),
+            "{options:?}: {error}"
+        );
+        assert!(!error.contains("SYNTHETIC_SECRET"));
+    };
+    for flag in [
+        "--rotate-key",
+        "--json",
+        "--allow-loopback-http",
+        "--access",
+        "--access=SYNTHETIC_SECRET",
+        "--resource",
+        "--proof",
+        "--alg",
+        "--wait",
+        "--help",
+        "--version",
+        "-h",
+        "-V",
+    ] {
+        check(&["--access", flag]);
+    }
+    for option in ["--proof", "--alg", "--resource", "--wait"] {
+        check(&[option, "--json"]);
+    }
+    check(&["--access"]);
+    check(&["--access="]);
+    check(&["--access", ""]);
+}
+
+#[test]
+fn literal_access_references_reach_the_grant_unchanged() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}/as", listener.local_addr().unwrap());
+    let binary = std::thread::spawn(move || {
+        cli()
+            .args([
+                "lifecycle",
+                &endpoint,
+                "--allow-loopback-http",
+                "--json",
+                "--access=--rotate-key",
+                "--access",
+                "--read-only",
+                "--access=-V",
+                "--access=--access=read",
+                "--access",
+                "-r",
+            ])
+            .output()
+            .unwrap()
+    });
+    let mut grant = None;
+    let output = serve_while_running(&listener, binary, |stream| {
+        assert!(grant.is_none(), "unexpected second request");
+        let body = answer_request(
+            stream,
+            "POST /as",
+            "400 Bad Request",
+            r#"{"error":"invalid_client"}"#,
+        );
+        grant = Some(serde_json::from_slice::<serde_json::Value>(&body).unwrap());
+    });
+    let grant = grant.expect("missing grant request");
+    assert_eq!(
+        grant["access_token"]["access"],
+        serde_json::json!(["--rotate-key", "--read-only", "-V", "--access=read", "-r"])
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["profile"]["rotate_key"], false);
+    assert_eq!(report["profile"]["access"], 5);
     assert_eq!(output.status.code(), Some(2));
 }
 
@@ -221,9 +337,6 @@ fn an_unknown_command_takes_precedence_over_a_lifecycle_option() {
 /// would lose both the discovery document and the resource's status.
 #[test]
 fn lifecycle_uses_the_scenario_transport_for_discovery_and_resource_reads() {
-    use std::io::ErrorKind;
-    use std::time::{Duration, Instant};
-
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let root = format!("http://{}", listener.local_addr().unwrap());
@@ -268,21 +381,10 @@ fn lifecycle_uses_the_scenario_transport_for_discovery_and_resource_reads() {
             .unwrap()
     });
 
-    // A command that exits early must not strand the server in accept().
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !binary.is_finished() {
-        assert!(Instant::now() < deadline, "lifecycle timed out");
-        let (stream, _) = match listener.accept() {
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
-            }
-            result => result.unwrap(),
-        };
+    let output = serve_while_running(&listener, binary, |stream| {
         let (expected, status, body) = replies.next().expect("unexpected request");
         answer_request(stream, expected, status, &body);
-    }
-    let output = binary.join().unwrap();
+    });
     assert_eq!(replies.len(), 0, "missing lifecycle requests");
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let findings = report["findings"].as_array().unwrap();
@@ -294,7 +396,31 @@ fn lifecycle_uses_the_scenario_transport_for_discovery_and_resource_reads() {
     assert_eq!(output.status.code(), Some(0), "{report}");
 }
 
-fn answer_request(mut stream: std::net::TcpStream, expected: &str, status: &str, body: &str) {
+fn serve_while_running(
+    listener: &TcpListener,
+    binary: std::thread::JoinHandle<Output>,
+    mut respond: impl FnMut(TcpStream),
+) -> Output {
+    use std::io::ErrorKind;
+    use std::time::{Duration, Instant};
+
+    // A command that exits early must not strand the server in accept().
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !binary.is_finished() {
+        assert!(Instant::now() < deadline, "lifecycle timed out");
+        let (stream, _) = match listener.accept() {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            result => result.unwrap(),
+        };
+        respond(stream);
+    }
+    binary.join().unwrap()
+}
+
+fn answer_request(mut stream: TcpStream, expected: &str, status: &str, body: &str) -> Vec<u8> {
     use std::io::{BufRead, BufReader};
     use std::time::Duration;
 
@@ -321,7 +447,8 @@ fn answer_request(mut stream: std::net::TcpStream, expected: &str, status: &str,
             length = value.trim().parse().unwrap();
         }
     }
-    std::io::copy(&mut reader.take(length), &mut std::io::sink()).unwrap();
+    let mut request = Vec::new();
+    reader.take(length).read_to_end(&mut request).unwrap();
     // A resource read can close the connection after the headers.
     let _ = write!(
         stream,
@@ -329,4 +456,55 @@ fn answer_request(mut stream: std::net::TcpStream, expected: &str, status: &str,
              Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
+    request
+}
+
+#[test]
+fn the_profile_reports_requested_reads_even_when_the_grant_exchange_fails() {
+    for json in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let root = format!("http://{}", listener.local_addr().unwrap());
+        let binary = std::thread::spawn(move || {
+            let mut command = cli();
+            command.args([
+                "lifecycle",
+                &format!("{root}/as"),
+                "--allow-loopback-http",
+                "--access",
+                "read",
+                "--resource",
+                &format!("{root}/files"),
+            ]);
+            if json {
+                command.arg("--json");
+            }
+            command.output().unwrap()
+        });
+        let mut requests = 0;
+        let output = serve_while_running(&listener, binary, |stream| {
+            requests += 1;
+            let _ = answer_request(stream, "POST /as", "503 Service Unavailable", "");
+        });
+        assert_eq!(requests, 1);
+        assert_eq!(output.status.code(), Some(1));
+        if json {
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["profile"]["resource"], true);
+            let grant = &report["findings"][0];
+            assert_eq!(grant["id"], "grant-request");
+            assert_eq!(grant["outcome"], "failed");
+            assert!(
+                grant["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("rejected the grant response")
+            );
+        } else {
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(text.contains("resource read requested"), "{text}");
+            assert!(text.contains("SKIP  resource-access"));
+            assert!(text.contains("rejected the grant response"));
+        }
+    }
 }

@@ -168,11 +168,28 @@ pub trait Clock {
     fn now(&self) -> u64;
     /// Waits until `at`, and returns `false` if the operator interrupted.
     fn sleep_until(&self, at: u64) -> bool;
-    /// Waits for a polling delay in seconds. Return false on interruption.
+    /// Waits for a polling or resource delay in seconds. Return false on interruption.
     /// The default targets a whole Unix second, which can wake early.
     /// Override this with an interruptible monotonic timer for full delays.
     fn sleep_for(&self, seconds: u64) -> bool {
         self.sleep_until(self.now().saturating_add(seconds))
+    }
+    /// Whether [`Self::elapsed_duration`] measures time spent notifying the
+    /// operator precisely enough to subtract it from a polling delay. Leave
+    /// this false for clocks that truncate readings to whole seconds. A
+    /// partial second crossing a boundary could otherwise count as a full one.
+    fn precise_poll_timing(&self) -> bool {
+        false
+    }
+    /// Waits for the remaining part of a polling delay. Returns false on
+    /// interruption. The default rounds up to whole seconds and calls
+    /// [`Self::sleep_for`]. Override it with a monotonic timer to fit a
+    /// fractional wait into a tight polling window.
+    fn sleep_duration(&self, delay: Duration) -> bool {
+        let seconds = delay
+            .as_secs()
+            .saturating_add(u64::from(delay.subsec_nanos() != 0));
+        self.sleep_for(seconds)
     }
     /// Whether the operator interrupted.
     fn interrupted(&self) -> bool;
@@ -183,8 +200,8 @@ pub trait Clock {
     /// change of the wall clock doesn't move: deadlines use it.
     fn elapsed(&self) -> u64;
     /// Monotonic time since the same origin as [`Self::elapsed`]. Override
-    /// this for clocks with subsecond precision so cleanup measures whole
-    /// seconds between readings, even across a second boundary.
+    /// this for clocks with subsecond precision so polling and cleanup
+    /// measure whole seconds between readings, even across a second boundary.
     fn elapsed_duration(&self) -> Duration {
         Duration::from_secs(self.elapsed())
     }
@@ -302,6 +319,8 @@ const fn judged(result: &Result<impl Sized, ClientError>) -> Outcome {
     }
 }
 
+const NO_PRESENTATION_KEY: &str = "The client couldn't establish a presentation key for this token. The scenario sent no resource request for this check.";
+
 const UNCERTAIN_ROTATION: &str = "The scenario couldn't confirm rotation. A replacement token may remain active even if the previous token expires. Check its status at the AS.";
 
 const MAX_LINK_BYTES: usize = 2048;
@@ -333,7 +352,7 @@ struct Lifetime {
 #[derive(Clone)]
 struct Held {
     value: TokenValue,
-    key: Key,
+    key: Option<Key>,
     management: Option<String>,
     lifetime: Option<Lifetime>,
 }
@@ -438,6 +457,7 @@ const READ_INTERRUPTED: &str =
 /// What a resource read observed.
 enum Read {
     NotRequested,
+    NoPresentationKey,
     Interrupted,
     Unavailable,
     Expired,
@@ -498,8 +518,16 @@ impl<T: HttpTransport> Run<'_, T> {
             .as_secs()
     }
 
-    fn poll_fits(&self, wait: u64, deadline: Duration) -> bool {
-        Duration::from_secs(wait.max(1)) <= deadline.saturating_sub(self.clock.elapsed_duration())
+    /// Time spent showing the interaction also counts toward the AS's wait.
+    fn poll_delay(&self, wait: u64, deadline: Duration) -> Option<Duration> {
+        let now = self.clock.elapsed_duration();
+        let from = if self.clock.precise_poll_timing() {
+            self.continued_at
+        } else {
+            now
+        };
+        let ready = from.checked_add(Duration::from_secs(wait.max(1)))?;
+        (now <= deadline && ready <= deadline).then(|| ready.saturating_sub(now))
     }
 
     /// Wait at least a second per poll. If the wall clock moved back
@@ -507,16 +535,16 @@ impl<T: HttpTransport> Run<'_, T> {
     fn poll_time(&mut self, wait: u64, deadline: Duration) -> Option<u64> {
         let delay = wait.max(1);
         let clock = self.clock;
-        if !self.poll_fits(wait, deadline) {
+        let Some(remaining) = self.poll_delay(wait, deadline) else {
             self.push(
                 "interaction-outcome",
                 Outcome::Inconclusive,
                 CONTINUATION,
-                "The delay before the next poll exceeded the remaining time. The scenario sent no poll for this offer.",
+                "The next poll didn't fit in the remaining time, including any time spent showing the interaction. The scenario sent no poll for this offer.",
             );
             return None;
-        }
-        if !clock.sleep_for(delay) {
+        };
+        if !remaining.is_zero() && !clock.sleep_duration(remaining) {
             return None;
         }
         let mut now = clock.now();
@@ -539,6 +567,9 @@ impl<T: HttpTransport> Run<'_, T> {
                 return None;
             }
             now = clock.now();
+        }
+        if clock.interrupted() {
+            return None;
         }
         if clock.elapsed_duration() > deadline || self.seconds_since_receipt() < delay {
             self.push(
@@ -655,7 +686,14 @@ impl<T: HttpTransport> Run<'_, T> {
     fn hold_token(&mut self, token: &AccessToken, at: u64, sent: Duration) {
         self.token = Some(Held {
             value: token.value.clone(),
-            key: Arc::clone(&self.current),
+            // The session has one requested token. Keep its presentation
+            // decision with the key for the read after revocation, when
+            // signer_for can no longer look up the token.
+            key: self
+                .session
+                .signer_for(None)
+                .ok()
+                .map(|_| Arc::clone(&self.current)),
             management: token.manage.as_ref().map(|manage| manage.uri.clone()),
             lifetime: token.expires_in.map(|seconds| Lifetime {
                 session_deadline: at.saturating_add(seconds),
@@ -677,19 +715,24 @@ impl<T: HttpTransport> Run<'_, T> {
 
     /// Wait for a fresh proof second before reading the resource.
     fn present(&self, transport: &T, held: &Held, after: u64) -> Read {
-        let (token, key) = (&held.value, &held.key);
         let Some(resource) = self.plan.resource.as_ref() else {
             return Read::NotRequested;
         };
+        let Some(key) = &held.key else {
+            return Read::NoPresentationKey;
+        };
+        let token = &held.value;
         let after = after.max(self.last_read.get());
         let fresh = after.saturating_add(1);
         if self.clock.interrupted() {
             return Read::Interrupted;
         }
-        if fresh.saturating_sub(self.clock.now()) > FRESH_PROOF_WAIT {
+        // A second wall-clock read inside an absolute wait could undo the cap.
+        let delay = fresh.saturating_sub(self.clock.now());
+        if delay > FRESH_PROOF_WAIT {
             return Read::Unavailable;
         }
-        if !self.clock.sleep_until(fresh) {
+        if !self.clock.sleep_for(delay) {
             return Read::Interrupted;
         }
         let now = self.clock.now();
@@ -734,10 +777,11 @@ impl<T: HttpTransport> Run<'_, T> {
         let read = self.present(transport, held, self.clock.now());
         let (outcome, detail) = match read {
             Read::NotRequested => (Outcome::Skipped, "The plan didn't request a resource read."),
+            Read::NoPresentationKey => (Outcome::Inconclusive, NO_PRESENTATION_KEY),
             Read::Interrupted => (Outcome::Inconclusive, READ_INTERRUPTED),
             Read::Status(200..=299) => (
                 Outcome::Passed,
-                "The resource answered 2xx to the token, proven with its key.",
+                "The resource answered 2xx to a request signed with the token's presentation key.",
             ),
             Read::Status(_) => (
                 Outcome::Inconclusive,
@@ -870,19 +914,31 @@ pub fn lifecycle<T: HttpTransport>(
     run.receive_grant(&result, sent);
     // §3.6 — an error with a continuation lets the scenario poll, but the
     // request itself wasn't granted.
-    let answered = if matches!(result, Ok(Step::Recoverable(_))) {
-        Outcome::Inconclusive
-    } else {
-        judged(&result)
+    let (answered, detail) = match &result {
+        Ok(Step::Approved(_)) => (Outcome::Passed, "The AS approved the grant request."),
+        Ok(Step::Pending(response)) if response.r#continue.is_none() => (
+            Outcome::Inconclusive,
+            "The grant response contains no approval, continuation or GNAP error. Check the grant status at the AS.",
+        ),
+        Ok(Step::Pending(_)) => (Outcome::Passed, "The AS returned a pending grant."),
+        Ok(Step::Recoverable(_)) => (
+            Outcome::Inconclusive,
+            "The AS returned a GNAP error with a continuation.",
+        ),
+        Err(ClientError::Server(_)) => (
+            Outcome::Inconclusive,
+            "The AS returned a GNAP error. Its policy may have declined the request.",
+        ),
+        Err(ClientError::Parse(_) | ClientError::Protocol(_)) => (
+            Outcome::Failed,
+            "The client rejected the grant response. Check the grant status at the AS.",
+        ),
+        Err(_) => (
+            Outcome::Inconclusive,
+            "The client couldn't complete the grant exchange. Check the grant status at the AS.",
+        ),
     };
-    run.push(
-        "grant-request",
-        answered,
-        GRANT,
-        "The AS answered the grant request with an approval or a pending grant the client \
-         accepts. A GNAP error, such as an unknown client, is the AS's policy and leaves the \
-         scenario inconclusive, even when it comes with a continuation the scenario polls.",
-    );
+    run.push("grant-request", answered, GRANT, detail);
     let mut issued = false;
     let mut notices = InteractionNotices::default();
     let mut pending = None;
@@ -900,8 +956,8 @@ pub fn lifecycle<T: HttpTransport>(
     };
 
     // §5.2 — poll until approved, denied, or out of time.
-    let deadline = clock
-        .elapsed_duration()
+    let deadline = run
+        .continued_at
         .saturating_add(Duration::from_secs(plan.wait))
         .saturating_add(POLL_WAKE_SLACK);
     while !approved {
@@ -923,14 +979,14 @@ pub fn lifecycle<T: HttpTransport>(
                 "interaction-outcome",
                 Outcome::Inconclusive,
                 CONTINUATION,
-                "The grant is pending without a continuation the scenario can poll.",
+                "The AS supplied no continuation for another request. The scenario couldn't determine the interaction outcome.",
             );
             return finish(run, transport, started);
         };
         // The first offer and replacements share the same checks. A
         // callback can take time, so poll_time rechecks before sleeping.
         if let Some(response) = pending.take()
-            && run.poll_fits(wait, deadline)
+            && run.poll_delay(wait, deadline).is_some()
             && !clock.interrupted()
         {
             notices.show(&response, local, notify);
@@ -1008,9 +1064,9 @@ pub fn lifecycle<T: HttpTransport>(
         } else {
             run.push(
                 "token-issued",
-                Outcome::NotApplicable,
+                Outcome::Inconclusive,
                 GRANT,
-                "The approved grant carries no access token the scenario can use.",
+                "The AS approved the grant without the requested access token. The scenario couldn't check the token lifecycle.",
             );
         }
         return finish(run, transport, started);
@@ -1062,6 +1118,12 @@ pub fn lifecycle<T: HttpTransport>(
             Outcome::Skipped,
             KEY_ROTATION,
             "The AS doesn't announce key rotation in its discovery document.",
+        ),
+        Some(true) if run.token.as_ref().is_some_and(|token| token.key.is_none()) => run.push(
+            "key-rotation",
+            Outcome::Inconclusive,
+            KEY_ROTATION,
+            "The client couldn't establish a presentation key to change. The scenario sent no key rotation request.",
         ),
         Some(true) => {
             match generate(plan.alg, &format!("{kid}-next")) {
@@ -1176,6 +1238,7 @@ pub fn lifecycle<T: HttpTransport>(
         let read = run.present(transport, &held, clock.now());
         let (outcome, detail) = match read {
             Read::NotRequested => (Outcome::Skipped, "The plan didn't request a resource read."),
+            Read::NoPresentationKey => (Outcome::Inconclusive, NO_PRESENTATION_KEY),
             Read::Interrupted => (Outcome::Inconclusive, READ_INTERRUPTED),
             _ if !accepted => (
                 Outcome::Inconclusive,
