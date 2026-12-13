@@ -186,7 +186,7 @@ struct SessionState {
     /// How the session proves its key, settled by the first request (§7.3).
     proof: Option<SessionProof>,
     /// The key the first request presented by value, whose public JWK checks
-    /// the session's own JOSE proofs before they leave.
+    /// the initial HTTP signature or the session's JOSE proofs before sending.
     key: Option<KeyObject>,
 }
 
@@ -401,6 +401,9 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// response (§3.1), as described in [`Session::continue_grant`].
     ///
     /// # Errors
+    ///
+    /// An inline `httpsig` key must be a supported public JWK that matches
+    /// the signer. A mismatch fails locally before transport.
     ///
     /// Fails when the request cannot be signed or sent, when the response
     /// cannot be parsed, or when the AS answers something the RFC forbids in
