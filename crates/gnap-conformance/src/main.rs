@@ -1,8 +1,8 @@
 //! `gnap-conformance`: selected GNAP checks against a server, from a terminal.
 //!
-//! Each command sends only the requests it names, to the endpoint it is
-//! given, through this crate's bounded transport. The report goes to
-//! standard output, as text or as JSON. If a check fails, the command exits
+//! The C.1 command runs in memory. Network commands use this crate's
+//! bounded transport. The report goes to standard output as text or JSON.
+//! If a check fails, the command exits
 //! with 1. If none fails, it exits with 2 when any check is inconclusive or
 //! none passed. Otherwise it exits with 0. Usage and output errors also give 2.
 
@@ -14,8 +14,10 @@ use std::sync::Arc;
 
 const USAGE: &str = "\
 Usage: gnap-conformance <command> <grant-endpoint> [options]
+       gnap-conformance c1 [--json]
 
 Commands:
+  c1         check Web redirection with local SDK roles, approval and denial (no network)
   discover   send OPTIONS to the grant endpoint and check its discovery document (RFC 9635 §9)
   probe      send a malformed initial grant request and check the refusal (RFC 9635 §3.6)
   lifecycle  run one grant with a generated key: request, interaction by polling, token
@@ -173,6 +175,12 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
             Argument::Other => positional.push(argument),
         }
     }
+    if positional.first().is_some_and(|command| command == "c1") {
+        if positional.len() != 1 || local || options.is_some() {
+            return Err("c1 runs locally and accepts only --json".into());
+        }
+        return print_report(&cli::c1(unix_time()), json);
+    }
     let [command, endpoint] = positional.as_slice() else {
         return Err("a command and a grant endpoint are required".into());
     };
@@ -201,14 +209,17 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
         local,
         runtime.handle().clone(),
     );
-    let started = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    let report = check(&transport, endpoint, started);
+    let report = check(&transport, endpoint, unix_time());
     // A resolution that outlived its deadline still holds a blocking thread:
     // leave it behind rather than wait for it.
     runtime.shutdown_background();
     print_report(&report, json)
+}
+
+fn unix_time() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// The options of `lifecycle`, before validation.
@@ -242,9 +253,7 @@ struct SystemClock(
 
 impl scenario::Clock for SystemClock {
     fn now(&self) -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs())
+        unix_time()
     }
     fn sleep_until(&self, at: u64) -> bool {
         self.sleep_for(at.saturating_sub(self.now()))

@@ -508,3 +508,96 @@ fn the_profile_reports_requested_reads_even_when_the_grant_exchange_fails() {
         }
     }
 }
+
+#[test]
+fn c1_accepts_no_endpoint_or_network_or_lifecycle_option() {
+    for args in [
+        vec!["https://as.example/PRIVATE_SENTINEL"],
+        vec!["--allow-loopback-http"],
+        vec!["--access=PRIVATE_SENTINEL"],
+        vec!["--wait", "120"],
+        vec!["--alg", "PS256"],
+        vec!["--rotate-key"],
+        vec!["--resource", "https://rs.example/PRIVATE_SENTINEL"],
+    ] {
+        let output = cli().args(["c1", "--json"]).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty(), "a usage error printed a report");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("c1 runs locally and accepts only --json"));
+        assert!(!error.contains("PRIVATE_SENTINEL"));
+    }
+}
+
+#[test]
+fn c1_reports_both_outcomes_for_both_roles() {
+    let output = cli().args(["c1", "--json"]).output().unwrap();
+    assert!(output.stderr.is_empty(), "unexpected diagnostic");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema"], "gnap-conformance/1");
+    assert_eq!(report["command"], "c1");
+    assert_eq!(report["target"], "local-sdk-in-memory");
+    assert!(report.get("profile").is_none());
+    assert!(
+        report["scope"]
+            .as_str()
+            .unwrap()
+            .contains("No browser, network, independent peer")
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 36);
+    let failures = findings
+        .iter()
+        .filter(|f| f["outcome"] == "failed")
+        .map(|f| &f["id"])
+        .collect::<Vec<_>>();
+    assert!(failures.is_empty(), "failed criteria: {failures:?}");
+    for case in ["allow", "deny"] {
+        for role in ["as", "client"] {
+            for feature in [
+                "start", "finish", "sha256", "httpsig", "jwk", "ps256", "opaque", "id-token",
+                "decision",
+            ] {
+                let id = format!("c1-{case}-{role}-{feature}");
+                let finding = findings
+                    .iter()
+                    .find(|f| f["id"] == id)
+                    .expect("missing check");
+                assert_eq!(finding["outcome"], "passed", "{id}");
+                assert!(
+                    finding["reference"]
+                        .as_str()
+                        .unwrap()
+                        .ends_with("#appendix-C.1")
+                );
+                assert_ne!(finding["detail"].as_str().unwrap(), "");
+                assert_eq!(finding.as_object().unwrap().len(), 4);
+            }
+        }
+    }
+    assert_eq!(report["summary"]["passed"], 36);
+    assert_eq!(output.status.code(), Some(0));
+    // Compare fresh runs in both formats. No per-run credentials or identity
+    // values belong in a finding or in the target.
+    let text = cli().arg("c1").output().unwrap();
+    assert_eq!(text.status.code(), Some(0));
+    assert!(text.stderr.is_empty(), "unexpected diagnostic");
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("36 passed, 0 failed, 0 inconclusive"));
+    for finding in findings {
+        assert!(text.contains(finding["id"].as_str().unwrap()));
+        assert!(text.contains(finding["detail"].as_str().unwrap()));
+    }
+    for stream in [&text, &String::from_utf8(output.stdout).unwrap()] {
+        for private in [
+            "https://client.example",
+            "https://as.example",
+            "eyJ",
+            "GNAP ",
+            "interact_ref",
+            "PRIVATE KEY",
+        ] {
+            assert!(!stream.contains(private), "{private}");
+        }
+    }
+}

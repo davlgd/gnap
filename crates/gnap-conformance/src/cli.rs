@@ -5,6 +5,9 @@
 //! decided. It never says that a server conforms to GNAP: the checks are a
 //! selection, documented one by one with the clause they rely on.
 
+mod c1;
+pub use c1::c1;
+
 use crate::{Check, Status, discovery, probe};
 use gnap_client::{HttpRequest, HttpTransport};
 use serde::Serialize;
@@ -82,9 +85,9 @@ pub struct Report {
     pub tool: &'static str,
     /// The tool's version.
     pub version: &'static str,
-    /// The command that ran: `discover`, `probe`, or `lifecycle`.
+    /// The command that ran: `c1`, `discover`, `probe`, or `lifecycle`.
     pub command: &'static str,
-    /// The endpoint the command was given, which carries no credentials.
+    /// An endpoint without credentials or `local-sdk-in-memory` for `c1`.
     pub target: String,
     /// The time the command started, in seconds since the Unix epoch.
     pub started: u64,
