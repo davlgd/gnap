@@ -356,6 +356,59 @@ async fn terminal_modification_refusal_closes_continuation_but_keeps_rights() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sdk_refuses_repeat_revocation_locally() {
+    let (app, router, origin) = lab(SESSION_LIFETIME).await;
+    let id = start(&router, &origin).await;
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, revoked) = post(&router, &origin, &id, "revoke-grant").await;
+    assert_eq!(code, StatusCode::OK, "{revoked}");
+    assert_eq!(revoked["state"], "grant_revoked");
+    assert_eq!(revoked["continuation_open"], false);
+    assert_eq!(routes(&revoked), ["grant", "continue"]);
+
+    let (code, refused) = post(&router, &origin, &id, "revoke-grant").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{refused}");
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&view), ["grant", "continue"]);
+    assert_eq!(view["state"], "grant_revoked");
+    let error = refused["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("Grant revocation refused locally. The client sent no request."),
+        "{error}"
+    );
+    assert!(error.contains("offered no continuation"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sdk_refuses_stale_patch_time_locally() {
+    // POST uses the current time. Give PATCH the old start time even after
+    // the monotonic wait on the replacement offer has elapsed.
+    let start_time = now();
+    let (app, router, origin, id) = ready_at(move || start_time).await;
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, approved) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::OK, "{approved}");
+    assert_eq!(approved["state"], "approved");
+    let wait = announced_wait(&app, &id).await;
+    assert!(wait > 0);
+    tokio::time::sleep(Duration::from_secs(wait)).await;
+    assert_eq!(announced_wait(&app, &id).await, 0);
+
+    let (code, refused) = post(&router, &origin, &id, "downscope").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{refused}");
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&view), ["grant", "continue"]);
+    assert_eq!(view["continuation_wait_seconds"], 0);
+    assert_eq!(view["rights"], approved["rights"]);
+    let error = refused["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("Grant modification refused locally. The client sent no request."),
+        "{error}"
+    );
+    assert!(error.contains("wait period has not elapsed"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delayed_redirect_waits_from_receipt() {
     check_delay("start").await;
 }

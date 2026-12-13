@@ -776,7 +776,10 @@ impl ContinuationFailure {
             Self::Client(ClientError::Server(error)) => {
                 format!("AS refused grant {action} with {}", error.code.as_str())
             }
-            Self::Client(_) => format!("Grant {action} refused or AS unavailable"),
+            Self::Client(ClientError::Usage(reason)) => {
+                format!("Grant {action} refused locally. The client sent no request. {reason}")
+            }
+            Self::Client(_) => format!("Grant {action} failed."),
         }
     }
 }
@@ -2354,6 +2357,15 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
         assert!(!response.headers().contains_key("location"));
+    }
+
+    #[test]
+    fn transport_failure_does_not_claim_a_refusal_or_non_delivery() {
+        let failure = ContinuationFailure::Client(ClientError::Transport("timeout".into()));
+        assert_eq!(
+            failure.grant_action("revocation"),
+            "Grant revocation failed."
+        );
     }
 
     #[test]
