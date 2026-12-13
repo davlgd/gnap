@@ -8,7 +8,7 @@ If a rotation might have succeeded without a usable answer, the report warns abo
 
 The CLI rejects missing or empty option values before connecting. Use `--access=--rotate-key` to request a right with the same spelling as an option. The terminal profile lists the checks requested. Grant details describe the actual response, and an approval without the requested token leaves the lifecycle inconclusive.
 
-Resource checks require a presentation key known to the session. A bearer token or an unresolved binding leaves requested reads inconclusive. The scenario still tries the management and cleanup operations available to it.
+Resource checks require a presentation key known to the session. A bearer token or an unresolved binding leaves requested reads inconclusive. The client can still manage a bearer token with its own key. An unresolved token key prevents token management, but grant cleanup can still proceed.
 
 The CLI counts time spent showing an interaction toward the next poll. Resource proof waits use a bounded relative delay. For custom clocks, the new `Clock::precise_poll_timing` defaults to false to preserve full waits with whole-second readings. The new `Clock::sleep_duration` rounds up and calls `sleep_for` by default.
 

@@ -110,9 +110,9 @@ pub struct Profile {
     pub alg: &'static str,
     /// How many rights the grant requests.
     pub access: usize,
-    /// Whether the scenario reads a resource.
+    /// Whether the plan requests resource reads, even if none take place.
     pub resource: bool,
-    /// Whether the scenario changes the token's key.
+    /// Whether the plan requests a key change, even if the AS does not offer one.
     pub rotate_key: bool,
     /// The longest wait for an interaction, in seconds.
     pub wait: u64,

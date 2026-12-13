@@ -29,11 +29,13 @@ The scenario requests a token with a redirect start and no finish. While the gra
 
 Time spent showing an interaction counts toward the next poll's delay. The CLI measures the remaining delay with a monotonic timer. An approval without the requested token leaves the token check inconclusive, even if the AS returned subject information.
 
-With a management API, the scenario tries to rotate the token's value and then revoke it. Only HTTP 204 confirms revocation. Without a management API, the scenario can't rotate or revoke the token. The report warns if the token may remain active.
+With a management API and a usable signing key, the scenario tries to rotate the token's value and then revoke it. Only HTTP 204 confirms revocation. Without a management API, the scenario can't rotate or revoke the token. The report warns if the token may remain active.
 
 With `--rotate-key`, the scenario also tries to change the key before revocation if the AS announces support. Discovery accepts up to 32 KiB. Failed discovery leaves key rotation inconclusive. A valid document that omits support or declares it false skips the check.
 
-With `--resource`, the scenario tries a GET after issuance, just before revocation and again after confirmed revocation. Each request uses a fresh proof. If the session can't establish the token's presentation key, as with a bearer token, the requested read stays inconclusive and the scenario sends no GET for that check. Token management and grant cleanup remain separate.
+With `--resource`, the scenario tries a GET after issuance, just before revocation and again after confirmed revocation. Each request uses a fresh proof. If the session can't establish a presentation key, the requested read stays inconclusive and the scenario sends no GET for that check.
+
+For a bearer token, the client can still use its own key for token management. If the AS supplies an explicit token key the session can't resolve, the scenario sends neither a rotation request nor a token DELETE. The token may remain active. The scenario still tries to revoke the grant if it has a usable continuation.
 
 The checks use the HTTP status and discard the body. A refusal after revocation counts only if the resource accepted the same token and key just before revocation. A 2xx after confirmed revocation then fails the check even if it arrives late.
 
