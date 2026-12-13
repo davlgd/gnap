@@ -24,9 +24,12 @@ pub enum Outcome {
     Passed,
     /// The observed behaviour departs from what the check expects.
     Failed,
-    /// The check couldn't decide, such as when the exchange failed.
+    /// The check couldn't decide, for example because the exchange failed.
+    /// [`c1()`] also uses this outcome for steps it never reaches.
     Inconclusive,
-    /// The check didn't run: what it needs wasn't observed.
+    /// A prerequisite was missing and the check did not run.
+    /// The `lifecycle` command uses this outcome for steps it never reaches.
+    /// [`c1()`] uses [`Self::Inconclusive`] for those steps.
     Skipped,
     /// The check doesn't apply to this target or scenario.
     NotApplicable,
