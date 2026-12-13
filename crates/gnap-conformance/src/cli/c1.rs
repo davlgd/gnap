@@ -2,33 +2,38 @@
 
 use super::{Finding, Outcome, Report};
 use gnap_as::{
-    AuthorizationServer, Decision, Endpoints, Finish, KeyResolver, MemoryStorage, OsNonces, Policy,
-    ReleasedSubject, SubjectGround,
+    AuthorizationServer, Decision, Endpoints, Finish, GrantSelector, GrantStore, KeyResolver,
+    MemoryStorage, OsNonces, Policy, ReleasedSubject, SubjectGround,
 };
 use gnap_client::{ClientError, HttpRequest, HttpResponse, HttpTransport, Session, Step};
 use gnap_crypto::{
-    HashMethod, InteractionHashInput, ProofError, Ps256Signer, Ps256Verifier, Verifier,
-    httpsig::fresh_nonce, interaction_hash,
+    Expectations, HashMethod, InteractionHashInput, ProofError, Ps256Signer, Ps256Verifier,
+    SignedRequest, Verifier, httpsig::fresh_nonce, interaction_hash, verify_request,
 };
 use gnap_registry::ErrorCode;
 use gnap_subject::{Issuance, Trust};
 use gnap_types::{
-    GrantRequest, access::AccessItem, client::Client, interact::InteractCallback,
+    GrantRequest, GrantResponse, access::AccessItem, client::Client, interact::InteractCallback,
     user::SubjectResponse,
 };
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 const GRANT: &str = "https://as.example/gnap";
 const ISSUER: &str = "https://as.example";
 const INTERACTION: &str = "https://as.example/consent";
+const CONTINUATION: &str = "https://as.example/continue";
 const CALLBACK: &str = "https://client.example/return";
 const RIGHT: &str = "read";
 const KEY_BITS: usize = 2048;
 const LIFETIME: u64 = 300;
 const START: u64 = 1_700_000_000;
 const C1: &str = "https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1";
+
+const TOKEN: &str = "https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2.1";
+const DENIAL: &str = "https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6";
 
 /// Run local Web redirection checks with synthetic approval and denial.
 /// `started` timestamps the report. The exchanges use a virtual clock,
@@ -38,19 +43,42 @@ pub fn c1(started: u64) -> Report {
     let keys = Ps256Signer::generate(KEY_BITS, "client").and_then(|client| {
         Ps256Signer::generate(KEY_BITS, "issuer").map(|issuer| (client, issuer))
     });
-    run_cases(started, keys.as_ref().ok(), |_| {})
+    run_cases(started, keys.as_ref().ok(), UNCHANGED)
 }
 
-fn run_cases(
-    started: u64,
-    keys: Option<&(Ps256Signer, Ps256Signer)>,
-    adjust: fn(&mut HttpResponse),
-) -> Report {
+// Private observation points for negative controls. Requests are inspected
+// only after the AS handles them, preserving the real signatures and grants.
+#[derive(Clone, Copy)]
+struct Observe {
+    sent: fn(&mut HttpRequest, &Cell<usize>),
+    reply: fn(&mut HttpResponse),
+    offer: fn(Result<Step, ClientError>) -> Result<Step, ClientError>,
+    callback: fn(String) -> String,
+    rejection: ObserveRejection,
+}
+
+type ObserveRejection = fn(Trial, Result<(), ClientError>) -> Result<(), ClientError>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trial {
+    Altered,
+    Replay,
+}
+
+const UNCHANGED: Observe = Observe {
+    sent: |_, _| {},
+    reply: |_| {},
+    offer: std::convert::identity,
+    callback: std::convert::identity,
+    rejection: |_, result| result,
+};
+
+fn run_cases(started: u64, keys: Option<&(Ps256Signer, Ps256Signer)>, observe: Observe) -> Report {
     let mut findings = Vec::new();
     for allow in [true, false] {
         let mut case = Case::default();
         if let Some((client, issuer)) = keys {
-            let _ = case.run(client, issuer, allow, adjust);
+            let _ = case.run(client, issuer, allow, observe);
         }
         case.report(allow, &mut findings);
     }
@@ -63,7 +91,7 @@ fn run_cases(
 // Keep one slot per criterion, even when setup or an earlier step stops the run.
 // Only observations can earn a pass. Unobserved steps keep the exit code nonzero.
 macro_rules! checks {
-    ($($field:ident => $id:literal, $yes:literal $(, $no:literal)?;)+) => {
+    ($($field:ident => $id:literal, $yes:literal $(, $no:literal)? $(=> $token:ident, $denial:ident)?;)+) => {
         #[derive(Default)]
         struct Case { $($field: Option<bool>,)+ }
 
@@ -76,19 +104,21 @@ macro_rules! checks {
                         Some(false) => Outcome::Failed,
                         None => Outcome::Inconclusive,
                     },
-                    reference: C1,
+                    reference: checks!(@reference allow $(, $token, $denial)?),
                     detail: checks!(@detail allow, $yes $(, $no)?),
                 });)+
             }
         }
     };
+    (@reference $allow:ident) => { C1 };
+    (@reference $allow:ident, $token:ident, $denial:ident) => { if $allow { $token } else { $denial } };
     (@detail $allow:ident, $yes:literal, $no:literal) => { if $allow { $yes } else { $no } };
     (@detail $allow:ident, $both:literal) => { $both };
 }
 
 checks! {
-    client_start => "client-start", "Request redirect as the sole start method.";
-    as_start => "as-start", "Offer a usable redirect without releasing identity or access.";
+    client_start => "client-start", "Request redirect alone and accept the offer when valid.";
+    as_start => "as-start", "Offer a redirect usable at the first allowed continuation without releasing identity or access.";
     client_finish => "client-finish", "Request redirect finish and continue once with the returned reference.";
     as_finish => "as-finish", "Send the callback to the exact requested URI.";
     client_hash => "client-sha256", "Reject an altered hash and accept the SHA-256 callback once.";
@@ -107,9 +137,9 @@ checks! {
     as_assertion => "as-id-token", "Issue one valid ID Token for this subject, client and interaction.",
         "Withhold assertions on denial.";
     client_decision => "client-decision", "Accept one unexpired read token with a known signing key.",
-        "Recognize user_denied and retain no access token.";
+        "Recognize user_denied and retain no access token." => TOKEN, DENIAL;
     as_decision => "as-decision", "Return HTTP 200 with a read token after consent.",
-        "Return HTTP 400 with user_denied and no access or identity.";
+        "Return HTTP 400 with user_denied and no access or identity." => TOKEN, DENIAL;
 }
 
 /// Import only the key presented in the grant. Observe successful PS256
@@ -202,16 +232,63 @@ struct Local<'a> {
     server: AuthorizationServer<Consent<'a>, PresentedKey, MemoryStorage, OsNonces>,
     now: &'a Cell<u64>,
     messages: RefCell<Vec<(HttpRequest, HttpResponse)>>,
-    adjust: fn(&mut HttpResponse),
+    observe: Observe,
     verified: Rc<Cell<usize>>,
+}
+
+fn interaction_handle(interact: &gnap_types::interact::InteractResponse) -> Option<&str> {
+    interact
+        .redirect
+        .as_deref()?
+        .strip_prefix(INTERACTION)?
+        .strip_prefix('/')
+}
+
+impl Local<'_> {
+    fn offer(&self) -> Option<GrantResponse> {
+        let messages = self.messages.borrow();
+        let (_, reply) = messages.first()?;
+        if reply.status != 200 || !reply.has_json_content_type() || !reply.has_no_store() {
+            return None;
+        }
+        let offer: GrantResponse = serde_json::from_slice(&reply.body).ok()?;
+        let interact = offer.interact.as_ref()?;
+        let continuation = offer.r#continue.as_ref()?;
+        let handle = interaction_handle(interact)?;
+        let snapshot = self
+            .server
+            .storage()
+            .lookup(GrantSelector::Interaction(handle))
+            .ok()??;
+        let record = snapshot.aggregate.record;
+        (offer.error.is_none()
+            && offer.access_token.is_none()
+            && offer.subject.is_none()
+            && interact.app.is_none()
+            && interact.user_code.is_none()
+            && interact.user_code_uri.is_none()
+            && interact
+                .finish
+                .as_deref()
+                .is_some_and(|nonce| !nonce.is_empty())
+            && continuation.uri == CONTINUATION
+            && record.continuation_token.as_deref()
+                == Some(continuation.access_token.value.as_str())
+            && START.checked_add(continuation.effective_wait()).is_some()
+            && interact
+                .expires_in
+                .is_none_or(|ttl| ttl > continuation.effective_wait()))
+        .then_some(offer)
+    }
 }
 
 impl HttpTransport for Local<'_> {
     type Error = std::convert::Infallible;
 
-    fn send(&self, request: HttpRequest) -> Result<HttpResponse, Self::Error> {
+    fn send(&self, mut request: HttpRequest) -> Result<HttpResponse, Self::Error> {
         let mut response = self.server.handle(&request, self.now.get());
-        (self.adjust)(&mut response);
+        (self.observe.sent)(&mut request, &self.verified);
+        (self.observe.reply)(&mut response);
         self.messages.borrow_mut().push((request, response.clone()));
         Ok(response)
     }
@@ -223,7 +300,7 @@ impl Case {
         signer: &Ps256Signer,
         issuer: &Ps256Signer,
         allow: bool,
-        adjust: fn(&mut HttpResponse),
+        observe: Observe,
     ) -> Option<()> {
         let now = Cell::new(START);
         let owner = fresh_nonce().ok()?;
@@ -248,14 +325,14 @@ impl Case {
                 OsNonces,
                 Endpoints {
                     grant: GRANT.into(),
-                    continuation: "https://as.example/continue".into(),
+                    continuation: CONTINUATION.into(),
                     interaction: INTERACTION.into(),
                     token_management: "https://as.example/manage".into(),
                 },
             ),
             now: &now,
             messages: RefCell::default(),
-            adjust,
+            observe,
             verified,
         };
         let mut session = Session::new(&local, signer, GRANT).supporting(&["redirect"]);
@@ -269,7 +346,7 @@ impl Case {
             }}
         }))
         .ok()?;
-        let pending = session.start(&request, START);
+        let pending = (observe.offer)(session.start(&request, START));
         let sent = {
             let messages = local.messages.borrow();
             let (initial, _) = messages.first()?;
@@ -281,7 +358,7 @@ impl Case {
                 && jwk.get("alg").is_some_and(|alg| alg == "PS256"),
         );
         self.as_key = Some(local.verified.get() == 1);
-        let (reply, result) = self.redirect(&local, &mut session, pending, &sent)?;
+        let (reply, result) = self.redirect(&local, &mut session, &pending, &sent)?;
         let at = now.get();
         let trust = Trust {
             as_endpoint: GRANT,
@@ -314,34 +391,32 @@ impl Case {
         &mut self,
         local: &Local<'_>,
         session: &mut ClientSession<'_>,
-        pending: Result<Step, ClientError>,
+        pending: &Result<Step, ClientError>,
         sent: &Value,
     ) -> Option<(HttpResponse, Result<Step, ClientError>)> {
-        let Ok(Step::Pending(response)) = pending else {
-            self.as_start = Some(false);
-            return None;
-        };
         self.as_start = Some(false);
-        let interact = response.interact?;
-        let handle = interact
-            .redirect?
-            .strip_prefix(INTERACTION)?
-            .strip_prefix('/')?
-            .to_owned();
-        let continuation = response.r#continue?;
+        let offer = local.offer()?;
+        self.as_start = Some(true);
+        // Judge the server from the wire, even if a client regression makes
+        // the session reject or change a valid offer.
+        if !matches!(pending, Ok(Step::Pending(response)) if **response == offer)
+            || session.continuation() != offer.r#continue.as_ref()
+            || session.subject().is_some()
+            || session.usable_tokens(START).is_some()
+        {
+            self.client_start = Some(false);
+            return None;
+        }
+        let interact = offer.interact?;
+        let handle = interaction_handle(&interact)?;
+        let continuation = offer.r#continue?;
         let at = START.checked_add(continuation.effective_wait())?;
         local.now.set(at);
-        let Finish::Redirect { uri } = local.server.complete_interaction(&handle, at).ok()? else {
-            self.as_finish = Some(false);
+        self.as_finish = Some(false);
+        let Finish::Redirect { uri } = local.server.complete_interaction(handle, at).ok()? else {
             return None;
         };
-        self.as_start = Some(
-            response.subject.is_none()
-                && response.access_token.is_none()
-                && session.subject().is_none()
-                && session.usable_tokens(at).is_none(),
-        );
-        self.as_finish = Some(false);
+        let uri = (local.observe.callback)(uri);
         let callback = InteractCallback::from_redirect(&uri).ok()?;
         let finish = &sent["interact"]["finish"];
         self.as_finish = Some(uri.split_once('?')?.0 == CALLBACK && finish["uri"] == CALLBACK);
@@ -362,7 +437,9 @@ impl Case {
         }
 
         self.client_hash = Some(false);
-        if !validates_once(session, &callback, &uri, at) || local.messages.borrow().len() != 1 {
+        if !validates_once(session, &callback, &uri, at, local.observe)
+            || local.messages.borrow().len() != 1
+        {
             return None;
         }
         self.client_hash = Some(finish["hash_method"] == "sha-256");
@@ -389,8 +466,10 @@ impl Case {
         self.as_proof =
             Some(local.verified.get() == 2 && local.server.storage().remembered_nonces() == Ok(2));
         self.as_algorithm = Some(self.as_key == Some(true) && local.verified.get() == 2);
-        self.client_algorithm =
-            Some(self.as_algorithm == Some(true) && self.client_key == Some(true));
+        self.client_algorithm = Some(
+            self.client_key == Some(true)
+                && valid_signatures(first, second, &sent["client"]["key"]["jwk"], at),
+        );
 
         Some((reply.clone(), result))
     }
@@ -496,6 +575,38 @@ struct Final<'a> {
     at: u64,
 }
 
+// An AS verification counter alone cannot establish what the client sent.
+// Recheck the two recorded requests with a separate nonce history.
+fn valid_signatures(first: &HttpRequest, second: &HttpRequest, jwk: &Value, at: u64) -> bool {
+    let Some(key) = jwk
+        .as_object()
+        .and_then(|jwk| Ps256Verifier::from_public_jwk(jwk).ok())
+    else {
+        return false;
+    };
+    let seen = RefCell::new(HashSet::new());
+    [(first, START), (second, at)]
+        .into_iter()
+        .all(|(req, now)| {
+            verify_request(
+                &SignedRequest {
+                    method: &req.method,
+                    target_uri: &req.url,
+                    headers: &req.headers,
+                    body: req.body.as_deref(),
+                },
+                &key,
+                &Expectations {
+                    now,
+                    max_clock_skew: 0,
+                    key_id: key.expected_key_id(),
+                },
+                &|nonce: &str, _: u64| seen.borrow_mut().insert(nonce.to_owned()),
+            )
+            .is_ok()
+        })
+}
+
 fn body(request: &HttpRequest) -> Value {
     serde_json::from_slice(request.body.as_deref().unwrap_or_default()).unwrap_or_default()
 }
@@ -507,6 +618,7 @@ fn validates_once(
     callback: &InteractCallback,
     uri: &str,
     at: u64,
+    observe: Observe,
 ) -> bool {
     let mut altered = callback.clone();
     let first = if altered.hash.starts_with('A') {
@@ -516,12 +628,12 @@ fn validates_once(
     };
     altered.hash.replace_range(..1, first);
     matches!(
-        session.accept_callback(&altered, at),
+        (observe.rejection)(Trial::Altered, session.accept_callback(&altered, at)),
         Err(ClientError::Interaction(_))
     ) && matches!(session.continue_grant(at), Err(ClientError::Usage(_)))
         && session.accept_redirect(uri, at).is_ok()
         && matches!(
-            session.accept_redirect(uri, at),
+            (observe.rejection)(Trial::Replay, session.accept_redirect(uri, at)),
             Err(ClientError::Interaction(_))
         )
 }

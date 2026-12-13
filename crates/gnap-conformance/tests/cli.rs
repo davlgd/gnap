@@ -564,11 +564,15 @@ fn c1_reports_both_outcomes_for_both_roles() {
                     .find(|f| f["id"] == id)
                     .expect("missing check");
                 assert_eq!(finding["outcome"], "passed", "{id}");
-                assert!(
-                    finding["reference"]
-                        .as_str()
-                        .unwrap()
-                        .ends_with("#appendix-C.1")
+                let clause = match (feature, case) {
+                    ("decision", "allow") => "section-3.2.1",
+                    ("decision", "deny") => "section-3.6",
+                    _ => "appendix-C.1",
+                };
+                assert_eq!(
+                    finding["reference"],
+                    format!("https://www.rfc-editor.org/rfc/rfc9635.html#{clause}"),
+                    "{id}"
                 );
                 assert_ne!(finding["detail"].as_str().unwrap(), "");
                 assert_eq!(finding.as_object().unwrap().len(), 4);
