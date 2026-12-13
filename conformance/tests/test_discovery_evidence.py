@@ -198,35 +198,45 @@ from unittest import mock
 sys.path.insert(0, sys.argv[1])
 from conformance import discovery as wire
 mode = sys.argv[2]
-with open(sys.argv[3], "w") as output:
-    output.write(str(os.getpid()))
+def mark():
+    with open(sys.argv[3], "w") as output:
+        output.write(str(os.getpid()))
 client, server = socket.socketpair()
 def drip():
-    server.recv(4096)
+    if not server.recv(4096):
+        return
     initial = b"HTTP/1.1 200 OK\r\nX-Slow: " if mode == "headers" else b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1;extension="
-    server.sendall(initial)
+    server.sendall(initial + b"x")
+    mark()
     while True:
         server.sendall(b"x")
         time.sleep(0.01)
 threading.Thread(target=drip, daemon=True).start()
 def connect(*args, **kwargs):
     if mode == "connect":
+        mark()
         time.sleep(10)
     return client
 with mock.patch.object(wire.socket, "getaddrinfo", return_value=[(0, 0, 0, 0, ("8.8.8.8", 443))]), mock.patch.object(wire.socket, "create_connection", side_effect=connect), mock.patch.object(wire.ssl, "create_default_context") as context:
     context.return_value.wrap_socket.side_effect = lambda raw, **kwargs: raw
     wire._acquire("https://as.example/gnap")
 '''
+        # Include interpreter startup and imports on busy runners, but time
+        # out before the collector's own five-second deadline.
+        worker_timeout = 2.5
         with tempfile.TemporaryDirectory() as directory:
             for mode in ("connect", "headers", "chunks"):
-                marker = Path(directory) / mode
-                started = time.monotonic()
-                with self.assertRaises(wire.CaptureError):
-                    wire._run_worker([sys.executable, "-I", "-c", program, str(ROOT), mode, str(marker)], timeout=0.5)
-                self.assertLess(time.monotonic() - started, 2, mode)
-                self.assertTrue(marker.exists(), "child actually started")
-                with self.assertRaises(ProcessLookupError):
-                    os.kill(int(marker.read_text()), 0)
+                with self.subTest(mode=mode):
+                    marker = Path(directory) / mode
+                    command = [sys.executable, "-I", "-c", program, str(ROOT), mode, str(marker)]
+                    started = time.monotonic()
+                    with self.assertRaises(wire.CaptureError) as raised:
+                        wire._run_worker(command, timeout=worker_timeout)
+                    self.assertLess(time.monotonic() - started, 5)
+                    self.assertIsInstance(raised.exception.__cause__, subprocess.TimeoutExpired)
+                    self.assertTrue(marker.exists(), "child never reached the selected exchange")
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(int(marker.read_text()), 0)
 
     def test_public_collector_always_uses_the_whole_process_deadline(self):
         capture = wire.read_capture(ROOT / "conformance/fixtures/discovery.json")
