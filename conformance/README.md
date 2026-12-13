@@ -172,6 +172,24 @@ The adapter compares each input file byte for byte with the recorded Git revisio
 
 Keep previous files unchanged when you rerun a case. These local runs leave the discovery history and [published report](REPORT.md) unchanged. They establish neither interoperability nor completion of an RFC clause.
 
+## SDK results in CI
+
+The [claims job](../.github/workflows/ci.yml) runs the six cases in a fresh build. It checks the export and adds the JSON to the job summary only on success. Keep the link to the run and its attempt alongside the JSON. Share only the JSON. The private receipt and logs can contain local paths, environment details and raw output.
+
+To run the same check locally, start from the exact commit shown in the result. A pull request run can use a merge commit. Use a new file each time.
+
+```bash
+result=$(mktemp)
+python3 -B tools/sdk_evidence.py --export > "$result"
+python3 -B tools/sdk_evidence.py --verify-export < "$result"
+```
+
+To check a CI result offline, copy the JSON from the summary into a file. Preserve the indentation and final newline. Pass `--github-run` with the run ID and attempt from GitHub, for example `--github-run 125/2`. Without it, `--verify-export` expects a local result.
+
+The `sdk-observations-v1` format records the origin, Git revision, reviewed cases and their outcomes. Its `sources_sha256` hashes the adapter's sorted JSON map of repository paths to SHA-256 digests, including the runner, lockfile and pinned RFC sources. The verifier regenerates the expected text from the checkout and rejects any difference. It doesn't execute Rust tests or authenticate the run. To replay, run `--export` again and compare the results, allowing for the different origin.
+
+These observations belong outside `receipts/` and `evidence.json`. They leave the discovery report unchanged.
+
 ## Next steps
 
 Review source blocks into atomic obligations with conditions and preserved links; add named independent positive/negative wire scenarios and their executed receipts; then connect workbench reports. Complete C1/C2, RFC9767 behavior, security reviews and deployment evidence remain substantive work, not accounting checkboxes. There is intentionally no overall percentage or certificate badge.
