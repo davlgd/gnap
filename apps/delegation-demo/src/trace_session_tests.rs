@@ -86,6 +86,15 @@ pub(super) async fn timed_lab(
     reach: Option<String>,
     interaction_time: impl Fn() -> u64 + Send + 'static,
 ) -> (App, Router, String, GeneratedKeys) {
+    served_lab(lifetime, reach, interaction_time, |router| router).await
+}
+
+async fn served_lab(
+    lifetime: Duration,
+    reach: Option<String>,
+    interaction_time: impl Fn() -> u64 + Send + 'static,
+    serve: impl FnOnce(Router) -> Router,
+) -> (App, Router, String, GeneratedKeys) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let mut app = tests::test_app_at(&origin);
@@ -127,7 +136,7 @@ pub(super) async fn timed_lab(
         )
     });
     let router = application_router(app.clone(), CanonicalOrigin::parse(&origin).unwrap());
-    let served = router.clone();
+    let served = serve(router.clone());
     tokio::spawn(async move { axum::serve(listener, served).await.unwrap() });
     (app, router, origin, keys)
 }
@@ -223,17 +232,23 @@ async fn ready_session() -> (App, Router, String, String) {
 async fn ready_at(clock: impl Fn() -> u64 + Send + 'static) -> (App, Router, String, String) {
     let (app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, clock).await;
     let id = start(&router, &origin).await;
-    let finish = dispatch(&app, id.clone(), "approve".into()).await.unwrap();
+    approve_and_callback(&app, &id).await;
+    (app, router, origin, id)
+}
+
+async fn approve_and_callback(app: &App, id: &str) {
+    let finish = dispatch(app, id.to_owned(), "approve".into())
+        .await
+        .unwrap();
     let ready = dispatch(
-        &app,
-        id.clone(),
+        app,
+        id.to_owned(),
         format!("callback:{}", finish["redirect"].as_str().unwrap()),
     )
     .await
     .unwrap();
     assert_eq!(ready["state"], "ready");
     assert_eq!(ready["continuation_open"], true);
-    (app, router, origin, id)
 }
 
 /// A refusal the grant survives, such as `too_fast`, reaches the browser as
@@ -414,13 +429,60 @@ async fn sdk_refuses_stale_patch_time_locally() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn delayed_redirect_waits_from_receipt() {
-    check_delay("start").await;
+async fn time_in_transit_does_not_shorten_either_offer() {
+    // Delay only the response after the real AS has handled the request.
+    let (sent, delivered) = mpsc::channel();
+    let (app, router, origin, _) = served_lab(SESSION_LIFETIME, None, now, |router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: Request, next: Next| {
+                let sent = sent.clone();
+                async move {
+                    let path = request.uri().path().to_owned();
+                    let response = next.run(request).await;
+                    if matches!(path.as_str(), "/gnap" | "/continue") {
+                        let held = Instant::now();
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        sent.send((path, held.elapsed())).unwrap();
+                    }
+                    response
+                }
+            },
+        ))
+    })
+    .await;
+    let check_offer = |path: &str, view: &Value| {
+        let (route, held) = delivered.try_recv().unwrap();
+        assert_eq!(route, path);
+        assert!(held >= Duration::from_secs(2));
+        let wait = view["continuation_wait_seconds"].as_u64().unwrap();
+        // Both offers announce five seconds. Allow a second for scheduling.
+        assert!(
+            (4..=5).contains(&wait),
+            "{path} offered {wait} seconds after delivery"
+        );
+    };
+
+    let id = start(&router, &origin).await;
+    let pending = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&pending), ["grant"]);
+    check_offer("/gnap", &pending);
+    approve_and_callback(&app, &id).await;
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, approved) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::OK, "{approved}");
+    assert_eq!(approved["state"], "approved");
+    assert_eq!(routes(&approved), ["grant", "continue"]);
+    check_offer("/continue", &approved);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn delayed_code_waits_from_receipt() {
-    check_delay("start-code").await;
+async fn redirect_wait_survives_a_backdated_start() {
+    check_backdated_start("start").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_wait_survives_a_backdated_start() {
+    check_backdated_start("start-code").await;
 }
 
 fn assert_local_wait(code: StatusCode, refused: &Value) {
@@ -431,8 +493,8 @@ fn assert_local_wait(code: StatusCode, refused: &Value) {
     );
 }
 
-async fn check_delay(action: &str) {
-    // Simulate elapsed round-trip time without changing the AS clock.
+async fn check_backdated_start(action: &str) {
+    // Backdate only the SDK timestamp so its Unix-time guard cannot mask an early send.
     let (_app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, || now() - 10).await;
     let id = start_with(&router, &origin, action).await;
     let view = status(&router, &origin, Some(&id)).await;
