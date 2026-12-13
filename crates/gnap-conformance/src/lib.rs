@@ -203,7 +203,15 @@ fn check(
     reference: &'static str,
 ) -> Check {
     let remediation = (outcome == Some(false)).then_some(match id {
-        "message-shape" => "Check required fields and JSON types for the selected message kind. A continuation must not repeat client. Token arrays require labels. Omit access_token when there are no tokens. The SDK profile rejects empty arrays. The cited section does not explicitly forbid them. Submitted values are deliberately not echoed.",
+        "message-shape" => concat!(
+            "Check required fields and JSON types for the selected message kind. ",
+            "A continuation must not repeat client or carry existing_access_token. ",
+            "An initial grant request must not carry interact_ref. ",
+            "Omit error on success instead of sending null. ",
+            "Token arrays require labels. Omit access_token when there are no tokens. ",
+            "The SDK profile rejects empty arrays. The cited section does not explicitly forbid them. ",
+            "Submitted values are deliberately not echoed.",
+        ),
         "key-presentation" => "Supply exactly one key format. A JWK must have string alg and kid, alg must not be none, and kty must not be oct when sent by value.",
         "display-uris" | "continuation-uri" => "Replace relative URIs with absolute URIs. Do not paste a production token or private URL into this public tool.",
         "interaction-finish" => "Check finish method, absolute callback URI without fragment, and a nonempty ASCII nonce without newline.",
