@@ -105,20 +105,20 @@ def groups(root, cases):
 
 def inputs(root):
     def git(*args):
-        return subprocess.check_output(["git", *args], cwd=root)
+        return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=root)
 
     revision = git("rev-parse", "HEAD").decode().strip()
     require(not git("status", "--porcelain", "--untracked-files=all", "--", *INPUTS),
             "Commit SDK and evidence source changes before recording a run")
     # Git status can hide edits behind index flags or working-tree filters.
     # Take the file list and the raw bytes from the same immutable tree.
-    paths = git("--no-replace-objects", "ls-tree", "-r", "-z", "--name-only", revision, "--", *INPUTS)
+    paths = git("ls-tree", "-r", "-z", "--name-only", revision, "--", *INPUTS)
     hashes = {}
     for path in paths.decode().split("\0"):
         if not path:
             continue
         data = ledger.local_path(root, path).read_bytes()
-        committed = git("--no-replace-objects", "cat-file", "blob", f"{revision}:{path}")
+        committed = git("cat-file", "blob", f"{revision}:{path}")
         require(data == committed, f"Source differs from commit: {path}")
         hashes[path] = ledger.digest(data)
     require("tools/sdk_evidence.py" in hashes and "Cargo.lock" in hashes, "Missing SDK inputs")
