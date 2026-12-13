@@ -390,6 +390,152 @@ fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
 }
 
 #[test]
+fn denial_retention_needs_a_refusal_on_the_wire() {
+    let replies: &[fn(&mut HttpResponse)] = &[
+        |r| {
+            if r.status == 400 {
+                r.status = 200;
+                r.body = serde_json::to_vec(&json!({
+                    "access_token":{"value":"read-token","access":[RIGHT],"expires_in":LIFETIME},
+                    "subject":{"sub_ids":[{"format":"opaque","id":"owner"}],
+                               "assertions":[{"format":"id_token","value":"unexpected"}]}
+                }))
+                .unwrap();
+            }
+        },
+        |r| {
+            if r.status == 400 {
+                r.status = 500;
+                r.body.clear();
+            }
+        },
+        |r| {
+            if r.status == 400 {
+                r.body = br#"{"error":null}"#.to_vec();
+            }
+        },
+    ];
+    for &reply in replies {
+        let report = exercise(Observe { reply, ..UNCHANGED });
+        assert_eq!(outcome(&report, "c1-deny-as-decision"), Outcome::Failed);
+        for id in [
+            "c1-deny-client-opaque",
+            "c1-deny-client-id-token",
+            "c1-deny-client-decision",
+        ] {
+            assert_eq!(outcome(&report, id), Outcome::Inconclusive, "{id}");
+        }
+    }
+}
+
+#[test]
+fn denial_retention_checks_each_kind_of_identity_separately() {
+    fn retain(r: &mut HttpResponse, ids: bool, assertions: bool) {
+        if r.status == 400 {
+            let mut subject = json!({});
+            if ids {
+                subject["sub_ids"] = json!([{"format":"opaque","id":"owner"}]);
+            }
+            if assertions {
+                subject["assertions"] = json!([{"format":"id_token","value":"unexpected"}]);
+            }
+            r.status = 200;
+            r.body = serde_json::to_vec(&json!({"subject":subject})).unwrap();
+        }
+    }
+    let edits: [fn(&mut HttpResponse); 3] = [
+        |r| retain(r, true, false),
+        |r| retain(r, false, true),
+        |r| retain(r, true, true),
+    ];
+    for (received, (opaque, assertion)) in edits.into_iter().zip([
+        (Outcome::Failed, Outcome::Passed),
+        (Outcome::Passed, Outcome::Failed),
+        (Outcome::Failed, Outcome::Failed),
+    ]) {
+        let report = exercise(Observe {
+            received,
+            ..UNCHANGED
+        });
+        for id in [
+            "c1-deny-as-decision",
+            "c1-deny-as-opaque",
+            "c1-deny-as-id-token",
+        ] {
+            assert_eq!(outcome(&report, id), Outcome::Passed, "{id}");
+        }
+        assert_eq!(outcome(&report, "c1-deny-client-opaque"), opaque);
+        assert_eq!(outcome(&report, "c1-deny-client-id-token"), assertion);
+    }
+
+    // Even an illegal release alongside the error is still a refusal.
+    let leaked = exercise(Observe {
+        reply: |r| {
+            if r.status == 400 {
+                change(r, |v| {
+                    v["subject"] = json!({"sub_ids":[{"format":"opaque","id":"owner"}]})
+                });
+            }
+        },
+        received: |r| retain(r, true, false),
+        ..UNCHANGED
+    });
+    assert_eq!(outcome(&leaked, "c1-deny-as-opaque"), Outcome::Failed);
+    assert_eq!(outcome(&leaked, "c1-deny-client-opaque"), Outcome::Failed);
+}
+
+#[test]
+fn approval_compares_the_received_identifier_with_the_owner() {
+    let report = exercise(Observe {
+        received: |r| {
+            change(r, |v| {
+                if let Some(subject) = v.get_mut("subject") {
+                    subject["sub_ids"][0]["id"] = json!("different");
+                }
+            })
+        },
+        ..UNCHANGED
+    });
+    assert_eq!(outcome(&report, "c1-allow-client-opaque"), Outcome::Failed);
+    assert_eq!(
+        outcome(&report, "c1-allow-client-id-token"),
+        Outcome::Passed
+    );
+    assert_eq!(report.summary.failed, 1);
+}
+
+#[test]
+fn malformed_identifiers_do_not_hide_assertions_or_conflicts() {
+    fn damage(r: &mut HttpResponse, conflict: bool, malformed: bool) {
+        change(r, |v| {
+            if let Some(subject) = v.get_mut("subject") {
+                let ids = subject["sub_ids"].as_array_mut().unwrap();
+                if malformed {
+                    ids[0].as_object_mut().unwrap().remove("format");
+                }
+                if conflict {
+                    ids.push(json!({"format":"iss_sub","iss":ISSUER,"sub":"different"}));
+                }
+            }
+        });
+    }
+    let report = exercise(Observe {
+        reply: |r| damage(r, false, true),
+        ..UNCHANGED
+    });
+    assert_eq!(outcome(&report, "c1-allow-as-opaque"), Outcome::Failed);
+    assert_eq!(outcome(&report, "c1-allow-as-id-token"), Outcome::Passed);
+    assert_eq!(report.summary.failed, 1);
+    let conflicts: [fn(&mut HttpResponse); 2] =
+        [|r| damage(r, true, false), |r| damage(r, true, true)];
+    for reply in conflicts {
+        let report = exercise(Observe { reply, ..UNCHANGED });
+        assert_eq!(outcome(&report, "c1-allow-as-id-token"), Outcome::Failed);
+        no_role_failure(&report, "-client-");
+    }
+}
+
+#[test]
 fn a_denial_cannot_release_access_or_assertions_or_leave_continuation_open() {
     let edits: &[fn(&mut HttpResponse)] = &[
         |r| {

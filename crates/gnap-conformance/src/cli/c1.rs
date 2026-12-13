@@ -134,7 +134,7 @@ checks! {
     as_key => "as-jwk", "Import the presented JWK as the client's PS256 key.";
     client_algorithm => "client-ps256", "Produce verifiable PS256 signatures on both requests.";
     as_algorithm => "as-ps256", "Verify both signatures with the presented PS256 key.";
-    client_subject => "client-opaque", "Request and recognize the expected opaque identifier at this AS.",
+    client_subject => "client-opaque", "Request and retain this AS's opaque identifier for the scenario owner.",
         "Request opaque but retain no identifier on denial.";
     as_subject => "as-opaque", "Release the expected opaque identifier.", "Withhold subject identifiers on denial.";
     client_assertion => "client-id-token", "Request id_token and verify the identity with pinned trust and the session nonce.",
@@ -554,8 +554,7 @@ impl Case {
         );
         self.as_subject =
             Some(response["subject"]["sub_ids"] == json!([{"format":"opaque", "id":owner}]));
-        let identity = serde_json::from_value::<SubjectResponse>(response["subject"].clone())
-            .ok()
+        let identity = assertion_subject(&response["subject"])
             .and_then(|s| trust.verify_subject(&s, GRANT, audience, nonce, *at).ok());
         self.as_assertion = Some(identity.as_ref().is_some_and(|id| id.subject() == *owner));
         // Field checks cannot detect a malformed envelope, e.g. a duplicate field.
@@ -638,6 +637,11 @@ impl Case {
         };
         self.as_subject = Some(withheld("sub_ids"));
         self.as_assertion = Some(withheld("assertions"));
+        // Without an error on the wire there was no refusal to act on.
+        // A refusal can still leak identity beside the error.
+        if serde_json::from_value::<gnap_types::GnapError>(response["error"].clone()).is_err() {
+            return;
+        }
         self.client_subject = Some(
             session
                 .subject()
@@ -649,6 +653,21 @@ impl Case {
                 .is_none_or(|s| s.subject.assertions.is_none()),
         );
     }
+}
+
+// Only the report can recover a partial subject. The session still receives
+// the original reply. Keep every readable iss_sub for the consistency check.
+fn assertion_subject(subject: &Value) -> Option<SubjectResponse> {
+    serde_json::from_value(subject.clone()).ok().or_else(|| {
+        let mut partial: SubjectResponse =
+            serde_json::from_value(json!({"assertions":subject["assertions"]})).ok()?;
+        partial.sub_ids = subject["sub_ids"].as_array().map(|ids| {
+            ids.iter()
+                .filter_map(|id| serde_json::from_value(id.clone()).ok())
+                .collect()
+        });
+        Some(partial)
+    })
 }
 
 type ClientSession<'a> = Session<&'a Local<'a>, &'a Ps256Signer>;
