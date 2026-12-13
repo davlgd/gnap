@@ -559,3 +559,86 @@ fn a_patch_cannot_supply_a_parent_token_through_extensions() {
         assert_eq!(saved.get(field), allowed.then_some(&json!("example")));
     }
 }
+
+/// Both siblings use the same signing key. Only the management URI and
+/// credential together identify the intended token in this AS (§6).
+fn check_management_pairs(method: &str) {
+    for index in [0, 1] {
+        let (server, calls) = fixture(both(), &[], vec![]);
+        let issued = grant(&server);
+        let tokens = issued["access_token"].as_array().unwrap();
+        let target = &tokens[index];
+        let sibling = &tokens[1 - index];
+        let uri = target["manage"]["uri"].as_str().unwrap();
+        let credential = target["manage"]["access_token"]["value"].as_str().unwrap();
+        let other = sibling["manage"]["access_token"]["value"].as_str().unwrap();
+        assert_ne!(credential, other);
+        let lookup = |token: &Value| {
+            server
+                .storage()
+                .lookup(GrantSelector::AccessToken(token["value"].as_str().unwrap()))
+                .unwrap()
+        };
+        let before = lookup(target).unwrap();
+        let manage = |value, now| send(&server, method, uri, None, Some(value), now);
+
+        let refused = manage(other, 1_001);
+        assert_eq!(refused.status, 400);
+        assert!(refused.has_no_store());
+        let error: Value = serde_json::from_slice(&refused.body).unwrap();
+        assert_eq!(error["error"]["code"], "invalid_client");
+        assert_eq!(error.as_object().unwrap().len(), 1);
+        assert_eq!(calls.get(), 2);
+        for token in tokens {
+            let unchanged = lookup(token).unwrap();
+            assert_eq!(unchanged.id, before.id);
+            assert_eq!(unchanged.revision, before.revision);
+        }
+
+        let accepted = manage(credential, 1_002);
+        if method == "POST" {
+            assert_eq!(accepted.status, 200);
+            let wire: Value = serde_json::from_slice(&accepted.body).unwrap();
+            let rotated = &wire["access_token"];
+            assert_ne!(rotated["value"], target["value"]);
+            assert_eq!(rotated["label"], target["label"]);
+            assert_eq!(rotated["access"], target["access"]);
+            assert_eq!(lookup(rotated).unwrap().id, before.id);
+            assert_eq!(calls.get(), 3);
+        } else {
+            assert_eq!(accepted.status, 204);
+            assert_eq!(accepted.body, [] as [u8; 0]);
+            assert_eq!(calls.get(), 2);
+            // §6.2 recommends success on replay. This store has retired
+            // the handle and its binding, so it cannot authenticate a repeat.
+            let repeat = manage(credential, 1_003);
+            assert_eq!(repeat.status, 400);
+            let body: Value = serde_json::from_slice(&repeat.body).unwrap();
+            assert_eq!(body, error);
+        }
+        assert!(lookup(target).is_none());
+        let after = lookup(sibling).unwrap();
+        assert_eq!(after.id, before.id);
+        let handle = sibling["manage"]["uri"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap();
+        let kept = &after.aggregate.tokens[handle];
+        let previous = &before.aggregate.tokens[handle];
+        assert_eq!(kept.token, previous.token);
+        assert_eq!(kept.issued_at, previous.issued_at);
+        assert_eq!(kept.management_token, previous.management_token);
+    }
+}
+
+#[test]
+fn value_rotation_requires_the_management_credential_of_that_sibling() {
+    check_management_pairs("POST");
+}
+
+#[test]
+fn deletion_requires_the_management_credential_of_that_sibling() {
+    check_management_pairs("DELETE");
+}
