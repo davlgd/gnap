@@ -174,6 +174,16 @@ pub trait Clock {
     fn sleep_for(&self, seconds: u64) -> bool {
         self.sleep_until(self.now().saturating_add(seconds))
     }
+    /// Waits for the remaining part of a polling delay. Returns false on
+    /// interruption. The default rounds up to whole seconds and calls
+    /// [`Self::sleep_for`]. Override it with a monotonic timer to fit a
+    /// fractional wait into a tight polling window.
+    fn sleep_duration(&self, delay: Duration) -> bool {
+        let seconds = delay
+            .as_secs()
+            .saturating_add(u64::from(delay.subsec_nanos() != 0));
+        self.sleep_for(seconds)
+    }
     /// Whether the operator interrupted.
     fn interrupted(&self) -> bool;
     /// Waits until `at` even after an interruption. Cleanup can correct
@@ -451,8 +461,13 @@ impl<T: HttpTransport> Run<'_, T> {
             .as_secs()
     }
 
-    fn poll_fits(&self, wait: u64, deadline: Duration) -> bool {
-        Duration::from_secs(wait.max(1)) <= deadline.saturating_sub(self.clock.elapsed_duration())
+    /// Time spent showing the interaction also counts toward the AS's wait.
+    fn poll_delay(&self, wait: u64, deadline: Duration) -> Option<Duration> {
+        let now = self.clock.elapsed_duration();
+        let ready = self
+            .continued_at
+            .checked_add(Duration::from_secs(wait.max(1)))?;
+        (now <= deadline && ready <= deadline).then(|| ready.saturating_sub(now))
     }
 
     /// Wait at least a second per poll. If the wall clock moved back
@@ -460,7 +475,7 @@ impl<T: HttpTransport> Run<'_, T> {
     fn poll_time(&mut self, wait: u64, deadline: Duration) -> Option<u64> {
         let delay = wait.max(1);
         let clock = self.clock;
-        if !self.poll_fits(wait, deadline) {
+        let Some(remaining) = self.poll_delay(wait, deadline) else {
             self.push(
                 "interaction-outcome",
                 Outcome::Inconclusive,
@@ -468,8 +483,8 @@ impl<T: HttpTransport> Run<'_, T> {
                 "The delay before the next poll exceeded the remaining time. The scenario sent no poll for this offer.",
             );
             return None;
-        }
-        if !clock.sleep_for(delay) {
+        };
+        if !remaining.is_zero() && !clock.sleep_duration(remaining) {
             return None;
         }
         let mut now = clock.now();
@@ -492,6 +507,9 @@ impl<T: HttpTransport> Run<'_, T> {
                 return None;
             }
             now = clock.now();
+        }
+        if clock.interrupted() {
+            return None;
         }
         if clock.elapsed_duration() > deadline || self.seconds_since_receipt() < delay {
             self.push(
@@ -849,8 +867,8 @@ pub fn lifecycle<T: HttpTransport>(
     };
 
     // §5.2 — poll until approved, denied, or out of time.
-    let deadline = clock
-        .elapsed_duration()
+    let deadline = run
+        .continued_at
         .saturating_add(Duration::from_secs(plan.wait))
         .saturating_add(POLL_WAKE_SLACK);
     while !approved {
@@ -879,7 +897,7 @@ pub fn lifecycle<T: HttpTransport>(
         // The first offer and replacements share the same checks. A
         // callback can take time, so poll_time rechecks before sleeping.
         if let Some(response) = pending.take()
-            && run.poll_fits(wait, deadline)
+            && run.poll_delay(wait, deadline).is_some()
             && !clock.interrupted()
         {
             notices.show(&response, local, notify);

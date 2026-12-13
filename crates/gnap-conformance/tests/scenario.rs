@@ -3568,3 +3568,118 @@ fn cleanup_uses_elapsed_lifetime_even_when_a_retry_is_impossible_or_slow() {
         }
     }
 }
+
+/// As with SystemClock, sleep_for waits a relative duration, including when
+/// called partway through a wall second. Advancing this clock never blocks.
+struct FractionClock(Cell<u64>);
+impl Clock for FractionClock {
+    fn now(&self) -> u64 {
+        1_700_000_000 + self.0.get() / 1000
+    }
+
+    fn elapsed(&self) -> u64 {
+        self.0.get() / 1000
+    }
+
+    fn elapsed_duration(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.0.get())
+    }
+
+    fn interrupted(&self) -> bool {
+        INTERRUPTED.with(Cell::get)
+    }
+
+    fn sleep_until(&self, at: u64) -> bool {
+        self.sleep_for(at.saturating_sub(self.now()))
+    }
+
+    fn sleep_for(&self, seconds: u64) -> bool {
+        self.0.set(self.0.get() + 1000 * seconds);
+        true
+    }
+
+    fn sleep_duration(&self, delay: std::time::Duration) -> bool {
+        self.0
+            .set(self.0.get() + u64::try_from(delay.as_millis()).unwrap());
+        true
+    }
+
+    fn pause(&self, at: u64) {
+        self.sleep_until(at);
+    }
+}
+
+#[test]
+fn polling_credits_the_time_spent_showing_an_offer() {
+    for (notice, budget, expected) in [
+        (4250, 5, Some(5000)),
+        (4000, 5, Some(5000)),
+        (4250, 10, Some(5000)),
+        (5000, 5, Some(5000)),
+        (5050, 5, Some(5050)),
+        (5051, 5, None),
+        (6000, 10, Some(6000)),
+    ] {
+        let clock = FractionClock(Cell::new(0));
+        let server = server(true, false);
+        let mut plan = plan("httpsig", "EdDSA", false, false);
+        plan.wait = budget;
+        let poll_ms = Cell::new(None);
+        let (report, _) = run_on(
+            &clock,
+            &server,
+            &plan,
+            &|message| {
+                clock.0.set(notice);
+                server
+                    .complete_interaction(message.rsplit('/').next().unwrap(), clock.now())
+                    .unwrap();
+            },
+            live_tokens,
+            &|request, forward| {
+                if request.method == "POST" && request.url == "https://as.example/continue" {
+                    assert_eq!(poll_ms.replace(Some(clock.0.get())), None);
+                }
+                forward()
+            },
+        );
+        assert_eq!(poll_ms.get(), expected, "notice {notice}, budget {budget}");
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        assert_eq!(
+            report.exit_code(),
+            if expected.is_some() { 0 } else { 2 },
+            "{}",
+            report.text()
+        );
+    }
+}
+
+#[test]
+fn an_interrupt_during_the_notice_stops_even_an_immediately_due_poll() {
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let (report, sent) = run_on(
+        &clock,
+        &server(true, false),
+        &plan("httpsig", "EdDSA", false, false),
+        &|_| {
+            clock.pause(clock.now() + 5);
+            INTERRUPTED.with(|flag| flag.set(true));
+        },
+        live_tokens,
+        &untouched,
+    );
+    INTERRUPTED.with(|flag| flag.set(false));
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[1].0, "DELETE");
+    assert_eq!(
+        outcome(&report, "operator-interrupt"),
+        Some(Outcome::Inconclusive)
+    );
+}
+
+#[test]
+fn whole_second_clocks_round_a_partial_wait_up() {
+    let clock = Virtual(Cell::new(0));
+    assert!(clock.sleep_duration(std::time::Duration::from_millis(750)));
+    assert_eq!(clock.now(), 1);
+}

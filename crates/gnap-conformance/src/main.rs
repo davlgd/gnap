@@ -207,8 +207,11 @@ impl scenario::Clock for SystemClock {
         self.sleep_for(at.saturating_sub(self.now()))
     }
     fn sleep_for(&self, seconds: u64) -> bool {
-        let delay = std::time::Duration::from_secs(seconds.min(scenario::MAX_WAIT));
-        let until = std::time::Instant::now() + delay;
+        self.sleep_duration(std::time::Duration::from_secs(seconds))
+    }
+    fn sleep_duration(&self, delay: std::time::Duration) -> bool {
+        let cap = std::time::Duration::from_secs(scenario::MAX_WAIT);
+        let until = std::time::Instant::now() + delay.min(cap);
         while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
             if left.is_zero() || self.interrupted() {
                 break;
@@ -359,6 +362,15 @@ mod tests {
         let before = Instant::now();
         assert!(!clock.sleep_for(5));
         assert!(before.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_timer_waits_for_a_fraction_of_a_second() {
+        let clock = SystemClock(std::sync::Arc::default(), Instant::now());
+        let delay = Duration::from_millis(25);
+        let before = Instant::now();
+        assert!(clock.sleep_duration(delay));
+        assert!(before.elapsed() >= delay);
     }
 
     #[test]
