@@ -312,6 +312,8 @@ const fn judged(result: &Result<impl Sized, ClientError>) -> Outcome {
     }
 }
 
+const NO_PRESENTATION_KEY: &str = "The client couldn't establish a presentation key for this token. The scenario sent no resource request for this check.";
+
 const UNCERTAIN_ROTATION: &str = "The scenario couldn't confirm rotation. A replacement token may remain active even if the previous token expires. Check its status at the AS.";
 
 const MAX_LINK_BYTES: usize = 2048;
@@ -343,7 +345,7 @@ struct Lifetime {
 #[derive(Clone)]
 struct Held {
     value: TokenValue,
-    key: Key,
+    key: Option<Key>,
     management: Option<String>,
     lifetime: Option<Lifetime>,
 }
@@ -404,6 +406,7 @@ impl InteractionNotices {
 /// What a resource read observed.
 enum Read {
     NotRequested,
+    NoPresentationKey,
     Unavailable,
     Status(u16),
 }
@@ -645,7 +648,14 @@ impl<T: HttpTransport> Run<'_, T> {
     fn hold_token(&mut self, token: &AccessToken, at: u64, sent: Duration) {
         self.token = Some(Held {
             value: token.value.clone(),
-            key: Arc::clone(&self.current),
+            // The session has one requested token. Keep its presentation
+            // decision with the key for the read after revocation, when
+            // signer_for can no longer look up the token.
+            key: self
+                .session
+                .signer_for(None)
+                .ok()
+                .map(|_| Arc::clone(&self.current)),
             management: token.manage.as_ref().map(|manage| manage.uri.clone()),
             lifetime: token.expires_in.map(|seconds| Lifetime {
                 session_deadline: at.saturating_add(seconds),
@@ -667,10 +677,13 @@ impl<T: HttpTransport> Run<'_, T> {
 
     /// Wait for a fresh proof second before reading the resource.
     fn present(&self, transport: &T, held: &Held, after: u64) -> Read {
-        let (token, key) = (&held.value, &held.key);
         let Some(resource) = self.plan.resource.as_ref() else {
             return Read::NotRequested;
         };
+        let Some(key) = &held.key else {
+            return Read::NoPresentationKey;
+        };
+        let token = &held.value;
         let after = after.max(self.last_read.get());
         let fresh = after.saturating_add(1);
         // A second wall-clock read inside an absolute wait could undo the cap.
@@ -706,9 +719,10 @@ impl<T: HttpTransport> Run<'_, T> {
         let read = self.present(transport, held, self.clock.now());
         let (outcome, detail) = match read {
             Read::NotRequested => (Outcome::Skipped, "The plan didn't request a resource read."),
+            Read::NoPresentationKey => (Outcome::Inconclusive, NO_PRESENTATION_KEY),
             Read::Status(200..=299) => (
                 Outcome::Passed,
-                "The resource answered 2xx to the token, proven with its key.",
+                "The resource answered 2xx to a request signed with the token's presentation key.",
             ),
             Read::Status(_) => (
                 Outcome::Inconclusive,
@@ -1146,6 +1160,7 @@ pub fn lifecycle<T: HttpTransport>(
         let read = run.present(transport, &held, clock.now());
         let (outcome, detail) = match read {
             Read::NotRequested => (Outcome::Skipped, "The plan didn't request a resource read."),
+            Read::NoPresentationKey => (Outcome::Inconclusive, NO_PRESENTATION_KEY),
             _ if !accepted => (
                 Outcome::Inconclusive,
                 "The scenario couldn't establish prior acceptance of the same token and key.",

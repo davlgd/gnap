@@ -3747,3 +3747,59 @@ fn a_resource_proof_can_wait_at_most_five_seconds_for_a_fresh_timestamp() {
         );
     }
 }
+
+/// The resource fixture checks liveness alone. A 2xx there cannot tell us
+/// which key, if any, the client can use to present the token.
+#[test]
+fn resource_reads_require_a_presentation_key_but_cleanup_is_independent() {
+    for (bearer, requested) in [(true, true), (false, true), (true, false)] {
+        let (report, sent) = run_with(
+            &server(false, false),
+            &plan("httpsig", "EdDSA", requested, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.method != "POST"
+                    || (request.url != GRANT && !request.url.contains("/manage/"))
+                {
+                    return response;
+                }
+                assert_eq!(response.status, 200);
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                if bearer {
+                    body["access_token"]["flags"] = serde_json::json!(["bearer"]);
+                } else {
+                    body["access_token"]["key"] = "unresolved-resource-key".into();
+                }
+                json_answer(200, &body)
+            },
+        );
+        assert_eq!(outcome(&report, "token-issued"), Some(Outcome::Passed));
+        assert!(
+            !sent.iter().any(|(m, _, _)| m == "GET"),
+            "unexpected GET {sent:?}"
+        );
+        let expected = if requested {
+            Outcome::Inconclusive
+        } else {
+            Outcome::Skipped
+        };
+        for id in ["resource-access", "resource-access-before-revocation"] {
+            let finding = report.findings.iter().find(|f| f.id == id).unwrap();
+            assert_eq!(finding.outcome, expected);
+            assert_eq!(finding.detail.contains("presentation key"), requested);
+        }
+        if bearer {
+            assert_eq!(outcome(&report, "token-rotation"), Some(Outcome::Passed));
+            assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+            assert_eq!(outcome(&report, "revoked-token-refused"), Some(expected));
+            assert!(
+                sent.iter()
+                    .any(|(m, u, _)| m == "DELETE" && u.contains("/manage/"))
+            );
+        }
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        assert_eq!(report.exit_code(), if requested { 2 } else { 0 });
+    }
+}
