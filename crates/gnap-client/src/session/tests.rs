@@ -599,26 +599,32 @@ fn null_fields_in_errors_do_not_end_a_grant() {
 }
 
 #[test]
-fn an_approved_poll_refuses_too_fast_with_a_replacement_continuation() {
+fn approved_poll_and_deletion_refuse_too_fast_with_a_replacement_continuation() {
     let key = signer();
-    let transport = Script::new(vec![
-        Ok(response(200, APPROVED)),
-        Ok(response(
-            400,
-            r#"{"error":"too_fast","continue":{"uri":"https://as.example/new","access_token":{"value":"replacement"},"wait":5}}"#,
-        )),
-    ]);
-    let mut session = Session::new(&transport, &key, ENDPOINT);
-    session.start(&request(), 1000).unwrap();
-    assert_eq!(session.state(), State::Approved);
-    let before = session.protocol.clone();
-    let result = session.continue_grant(1005);
-    assert_eq!(transport.seen.borrow()[1].method, "POST");
-    assert!(
-        matches!(&result, Err(ClientError::Protocol(reason)) if reason.contains("§3.6")),
-        "{result:?}"
-    );
-    assert_eq!(session.protocol, before);
+    for method in ["POST", "DELETE"] {
+        let transport = Script::new(vec![
+            Ok(response(200, APPROVED)),
+            Ok(response(
+                400,
+                r#"{"error":"too_fast","continue":{"uri":"https://as.example/new","access_token":{"value":"replacement"},"wait":5}}"#,
+            )),
+        ]);
+        let mut session = Session::new(&transport, &key, ENDPOINT);
+        session.start(&request(), 1000).unwrap();
+        assert_eq!(session.state(), State::Approved);
+        let before = session.protocol.clone();
+        let result = if method == "POST" {
+            session.continue_grant(1005).map(drop)
+        } else {
+            session.revoke_grant(1005)
+        };
+        assert_eq!(transport.seen.borrow()[1].method, method);
+        assert!(
+            matches!(&result, Err(ClientError::Protocol(reason)) if reason.contains("§3.6")),
+            "{result:?}"
+        );
+        assert_eq!(session.protocol, before);
+    }
 }
 
 #[test]

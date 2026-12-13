@@ -17,8 +17,15 @@ pub struct ResourceServerObject {
     /// The RS's key, never the requesting client instance's key.
     pub key: Key,
     /// Extensions retained for the AS to evaluate, not silently discard.
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "identity_extensions")]
     pub extra: Map<String, Value>,
+}
+
+fn identity_extensions<S: serde::Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    crate::message::serialize_extensions(extra, serializer, &["key"])
 }
 
 crate::object_or_reference!(

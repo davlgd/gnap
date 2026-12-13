@@ -186,7 +186,7 @@ struct SessionState {
     /// How the session proves its key, settled by the first request (§7.3).
     proof: Option<SessionProof>,
     /// The key the first request presented by value, whose public JWK checks
-    /// the session's own JOSE proofs before they leave.
+    /// the initial HTTP signature or the session's JOSE proofs before sending.
     key: Option<KeyObject>,
 }
 
@@ -402,6 +402,9 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     ///
     /// # Errors
     ///
+    /// An inline `httpsig` key must be a supported public JWK that matches
+    /// the signer. A mismatch fails locally before transport.
+    ///
     /// Fails when the request cannot be signed or sent, when the response
     /// cannot be parsed, or when the AS answers something the RFC forbids in
     /// the state its answer implies.
@@ -452,15 +455,18 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
 
         let body = serde_json::to_vec(request)
             .map_err(|e| ClientError::Usage(format!("serializing the request: {e}")))?;
-        let http = Self::signed_request(
-            proof,
-            "POST",
-            &self.endpoint.clone(),
-            Some(body),
-            None,
-            &self.signer,
-            now,
-        )?;
+        let http = HttpRequest::new("POST", &self.endpoint);
+        let http = match (proof, self.protocol.key.as_ref()) {
+            (SessionProof::Httpsig, Some(key)) => {
+                crate::sign_request_with_key(http.json_body(body), &self.signer, key, None, now)?
+            }
+            (SessionProof::Httpsig, None) => {
+                crate::sign_request(http.json_body(body), &self.signer, None, now)?
+            }
+            (SessionProof::Jose(method), _) => {
+                crate::signing::sign_jose(http, method, Some(body), &self.signer, None, now)?
+            }
+        };
         if let (SessionProof::Jose(method), Some(presented)) = (proof, presented.as_ref()) {
             crate::signing::check_jose_proof(&http, method, presented, now)?;
         }
@@ -704,6 +710,9 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// # Errors
     /// Fails when no continuation is offered, a state/wait guard refuses the
     /// request, the exchange fails, or the response does not confirm revocation.
+    /// On an approved grant, `too_fast` with a continuation returns
+    /// [`ClientError::Protocol`] (§3.6). The session retains its previous
+    /// continuation, which the AS may already have replaced.
     pub fn revoke_grant(&mut self, now: u64) -> Result<(), ClientError> {
         self.transaction(|session| session.revoke_grant_inner(now))
     }

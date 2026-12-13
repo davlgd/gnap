@@ -44,6 +44,61 @@ pub fn sign_request(
     sign_request_labelled(request, signer, token, now, "sig1")
 }
 
+/// Signs as [`sign_request`] does and checks the result against a public JWK.
+///
+/// Use this when presenting an `httpsig` key by value. Supply the same key
+/// in the message. This helper checks the supplied key and signature, without
+/// interpreting the request body or authenticating the remote endpoint.
+///
+/// # Errors
+///
+/// Returns [`ClientError::Usage`] for an unsupported declaration, a key
+/// mismatch or a signature that fails local verification. Signing can also
+/// fail as described in [`sign_request`].
+pub fn sign_request_with_key(
+    request: HttpRequest,
+    signer: &(impl Signer + ?Sized),
+    key: &gnap_types::key::KeyObject,
+    token: Option<&TokenValue>,
+    now: u64,
+) -> Result<HttpRequest, ClientError> {
+    use gnap_crypto::verify::{Expectations, verify_request};
+    let usage = |reason: &str| ClientError::Usage(format!("key: {reason}"));
+    key.validate()
+        .map_err(|e| ClientError::Usage(e.to_string()))?;
+    if !gnap_crypto::httpsig::supports_parameters(key, signer.algorithm()) {
+        return Err(usage(
+            "unsupported or inconsistent httpsig parameters (RFC 9635 §7.3.1)",
+        ));
+    }
+    let jwk = key
+        .jwk
+        .as_ref()
+        .ok_or_else(|| usage("expected a public JWK"))?;
+    let public = PublicKey::for_httpsig(jwk).map_err(|e| ClientError::Usage(e.to_string()))?;
+    if public.algorithm() != signer.algorithm() {
+        return Err(usage("JWK algorithm differs from the signer's algorithm"));
+    }
+    if key.jwk_key_id() != Some(signer.key_id()) {
+        return Err(usage("JWK kid differs from the signer's key identifier"));
+    }
+    let outgoing = sign_request(request, signer, token, now)?;
+    // Verify only our own freshly generated signature. The receiver maintains
+    // its independent replay cache.
+    verify_request(
+        &signed_view(&outgoing),
+        &public,
+        &Expectations {
+            now,
+            max_clock_skew: 0,
+            key_id: key.jwk_key_id(),
+        },
+        &|_: &str, _: u64| true,
+    )
+    .map_err(|_| usage("the signer's proof doesn't verify under the presented JWK"))?;
+    Ok(outgoing)
+}
+
 /// [`sign_request`] with a chosen signature label.
 ///
 /// The label names the signature within `Signature-Input` and `Signature`
@@ -137,14 +192,8 @@ pub(crate) fn session_proof(
         return Ok((SessionProof::Httpsig, None));
     };
     let jose = match key.proof.method() {
-        KeyProofingMethod::Httpsig => {
-            if !gnap_crypto::httpsig::supports_parameters(key, signer.algorithm()) {
-                return Err(ClientError::Usage(
-                    "client.key.proof: unsupported or inconsistent httpsig parameters (RFC 9635 §7.3.1)".into(),
-                ));
-            }
-            return Ok((SessionProof::Httpsig, None));
-        }
+        // A by-value HTTP key is checked by sign_request_with_key.
+        KeyProofingMethod::Httpsig => return Ok((SessionProof::Httpsig, None)),
         KeyProofingMethod::Jws => JwsMethod::Jws,
         KeyProofingMethod::Jwsd => JwsMethod::Jwsd,
         other => {
@@ -265,7 +314,7 @@ pub(crate) fn jose_request(
     request
 }
 
-/// The request as the JOSE verifiers read it.
+/// The request as the HTTP signature and JOSE verifiers read it.
 pub(crate) fn signed_view(request: &HttpRequest) -> SignedRequest<'_> {
     SignedRequest {
         method: &request.method,

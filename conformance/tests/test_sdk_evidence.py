@@ -73,6 +73,17 @@ class SdkEvidenceTests(unittest.TestCase):
             self.assertEqual(after["revision"], git("rev-parse", "HEAD"))
             self.assertNotEqual(before["revision"], after["revision"])
             self.assertEqual(after["sources"][name], hashlib.sha256(changed).hexdigest())
+            for flag in ["skip-worktree", "assume-unchanged"]:
+                with self.subTest(flag=flag):
+                    git("update-index", f"--{flag}", name)
+                    (root / name).write_bytes(b"hidden edit")
+                    self.assertEqual(git("status", "--porcelain"), "")
+                    with self.assertRaisesRegex(sdk.ledger.LedgerError, "Source differs from commit"):
+                        sdk.inputs(root)
+                    (root / name).write_bytes(changed)
+                    git("update-index", f"--no-{flag}", name)
+                    self.assertEqual(sdk.inputs(root), after)
+
             (root / "crates/new.rs").write_text("untracked", encoding="utf-8")
             with self.assertRaisesRegex(sdk.ledger.LedgerError, "Commit SDK"):
                 sdk.inputs(root)
@@ -161,11 +172,51 @@ class SdkEvidenceTests(unittest.TestCase):
                 ("inputs", {**snapshot, "revision": "b" * 40}),
                 ("inputs", {**snapshot, "cases": sdk.CASES[1:]}),
                 ("inputs", {**snapshot, "sources": {"Cargo.lock": "1" * 64}}),
+                ("environment", {**receipt["environment"], "rustc": " "}),
+                ("environment", {"system": "fixture"}),
                 ("runner", "python-unittest-v1"), ("started", True), ("finished", float("inf")), ("finished", 0), ("results", {}),
                 ("results", {**receipt["results"], "gnap-client/lib": result(["other"])}),
             ]:
                 with self.subTest(field=key), self.assertRaises(sdk.ledger.LedgerError):
                     sdk.verify(ROOT, {**receipt, key: value})
+
+    def test_command_preserves_failed_runs_and_verifies_a_successful_receipt(self):
+        def command(*args):
+            with mock.patch.object(sys, "argv", ["sdk_evidence.py", *args]), \
+                    mock.patch.object(sys, "stdout", new_callable=io.StringIO) as stdout, \
+                    mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr:
+                code = sdk.main()
+            return code, stdout.getvalue(), stderr.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "conformance").mkdir()
+            (root / "Cargo.lock").write_bytes(b"fixture")
+            snapshot = {"sources": {"Cargo.lock": sdk.ledger.digest(b"fixture")}, "revision": "a" * 40}
+            with mock.patch.object(sdk, "ROOT", root), \
+                    mock.patch.object(sdk, "groups", return_value={("gnap-client", "lib"): ["example"]}), \
+                    mock.patch.object(sdk, "inputs", return_value=snapshot), \
+                    mock.patch.object(sdk.subprocess, "check_output", return_value="fixture"), \
+                    mock.patch.object(sdk.subprocess, "run") as cargo:
+                cargo.return_value = mock.Mock(returncode=101, stdout="failed")
+                code, output, error = command()
+                self.assertEqual(code, 1)
+                self.assertIn("Cargo failed", error)
+                self.assertNotIn("Verified", output)
+                failed = root / output.strip()
+                preserved = failed.read_bytes()
+                self.assertEqual(sdk.ledger.read_json(failed)["results"]["gnap-client/lib"]["exit"], 101)
+                self.assertEqual(command("--verify", output.strip())[0], 1)
+
+                cargo.return_value = mock.Mock(returncode=0, stdout=result(["example"])["stdout"])
+                code, output, error = command()
+                self.assertEqual(code, 0, error)
+                self.assertIn("Verified", output)
+                path = output.splitlines()[0]
+                self.assertNotEqual(root / path, failed)
+                self.assertEqual(command("--verify", path)[0], 0)
+                self.assertEqual(cargo.call_count, 2)
+                self.assertEqual(failed.read_bytes(), preserved)
 
     def test_source_drift_cannot_leave_a_reusable_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:

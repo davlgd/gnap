@@ -23,8 +23,15 @@ pub struct ClientObject {
     pub display: Option<ClientDisplay>,
 
     /// Extension fields, kept as they are (Appendix D).
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "identity_extensions")]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn identity_extensions<S: serde::Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    crate::message::serialize_extensions(extra, serializer, &["key", "class_id", "display"])
 }
 
 /// What the AS may display to the RO about the client (§2.3.2).

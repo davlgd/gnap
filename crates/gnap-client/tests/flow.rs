@@ -1294,8 +1294,7 @@ fn a_private_key_never_leaves_the_client() {
         }))
         .unwrap()
     };
-    let public = serde_json::json!({"kty": "RSA", "kid": "gnap-demo", "alg": "PS256",
-                                    "n": "AQAB", "e": "AQAB"});
+    let public = serde_json::Value::Object(sk.public_jwk().unwrap());
     for member in PRIVATE {
         for value in [serde_json::json!("AQAB"), serde_json::Value::Null] {
             let mut jwk = public.clone();
@@ -1324,4 +1323,103 @@ fn a_private_key_never_leaves_the_client() {
         s.start(&grant(key.clone()), 1_000).unwrap();
         assert_eq!(as_.seen.borrow().len(), 1, "{key}");
     }
+}
+
+#[test]
+fn httpsig_checks_the_public_key_before_sending_a_grant() {
+    use gnap_crypto::{Ed25519Signer, Es256Signer};
+    use serde_json::json;
+    let signer = Ed25519Signer::generate("same-id").unwrap();
+    let real = signer.public_jwk().unwrap();
+    let other = Ed25519Signer::generate("same-id").unwrap();
+    let other_alg = Es256Signer::generate("same-id").unwrap();
+    let mut renamed = real.clone();
+    renamed.insert("kid".into(), json!("other-id"));
+    let mut encryption = real.clone();
+    encryption.insert("use".into(), json!("enc"));
+    let make = |mut key: serde_json::Value| -> GrantRequest {
+        key["proof"] = json!("httpsig");
+        serde_json::from_value(json!({
+            "client":{"key": key}, "access_token":{"access":["read"]}
+        }))
+        .unwrap()
+    };
+    for (field, reason) in [
+        (
+            json!({"jwk":other.public_jwk().unwrap()}),
+            "proof doesn't verify",
+        ),
+        (json!({"jwk":other_alg.public_jwk().unwrap()}), "algorithm"),
+        (json!({"jwk":encryption}), "use must be sig"),
+        (json!({"jwk":renamed}), "kid"),
+        (json!({"cert":"-----BEGIN PRIVATE KEY-----"}), "public JWK"),
+        (json!({"cert#S256":"opaque"}), "public JWK"),
+    ] {
+        let wire = FakeAs::with(vec![APPROVED]);
+        let mut session = Session::new(&wire, &signer, ENDPOINT);
+        let error = session.start(&make(field), 1000).unwrap_err();
+        assert!(
+            matches!(&error, ClientError::Usage(msg) if msg.contains(reason)),
+            "{error}"
+        );
+        assert!(wire.seen.borrow().is_empty());
+        session.start(&make(json!({"jwk":real})), 1000).unwrap();
+        assert_eq!(wire.seen.borrow().len(), 1);
+    }
+}
+
+#[test]
+fn an_rs256_jwk_is_valid_for_jose_but_not_for_http_signatures() {
+    use gnap_crypto::{PublicKey, Rs256Signer};
+    let signer = Rs256Signer::from_pkcs1_pem(RSA_PKCS1, "same-id").unwrap();
+    let jwk = signer.public_jwk().unwrap();
+    assert!(PublicKey::for_jws(&jwk).is_ok());
+    let request = serde_json::from_value(serde_json::json!({
+        "client":{"key":{"proof":"httpsig","jwk":jwk}}, "access_token":{"access":["read"]}
+    }))
+    .unwrap();
+    let wire = FakeAs::with(vec![APPROVED]);
+    let mut session = Session::new(&wire, &signer, ENDPOINT);
+    let error = session.start(&request, 1000).unwrap_err();
+    assert!(
+        matches!(&error, ClientError::Usage(reason) if reason.contains("RS256 isn't accepted for httpsig")),
+        "{error}"
+    );
+    assert!(wire.seen.borrow().is_empty());
+}
+
+#[test]
+fn client_extensions_cannot_replace_the_key_or_identity() {
+    use gnap_types::client::Client;
+    use serde_json::json;
+    let sk = signer();
+    let mut message: GrantRequest = serde_json::from_value(json!({
+        "client":{"key":"reference","example":true},
+        "access_token":{"access":["read"]}
+    }))
+    .unwrap();
+    let wire = FakeAs::with(vec![APPROVED]);
+    let mut session = Session::new(&wire, &sk, ENDPOINT);
+    for field in ["key", "class_id", "display"] {
+        let Client::ByValue(client) = &mut message.client else {
+            unreachable!()
+        };
+        client
+            .extra
+            .insert(field.into(), json!({"proof":"httpsig","jwk":{"d":"dummy"}}));
+        let error = session.start(&message, 1000).unwrap_err();
+        assert!(
+            matches!(&error, ClientError::Usage(msg) if msg.contains(&format!("{field} cannot be supplied through extensions"))),
+            "{error}"
+        );
+        assert!(wire.seen.borrow().is_empty());
+        let Client::ByValue(client) = &mut message.client else {
+            unreachable!()
+        };
+        client.extra.remove(field);
+    }
+    session.start(&message, 1000).unwrap();
+    let sent: serde_json::Value =
+        serde_json::from_slice(wire.seen.borrow()[0].body.as_ref().unwrap()).unwrap();
+    assert_eq!(sent["client"], json!({"key":"reference","example":true}));
 }

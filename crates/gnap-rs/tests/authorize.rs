@@ -819,6 +819,111 @@ fn nonce_is_required_even_when_otherwise_valid_signature_omits_it() {
 }
 
 #[test]
+fn httpsig_requires_one_complete_candidate_and_spends_only_its_nonce() {
+    let nonces = Replay::default();
+    let mut first = resource_request("GET");
+    // Sign the wrong tag, so the signature itself still verifies.
+    add_signature(
+        &mut first,
+        "first",
+        client(),
+        Tag::GnapRotate,
+        1000,
+        Some("rotate"),
+    );
+    assert_eq!(
+        check_proof(&first, &nonces),
+        Err(AuthorizationError::Denied)
+    );
+    assert!(nonces.0.borrow().is_empty());
+
+    // The second signature has the right tag and key ID, but the wrong key.
+    assert_eq!(client().key_id(), rs().key_id());
+    let mut split = first.clone();
+    add_signature(
+        &mut split,
+        "second",
+        rs(),
+        Tag::Gnap,
+        1000,
+        Some("ordinary"),
+    );
+    assert_eq!(
+        check_proof(&split, &nonces),
+        Err(AuthorizationError::Denied)
+    );
+    assert!(nonces.0.borrow().is_empty());
+
+    add_signature(
+        &mut first,
+        "second",
+        client(),
+        Tag::Gnap,
+        1000,
+        Some("ordinary"),
+    );
+    assert_eq!(check_proof(&first, &nonces), Ok(()));
+    assert_eq!(*nonces.0.borrow(), HashSet::from(["ordinary".to_owned()]));
+    assert_eq!(
+        check_proof(&first, &nonces),
+        Err(AuthorizationError::Denied)
+    );
+}
+
+#[test]
+fn httpsig_skips_a_valid_signature_without_the_required_nonce() {
+    let mut request = resource_request("GET");
+    add_signature(&mut request, "first", client(), Tag::Gnap, 1000, None);
+    add_signature(
+        &mut request,
+        "second",
+        client(),
+        Tag::Gnap,
+        1000,
+        Some("fresh"),
+    );
+    let nonces = Replay::default();
+    assert_eq!(check_proof(&request, &nonces), Ok(()));
+    assert_eq!(*nonces.0.borrow(), HashSet::from(["fresh".to_owned()]));
+}
+
+#[test]
+fn httpsig_accepts_both_clock_limits_and_refuses_one_second_beyond() {
+    // Keep token validity and all three clock reads fixed. Only created varies.
+    let skew = gnap_rs::MAX_CLOCK_SKEW;
+    for (limit, beyond) in [
+        (1000 - skew, 1000 - skew - 1),
+        (1000 + skew, 1000 + skew + 1),
+    ] {
+        let nonces = Replay::default();
+        let signed = |created| {
+            let mut request = resource_request("GET");
+            add_signature(
+                &mut request,
+                "sig1",
+                client(),
+                Tag::Gnap,
+                created,
+                Some("timed"),
+            );
+            request
+        };
+        assert_eq!(
+            check_proof(&signed(beyond), &nonces),
+            Err(AuthorizationError::Denied),
+            "created={beyond}"
+        );
+        assert!(nonces.0.borrow().is_empty());
+        assert_eq!(
+            check_proof(&signed(limit), &nonces),
+            Ok(()),
+            "created={limit}"
+        );
+        assert!(nonces.0.borrow().contains("timed"));
+    }
+}
+
+#[test]
 fn httpsig_requires_a_signed_sha256_digest_matching_the_received_body() {
     use gnap_crypto::digest::{DigestAlgorithm, content_digest};
     let body = b"{}";
@@ -1038,5 +1143,100 @@ fn httpsig_parameters_bind_each_side_of_introspection_to_its_own_key() {
         assert_eq!(result, expected);
         assert_eq!(transport.calls.borrow().len(), calls);
         assert_eq!(replay.0.borrow().len(), usize::from(expected.is_ok()));
+    }
+}
+
+#[test]
+fn a_by_value_rs_proves_its_own_public_key_before_network_work() {
+    use gnap_crypto::Ed25519Signer;
+    let service = Ed25519Signer::generate("rs").unwrap();
+    let other = Ed25519Signer::generate("rs").unwrap();
+    let jose = gnap_crypto::Rs256Signer::from_pkcs1_pem(
+        include_str!("fixtures/rfc9421-b12.pkcs1.pem"),
+        "rs",
+    )
+    .unwrap();
+    let trusted = TrustedAs::new(GRANT, INTROSPECT).unwrap();
+    let signed = request();
+    for (signer, mut key, allowed) in [
+        (
+            &jose as &dyn Signer,
+            json!({"jwk":jose.public_jwk().unwrap()}),
+            false,
+        ),
+        (&service, json!({"jwk":other.public_jwk().unwrap()}), false),
+        (
+            &service,
+            json!({"cert":"-----BEGIN PRIVATE KEY-----"}),
+            false,
+        ),
+        (&service, json!({"jwk":service.public_jwk().unwrap()}), true),
+    ] {
+        key["proof"] = json!("httpsig");
+        let identity = serde_json::from_value(json!({"key":key})).unwrap();
+        let transport = Scripted::new();
+        let replay = Replay::default();
+        let outcome = Authorizer::new(
+            &trusted,
+            &identity,
+            &transport,
+            signer,
+            &replay,
+            &AudiencePolicy::IntrospectionContext,
+        )
+        .authorize(&signed, &[right()], &permit, || 1000)
+        .map(drop);
+        assert_eq!(
+            outcome,
+            if allowed {
+                Ok(())
+            } else {
+                Err(AuthorizationError::Unavailable)
+            }
+        );
+        assert_eq!(transport.calls.borrow().len(), if allowed { 2 } else { 0 });
+        assert_eq!(replay.0.borrow().len(), usize::from(allowed));
+    }
+}
+
+#[test]
+fn rs_extensions_cannot_replace_the_key() {
+    let trusted = TrustedAs::new(GRANT, INTROSPECT).unwrap();
+    let signed = request();
+    for shadow in [true, false] {
+        let mut identity: ResourceServer =
+            serde_json::from_value(json!({"key":"reference","example":true})).unwrap();
+        if shadow {
+            let ResourceServer::ByValue(server) = &mut identity else {
+                unreachable!()
+            };
+            server
+                .extra
+                .insert("key".into(), json!({"proof":"httpsig","jwk":{"d":"dummy"}}));
+        }
+        let transport = Scripted::new();
+        let replay = Replay::default();
+        let outcome = Authorizer::new(
+            &trusted,
+            &identity,
+            &transport,
+            rs(),
+            &replay,
+            &AudiencePolicy::IntrospectionContext,
+        )
+        .authorize(&signed, &[right()], &permit, || 1000)
+        .map(drop);
+        if shadow {
+            assert_eq!(outcome, Err(AuthorizationError::Unavailable));
+            assert!(transport.calls.borrow().is_empty());
+        } else {
+            assert_eq!(outcome, Ok(()));
+            let sent: Value =
+                serde_json::from_slice(transport.calls.borrow()[1].body.as_ref().unwrap()).unwrap();
+            assert_eq!(
+                sent["resource_server"],
+                json!({"key":"reference","example":true})
+            );
+        }
     }
 }

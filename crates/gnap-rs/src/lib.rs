@@ -204,16 +204,7 @@ impl<'a, T: HttpTransport + ?Sized> Authorizer<'a, T> {
             return Err(AuthorizationError::Denied);
         }
         let value = presented_token(request)?;
-        if let Some(key) = self.identity.as_value().and_then(|rs| rs.key.as_value())
-            && (key.validate().is_err()
-                || !gnap_crypto::httpsig::supports_parameters(key, self.signer.algorithm()))
-        {
-            return Err(AuthorizationError::Unavailable);
-        }
         let before = clock();
-        let metadata: RsDiscovery =
-            self.send(HttpRequest::new("GET", self.trusted.discovery_endpoint()))?;
-        self.trusted.accepts(&metadata)?;
         // RFC 9767 §3.3 RECOMMENDS naming the proof method. `httpsig` is told
         // from its fields; `jws` and `jwsd` aren't told apart without reading
         // an unverified header, so the method is left to the introspected key.
@@ -229,13 +220,18 @@ impl<'a, T: HttpTransport + ?Sized> Authorizer<'a, T> {
             extra: serde_json::Map::new(),
         };
         let body = serde_json::to_vec(&context).map_err(|_| AuthorizationError::Unavailable)?;
-        let outgoing = sign_request(
-            HttpRequest::new("POST", self.trusted.introspection_endpoint()).json_body(body),
-            self.signer,
-            None,
-            before,
-        )
+        let request_to_as =
+            HttpRequest::new("POST", self.trusted.introspection_endpoint()).json_body(body);
+        let outgoing = match self.identity.as_value().and_then(|rs| rs.key.as_value()) {
+            Some(key) => {
+                gnap_client::sign_request_with_key(request_to_as, self.signer, key, None, before)
+            }
+            None => sign_request(request_to_as, self.signer, None, before),
+        }
         .map_err(|_| AuthorizationError::Unavailable)?;
+        let metadata: RsDiscovery =
+            self.send(HttpRequest::new("GET", self.trusted.discovery_endpoint()))?;
+        self.trusted.accepts(&metadata)?;
         let response: IntrospectionResponse = self.send(outgoing)?;
         let IntrospectionResponse::Active(active) = response else {
             return Err(AuthorizationError::Denied);
