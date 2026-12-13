@@ -4377,3 +4377,78 @@ fn an_interrupt_on_the_delete_answer_stops_the_last_read() {
 fn expiry_during_signing_prevents_the_get() {
     check_stopped_read(ReadEvent::Expiry);
 }
+
+/// Check the declared key IDs on the wire. The resource fixture itself
+/// checks liveness and does not verify signatures.
+#[test]
+fn the_resource_reads_follow_the_rotated_key() {
+    let ids = RefCell::new(Vec::new());
+    let (report, _) = run_with(
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, true),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            if (request.method == "POST" && request.url == GRANT)
+                || (request.method == "GET" && request.url == RESOURCE)
+            {
+                let id = request
+                    .headers
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("signature-input"))
+                    .and_then(|(_, value)| value.split_once(";keyid=\""))
+                    .and_then(|(_, rest)| rest.split_once('"'))
+                    .unwrap()
+                    .0;
+                ids.borrow_mut().push(id.to_owned());
+            }
+            forward()
+        },
+    );
+    assert_eq!(outcome(&report, "key-rotation"), Some(Outcome::Passed));
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    let ids = ids.into_inner();
+    let [grant, first, before, after] = ids.as_slice() else {
+        panic!("expected a grant and three GETs");
+    };
+    assert_eq!(first, grant);
+    assert_eq!(before, &format!("{grant}-next"), "read after key rotation");
+    assert_eq!(after, before);
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// Even a 2xx is undecidable without a successful read of the same
+/// token and key immediately before revocation.
+#[test]
+fn a_success_after_revocation_requires_prior_acceptance() {
+    let (report, sent) = run_with(
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, false),
+        &|_| {},
+        |_, live| Some(if live { 401 } else { 200 }),
+        &untouched,
+    );
+    assert_eq!(
+        sent.iter()
+            .filter(|(m, u, _)| m == "GET" && u == RESOURCE)
+            .count(),
+        3
+    );
+    assert_eq!(
+        outcome(&report, "resource-access-before-revocation"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.id == "revoked-token-refused")
+        .unwrap();
+    assert_eq!(
+        finding.outcome,
+        Outcome::Inconclusive,
+        "missing prior acceptance"
+    );
+    assert!(finding.detail.contains("prior acceptance"));
+    assert_eq!(report.exit_code(), 2);
+}
