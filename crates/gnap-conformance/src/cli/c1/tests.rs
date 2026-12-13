@@ -975,20 +975,57 @@ fn denial_retention_checks_each_kind_of_identity_separately() {
 
 #[test]
 fn approval_compares_the_received_identifier_with_the_owner() {
-    let report = exercise(Observe {
-        received: |r| {
-            change(r, |v| {
-                if let Some(subject) = v.get_mut("subject") {
-                    subject["sub_ids"][0]["id"] = json!("different");
-                }
+    fn edit(r: &mut HttpResponse, alter: fn(&mut Value)) {
+        change(r, |v| {
+            if let Some(subject) = v.get_mut("subject") {
+                alter(&mut subject["sub_ids"]);
+            }
+        });
+    }
+    let changes: [fn(&mut HttpResponse); 3] = [
+        |r| edit(r, |ids| ids[0]["id"] = json!("different")),
+        |r| edit(r, |ids| ids[0]["format"] = json!("account")),
+        |r| {
+            edit(r, |ids| {
+                let extra = ids[0].clone();
+                ids.as_array_mut().unwrap().push(extra);
             });
+        },
+    ];
+    for (index, received) in changes.into_iter().enumerate() {
+        let report = exercise(Observe {
+            received,
+            ..UNCHANGED
+        });
+        assert_eq!(
+            outcome(&report, "c1-allow-client-opaque"),
+            Outcome::Failed,
+            "identifier edit {index}"
+        );
+        assert_eq!(
+            outcome(&report, "c1-allow-client-id-token"),
+            Outcome::Passed
+        );
+        assert_eq!(report.summary.failed, 1);
+    }
+}
+
+#[test]
+fn the_approved_step_is_required_even_with_a_usable_token() {
+    let report = exercise(Observe {
+        continued: |result, reply| {
+            if reply.status != 200 {
+                return result;
+            }
+            assert!(matches!(result, Ok(Step::Approved(_))));
+            Err(ClientError::Protocol("missing approval".into()))
         },
         ..UNCHANGED
     });
-    assert_eq!(outcome(&report, "c1-allow-client-opaque"), Outcome::Failed);
     assert_eq!(
-        outcome(&report, "c1-allow-client-id-token"),
-        Outcome::Passed
+        outcome(&report, "c1-allow-client-decision"),
+        Outcome::Failed,
+        "missing approval"
     );
     assert_eq!(report.summary.failed, 1);
 }
@@ -1099,6 +1136,113 @@ fn no_role_failure(report: &Report, role: &str) {
 }
 
 #[test]
+fn the_expected_jwk_itself_must_specify_ps256() {
+    let report = exercise(Observe {
+        // Change both observations after the SDK validated the original key.
+        jwk: |key| {
+            assert_eq!(key.remove("alg"), Some(json!("PS256")));
+        },
+        sent: |request, _| {
+            if request.url == GRANT {
+                let mut sent = body(request);
+                let jwk = sent["client"]["key"]["jwk"].as_object_mut().unwrap();
+                assert_eq!(jwk.remove("alg"), Some(json!("PS256")));
+                request.body = Some(serde_json::to_vec(&sent).unwrap());
+            }
+        },
+        ..UNCHANGED
+    });
+    both(&report, "client-jwk", Outcome::Failed);
+    no_role_failure(&report, "-as-");
+}
+
+#[test]
+fn repeated_request_members_cannot_establish_client_success() {
+    fn duplicate(request: &mut HttpRequest, name: &str) {
+        let mut data = request.body.clone().unwrap();
+        let value = body(request)[name].clone();
+        assert!(!value.is_null());
+        let member = format!(r#""{name}":{value},"#);
+        data.splice(1..1, member.bytes());
+        request.body = Some(data);
+    }
+    let grant = exercise(Observe {
+        sent: |request, _| {
+            if request.url == GRANT {
+                duplicate(request, "subject");
+            }
+        },
+        ..UNCHANGED
+    });
+    both(&grant, "client-start", Outcome::Failed);
+    no_role_failure(&grant, "-as-");
+
+    let continuation = exercise(Observe {
+        sent: |request, _| {
+            if request.url == CONTINUATION {
+                duplicate(request, "interact_ref");
+            }
+        },
+        ..UNCHANGED
+    });
+    both(&continuation, "client-finish", Outcome::Failed);
+    no_role_failure(&continuation, "-as-");
+}
+
+#[test]
+fn extra_grant_fields_are_attributed_to_the_client() {
+    fn add(request: &mut HttpRequest, edit: fn(&mut Value)) {
+        if request.url == GRANT {
+            let mut sent = body(request);
+            edit(&mut sent);
+            *request = gnap_client::sign_request(
+                HttpRequest::new("POST", GRANT).json_body(serde_json::to_vec(&sent).unwrap()),
+                &keys().0,
+                None,
+                START,
+            )
+            .unwrap();
+        }
+    }
+    let changes: [fn(&mut HttpRequest); 3] = [
+        |r| add(r, |v| v["user"] = json!("some-reference")),
+        |r| add(r, |v| v["existing_access_token"] = json!("other")),
+        |r| add(r, |v| v["access_token"]["flags"] = json!(["extra"])),
+    ];
+    let combined = exercise(Observe {
+        before: |r| {
+            add(r, |v| {
+                v["user"] = json!("some-reference");
+                v["subject"]["sub_id_formats"] = json!(["email"]);
+            });
+        },
+        ..UNCHANGED
+    });
+    both(&combined, "client-start", Outcome::Failed);
+    both(&combined, "client-opaque", Outcome::Failed);
+    no_role_failure(&combined, "-as-");
+
+    let extra_key = exercise(Observe {
+        before: |r| add(r, |v| v["client"]["key"]["jwk"]["extra"] = json!(true)),
+        ..UNCHANGED
+    });
+    both(&extra_key, "client-start", Outcome::Failed);
+    both(&extra_key, "client-jwk", Outcome::Failed);
+    no_role_failure(&extra_key, "-as-");
+
+    for before in changes {
+        let report = exercise(Observe {
+            before,
+            ..UNCHANGED
+        });
+        both(&report, "client-start", Outcome::Failed);
+        both(&report, "client-jwk", Outcome::Passed);
+        no_role_failure(&report, "-as-");
+        assert_eq!(report.summary.failed, 2);
+    }
+}
+
+#[test]
 fn the_grant_must_request_each_feature() {
     fn alter(request: &mut HttpRequest, pointer: &str, value: Value) {
         if request.url == GRANT {
@@ -1141,6 +1285,9 @@ fn the_grant_must_request_each_feature() {
     for &(id, sent) in edits {
         let report = exercise(Observe { sent, ..UNCHANGED });
         both(&report, id, Outcome::Failed);
+        if id != "client-start" {
+            both(&report, "client-start", Outcome::Passed);
+        }
         no_role_failure(&report, "-as-");
     }
 }
