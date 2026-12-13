@@ -767,7 +767,7 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
             .content_digest
             .as_ref()
             .map(|d| gnap_crypto::verify_content_digest(input.body.as_bytes(), d).is_ok()),
-        "Separate shared gnap-crypto digest check against exact body bytes, if supplied. Not a signature or HTTP authentication check.",
+        crate::DIGEST_CHECK,
         "https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1",
     );
     add(

@@ -18,6 +18,8 @@
 use gnap_types::{ContinueRequest, GrantRequest, GrantResponse};
 use serde::{Deserialize, Serialize};
 
+const DIGEST_CHECK: &str = "Checks the separately supplied digest against the exact UTF-8 body bytes. An absent digest is untested. This standalone check accepts SHA-512 alone. The SDK requires SHA-256 for GNAP HTTP signatures.";
+
 pub mod cli;
 pub mod discovery;
 pub mod net;
@@ -375,7 +377,15 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
             checks.push(check("response-no-store", input.headers.as_ref().map(|h| gnap_types::http::HttpResponse { status: 200, headers: h.clone(), body: vec![] }.has_no_store()), "The captured response must contain a no-store Cache-Control directive. Omitted headers mean not tested; an empty captured list fails.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-3"));
         }
     }
-    checks.push(check("content-digest", input.content_digest.as_ref().map(|d| gnap_crypto::verify_content_digest(input.body.as_bytes(), d).is_ok()), "Checks the separately supplied digest against the exact UTF-8 body bytes. An absent digest is untested. This standalone check accepts SHA-512 alone. The SDK requires SHA-256 for GNAP HTTP signatures.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1"));
+    checks.push(check(
+        "content-digest",
+        input
+            .content_digest
+            .as_ref()
+            .map(|d| gnap_crypto::verify_content_digest(input.body.as_bytes(), d).is_ok()),
+        DIGEST_CHECK,
+        "https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1",
+    ));
     checks.extend([
         check("request-proof", None, "Not tested: cryptographic signature, required covered components, trusted key, token binding, timestamps and nonce replay need full request context and state.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-7"),
         check("grant-lifecycle", None, "Not tested: consent, continuation timing, callback hash, rotation, revocation, expiration, state transitions, rights and cross-message relationships.", RFC),
