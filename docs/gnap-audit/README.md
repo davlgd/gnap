@@ -70,7 +70,7 @@ The [published report](../../conformance/REPORT.md) links six assertions to two 
 
 ## What changed since 0.1.1
 
-The [historical probes](probes.patch) belong to [0.1.1](https://github.com/davlgd/gnap/tree/6e488cd18d22dd15547f6f7699c14802751dc49a) only. They exercised signed requests in memory. Use these cases for 0.2.2.
+The [historical probes](probes.patch) belong to [0.1.1](https://github.com/davlgd/gnap/tree/6e488cd18d22dd15547f6f7699c14802751dc49a) only. They exercised signed requests in memory. For 0.2.2, see below.
 
 ### Repeated flags and signature parameters
 
