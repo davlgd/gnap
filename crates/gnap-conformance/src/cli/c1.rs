@@ -54,7 +54,7 @@ struct Observe {
     before: fn(&mut HttpRequest),
     sent: fn(&mut HttpRequest, &Cell<usize>),
     reply: fn(&mut HttpResponse),
-    offer: fn(Result<Step, ClientError>) -> Result<Step, ClientError>,
+    offer: fn(Result<Step, ClientError>, &GrantResponse) -> Result<Step, ClientError>,
     received: fn(&mut HttpResponse),
     callback: fn(String) -> String,
     nonces: fn(Option<usize>) -> Option<usize>,
@@ -73,7 +73,7 @@ const UNCHANGED: Observe = Observe {
     before: |_| {},
     sent: |_, _| {},
     reply: |_| {},
-    offer: std::convert::identity,
+    offer: |result, _| result,
     received: |_| {},
     callback: std::convert::identity,
     nonces: std::convert::identity,
@@ -359,9 +359,9 @@ impl Case {
             }}
         }))
         .ok()?;
-        let pending = (observe.offer)(session.start(&request, START));
+        let pending = session.start(&request, START);
         let sent = self.initial(&local, &jwk, &nonce)?;
-        let (reply, result) = self.redirect(&local, &mut session, &pending, &sent)?;
+        let (reply, result) = self.redirect(&local, &mut session, pending, &sent)?;
         let at = now.get();
         let trust = Trust {
             as_endpoint: GRANT,
@@ -443,7 +443,7 @@ impl Case {
         &mut self,
         local: &Local<'_>,
         session: &mut ClientSession<'_>,
-        pending: &Result<Step, ClientError>,
+        pending: Result<Step, ClientError>,
         sent: &Value,
     ) -> Option<(HttpResponse, Result<Step, ClientError>)> {
         self.as_start = Some(false);
@@ -451,7 +451,8 @@ impl Case {
         self.as_start = Some(true);
         // Judge the server from the wire, even if a client regression makes
         // the session reject or change a valid offer.
-        if !matches!(pending, Ok(Step::Pending(response)) if **response == offer)
+        let pending = (local.observe.offer)(pending, &offer);
+        if !matches!(pending, Ok(Step::Pending(response)) if *response == offer)
             || session.continuation() != offer.r#continue.as_ref()
             || session.subject().is_some()
             || session.usable_tokens(START).is_some()

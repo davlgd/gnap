@@ -163,7 +163,7 @@ fn approval_needs_a_presentation_key_and_denial_distinguishes_identifiers_from_a
 #[test]
 fn a_refused_valid_offer_is_a_client_failure() {
     let report = exercise(Observe {
-        offer: |result| {
+        offer: |result, _| {
             assert!(matches!(result, Ok(Step::Pending(_))));
             Err(ClientError::Protocol("refused a valid offer".into()))
         },
@@ -174,6 +174,99 @@ fn a_refused_valid_offer_is_a_client_failure() {
     both(&report, "as-finish", Outcome::Inconclusive);
     assert_eq!(report.summary.failed, 2);
     assert_eq!(report.exit_code(), 1);
+}
+
+#[test]
+fn the_pending_step_and_stored_state_must_each_match_the_offer() {
+    fn early(r: &mut HttpResponse, field: &str, value: Value) {
+        change(r, |v| {
+            v.as_object_mut().unwrap().remove("interact");
+            v[field] = value;
+        });
+    }
+    fn check(observe: Observe) {
+        let report = exercise(observe);
+        both(&report, "as-start", Outcome::Passed);
+        both(&report, "client-start", Outcome::Failed);
+        both(&report, "as-finish", Outcome::Inconclusive);
+        assert_eq!(report.summary.failed, 2);
+    }
+    check(Observe {
+        offer: |result, _| {
+            let Ok(Step::Pending(mut response)) = result else {
+                panic!("expected a pending offer")
+            };
+            response.interact.as_mut().unwrap().finish = None;
+            Ok(Step::Pending(response))
+        },
+        ..UNCHANGED
+    });
+    // Restore only the returned step. The session keeps the altered reply.
+    check(Observe {
+        received: |r| change(r, |v| v["continue"]["wait"] = json!(17)),
+        offer: |result, original| {
+            let Ok(Step::Pending(changed)) = result else {
+                panic!("expected a pending offer")
+            };
+            assert_ne!(changed.r#continue, original.r#continue);
+            Ok(Step::Pending(Box::new(original.clone())))
+        },
+        ..UNCHANGED
+    });
+    let edits: [fn(&mut HttpResponse); 2] = [
+        |r| {
+            early(
+                r,
+                "subject",
+                json!({"sub_ids":[{"format":"opaque","id":"early"}]}),
+            );
+        },
+        |r| early(r, "access_token", json!({"value":"early","access":[RIGHT]})),
+    ];
+    for received in edits {
+        check(Observe {
+            received,
+            offer: |result, original| {
+                let Ok(Step::Approved(changed)) = result else {
+                    panic!("expected early approval")
+                };
+                assert_eq!(changed.r#continue, original.r#continue);
+                Ok(Step::Pending(Box::new(original.clone())))
+            },
+            ..UNCHANGED
+        });
+    }
+}
+
+#[test]
+fn the_offer_must_outlast_the_announced_wait() {
+    fn lifetime(r: &mut HttpResponse, margin: u64) {
+        change(r, |v| {
+            if let Some(continuation) = v.get("continue") {
+                let wait =
+                    serde_json::from_value::<gnap_types::message::Continue>(continuation.clone())
+                        .unwrap()
+                        .effective_wait();
+                assert!(wait > 0);
+                v["interact"]["expires_in"] = json!(wait + margin);
+            }
+        });
+    }
+    let usable = exercise(Observe {
+        reply: |r| lifetime(r, 1),
+        ..UNCHANGED
+    });
+    both(&usable, "as-start", Outcome::Passed);
+    assert_eq!(usable.exit_code(), 0);
+
+    let expired = exercise(Observe {
+        reply: |r| lifetime(r, 0),
+        ..UNCHANGED
+    });
+    both(&expired, "as-start", Outcome::Failed);
+    both(&expired, "client-start", Outcome::Passed);
+    both(&expired, "as-finish", Outcome::Inconclusive);
+    assert_eq!(expired.summary.failed, 2);
 }
 
 #[test]
@@ -198,11 +291,6 @@ fn a_damaged_offer_is_an_as_failure_before_finish() {
         |r| {
             change(r, |v| {
                 v["interact"]["finish"] = json!("");
-            });
-        },
-        |r| {
-            change(r, |v| {
-                v["interact"]["expires_in"] = json!(0);
             });
         },
         |r| {
@@ -236,6 +324,17 @@ fn a_damaged_offer_is_an_as_failure_before_finish() {
         |r| {
             change(r, |v| {
                 v["interact"]["app"] = json!("https://as.example/unrequested");
+            });
+        },
+        |r| {
+            change(r, |v| {
+                v["interact"]["user_code"] = json!("ABCD");
+            });
+        },
+        |r| {
+            change(r, |v| {
+                v["interact"]["user_code_uri"] =
+                    json!({"code":"ABCD","uri":"https://as.example/code"});
             });
         },
         |r| {
@@ -895,6 +994,8 @@ fn the_approved_token_is_bound_and_expires() {
     }
     let edits: &[fn(&mut HttpResponse)] = &[
         |r| token(r, "expires_in", json!(0)),
+        |r| token(r, "expires_in", json!(LIFETIME - 1)),
+        |r| token(r, "expires_in", json!(LIFETIME + 1)),
         |r| token(r, "key", json!("other-key")),
         |r| token(r, "flags", json!(["bearer"])),
         |r| token(r, "flags", json!(["durable", "durable"])),
@@ -917,10 +1018,12 @@ fn the_approved_token_is_bound_and_expires() {
         no_role_failure(&report, "-client-");
     }
 
-    // A client accepting a different lifetime fails at one of the boundaries.
+    // Change only what the client receives, leaving the AS verdict intact.
     let shifted: &[fn(&mut HttpResponse)] = &[
         |r| token(r, "expires_in", json!(LIFETIME - 1)),
         |r| token(r, "expires_in", json!(LIFETIME + 1)),
+        |r| token(r, "value", json!("different")),
+        |r| token(r, "access", json!(["write"])),
     ];
     for &received in shifted {
         let report = exercise(Observe {
@@ -933,6 +1036,34 @@ fn the_approved_token_is_bound_and_expires() {
             Outcome::Failed
         );
     }
+}
+
+#[test]
+fn accepting_an_assertion_the_reply_cannot_verify_fails_both_roles() {
+    fn edit(r: &mut HttpResponse, repair: bool) {
+        change(r, |v| {
+            if let Some(subject) = v.get_mut("subject") {
+                let value = &mut subject["assertions"][0]["value"];
+                let jwt = value.as_str().unwrap();
+                *value = if repair {
+                    json!(jwt.strip_prefix('!').unwrap())
+                } else {
+                    json!(format!("!{jwt}"))
+                };
+            }
+        });
+    }
+    let report = exercise(Observe {
+        reply: |r| edit(r, false),
+        received: |r| edit(r, true),
+        ..UNCHANGED
+    });
+    assert_eq!(outcome(&report, "c1-allow-as-id-token"), Outcome::Failed);
+    assert_eq!(
+        outcome(&report, "c1-allow-client-id-token"),
+        Outcome::Failed
+    );
+    assert_eq!(report.summary.failed, 2);
 }
 
 #[test]
