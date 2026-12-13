@@ -6,9 +6,11 @@ Publishing is a separate decision of the maintainer. Don't upload a package, cre
 
 ## Review the release
 
-Review the combined changes on `main` against the issues selected for the release. Ask an independent reviewer to challenge interactions between changes, including failure paths outside the individual diffs. Follow the [review process](../CONTRIBUTING.md#open-a-pull-request) for any further fixes.
+Review the combined changes on `main` against the issues selected for the release. Ask an independent reviewer to challenge interactions between changes, including failure paths outside the individual diffs. For each additional fix, follow the [reporting and review process](../CONTRIBUTING.md#open-a-pull-request) and the [merge rules](../CONTRIBUTING.md#review-and-merge).
 
-Check that the release issues are closed, the merged revisions passed CI and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval before creating the release commit or tag. Confirm who will push the commit and tag. The maintainer decides separately when to publish.
+Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval before creating the release commit and confirm who will push it.
+
+Review the release commit as a new revision. Wait for its CI and run the package checks below on that commit. If the revision changes, repeat the review and checks. The maintainer decides separately when to publish. After [publication](#publish), tag the same commit with the maintainer's approval and confirm who will push the tag.
 
 ## Choose the toolchain
 
