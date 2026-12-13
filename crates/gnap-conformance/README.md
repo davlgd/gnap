@@ -65,7 +65,7 @@ The scenario contacts only the destinations you supply and the exact continuatio
 
 ## Read the report
 
-Use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. For local tests, `--allow-loopback-http` admits HTTP on `localhost`, `127.0.0.1` or `[::1]`.
+For network commands, use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. For local tests, `--allow-loopback-http` admits HTTP on `localhost`, `127.0.0.1` or `[::1]`.
 
 Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Use `--json` for the `gnap-conformance/1` schema. The lifecycle profile records the proof, algorithm, number of rights, wait and requested checks. It omits the rights themselves and the resource URI. A step the scenario never reaches appears as `skipped`.
 
@@ -74,6 +74,8 @@ If a check fails, the command exits with 1. If none fails, it exits with 2 when 
 Its HTTPS requests go through rustls, which loads the certificate authorities of the system on Linux and fails if it finds none. Building it needs a C compiler, for the AWS-LC cryptographic backend.
 
 ## Use the library
+
+Call `gnap_conformance::cli::c1(started)` with a Unix timestamp in seconds for the local Web redirection report.
 
 `analyze` checks one captured message offline, and fetches nothing. The `discovery` and `probe` modules check a captured discovery document and a captured answer to a malformed grant request. The `scenario` module runs the lifecycle scenario over any `HttpTransport`, and `net` provides the command line's bounded transport. The [diagnostic workbench](https://github.com/davlgd/gnap/blob/main/apps/conformance-web/README.md) is a web page over these checks, and the API documentation is on [docs.rs](https://docs.rs/gnap-conformance).
 

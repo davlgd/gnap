@@ -12,6 +12,9 @@
 //! - [`cli`] selects those checks and reports them, as the `gnap-conformance`
 //!   command line does.
 //!
+//! Use [`cli::c1()`] to exercise Web redirection with a local SDK client
+//! and authorization server. It simulates approval and denial in memory.
+//!
 //! Each check names the clause it relies on. Passing the selected checks isn't
 //! conformance, and no report is a certification.
 
