@@ -1296,34 +1296,60 @@ impl Clock for Jumping {
     }
 }
 
-/// Setting the wall clock back doesn't let the scenario run beyond its wait
-/// and cleanup's. The session itself refuses a poll before the
-/// continuation's wait on the wall clock, so this run ends early either way:
-/// it bounds the run, and doesn't single out the scenario's elapsed-time
-/// deadline.
+/// A small step back before or during sleep still permits polling.
+/// Catch-up is bounded both by the clock tolerance and by the plan.
 #[test]
-fn the_interaction_wait_ignores_a_wall_clock_set_back() {
-    // Twenty seconds back, within the AS's tolerance of clock skew.
-    let clock = Jumping::by(-20);
-    let server = server(true, false);
-    let (report, _) = run_on(
-        &clock,
-        &server,
-        &plan("httpsig", "ES256", false, false),
-        &|_| {},
-        live_tokens,
-        &untouched,
-    );
-    assert_eq!(
-        outcome(&report, "interaction-outcome"),
-        Some(Outcome::Inconclusive)
-    );
-    // The 30-second wait, then cleanup's own bounded wait.
-    assert!(
-        clock.elapsed.get() <= 30 + gnap_conformance::scenario::CLEANUP_WAIT,
-        "{} seconds",
-        clock.elapsed.get()
-    );
+fn polling_after_a_wall_clock_step_respects_both_limits() {
+    for (before, during, budget, succeeds) in [
+        (1, 0, 6, true),
+        (0, 1, 6, true),
+        (0, 5, 10, true),
+        (0, 6, 30, false),
+        (0, 20, 30, false),
+        (1, 0, 5, false),
+    ] {
+        let clock = Jumping::by(-during);
+        let server = server(true, false);
+        let mut plan = plan("httpsig", "ES256", false, false);
+        plan.wait = budget;
+        let (report, sent) = run_on(
+            &clock,
+            &server,
+            &plan,
+            &|message| {
+                let handle = message.rsplit('/').next().unwrap();
+                server.complete_interaction(handle, clock.now()).unwrap();
+                clock.now.set(clock.now() - before);
+            },
+            live_tokens,
+            &untouched,
+        );
+        let polls: Vec<_> = sent
+            .iter()
+            .filter(|(m, url, _)| m == "POST" && url.contains("/continue"))
+            .collect();
+        if succeeds {
+            assert_eq!(polls.len(), 1, "{sent:?}");
+            assert_eq!(polls[0].2, 1_700_000_005);
+            assert_eq!(outcome(&report, "token-issued"), Some(Outcome::Passed));
+            assert_eq!(report.exit_code(), 0, "{}", report.text());
+        } else {
+            assert!(polls.is_empty(), "{sent:?}");
+            let interaction = report
+                .findings
+                .iter()
+                .find(|f| f.id == "interaction-outcome")
+                .unwrap();
+            assert_eq!(interaction.outcome, Outcome::Inconclusive);
+            assert!(
+                interaction.detail.contains("wall clock") && interaction.detail.contains("no poll"),
+                "{}",
+                interaction.detail
+            );
+            assert_eq!(report.exit_code(), 2);
+        }
+        assert!(clock.elapsed() <= budget + scenario::CLEANUP_WAIT);
+    }
 }
 
 /// The interaction's wait is measured on elapsed time: a wall clock that

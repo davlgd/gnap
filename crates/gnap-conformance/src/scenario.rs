@@ -31,6 +31,8 @@ pub const MAX_WAIT: u64 = 600;
 /// Longest wait for a second at which a resource read signs a fresh proof:
 /// a wall clock set back further leaves the read inconclusive.
 pub const FRESH_PROOF_WAIT: u64 = 5;
+/// Maximum extra seconds to let a backward wall-clock step catch up for a poll.
+const POLL_CLOCK_TOLERANCE: u64 = 5;
 /// Longest wait before cleanup's first request, in seconds: cleanup takes
 /// at most this wait, then the network budget of `Limits::CLEANUP`.
 pub const CLEANUP_WAIT: u64 = 10;
@@ -386,6 +388,46 @@ impl<T: HttpTransport> Run<'_, T> {
             .as_secs()
     }
 
+    /// Wait at least a second per poll. If the wall clock moved back
+    /// before or during sleep, allow one bounded catch-up within the plan.
+    fn poll_time(&mut self, wait: u64, deadline: u64) -> Option<u64> {
+        let delay = wait.max(1);
+        let clock = self.clock;
+        if delay > deadline.saturating_sub(clock.elapsed()) {
+            self.push(
+                "interaction-outcome",
+                Outcome::Inconclusive,
+                CONTINUATION,
+                "The interaction wasn't completed within the scenario's wait.",
+            );
+            return None;
+        }
+        if !clock.sleep_until(clock.now().saturating_add(delay)) {
+            return None;
+        }
+        let mut now = clock.now();
+        let earliest = u128::from(self.requested_at) + u128::from(wait);
+        let gap = earliest.saturating_sub(u128::from(now));
+        if gap > 0
+            && gap <= u128::from(POLL_CLOCK_TOLERANCE.min(deadline.saturating_sub(clock.elapsed())))
+        {
+            if !clock.sleep_until(self.requested_at.saturating_add(wait)) {
+                return None;
+            }
+            now = clock.now();
+        }
+        if u128::from(now) < earliest {
+            self.push(
+                "interaction-outcome",
+                Outcome::Inconclusive,
+                CONTINUATION,
+                "The wall clock fell behind the continuation deadline. The scenario sent no poll for this step.",
+            );
+            return None;
+        }
+        Some(now)
+    }
+
     /// Admits the exact continuation and management URIs the session holds.
     fn admit_held(&mut self) {
         let now = self.clock.now();
@@ -648,19 +690,9 @@ pub fn lifecycle<T: HttpTransport>(
             );
             return finish(run, transport, started);
         };
-        if clock.elapsed().saturating_add(wait.max(1)) > deadline {
-            run.push(
-                "interaction-outcome",
-                Outcome::Inconclusive,
-                CONTINUATION,
-                "The interaction wasn't completed within the scenario's wait.",
-            );
+        let Some(requested_at) = run.poll_time(wait, deadline) else {
             return finish(run, transport, started);
-        }
-        if !clock.sleep_until(clock.now().saturating_add(wait.max(1))) {
-            return finish(run, transport, started);
-        }
-        let requested_at = clock.now();
+        };
         let polled = run.session.continue_grant(requested_at);
         if polled.is_ok() {
             run.requested_at = requested_at;
