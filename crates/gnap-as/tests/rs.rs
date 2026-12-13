@@ -50,9 +50,11 @@ fn right(name: &str) -> AccessItem {
 }
 struct GrantPolicy;
 impl Policy for GrantPolicy {
-    fn evaluate(&self, _: &GrantRequest) -> Decision {
+    fn evaluate(&self, request: &GrantRequest) -> Decision {
         Decision::Approve {
-            access: vec![right("read"), right("private")],
+            access: request.access_token.as_ref().unwrap().tokens[0]
+                .access
+                .clone(),
             subject: None,
         }
     }
@@ -165,8 +167,10 @@ fn with_storage<S: Storage>(storage: S) -> Server<S> {
     )
 }
 fn issue<S: Storage>(server: &Server<S>) -> Value {
-    let body =
-        json!({"client":{"key": public(client())}, "access_token":{"access":["read","private"]}});
+    issue_with_access(server, &json!(["read", "private"]))
+}
+fn issue_with_access<S: Storage>(server: &Server<S>, access: &Value) -> Value {
+    let body = json!({"client":{"key": public(client())}, "access_token":{"access":access}});
     let request = sign_request(
         HttpRequest::new("POST", GRANT).json_body(serde_json::to_vec(&body).unwrap()),
         client(),
@@ -981,4 +985,105 @@ fn introspection_hides_a_token_with_an_unsupported_digest() {
         introspect_with_parameters("ed25519", "sha-256", "ecdsa-p256-sha256", "sha-512");
     inactive(response);
     assert_eq!(calls, 1);
+}
+
+fn mixed_access() -> Value {
+    json!(["View%2FMe: A", {
+        "type":"Café-Files", "actions":["read"], "identifier":"file-a",
+        "locations":["https://files.example/%61"], "custom":{"tenant":"A"}
+    }])
+}
+
+struct MixedRights {
+    reports: KeyObject,
+    calls: Cell<usize>,
+}
+impl ResourceServerResolver for MixedRights {
+    fn resolve(&self, rs: &ResourceServer) -> Option<ResolvedResourceServer> {
+        if rs.as_reference() == Some("reports") {
+            return Some(ResolvedResourceServer {
+                id: RsId("reports".into()),
+                key: self.reports.clone(),
+            });
+        }
+        RsKeys.resolve(rs)
+    }
+}
+impl IntrospectionPolicy for MixedRights {
+    fn evaluate(
+        &self,
+        rs: &ResourceServer,
+        token: &TokenRecord,
+        access: Option<&[AccessItem]>,
+    ) -> IntrospectionDecision {
+        self.calls.set(self.calls.get() + 1);
+        assert_eq!(
+            serde_json::to_value(&token.token.access).unwrap(),
+            mixed_access()
+        );
+        // The deployment decides the audience of an ordinary opaque token.
+        if rs.as_reference() != Some("files") {
+            return IntrospectionDecision::Inactive;
+        }
+        // Deliberately over-disclose: the SDK must independently check each
+        // returned description against the stored rights.
+        IntrospectionDecision::Active {
+            access: access.unwrap().to_vec(),
+            key: Some(public(client())),
+        }
+    }
+}
+
+#[test]
+fn mixed_rights_preserve_exact_types_and_references_and_reject_expansion() {
+    let server = server();
+    let grant = issue_with_access(&server, &mixed_access());
+    assert_eq!(grant["access_token"]["access"], mixed_access());
+    let reports = gnap_crypto::Ed25519Signer::generate("reports").unwrap();
+    let policy = MixedRights {
+        reports: serde_json::from_value(json!({
+            "proof":"httpsig", "jwk":reports.public_jwk().unwrap()
+        }))
+        .unwrap(),
+        calls: Cell::new(0),
+    };
+    let nonces = MemoryStorage::new();
+    let api = server
+        .resource_server_api(&policy, &policy, &nonces, ENDPOINT)
+        .unwrap();
+    let inspect = |rs: &str, signer: &dyn Signer, access: &Value| {
+        let body = json!({
+            "resource_server":rs, "access_token":grant["access_token"]["value"],
+            "proof":"httpsig", "access":access
+        });
+        let before = policy.calls.get();
+        let response = api.handle(&signed(&body, signer, 1_005), 1_005);
+        assert_eq!(policy.calls.get(), before + 1);
+        response
+    };
+    let check_active = || {
+        let response = inspect("files", resource_server(), &mixed_access());
+        assert_eq!(response.status, 200);
+        assert!(response.has_no_store());
+        let wire: Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(wire["active"], true);
+        assert_eq!(wire["access"], mixed_access());
+    };
+    check_active();
+    // Keep one valid item alongside each altered description (§8).
+    for (path, replacement) in [
+        ("/0", "View/Me: A"),
+        ("/1/type", "café-files"),
+        ("/1/type", "Cafe\u{301}-Files"),
+        ("/1/actions/0", "write"),
+        ("/1/identifier", "file-b"),
+        ("/1/locations/0", "https://files.example/a"),
+        ("/1/custom/tenant", "B"),
+    ] {
+        let mut changed = mixed_access();
+        *changed.pointer_mut(path).unwrap() = json!(replacement);
+        inactive(inspect("files", resource_server(), &changed));
+    }
+    inactive(inspect("reports", &reports, &mixed_access()));
+    check_active();
 }
