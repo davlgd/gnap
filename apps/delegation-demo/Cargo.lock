@@ -538,7 +538,7 @@ dependencies = [
 
 [[package]]
 name = "gnap-as"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "getrandom 0.4.4",
  "gnap-core",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "gnap-client"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gnap-core",
  "gnap-crypto",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "gnap-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gnap-registry",
  "gnap-types",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "gnap-crypto"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -612,18 +612,18 @@ dependencies = [
 
 [[package]]
 name = "gnap-net"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "gnap-registry"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "gnap-rs"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gnap-client",
  "gnap-crypto",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "gnap-subject"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "gnap-crypto",
@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "gnap-types"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "gnap-registry",

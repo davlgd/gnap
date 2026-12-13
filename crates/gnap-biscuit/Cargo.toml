@@ -1,6 +1,6 @@
 [package]
 name = "gnap-biscuit"
-version = "0.2.0"
+version = "0.2.1"
 keywords = ["gnap","biscuit","authorization","cryptography"]
 categories = ["authentication", "cryptography"]
 edition.workspace = true

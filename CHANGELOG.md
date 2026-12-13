@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 `gnap-conformance` rejects lifecycle options on `discover` and `probe`. If it can't write the report, it exits with 2. An inconclusive check also gives 2 unless another check failed. Interaction links must use visible ASCII without spaces.
 
