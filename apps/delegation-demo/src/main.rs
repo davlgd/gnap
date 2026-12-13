@@ -19,7 +19,7 @@ use gnap_types::{
     access::AccessItem,
     client::Client,
     interact::InteractCallback,
-    message::{ContinueRequest, GrantRequest},
+    message::{Continue, ContinueRequest, GrantRequest},
     token::TokenValue,
 };
 use serde_json::{Value, json};
@@ -724,13 +724,8 @@ enum WorkerCommand {
 }
 /// When the continuation a response offers may be called, counted from
 /// `received`: §3.1 makes an absent `wait` mean five seconds.
-fn continuation_deadline(response: &gnap_types::message::GrantResponse, received: u64) -> u64 {
-    received.saturating_add(
-        response
-            .r#continue
-            .as_ref()
-            .map_or(0, gnap_types::message::Continue::effective_wait),
-    )
+fn continuation_deadline(offer: Option<&Continue>, received: u64) -> Option<u64> {
+    offer.map(|c| received.saturating_add(c.effective_wait()))
 }
 
 struct BrowserSession<'a> {
@@ -756,8 +751,8 @@ struct BrowserSession<'a> {
     /// The token retired last, with the label it was managed under.
     retired: Option<multiple::Retired>,
     folder: Option<Value>,
-    next_continuation: u64,
-    continuation_open: bool,
+    /// Earliest retry time, or None when the AS closed continuation.
+    next_continuation: Option<u64>,
     requested_rights: Vec<AccessItem>,
     /// What the current request asks for, slot by slot, as consent shows it.
     requested: Vec<multiple::Slot>,
@@ -767,10 +762,8 @@ struct BrowserSession<'a> {
 }
 
 impl BrowserSession<'_> {
-    /// Records the continuation a response offers, and when its wait ends.
-    fn offered(&mut self, response: &gnap_types::message::GrantResponse) {
-        self.continuation_open = response.r#continue.is_some();
-        self.next_continuation = continuation_deadline(response, now());
+    fn sync_continuation(&mut self) {
+        self.next_continuation = continuation_deadline(self.client.continuation(), now());
     }
 
     fn received(
@@ -779,7 +772,7 @@ impl BrowserSession<'_> {
         before: Option<multiple::Retired>,
     ) -> Result<(), String> {
         let response = step.response();
-        self.offered(response);
+        self.sync_continuation();
         if let Some(uri) = response.interact.as_ref().and_then(|i| i.redirect.as_ref()) {
             self.handle = uri
                 .rsplit('/')
@@ -941,8 +934,8 @@ fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
         "last_resource_status": session.last_resource_status,
         "user_code_uri": session.code,
         "interaction_uri": session.code.is_none().then(|| format!("{origin}/interact/{}", session.handle)),
-        "continuation_open": session.continuation_open,
-        "continuation_wait_seconds": session.next_continuation.saturating_sub(now()),
+        "continuation_open": session.next_continuation.is_some(),
+        "continuation_wait_seconds": session.next_continuation.map_or(0, |at| at.saturating_sub(now())),
     })
 }
 
@@ -1188,14 +1181,16 @@ fn client_worker(worker: Worker, receiver: mpsc::Receiver<WorkerCommand>) {
                         ],
                         retired: None,
                         folder: None,
-                        continuation_open: true,
                         requested_rights: multiple::requested_leaves(&multiple::requested(
                             mode, true,
                         )),
                         requested: multiple::requested(mode, true),
                         last_resource_status: None,
                         mode,
-                        next_continuation: continuation_deadline(step.response(), now()),
+                        next_continuation: continuation_deadline(
+                            step.response().r#continue.as_ref(),
+                            now(),
+                        ),
                     },
                 );
             }
@@ -1287,7 +1282,7 @@ fn client_worker(worker: Worker, receiver: mpsc::Receiver<WorkerCommand>) {
                             {
                                 session.state = "denied";
                                 session.code = None;
-                                session.continuation_open = false;
+                                session.next_continuation = None;
                                 session.events.push("AS refused the request and closed continuation. Any previously issued tokens keep their own lifecycle; refusal is not revocation.".into());
                             } else {
                                 return Err(e.to_string());
@@ -1299,7 +1294,7 @@ fn client_worker(worker: Worker, receiver: mpsc::Receiver<WorkerCommand>) {
                     // comes with a new continuation and its own wait. Nothing
                     // was approved: the session keeps its state and its tokens.
                     if let gnap_client::Step::Recoverable(response) = &step {
-                        session.offered(response);
+                        session.sync_continuation();
                         let code = response
                             .error
                             .as_ref()
@@ -1313,7 +1308,7 @@ fn client_worker(worker: Worker, receiver: mpsc::Receiver<WorkerCommand>) {
                 }
                 "downscope" | "expand" => {
                     if !matches!(session.state, "approved" | "revoked")
-                        || !session.continuation_open
+                        || session.next_continuation.is_none()
                     {
                         return Err("An open approved grant is required for this change".into());
                     }
@@ -1400,12 +1395,20 @@ fn client_worker(worker: Worker, receiver: mpsc::Receiver<WorkerCommand>) {
                 "revoke-grant" => {
                     let retiring =
                         multiple::primary(session.client.usable_tokens(now()), session.mode);
-                    session
-                        .client
-                        .revoke_grant(now())
-                        .map_err(|_| "Grant revocation refused or AS unavailable")?;
+                    if let Err(error) = session.client.revoke_grant(now()) {
+                        // Only a GNAP response can replace or close the continuation.
+                        // A local refusal or transport failure must not restart its wait.
+                        if let gnap_client::ClientError::Server(error) = error {
+                            session.sync_continuation();
+                            return Err(format!(
+                                "AS refused grant revocation with {}",
+                                error.code.as_str()
+                            ));
+                        }
+                        return Err("Grant revocation refused or AS unavailable".into());
+                    }
                     session.retired = retiring;
-                    session.continuation_open = false;
+                    session.next_continuation = None;
                     session.state = "grant_revoked";
                     session.folder = None;
                     session.events.push("Signed DELETE on continuation revoked the grant and all its tokens atomically (204).".into());
@@ -2311,8 +2314,10 @@ mod tests {
 
     #[test]
     fn an_absent_continuation_wait_is_five_seconds() {
-        let response = |body: Value| {
-            serde_json::from_value::<gnap_types::message::GrantResponse>(body).unwrap()
+        let deadline = |body: Value| {
+            let response =
+                serde_json::from_value::<gnap_types::message::GrantResponse>(body).unwrap();
+            continuation_deadline(response.r#continue.as_ref(), 100)
         };
         let offered = |wait: Value| {
             let mut continuation =
@@ -2320,12 +2325,12 @@ mod tests {
             if !wait.is_null() {
                 continuation["wait"] = wait;
             }
-            response(json!({"continue": continuation}))
+            deadline(json!({"continue": continuation}))
         };
-        assert_eq!(continuation_deadline(&offered(Value::Null), 100), 105);
-        assert_eq!(continuation_deadline(&offered(json!(30)), 100), 130);
-        assert_eq!(continuation_deadline(&offered(json!(0)), 100), 100);
-        assert_eq!(continuation_deadline(&response(json!({})), 100), 100);
+        assert_eq!(offered(Value::Null), Some(105));
+        assert_eq!(offered(json!(30)), Some(130));
+        assert_eq!(offered(json!(0)), Some(100));
+        assert_eq!(deadline(json!({})), None);
     }
 
     #[test]

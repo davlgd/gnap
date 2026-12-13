@@ -173,6 +173,34 @@ async fn post(router: &Router, origin: &str, cookie: &str, action: &str) -> (Sta
     (status, serde_json::from_slice(&body).unwrap())
 }
 
+fn only_grant(app: &App) -> GrantSnapshot {
+    let grant = *app
+        .storage
+        .lock()
+        .unwrap()
+        .continuation_deadlines
+        .keys()
+        .next()
+        .unwrap();
+    app.storage
+        .lookup(GrantSelector::Id(grant))
+        .unwrap()
+        .unwrap()
+}
+
+/// Make the AS keep waiting after the client's announced wait has elapsed.
+fn extend_server_wait(app: &App) {
+    let snapshot = only_grant(app);
+    let mut aggregate = snapshot.aggregate;
+    aggregate
+        .record
+        .grant
+        .offer_continuation(now().saturating_add(60), Some(0));
+    app.storage
+        .compare_exchange(snapshot.id, snapshot.revision, aggregate)
+        .unwrap();
+}
+
 /// A refusal the grant survives, such as `too_fast`, reaches the browser as
 /// an error: the session isn't approved, and once the new wait has passed,
 /// the next continuation is.
@@ -189,29 +217,7 @@ async fn a_too_fast_continuation_is_an_error_not_an_approval() {
     .await
     .unwrap();
 
-    // The AS's wait now ends a minute after the one it announced.
-    let grant = *app
-        .storage
-        .lock()
-        .unwrap()
-        .continuation_deadlines
-        .keys()
-        .next()
-        .unwrap();
-    let snapshot = app
-        .storage
-        .lookup(GrantSelector::Id(grant))
-        .unwrap()
-        .unwrap();
-    let mut aggregate = snapshot.aggregate;
-    aggregate
-        .record
-        .grant
-        .offer_continuation(now().saturating_add(60), Some(0));
-    app.storage
-        .compare_exchange(grant, snapshot.revision, aggregate)
-        .unwrap();
-
+    extend_server_wait(&app);
     let wait =
         |view: Value| Duration::from_secs(view["continuation_wait_seconds"].as_u64().unwrap());
     tokio::time::sleep(wait(status(&router, &origin, Some(&id)).await)).await;
@@ -229,6 +235,54 @@ async fn a_too_fast_continuation_is_an_error_not_an_approval() {
     let (code, approved) = post(&router, &origin, &id, "continue").await;
     assert_eq!(code, StatusCode::OK, "{approved}");
     assert_eq!(approved["token_present"], true, "{approved}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_revocation_reports_the_new_wait_and_allows_a_retry() {
+    let (app, router, origin) = lab(SESSION_LIFETIME).await;
+    let id = start(&router, &origin).await;
+    extend_server_wait(&app);
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+
+    let (code, refused) = post(&router, &origin, &id, "revoke-grant").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{refused}");
+    let view = status(&router, &origin, Some(&id)).await;
+    let outcome = &view["trace"]["attempts"][1]["outcome"];
+    assert_eq!(outcome["body"]["error"], "too_fast", "{view}");
+    assert!(refused["error"].as_str().unwrap().contains("too_fast"));
+    assert_eq!(view["state"], "pending");
+    assert_eq!(view["continuation_open"], true);
+    let wait = view["continuation_wait_seconds"].as_u64().unwrap();
+    assert!(wait > 0, "the AS offered a new wait after too_fast");
+
+    tokio::time::sleep(Duration::from_secs(wait)).await;
+    let (code, revoked) = post(&router, &origin, &id, "revoke-grant").await;
+    assert_eq!(code, StatusCode::OK, "{revoked}");
+    assert_eq!(revoked["state"], "grant_revoked");
+    assert_eq!(revoked["continuation_open"], false);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_revocation_without_a_new_continuation_closes_it() {
+    let (app, router, origin) = lab(SESSION_LIFETIME).await;
+    let id = start(&router, &origin).await;
+    let grant = only_grant(&app);
+    app.storage.remove(grant.id, grant.revision).unwrap();
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+
+    let (code, refused) = post(&router, &origin, &id, "revoke-grant").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{refused}");
+    let view = status(&router, &origin, Some(&id)).await;
+    let outcome = &view["trace"]["attempts"][1]["outcome"];
+    assert_eq!(outcome["body"]["error"], "invalid_continuation", "{view}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("invalid_continuation")
+    );
+    assert_eq!(view["continuation_open"], false);
+    assert_eq!(view["continuation_wait_seconds"], 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
