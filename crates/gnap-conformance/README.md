@@ -23,11 +23,25 @@ gnap-conformance lifecycle https://as.example/gnap \
   --proof jwsd --alg EdDSA --access read --resource https://rs.example/files --rotate-key
 ```
 
-`--proof` is `httpsig`, `jws`, or `jwsd`, and `--alg` an algorithm the method takes: PS256, ES256, or EdDSA for `httpsig`, and RS256, ES256, or EdDSA for the JOSE proofs. `--access` names a requested right, as a string or a JSON object, up to eight times. The scenario requests a token with a redirect start and no finish. When the grant is pending, it shows the interaction link on standard error, never follows it, and polls for up to `--wait` seconds (120 by default, at most 600). Then it rotates the token's value, changes its key with `--rotate-key` when the AS announces key rotation, and revokes the token. Cleanup, with a budget of its own, revokes a token the scenario still holds and then the grant; an AS without a continuation API leaves no grant to revoke, which RFC 9635 allows. With `--resource`, it reads the resource with the token, proven with its key, after issuance, then with the last token and key just before revocation, and once more after it, each time with a fresh proof: a refusal after revocation counts only when the read before it was accepted.
+Use these options only with `lifecycle`. Choose `httpsig` with PS256, ES256 or EdDSA, or `jws` or `jwsd` with RS256, ES256 or EdDSA. Pass `--access` up to eight times, with a string or a JSON object for each right.
 
-The scenario sends only what it was given, and the exact continuation and management URIs that accepted answers name on the grant endpoint's origin: another origin is reported as outside its profile, never followed. An AS that refuses the client, or a resource owner who denies the request with `user_denied`, ends the scenario without a failure: those are policies and results, not deviations, and another GNAP error to a continuation leaves the scenario inconclusive. An interrupt stops the scenario before its next request and cleans up; a second one quits. The report records the run's profile, which is the proof method, the algorithm, the number of rights, and whether the scenario reads a resource or changes the key, without the rights or the resource URI. It lists every step of the scenario, and a step it didn't reach is skipped. If an answer is lost, the grant may remain at the AS.
+The scenario requests a token with a redirect start and no finish. While the grant is pending, it polls for up to `--wait` seconds (120 by default, at most 600). It prints the interaction link on standard error only if the link passes its checks, including visible ASCII without spaces. It never follows the link.
 
-The endpoint is HTTPS on port 443 with a public DNS name, without credentials, query, or fragment; `--allow-loopback-http` admits a local `http://localhost`, `127.0.0.1`, or `[::1]` server. Each check is `passed`, `failed`, `inconclusive`, `skipped`, or `not_applicable`, with the clause it relies on. `--json` prints the report in the `gnap-conformance/1` schema. The exit code is 0 when every selected check that applied passed, 1 when one failed, and 2 for a usage error or when no check could be decided. Passing selected checks isn't conformance or certification.
+The scenario rotates the token's value and then revokes it. With `--rotate-key`, it also tries to change the key before revocation if the AS announces support. Discovery accepts up to 32 KiB. Failed discovery leaves key rotation inconclusive. A valid document that omits support or declares it false skips the check.
+
+With `--resource`, the scenario sends a GET after issuance, just before revocation and again after revocation. Each request uses a fresh proof. The checks use the HTTP status and discard the body. A refusal after revocation counts only if the resource accepted the same token and key just before revocation.
+
+Cleanup has its own budget. It tries to revoke any remaining managed token, then the grant if it still has a continuation. It waits up to ten seconds before its first request. If the continuation wait still hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active. One interrupt starts cleanup, a second quits.
+
+The scenario contacts only the destinations you supply and the exact continuation and management URIs on the grant endpoint's origin that the AS returns. It reports other origins without following them. A denial by the resource owner ends the scenario without a failure. Other GNAP errors on continuation leave the interaction inconclusive.
+
+## Read the report
+
+Use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. For local tests, `--allow-loopback-http` admits HTTP on `localhost`, `127.0.0.1` or `[::1]`.
+
+Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Use `--json` for the `gnap-conformance/1` schema. The lifecycle profile records the proof, algorithm, number of rights, wait and requested checks. It omits the rights and resource URI.
+
+If a check fails, the command exits with 1. If none fails, it exits with 2 when any check is inconclusive or none passed. Otherwise it exits with 0. Usage and output errors also give 2. Passing selected checks doesn't establish conformance.
 
 Its HTTPS requests go through rustls, which loads the certificate authorities of the system on Linux and fails if it finds none. Building it needs a C compiler, for the AWS-LC cryptographic backend.
 
