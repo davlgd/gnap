@@ -21,7 +21,7 @@ These applications have separate Cargo workspaces and dependency locks. They con
 ## Turn friction into a reusable improvement
 
 1. Reproduce the problem through the application's public integration path
-2. Distinguish a protocol rule from an application policy or a missing library primitive. Follow the [audit and review process](../CONTRIBUTING.md#open-a-pull-request) to confirm and record the finding before fixing it
+2. Identify the rule, policy or missing primitive and [confirm and record the finding](../CONTRIBUTING.md#open-a-pull-request) before fixing it
 3. Add a focused regression test, make the correction, and update the guide
 4. Repeat the user task over the relevant transport, including a refused case
 5. Review the change, and record what you actually exercised
