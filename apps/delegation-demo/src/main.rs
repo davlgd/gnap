@@ -976,6 +976,15 @@ struct Worker {
 }
 
 fn client_worker(worker: Worker, receiver: mpsc::Receiver<WorkerCommand>) {
+    run_worker(worker, receiver, reqwest::blocking::Client::builder(), now);
+}
+
+fn run_worker(
+    worker: Worker,
+    receiver: mpsc::Receiver<WorkerCommand>,
+    http: reqwest::blocking::ClientBuilder,
+    interaction_time: impl Fn() -> u64,
+) {
     let Worker {
         origin,
         signer,
@@ -988,7 +997,7 @@ fn client_worker(worker: Worker, receiver: mpsc::Receiver<WorkerCommand>) {
         generated,
     } = worker;
     let transport = Network {
-        client: reqwest::blocking::Client::builder()
+        client: http
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(10))
@@ -1140,7 +1149,9 @@ fn client_worker(worker: Worker, receiver: mpsc::Receiver<WorkerCommand>) {
                         serde_json::from_value(identity::request()).expect("fixed subject request"),
                     );
                 }
-                let step = client.start(&grant, now()).map_err(|e| e.to_string())?;
+                let step = client
+                    .start(&grant, interaction_time())
+                    .map_err(|e| e.to_string())?;
                 let interaction = step
                     .response()
                     .interact
@@ -1277,7 +1288,7 @@ fn client_worker(worker: Worker, receiver: mpsc::Receiver<WorkerCommand>) {
                         InteractCallback::from_redirect(&action[9..]).map_err(|e| e.to_string())?;
                     session
                         .client
-                        .accept_callback(&callback, now())
+                        .accept_callback(&callback, interaction_time())
                         .map_err(|e| e.to_string())?;
                     session.state = "ready";
                     session.events.push("Client validated the interaction callback hash; continuation is now available.".into());
