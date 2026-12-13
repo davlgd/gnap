@@ -4,7 +4,7 @@ use base64::{
     Engine,
     engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
 };
-use biscuit_auth::{Biscuit, BlockBuilder, KeyPair, PublicKey};
+use biscuit_auth::{Biscuit, BlockBuilder, PrivateKey, PublicKey};
 use gnap_biscuit::{
     Error, FileAction, FileRight, Issuer, LiveDecision, RequestContext, VerifiedToken, inspect,
 };
@@ -34,8 +34,11 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_root(PrivateKey::new())
+    }
+
+    fn with_root(root: PrivateKey) -> Self {
         let signer = Ps256Signer::from_pkcs1_pem(PRIVATE, "client").unwrap();
-        let root = KeyPair::new();
         let roots = BTreeMap::from([(7, root.public())]);
         let issuer = Issuer::new(root, 7, ISSUER.into(), AUDIENCE.into()).unwrap();
         let rights = [
@@ -132,6 +135,46 @@ fn authorize(
         &mut || Some(now),
         &mut |_, _| LiveDecision::Allowed,
     )
+}
+
+#[test]
+fn live_decision_receives_the_alternate_ecdsa_revocation_identifier() {
+    let f = Fixture::with_root(PrivateKey::new_with_algorithm(
+        biscuit_auth::Algorithm::Secp256r1,
+    ));
+    let ids = f.token.revocation_identifiers();
+    assert_eq!(
+        ids.len(),
+        2,
+        "one authority block has two ECDSA identifiers"
+    );
+    assert_ne!(ids[0], ids[1]);
+    let child = f.descendant(Some(ONE), None);
+    let bytes = raw(child.value(), f.roots[&7]).to_vec().unwrap();
+    let envelope = biscuit_auth::format::schema::Biscuit::decode(bytes.as_slice()).unwrap();
+    let h = headers(&f.signer, child.value(), "GET", ONE, 1010, Some("nonce"));
+    let mut called = false;
+    let result = child.authorize(
+        &request(&h, "GET", ONE),
+        &context(),
+        &|_: &str, _: u64| true,
+        &mut || Some(1010),
+        &mut |chain, _| {
+            called = true;
+            assert_eq!(chain[0], ids[0]);
+            assert_eq!(
+                chain[1], envelope.blocks[0].signature,
+                "the child block identifier precedes alternate ECDSA signatures"
+            );
+            if chain.contains(&ids[1]) {
+                LiveDecision::Denied
+            } else {
+                LiveDecision::Allowed
+            }
+        },
+    );
+    assert!(called, "the verified descendant reached the live decision");
+    assert_eq!(result, Err(Error::Denied));
 }
 
 #[test]
@@ -394,7 +437,7 @@ fn native_chain_verification_rejects_tampering_and_wrong_or_unknown_roots() {
     assert!(matches!(
         VerifiedToken::from_token(
             f.token.value(),
-            &BTreeMap::from([(7, KeyPair::new().public())])
+            &BTreeMap::from([(7, PrivateKey::new().public())])
         ),
         Err(Error::Crypto)
     ));
@@ -482,12 +525,12 @@ fn access_descriptions_are_exact_and_unknown_shapes_are_refused() {
 fn genuine_third_party_blocks_are_outside_the_profile() {
     let f = Fixture::new();
     let token = raw(f.token.value(), f.roots[&7]);
-    let third_party = KeyPair::new();
+    let third_party = PrivateKey::new();
     let response = token
         .third_party_request()
         .unwrap()
         .create_block(
-            &third_party.private(),
+            &third_party,
             BlockBuilder::new()
                 .check("check if time($t), $t < 1050")
                 .unwrap(),
@@ -688,7 +731,7 @@ fn put_body_is_digest_bound_and_final_clock_is_fail_closed() {
 #[test]
 fn issuer_rejects_invalid_times_keys_and_right_counts() {
     let signer = Ps256Signer::from_pkcs1_pem(PRIVATE, "client").unwrap();
-    let issuer = Issuer::new(KeyPair::new(), 7, ISSUER.into(), AUDIENCE.into()).unwrap();
+    let issuer = Issuer::new(PrivateKey::new(), 7, ISSUER.into(), AUDIENCE.into()).unwrap();
     let right = FileRight::new(ONE.into(), FileAction::Read).unwrap();
     let jwk = signer.public_jwk().unwrap();
     for rights in [
@@ -724,7 +767,7 @@ fn issuer_rejects_invalid_times_keys_and_right_counts() {
 #[test]
 fn maximum_profile_counts_authorize_without_general_datalog() {
     let signer = Ps256Signer::from_pkcs1_pem(PRIVATE, "client").unwrap();
-    let root = KeyPair::new();
+    let root = PrivateKey::new();
     let roots = BTreeMap::from([(7, root.public())]);
     let issuer = Issuer::new(root, 7, ISSUER.into(), AUDIENCE.into()).unwrap();
     let rights: Vec<_> = (0..32)

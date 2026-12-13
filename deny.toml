@@ -4,10 +4,7 @@
 # every dependency, including MIT and Apache-2.0, which makes the check
 # unusable as a gate. The licences this project accepts are stated here.
 #
-# The advisories section is deliberately left at its defaults: no advisory is
-# ignored and no exception is granted. `cargo deny check advisories` therefore
-# reports RUSTSEC-2026-0387 on `crypto-bigint 0.5.5`, reached only through
-# `biscuit-auth 6.0.0`, which has no released fix. That report is accurate.
+# Keep the default advisory policy. No advisory is ignored.
 
 [licenses]
 # Every licence below was observed in the resolved graph. SPDX expressions with

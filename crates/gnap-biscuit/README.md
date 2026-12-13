@@ -50,7 +50,11 @@ The caller independently configures expected issuer and audience. A fallible clo
 
 ## Revocation and boundaries
 
-The mandatory callback receives `(&[Vec<u8>], &gnap_biscuit::ReceivedParams)`: Biscuit's native revocation identifiers for every block, including all ancestors, and the authenticated parameters of the signature actually accepted. It runs after cryptographic and Datalog checks. A rejected first signature never supplies its nonce or timestamp to this decision; applications must not reparse the first signature header to reconstruct those parameters.
+After cryptographic and Datalog checks, `VerifiedToken::authorize` calls the mandatory callback with `(&[Vec<u8>], &gnap_biscuit::ReceivedParams)`.
+
+The first argument lists one revocation identifier per block, from the authority to the newest block, followed by any alternate ECDSA signatures. The list can contain more entries than the token has blocks. Check every identifier for revocation. The last entry may be an alternate signature for an ancestor.
+
+The second argument contains the authenticated parameters of the signature the verifier accepted. Use its nonce and timestamp directly. The verifier may reject the first signature and accept a later one, so don't reconstruct these parameters from the first signature header.
 
 The callback returns `LiveDecision::Allowed`, `Denied` or `Unavailable`. `Denied` covers both revocation and a refused central one-use nonce reservation, and maps to `Error::Denied`. Unknown state must return `Unavailable`. The callback receives no access token. Its authenticated parameters let a deployment combine live revocation checks with an atomic, correctly scoped central replay decision. Scope a shared reservation store by the trusted resolved client key, not by the `keyid` string alone: different keys can use the same identifier, and the same key can be configured under more than one identifier.
 
@@ -70,11 +74,13 @@ A deployed RS needs an authenticated, current revocation channel and must retain
 - At most 128 custom symbols across the token, 4096 bytes per symbol, and 2048 bytes per resource, issuer or audience URI
 - At most two terms per authority fact, and one body predicate or term per check
 - Exactly three operations for a deadline
-- Explicit Datalog limits: 128 facts, 10 iterations and 20 ms
+- Explicit Datalog limits: 128 facts, 10 iterations, 1,000 steps and 20 ms
 
 Only the expected scalar terms are accepted: nested terms, closures, external calls, and arbitrary expressions are refused. The protobuf decoder's own recursion limit remains enabled. Byte bounds apply before protobuf parsing; counts and term restrictions are checked after bounded decoding and before conversion/evaluation. Datalog time limits are checked by the engine and **aren't hard preemption**. A network service must bound ingress, worker count and queue length, and hold its worker permit until execution really finishes; a response timeout alone doesn't stop CPU work. TLS, request-body limits, canonical reverse-proxy URI reconstruction and persistent nonce and revocation storage belong to that service.
 
-This uses the published `biscuit-auth = 6.0.0` with defaults disabled and `regex-full,datalog-macro` enabled. The macro feature is used for parameter-bound checks and also avoids a reproduced missing `ToAnyParam` import in the release when that feature is disabled. The upstream `regex-full` feature is enabled explicitly; this profile still rejects regex checks. `prost 0.10` matches the release's generated schema and permits inspection before evaluation. No unpublished git revision is used. The workspace lock keeps dependencies compatible with Rust 1.95. Two advisories come with this release of `biscuit-auth`. Through `elliptic-curve` 0.13, it pulls in `crypto-bigint` 0.5.5, which carries the vulnerability [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html): `crypto-bigint` 0.7.6 fixes it, but on 2026-11-09 no published release of `biscuit-auth` drops 0.5.5. Through its `biscuit-quote` macros, it also pulls in `proc-macro-error2` 2.0.1, which RustSec marks unmaintained ([RUSTSEC-2026-0173](https://rustsec.org/advisories/RUSTSEC-2026-0173.html)), and which emits a compiler future-compatibility warning, a separate notice. This crate suppresses neither of them.
+This profile uses `biscuit-auth` 7.0.0 with default features disabled. The `datalog-macro` feature binds parameters in checks. The profile rejects regex checks even though the library enables `regex-full`. We enable `unsafe-protobuf-access` to inspect the raw schema with `prost` 0.14 before verifying the signature chain. Decoding the schema alone establishes no trust.
+
+When upgrading from 0.1.0, pass a Biscuit 7 `PrivateKey` to `Issuer::new` instead of a `KeyPair`. Use `root.public()` to populate the verifier's map of Biscuit 7 public keys. For ECDSA, Biscuit appends alternate signature forms after the per-block revocation identifiers. Check the entire list for revoked identifiers.
 
 The tests exercise native chains and real RSA signatures. They cover tampering, root selection, same-`kid` key substitution, exact token presentation, live revocation, deadlines, rights correlation and structural rejection of hostile blocks. They are regression/self-interop tests, not independent certification. Public RSA fixture provenance is recorded in `gnap-crypto/tests/README.md`.
 

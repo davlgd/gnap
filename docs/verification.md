@@ -94,7 +94,9 @@ for app in delegation-demo conformance-web biscuit-files; do
 done
 ```
 
-The licenses, sources, and bans pass on all four workspaces. The advisories of the SDK and of Biscuit files report one vulnerability, [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) on `crypto-bigint` 0.5.5, which `biscuit-auth` 6.0.0 pulls in: `crypto-bigint` 0.7.6 fixes it, but on 2026-11-09 no published Biscuit release drops 0.5.5, and one warning that `proc-macro-error2` is unmaintained, [RUSTSEC-2026-0173](https://rustsec.org/advisories/RUSTSEC-2026-0173.html). The other two applications report no advisory.
+Local checks on 2026-12-12 passed the advisory, license, source and ban policies in all four workspaces. Cargo audit reported no vulnerabilities or warnings with the [RustSec database revision used for these checks](https://github.com/RustSec/advisory-db/commit/9af89d8dc6de67777f9d58b78106c8add835ea2b).
+
+Migrating to `biscuit-auth` 7.0.0 removed `crypto-bigint` 0.5.5, `curve25519-dalek` 4.1.3 and `proc-macro-error2` 2.0.1 from the SDK and Biscuit files lockfiles. The [changelog](../CHANGELOG.md) explains how to update callers.
 
 ## Hosted acceptance
 

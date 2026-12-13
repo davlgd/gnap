@@ -11,7 +11,7 @@ mod format;
 mod rights;
 
 use biscuit_auth::{
-    AuthorizerBuilder, Biscuit, BlockBuilder, KeyPair, PublicKey,
+    AuthorizerBuilder, Biscuit, BlockBuilder, PrivateKey, PublicKey,
     builder::{fact, int, string},
 };
 pub use format::{Inspection, inspect};
@@ -31,6 +31,7 @@ pub const PROFILE: &str = "gnap-biscuit-file-v1";
 const DATALOG_LIMITS: biscuit_auth::AuthorizerLimits = biscuit_auth::AuthorizerLimits {
     max_facts: 128,
     max_iterations: 10,
+    max_steps: 1_000,
     max_time: Duration::from_millis(20),
 };
 
@@ -61,7 +62,7 @@ impl std::error::Error for Error {}
 
 /// Root-signed file-token issuer. Keys are configured locally, never fetched.
 pub struct Issuer {
-    root: KeyPair,
+    root: PrivateKey,
     root_key_id: u32,
     grant_uri: String,
     audience: String,
@@ -73,7 +74,7 @@ impl Issuer {
     /// # Errors
     /// Rejects invalid or oversized issuer/audience HTTP(S) URIs.
     pub fn new(
-        root: KeyPair,
+        root: PrivateKey,
         root_key_id: u32,
         issuer: String,
         audience: String,
@@ -195,7 +196,8 @@ impl VerifiedToken {
         &self.value
     }
 
-    /// Native authority and block signatures, in ancestry order, for revocation.
+    /// Native block signatures in ancestry order, followed by any alternate
+    /// ECDSA signatures. Check every identifier when looking up revocations.
     #[must_use]
     pub fn revocation_identifiers(&self) -> Vec<Vec<u8>> {
         self.token.revocation_identifiers()
@@ -237,12 +239,16 @@ impl VerifiedToken {
     /// Verifies the actual request, evaluates its rights and all carried checks,
     /// then requests a live decision. No positive decision is cached.
     ///
-    /// The callback receives native block identifiers and the authenticated
-    /// parameters of the signature actually accepted by the verifier. It can
-    /// consult revocation state and atomically reserve that signature's nonce
-    /// centrally, without receiving the access token. It runs only after proof
-    /// and Datalog checks succeed. Do not reconstruct its parameters from the
-    /// first signature header: another candidate may have been accepted.
+    /// The callback receives the identifiers from [`Self::revocation_identifiers`].
+    /// One identifier per block appears in ancestry order, followed by any
+    /// alternate ECDSA signatures. The list can be longer than the block count.
+    /// Check every identifier for revocation.
+    ///
+    /// The callback runs only after proof and Datalog checks succeed. It also
+    /// receives the authenticated parameters of the signature the verifier
+    /// accepted. Use them to reserve that signature's nonce atomically in a
+    /// central store without exposing the access token. The verifier may accept
+    /// a later signature, so don't reconstruct parameters from the first header.
     ///
     /// The clock is read before proof verification and again after evaluation
     /// and the live callback. Failure or backwards movement denies access. The
@@ -326,8 +332,7 @@ impl VerifiedToken {
             "PUT" => "write",
             _ => return Err(Error::Denied),
         };
-        let mut authorizer = AuthorizerBuilder::new()
-            .set_limits(DATALOG_LIMITS)
+        let mut authorizer = limited_authorizer()
             .fact(fact("resource", &[string(request.target_uri)]))
             .map_err(|_| Error::Denied)?
             .fact(fact("operation", &[string(action)]))
@@ -343,6 +348,10 @@ impl VerifiedToken {
     }
 }
 
+fn limited_authorizer() -> AuthorizerBuilder {
+    AuthorizerBuilder::new().set_limits(DATALOG_LIMITS)
+}
+
 fn seconds(value: u64) -> Result<i64, Error> {
     i64::try_from(value).map_err(|_| Error::Profile)
 }
@@ -352,4 +361,30 @@ fn encode(token: &Biscuit) -> Result<TokenValue, Error> {
         .map_err(|_| Error::Profile)?;
     inspect(&value)?;
     Ok(value)
+}
+
+#[test]
+fn datalog_stops_after_one_thousand_steps() {
+    use biscuit_auth::error::{RunLimit, Token};
+
+    // Isolate the step budget from the wall clock on slower test machines.
+    let builder = limited_authorizer();
+    let mut limits = builder.limits().clone();
+    limits.max_time = Duration::from_secs(10);
+    let mut builder = builder.set_limits(limits);
+    for i in 0..100 {
+        builder = builder.fact(fact("item", &[int(i)])).unwrap();
+    }
+    let mut authorizer = builder
+        .fact("last(1)")
+        .unwrap()
+        .build_unauthenticated()
+        .unwrap();
+    for _ in 0..10 {
+        let matches: Vec<(i64,)> = authorizer.query("result($x) <- item($x)").unwrap();
+        assert_eq!(matches.len(), 100);
+    }
+    assert_eq!(authorizer.elapsed_steps(), 1_000);
+    let next: Result<Vec<(i64,)>, _> = authorizer.query("result($x) <- last($x)");
+    assert_eq!(next.unwrap_err(), Token::RunLimit(RunLimit::TooManySteps));
 }

@@ -18,7 +18,7 @@ base64 = "0.23"
 sha2 = "0.11"
 rsa = "0.10"
 getrandom = { version = "0.4", features = ["sys_rng"] }
-biscuit-auth = { version = "=6.0.0", default-features = false, features = ["regex-full", "datalog-macro"] }
+biscuit-auth = { version = "=7.0.0", default-features = false, features = ["regex-full", "datalog-macro"] }
 gnap-as = { path = "../../crates/gnap-as" }
 gnap-client = { path = "../../crates/gnap-client" }
 gnap-crypto = { path = "../../crates/gnap-crypto" }

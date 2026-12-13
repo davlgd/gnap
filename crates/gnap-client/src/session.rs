@@ -349,9 +349,10 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
 
     /// Sends the initial grant request (§2).
     ///
-    /// `now` is the current time in seconds since the Unix epoch; see
-    /// [`unix_now`](gnap_types::unix_now). It is read before the request
-    /// leaves, and the waits and lifetimes of the response count from it.
+    /// Read `now` in seconds since the Unix epoch with [`unix_now`](gnap_types::unix_now)
+    /// before sending the request. The session uses it for local wait and
+    /// lifetime checks. Count the continuation wait from receipt of the
+    /// response (§3.1), as described in [`Session::continue_grant`].
     ///
     /// # Errors
     ///
