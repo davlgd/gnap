@@ -125,12 +125,14 @@
 //! does not authorize a polling fallback. Local expiry neither revokes a remote
 //! grant nor discards its continuation; session cleanup remains application work.
 
+pub mod discovery;
 pub mod error;
 pub mod rotation;
 pub mod session;
 pub mod signing;
 pub mod transport;
 
+pub use discovery::discover;
 pub use error::ClientError;
 pub use session::{AttributedSubject, Session, SharedSigner, Step, VerifiedSubject};
 pub use signing::{sign_jose_request, sign_request, sign_request_with_key};

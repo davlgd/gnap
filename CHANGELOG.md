@@ -30,6 +30,8 @@ Use `gnap_client::sign_request_with_key` to verify a new HTTP signature against 
 
 Keep `key` out of client and resource server extension maps. The client also reserves `class_id` and `display`. Within `display`, the names `name`, `uri` and `logo_uri` are reserved. Use the typed fields instead.
 
+Use `gnap_client::discover` for an unsigned OPTIONS request to a configured HTTPS grant endpoint. The client checks the exact endpoint and limits the JSON response to `discovery::MAX_DISCOVERY_BYTES`. Omit absent discovery capabilities. `AsDiscovery` rejects nulls in defined fields, repeated top-level fields and extensions that shadow reserved fields.
+
 ## 0.1.1
 
 All twelve SDK crates retain Rust 1.95 as their minimum. The optional Biscuit profile has a breaking API change in 0.1.1.
