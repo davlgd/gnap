@@ -2701,3 +2701,74 @@ fn refusing_only_grant_deletion_still_allows_the_prompt_and_poll() {
     assert_eq!(grant.outcome, Outcome::Inconclusive);
     assert!(grant.detail.contains("no grant DELETE"), "{}", grant.detail);
 }
+
+/// Cleanup is the only chance to warn if the operator interrupts before
+/// the normal revocation step, even when the grant has no continuation.
+#[test]
+fn an_interrupted_run_warns_once_about_a_live_unmanaged_token() {
+    for (continuation, expired) in [(false, false), (true, false), (false, true)] {
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let (report, sent) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("jwsd", "EdDSA", false, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.method != "POST" || request.url != GRANT {
+                    return response;
+                }
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                assert!(
+                    body["access_token"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("manage")
+                        .is_some()
+                );
+                if !continuation {
+                    body.as_object_mut().unwrap().remove("continue");
+                }
+                if expired {
+                    body["access_token"]["expires_in"] = 1.into();
+                    clock.0.set(clock.now() + 2);
+                }
+                INTERRUPTED.with(|flag| flag.set(true));
+                json_answer(200, &body)
+            },
+        );
+        INTERRUPTED.with(|flag| flag.set(false));
+        assert_eq!(
+            outcome(&report, "operator-interrupt"),
+            Some(Outcome::Inconclusive)
+        );
+        assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Skipped));
+        assert!(
+            sent.iter().all(|(_, uri, _)| !uri.contains("/manage")),
+            "{sent:?}"
+        );
+        assert_eq!(sent.len(), 1 + usize::from(continuation), "{sent:?}");
+        assert_eq!(
+            outcome(&report, "grant-revocation"),
+            Some(if continuation {
+                Outcome::Passed
+            } else {
+                Outcome::NotApplicable
+            })
+        );
+        let cleanup: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.id == "token-cleanup")
+            .collect();
+        assert_eq!(cleanup.len(), usize::from(!expired), "{}", report.text());
+        if !expired {
+            assert_eq!(cleanup[0].outcome, Outcome::Inconclusive);
+            assert!(
+                cleanup[0].detail.contains("may remain active")
+                    && cleanup[0].detail.contains("no token DELETE")
+            );
+        }
+    }
+}

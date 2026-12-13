@@ -518,6 +518,26 @@ impl<T: HttpTransport> Run<'_, T> {
         }
     }
 
+    /// A successful revocation removes the token from the session. If the
+    /// revocation step was skipped, cleanup must report an unmanaged token.
+    fn needs_token_cleanup(&mut self, now: u64) -> bool {
+        let Some(tokens) = self.session.usable_tokens(now) else {
+            return false;
+        };
+        if tokens.first().is_some_and(|token| token.manage.is_some()) {
+            return true;
+        }
+        if self.last_revocation.get().is_none() {
+            self.push(
+                "token-cleanup",
+                Outcome::Inconclusive,
+                REVOCATION,
+                "The token has no management API. The scenario sent no token DELETE. The token may remain active.",
+            );
+        }
+        false
+    }
+
     /// Revoke a token still held after the scenario's own attempt.
     fn cleanup_token(&mut self) {
         // A retry signed at the second of the revocation it retries would repeat
@@ -1069,14 +1089,8 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         );
     }
     skip_unreached(&mut run.findings);
-    // A revoked token leaves the session, so a managed token it still holds
-    // is one the scenario didn't revoke.
     let now = run.clock.now();
-    let managed = run
-        .session
-        .usable_tokens(now)
-        .and_then(|tokens| tokens.first().map(|token| token.manage.is_some()))
-        .unwrap_or(false);
+    let managed = run.needs_token_cleanup(now);
     let continuation = run
         .session
         .continuation()
