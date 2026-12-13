@@ -16,7 +16,7 @@ node --test apps/ui/tests/*.test.mjs apps/conformance-web/tests/ui/*.test.mjs
 cargo run --manifest-path apps/conformance-web/Cargo.toml --locked
 ```
 
-The UI regression tests use Node.js without npm dependencies. See the [CI workflow](../../.github/workflows/ci.yml) for the version selection. The tests exercise the real scripts and the shared helpers in `apps/ui` with small DOM test doubles. They don't render pages in a browser.
+The UI regression tests use Node.js without npm dependencies. Use the version pinned in [`mise.toml`](../../mise.toml), as CI does. The tests exercise the real scripts and the shared helpers in `apps/ui` with small DOM test doubles. They don't render pages in a browser.
 
 Clearing the report or changing message type prevents a late response or error from restoring an obsolete result. A request already sent to the server continues.
 

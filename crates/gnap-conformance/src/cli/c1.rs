@@ -62,6 +62,8 @@ struct Observe {
     finish_nonce: fn() -> Result<String, ProofError>,
     trial_result: ObserveTrial,
     #[cfg(test)]
+    after_start: fn(&Local<'_>),
+    #[cfg(test)]
     recorded: fn(&mut Vec<(HttpRequest, HttpResponse)>),
     #[cfg(test)]
     jwk: fn(&mut serde_json::Map<String, Value>),
@@ -90,6 +92,8 @@ const UNCHANGED: Observe = Observe {
     nonces: std::convert::identity,
     finish_nonce: fresh_nonce,
     trial_result: |_, result| result,
+    #[cfg(test)]
+    after_start: |_| {},
     #[cfg(test)]
     recorded: |_| {},
     #[cfg(test)]
@@ -143,7 +147,7 @@ macro_rules! checks {
 }
 
 checks! {
-    client_start => "client-start", "Send the intended redirect request without extra fields and accept a valid offer.";
+    client_start => "client-start", "Send the intended redirect request once without extra fields and accept a valid offer.";
     as_start => "as-start", "Return HTTP 200 with a JSON Content-Type and Cache-Control: no-store. \
         Offer only redirect, with a finish nonce, no interaction extensions and the expected continuation URI and credential. \
         Keep the redirect usable at the first allowed continuation and withhold identity and access.";
@@ -393,6 +397,8 @@ impl Case {
         let request = serde_json::from_value(intended.clone()).ok()?;
         let pending = session.start(&request, START);
         #[cfg(test)]
+        (observe.after_start)(&local);
+        #[cfg(test)]
         let jwk = {
             let mut key = jwk;
             (observe.jwk)(&mut key);
@@ -441,9 +447,11 @@ impl Case {
     ) -> Option<Value> {
         let messages = local.messages.borrow();
         // This transport records every request. Once start was attempted,
-        // missing or unreadable request content is a client failure.
+        // require one readable request before attributing any AS result.
         self.client_start = Some(false);
-        let (first, _) = messages.first()?;
+        let [(first, _)] = messages.as_slice() else {
+            return None;
+        };
         let sent = message_object(first.body.as_deref().unwrap_or_default())?;
         let key = &sent["client"]["key"];
         let finish = &sent["interact"]["finish"];

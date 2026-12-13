@@ -162,6 +162,26 @@ fn approval_needs_a_presentation_key_and_denial_distinguishes_identifiers_from_a
 }
 
 #[test]
+fn sending_the_initial_request_twice_is_a_client_failure() {
+    let report = exercise(Observe {
+        after_start: |local| {
+            let first = local.messages.borrow()[0].0.clone();
+            assert_eq!(first.url, GRANT);
+            assert_eq!(local.verified.get(), 1);
+            local.send(first).unwrap();
+            assert_eq!(local.messages.borrow().len(), 2);
+            assert_eq!(local.verified.get(), 2);
+        },
+        ..UNCHANGED
+    });
+    both(&report, "client-start", Outcome::Failed);
+    both(&report, "client-sha256", Outcome::Inconclusive);
+    both(&report, "as-jwk", Outcome::Inconclusive);
+    no_role_failure(&report, "-as-");
+    assert_eq!(report.summary.failed, 2);
+}
+
+#[test]
 fn not_sending_a_valid_request_is_an_observed_client_failure() {
     let report = exercise(Observe {
         // Make the session itself refuse redirect before transport.
