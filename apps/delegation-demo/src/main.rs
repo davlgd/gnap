@@ -1027,7 +1027,7 @@ fn run_worker(
         let command = match received {
             Ok(WorkerCommand::Browser(c)) => c,
             Ok(WorkerCommand::Push(incoming)) => {
-                push_finish::process(&mut sessions, &decisions, incoming);
+                push_finish::process(&mut sessions, &decisions, incoming, &interaction_time);
                 continue;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -1344,7 +1344,9 @@ fn run_worker(
                     let before =
                         multiple::primary(session.client.usable_tokens(now()), session.mode);
                     let step = session
-                        .call_continuation(|client| client.modify_grant(&changes, now()))
+                        .call_continuation(|client| {
+                            client.modify_grant(&changes, interaction_time())
+                        })
                         .map_err(|error| match error {
                             ClientError::Server(error) => format!(
                                 "AS refused grant modification with {}",
