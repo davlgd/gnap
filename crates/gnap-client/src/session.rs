@@ -452,15 +452,18 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
 
         let body = serde_json::to_vec(request)
             .map_err(|e| ClientError::Usage(format!("serializing the request: {e}")))?;
-        let http = Self::signed_request(
-            proof,
-            "POST",
-            &self.endpoint.clone(),
-            Some(body),
-            None,
-            &self.signer,
-            now,
-        )?;
+        let http = HttpRequest::new("POST", &self.endpoint);
+        let http = match (proof, self.protocol.key.as_ref()) {
+            (SessionProof::Httpsig, Some(key)) => {
+                crate::sign_request_with_key(http.json_body(body), &self.signer, key, None, now)?
+            }
+            (SessionProof::Httpsig, None) => {
+                crate::sign_request(http.json_body(body), &self.signer, None, now)?
+            }
+            (SessionProof::Jose(method), _) => {
+                crate::signing::sign_jose(http, method, Some(body), &self.signer, None, now)?
+            }
+        };
         if let (SessionProof::Jose(method), Some(presented)) = (proof, presented.as_ref()) {
             crate::signing::check_jose_proof(&http, method, presented, now)?;
         }

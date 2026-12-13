@@ -1801,36 +1801,35 @@ fn a_signature_must_match_the_jwk_the_client_presented() {
     let as_ = server();
     let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
 
-    let with_jwk = |kid: &str, alg: &str| -> GrantRequest {
-        serde_json::from_str(&format!(
-            r#"{{"client":{{"key":{{"proof":"httpsig",
-                                   "jwk":{{"kty":"RSA","kid":"{kid}","alg":"{alg}"}}}}}},
-                 "access_token":{{"access":["dolphin-metadata"]}},
-                 "interact":{{"start":["redirect"]}}}}"#
-        ))
-        .unwrap()
+    // Send signed JSON directly so that Session cannot reject the key
+    // locally before the AS has a chance to check it.
+    let send = |kid: &str, alg: &str| {
+        let mut jwk = signer.public_jwk().unwrap();
+        jwk.insert("kid".into(), serde_json::json!(kid));
+        jwk.insert("alg".into(), serde_json::json!(alg));
+        let body = serde_json::json!({
+            "client":{"key":{"proof":"httpsig","jwk":jwk}},
+            "access_token":{"access":["dolphin-metadata"]},
+            "interact":{"start":["redirect"]}
+        });
+        as_.handle(
+            &signed_grant(&signer, &serde_json::to_vec(&body).unwrap(), 1_000),
+            1_000,
+        )
     };
-
-    // The signature names the key, with the algorithm the key declares.
-    let transport = Direct::wrapping(&as_);
-    let step = Session::new(&transport, &signer, GRANT)
-        .start(&with_jwk("gnap-demo", "PS256"), 1_000)
-        .expect("the signature matches the presented key");
-    assert!(matches!(step, Step::Pending(_)), "{step:?}");
-
-    // The key declares an algorithm the signature does not use.
-    let transport = Direct::wrapping(&as_);
-    let error = Session::new(&transport, &signer, GRANT)
-        .start(&with_jwk("gnap-demo", "RS256"), 1_000)
-        .expect_err("the declared algorithm is not the one used");
-    assert!(error.to_string().contains("RS256"), "{error}");
-
-    // The signature names a key other than the one presented.
-    let transport = Direct::wrapping(&as_);
-    let error = Session::new(&transport, &signer, GRANT)
-        .start(&with_jwk("another-key", "PS256"), 1_000)
-        .expect_err("the signature names another key");
-    assert!(error.to_string().contains("keyid"), "{error}");
+    let accepted = send("gnap-demo", "PS256");
+    assert_eq!(accepted.status, 200, "{}", body_of(&accepted));
+    assert!(body_of(&accepted).contains("\"continue\""));
+    for (kid, alg, reason) in [
+        ("gnap-demo", "RS256", "RS256"),
+        ("another-key", "PS256", "keyid"),
+    ] {
+        let refused = send(kid, alg);
+        let body = body_of(&refused);
+        assert_eq!(refused.status, 400, "{body}");
+        assert!(body.contains("invalid_client"), "{body}");
+        assert!(body.contains(reason), "{body}");
+    }
 }
 
 /// GNAP-9635-§7.1 — a key sent by value carries `alg` and `kid`, and they are
@@ -1853,6 +1852,13 @@ fn a_jwk_the_as_cannot_read_is_refused() {
         .start(&broken, 1_000)
         .expect_err("a JWK whose alg is not a string is unusable");
     assert!(error.to_string().contains("not a string"), "{error}");
+
+    let request = signed_grant(&signer, &serde_json::to_vec(&broken).unwrap(), 1_000);
+    let response = as_.handle(&request, 1_000);
+    let body = body_of(&response);
+    assert_eq!(response.status, 400, "{body}");
+    assert!(body.contains("invalid_client"), "{body}");
+    assert!(body.contains("not a string"), "{body}");
 }
 
 /// GNAP-9635-§5.2 and GNAP-9635-§5.3 — the method and the content agree.

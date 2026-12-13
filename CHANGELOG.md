@@ -26,6 +26,10 @@ Omit `error` on success. A null value fails decoding. An error accompanied by un
 
 A terminal grant error without continuation now leaves the session in `Finalized`. If you implement a grant handler, call `Grant::finalize_on_error` to close negotiation while preserving issued tokens. On an approved grant, `Session::modify_grant` now returns `ClientError::Protocol` instead of `Step::Recoverable` if the AS answers `too_fast` with a continuation. The session keeps the previous continuation, which the AS may already have replaced. A failed grant deletion leaves the token's rotated signer available. Only an empty HTTP 204 confirms revocation.
 
+Use `gnap_client::sign_request_with_key` to verify a new HTTP signature against the supplied public JWK before sending it. For inline `httpsig` keys, `Session::start` and the RS `Authorizer` now require a matching public PS256, P-256 or Ed25519 JWK. Use a configured reference for externally resolved keys. Certificates and unsupported JWK formats fail locally.
+
+Keep `key` out of client and resource server extension maps. The client also reserves `class_id` and `display`. Use the typed fields instead.
+
 ## 0.1.1
 
 All twelve SDK crates retain Rust 1.95 as their minimum. The optional Biscuit profile has a breaking API change in 0.1.1.

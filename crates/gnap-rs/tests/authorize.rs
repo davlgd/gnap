@@ -1040,3 +1040,84 @@ fn httpsig_parameters_bind_each_side_of_introspection_to_its_own_key() {
         assert_eq!(replay.0.borrow().len(), usize::from(expected.is_ok()));
     }
 }
+
+#[test]
+fn a_by_value_rs_proves_its_own_public_key_before_network_work() {
+    use gnap_crypto::Ed25519Signer;
+    let service = Ed25519Signer::generate("rs").unwrap();
+    let other = Ed25519Signer::generate("rs").unwrap();
+    let trusted = TrustedAs::new(GRANT, INTROSPECT).unwrap();
+    let signed = request();
+    for (mut key, allowed) in [
+        (json!({"jwk":other.public_jwk().unwrap()}), false),
+        (json!({"cert":"-----BEGIN PRIVATE KEY-----"}), false),
+        (json!({"jwk":service.public_jwk().unwrap()}), true),
+    ] {
+        key["proof"] = json!("httpsig");
+        let identity = serde_json::from_value(json!({"key":key})).unwrap();
+        let transport = Scripted::new();
+        let replay = Replay::default();
+        let outcome = Authorizer::new(
+            &trusted,
+            &identity,
+            &transport,
+            &service,
+            &replay,
+            &AudiencePolicy::IntrospectionContext,
+        )
+        .authorize(&signed, &[right()], &permit, || 1000)
+        .map(drop);
+        assert_eq!(
+            outcome,
+            if allowed {
+                Ok(())
+            } else {
+                Err(AuthorizationError::Unavailable)
+            }
+        );
+        assert_eq!(transport.calls.borrow().len(), if allowed { 2 } else { 0 });
+        assert_eq!(replay.0.borrow().len(), usize::from(allowed));
+    }
+}
+
+#[test]
+fn rs_extensions_cannot_replace_the_key() {
+    let trusted = TrustedAs::new(GRANT, INTROSPECT).unwrap();
+    let signed = request();
+    for shadow in [true, false] {
+        let mut identity: ResourceServer =
+            serde_json::from_value(json!({"key":"reference","example":true})).unwrap();
+        if shadow {
+            let ResourceServer::ByValue(server) = &mut identity else {
+                unreachable!()
+            };
+            server
+                .extra
+                .insert("key".into(), json!({"proof":"httpsig","jwk":{"d":"dummy"}}));
+        }
+        let transport = Scripted::new();
+        let replay = Replay::default();
+        let outcome = Authorizer::new(
+            &trusted,
+            &identity,
+            &transport,
+            rs(),
+            &replay,
+            &AudiencePolicy::IntrospectionContext,
+        )
+        .authorize(&signed, &[right()], &permit, || 1000)
+        .map(drop);
+        if shadow {
+            assert_eq!(outcome, Err(AuthorizationError::Unavailable));
+            assert!(transport.calls.borrow().is_empty());
+        } else {
+            assert_eq!(outcome, Ok(()));
+            let sent: Value =
+                serde_json::from_slice(transport.calls.borrow()[1].body.as_ref().unwrap()).unwrap();
+            assert_eq!(
+                sent["resource_server"],
+                json!({"key":"reference","example":true})
+            );
+        }
+    }
+}
