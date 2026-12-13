@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+`gnap-conformance c1 [--json]` and `gnap_conformance::cli::c1(started)` check Web redirection with both SDK roles in memory. The report covers approval and denial on `local-sdk-in-memory`. Existing commands keep their endpoint arguments.
+
 `gnap-core` adds `Grant::check_continuation(now)` to check the grant state, continuation offer and wait without changing the grant. `Grant::apply` still checks these conditions.
 
 After authentication, `gnap-as` now returns `too_fast` during the announced wait before it evaluates the continuation content. Once the wait ends, a POST with an interaction reference on an approved grant returns `too_many_attempts`. A wrong reference on a pending grant still returns `invalid_interaction` at that point.

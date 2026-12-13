@@ -17,14 +17,14 @@ gnap-registry = { workspace = true }
 gnap-crypto = { workspace = true }
 gnap-client = { workspace = true }
 gnap-net = { workspace = true }
+gnap-as = { workspace = true }
+gnap-subject = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
-# The local journeys exercise the AS and resource server in memory.
-gnap-as = { workspace = true }
 gnap-rs = { workspace = true }
 
 [lints]

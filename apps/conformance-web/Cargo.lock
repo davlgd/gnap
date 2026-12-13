@@ -554,10 +554,12 @@ dependencies = [
 name = "gnap-conformance"
 version = "0.2.2"
 dependencies = [
+ "gnap-as",
  "gnap-client",
  "gnap-crypto",
  "gnap-net",
  "gnap-registry",
+ "gnap-subject",
  "gnap-types",
  "reqwest",
  "serde",

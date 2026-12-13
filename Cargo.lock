@@ -629,6 +629,7 @@ dependencies = [
  "gnap-net",
  "gnap-registry",
  "gnap-rs",
+ "gnap-subject",
  "gnap-types",
  "reqwest",
  "serde",

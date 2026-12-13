@@ -16,7 +16,9 @@ node --test apps/ui/tests/*.test.mjs apps/conformance-web/tests/ui/*.test.mjs
 cargo run --manifest-path apps/conformance-web/Cargo.toml --locked
 ```
 
-The UI regression tests use Node.js (22 in CI), with no npm dependencies. They exercise the real scripts, and the suite's shared helpers in `apps/ui`, with small DOM test doubles: they aren't browser rendering tests. Clearing the report or changing message type prevents a late response or error from restoring an obsolete result; it doesn't cancel a request already sent to the server.
+The UI regression tests use Node.js without npm dependencies. Use the version pinned in [`mise.toml`](../../mise.toml), as CI does. The tests exercise the real scripts and the shared helpers in `apps/ui` with small DOM test doubles. They don't render pages in a browser.
+
+Clearing the report or changing message type prevents a late response or error from restoring an obsolete result. A request already sent to the server continues.
 
 Open `http://localhost:8080`: one page holds the message inspector, the endpoint probe, and their shared report, and `/inspect` and `/probe` lead to their sections. The signed lifecycle has its own page, `/lifecycle`. The process listens on `0.0.0.0:$PORT` (default 8080); `/health` returns `ok`. Don't expose a development instance without a TLS terminating reverse proxy. Static assets, including the suite's shared design from `apps/ui`, are embedded in the executable.
 
@@ -43,7 +45,9 @@ Reports contain stable per-check identifiers, `pass`/`fail`/`not_tested`, scope,
 
 ## Check a server from the command line
 
-The [`gnap-conformance`](../../crates/gnap-conformance/README.md) command runs the same checks against an authorization server you name, and prints a report as text or JSON. Install it with `cargo install gnap-conformance`; its guide lists every command, option, and request it sends.
+The [`gnap-conformance` command](../../crates/gnap-conformance/README.md) prints text or JSON. Its `discover`, `probe` and `lifecycle` commands take an authorization server endpoint. Install the published CLI with `cargo install gnap-conformance`.
+
+From this checkout, run `cargo run --locked -p gnap-conformance -- c1 --json` for the [local Web redirection scenario](../../crates/gnap-conformance/README.md#exercise-web-redirection-locally). It simulates consent in memory between SDK roles. It takes no endpoint and runs separately from the workbench.
 
 ## Tested scope and its limits
 
