@@ -425,6 +425,11 @@ fn denial_retention_needs_a_refusal_on_the_wire() {
                 r.body = br#"{"error":null}"#.to_vec();
             }
         },
+        |r| {
+            if r.status == 400 {
+                r.body = br#"{"error":{}}"#.to_vec();
+            }
+        },
     ];
     for &reply in replies {
         let report = exercise(Observe { reply, ..UNCHANGED });
