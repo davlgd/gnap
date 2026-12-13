@@ -158,6 +158,20 @@ The [receipt](archive/receipts/gnap-delegation-discovery-2026-09-06.json) of 6 S
 
 The active [receipt](receipts/gnap-delegation-discovery-replay-2026-11-10.json) replays that same capture of 6 September from clean commit `b4e16eaf70f36e015fe13d595a1328abf9c3d1fc`, where only the report's layout changed: no new network observation was made, and the six cases support the same six assertions on the same two blocks. See the [dated validation record](../docs/validation-2026-09-06.md) for separate HTTPS application observations and their limits. The receipt still reports `remote_revision: "unknown"`, not a remote-code attestation.
 
+## Local SDK assertions
+
+Run [the SDK adapter](../tools/sdk_evidence.py) from a checkout with committed SDK and evidence sources. It executes six Rust tests for repeated flags, HTTP signature parameters and continuation waits. The command prints a new path in `conformance/runs/`. Pass that path to `--verify` to check the receipt again on the same revision.
+
+```bash
+python3 -B tools/sdk_evidence.py
+```
+
+Each case links an exact test name, role, profile, precondition and assertion to the relevant sentence and keyword occurrences. The adapter checks these links against the pinned RFC inventory. A test can exercise part of a sentence or a stricter SDK rule.
+
+The adapter copies the recorded sources into a fresh build directory. It records the Git revision, source hashes, local environment and Rust harness output. Verification rejects stale inputs, failures, skipped cases and unexpected test names. It checks consistency only. A receipt is unsigned and anyone with write access could fabricate one.
+
+Keep previous files unchanged when you rerun a case. These local runs leave the discovery history and [published report](REPORT.md) unchanged. They establish neither interoperability nor completion of an RFC clause.
+
 ## Next steps
 
 Review source blocks into atomic obligations with conditions and preserved links; add named independent positive/negative wire scenarios and their executed receipts; then connect workbench reports. Complete C1/C2, RFC9767 behavior, security reviews and deployment evidence remain substantive work, not accounting checkboxes. There is intentionally no overall percentage or certificate badge.
