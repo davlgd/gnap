@@ -272,6 +272,7 @@ impl Local<'_> {
             .lookup(GrantSelector::Interaction(handle))
             .ok()??;
         let record = snapshot.aggregate.record;
+        let at = START.checked_add(continuation.effective_wait())?;
         (offer.error.is_none()
             && offer.access_token.is_none()
             && offer.subject.is_none()
@@ -285,7 +286,7 @@ impl Local<'_> {
             && continuation.uri == CONTINUATION
             && record.continuation_token.as_deref()
                 == Some(continuation.access_token.value.as_str())
-            && START.checked_add(continuation.effective_wait()).is_some()
+            && record.interact_expires_at.is_none_or(|end| at < end)
             && interact
                 .expires_in
                 .is_none_or(|ttl| ttl > continuation.effective_wait()))
@@ -634,17 +635,18 @@ impl Case {
                     && session.continuation().is_none(),
             );
         }
-        // A missing subject in an object shows withholding. An unreadable
-        // reply or subject cannot establish whether identity was released.
-        let withheld = |field: &str| match response.as_object()?.get("subject") {
-            None => Some(true),
-            Some(subject) => Some(!subject.as_object()?.contains_key(field)),
-        };
-        self.as_subject = withheld("sub_ids");
-        self.as_assertion = withheld("assertions");
-        // Without an error on the wire there was no refusal to act on.
-        // A refusal can still leak identity beside the error.
-        if serde_json::from_value::<gnap_types::GnapError>(response["error"].clone()).is_err() {
+        // A generic JSON value would silently keep the last of two subjects.
+        // Inspect each field independently, even on an invalid denial.
+        if !response.is_object() {
+            return;
+        }
+        if let Ok(fields) = serde_json::from_slice::<Disclosure>(&reply.body) {
+            self.as_subject = Some(!fields.subject.contains_key("sub_ids"));
+            self.as_assertion = Some(!fields.subject.contains_key("assertions"));
+        }
+        // Only a readable error establishes a refusal. A refusal can still
+        // leak identity beside the error.
+        if serde_json::from_slice::<Refusal>(&reply.body).is_err() {
             return;
         }
         self.client_subject = Some(
@@ -658,6 +660,18 @@ impl Case {
                 .is_none_or(|s| s.subject.assertions.is_none()),
         );
     }
+}
+
+#[derive(serde::Deserialize)]
+struct Disclosure {
+    #[serde(default)]
+    subject: serde_json::Map<String, Value>,
+}
+
+#[derive(serde::Deserialize)]
+struct Refusal {
+    #[serde(rename = "error")]
+    _error: gnap_types::GnapError,
 }
 
 // Only the report can recover a partial subject. The session still receives

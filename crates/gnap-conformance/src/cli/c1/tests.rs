@@ -239,6 +239,35 @@ fn the_pending_step_and_stored_state_must_each_match_the_offer() {
 }
 
 #[test]
+fn the_stored_redirect_must_outlast_the_announced_wait() {
+    fn extend(r: &mut HttpResponse, before: u64) {
+        change(r, |v| {
+            if let Some(interact) = v.get_mut("interact") {
+                let actual = interact["expires_in"].as_u64().unwrap();
+                interact["expires_in"] = json!(actual + 1);
+                v["continue"]["wait"] = json!(actual - before);
+            }
+        });
+    }
+
+    let usable = exercise(Observe {
+        reply: |r| extend(r, 1),
+        ..UNCHANGED
+    });
+    both(&usable, "as-start", Outcome::Passed);
+    assert_eq!(usable.exit_code(), 0);
+
+    let expired = exercise(Observe {
+        reply: |r| extend(r, 0),
+        ..UNCHANGED
+    });
+    both(&expired, "as-start", Outcome::Failed);
+    both(&expired, "client-start", Outcome::Passed);
+    both(&expired, "as-finish", Outcome::Inconclusive);
+    assert_eq!(expired.summary.failed, 2);
+}
+
+#[test]
 fn the_offer_must_outlast_the_announced_wait() {
     fn lifetime(r: &mut HttpResponse, margin: u64) {
         change(r, |v| {
@@ -497,6 +526,22 @@ fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
     both(&forgotten, "as-httpsig", Outcome::Failed);
     both(&forgotten, "as-ps256", Outcome::Passed);
     assert_eq!(forgotten.summary.failed, 2);
+}
+
+#[test]
+fn repeated_subjects_do_not_prove_withholding() {
+    let report = exercise(Observe {
+        reply: |r| {
+            if r.status == 400 {
+                r.body = br#"{"error":"user_denied","subject":{"sub_ids":[{"format":"opaque","id":"owner"}]},"subject":{}}"#.to_vec();
+            }
+        },
+        ..UNCHANGED
+    });
+    assert_eq!(outcome(&report, "c1-deny-as-decision"), Outcome::Failed);
+    for id in ["c1-deny-as-opaque", "c1-deny-as-id-token"] {
+        assert_eq!(outcome(&report, id), Outcome::Inconclusive, "{id}");
+    }
 }
 
 #[test]
@@ -924,6 +969,9 @@ fn the_final_reply_needs_json_and_no_store_in_both_cases() {
     });
     assert_eq!(outcome(&repeated, "c1-deny-as-decision"), Outcome::Failed);
     no_role_failure(&repeated, "-client-");
+    for id in ["c1-deny-client-opaque", "c1-deny-client-id-token"] {
+        assert_eq!(outcome(&repeated, id), Outcome::Inconclusive, "{id}");
+    }
 
     // The same refusal of a correctly delivered response is a client defect.
     let report = exercise(Observe {
