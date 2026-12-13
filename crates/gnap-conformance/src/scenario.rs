@@ -33,6 +33,8 @@ pub const MAX_WAIT: u64 = 600;
 pub const FRESH_PROOF_WAIT: u64 = 5;
 /// Maximum extra seconds to let a backward wall-clock step catch up for a poll.
 const POLL_CLOCK_TOLERANCE: u64 = 5;
+/// Scheduling slack at the end of the polling window, never per poll.
+const POLL_WAKE_SLACK: Duration = Duration::from_millis(50);
 /// Longest wait before cleanup's first request, in seconds: cleanup takes
 /// at most this wait, then the network budget of `Limits::CLEANUP`.
 pub const CLEANUP_WAIT: u64 = 10;
@@ -409,10 +411,10 @@ impl<T: HttpTransport> Run<'_, T> {
 
     /// Wait at least a second per poll. If the wall clock moved back
     /// before or during sleep, allow one bounded catch-up within the plan.
-    fn poll_time(&mut self, wait: u64, deadline: u64) -> Option<u64> {
+    fn poll_time(&mut self, wait: u64, deadline: Duration) -> Option<u64> {
         let delay = wait.max(1);
         let clock = self.clock;
-        if delay > deadline.saturating_sub(clock.elapsed()) {
+        if Duration::from_secs(delay) > deadline.saturating_sub(clock.elapsed_duration()) {
             self.push(
                 "interaction-outcome",
                 Outcome::Inconclusive,
@@ -426,8 +428,15 @@ impl<T: HttpTransport> Run<'_, T> {
         }
         let mut now = clock.now();
         let earliest = u128::from(self.requested_at) + u128::from(wait);
-        let gap = earliest.saturating_sub(u128::from(now));
-        let allowance = POLL_CLOCK_TOLERANCE.min(deadline.saturating_sub(clock.elapsed()));
+        // An absolute-second timer can wake partway through the final
+        // second of the relative wait. Cover that and any wall-clock gap
+        // with one correction, only if it fits in the original window.
+        let short = delay.saturating_sub(self.seconds_since_receipt());
+        let gap = earliest
+            .saturating_sub(u128::from(now))
+            .max(u128::from(short));
+        let allowance =
+            POLL_CLOCK_TOLERANCE.min(deadline.saturating_sub(clock.elapsed_duration()).as_secs());
         if let Ok(seconds) = u64::try_from(gap)
             && (1..=allowance).contains(&seconds)
         {
@@ -436,7 +445,7 @@ impl<T: HttpTransport> Run<'_, T> {
             }
             now = clock.now();
         }
-        if clock.elapsed() > deadline || self.seconds_since_receipt() < wait {
+        if clock.elapsed_duration() > deadline || self.seconds_since_receipt() < delay {
             self.push(
                 "interaction-outcome",
                 Outcome::Inconclusive,
@@ -704,7 +713,10 @@ pub fn lifecycle<T: HttpTransport>(
     }
 
     // §5.2 — poll until approved, denied, or out of time.
-    let deadline = clock.elapsed().saturating_add(plan.wait);
+    let deadline = clock
+        .elapsed_duration()
+        .saturating_add(Duration::from_secs(plan.wait))
+        .saturating_add(POLL_WAKE_SLACK);
     while !approved {
         let Some(wait) = run
             .session
@@ -1006,7 +1018,16 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         let ready = fresh
             .max(now.saturating_add(remaining.unwrap_or(0)))
             .max(continuation.map_or(now, |wait| run.requested_at.saturating_add(wait)));
+        let pause_start = run.clock.elapsed_duration();
         run.clock.pause(ready.min(now.saturating_add(CLEANUP_WAIT)));
+        // A clock that stops on the requested Unix second may have
+        // waited a fraction of a second too little since receipt.
+        if continuation.is_some_and(|wait| wait.saturating_sub(run.seconds_since_receipt()) == 1)
+            && run.clock.elapsed_duration().saturating_sub(pause_start)
+                <= Duration::from_secs(CLEANUP_WAIT - 1)
+        {
+            run.clock.pause(run.clock.now().saturating_add(1));
+        }
     }
     // A retry signed at the second of the revocation it retries would repeat
     // its proof: when the wall clock went back too far to wait it out, the

@@ -1360,6 +1360,138 @@ fn polling_after_a_wall_clock_step_respects_both_limits() {
     }
 }
 
+/// A clock that wakes exactly at an absolute Unix second. Starting at
+/// W.600, the first wake at W+5 has only waited 4.4 seconds.
+struct ExactSecond {
+    millis: Cell<u64>,
+    overshoot: u64,
+}
+
+impl Clock for ExactSecond {
+    fn now(&self) -> u64 {
+        1_700_000_000 + self.millis.get() / 1000
+    }
+
+    fn elapsed(&self) -> u64 {
+        self.millis.get() / 1000
+    }
+
+    fn elapsed_duration(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.millis.get())
+    }
+
+    fn interrupted(&self) -> bool {
+        false
+    }
+
+    fn sleep_until(&self, at: u64) -> bool {
+        self.pause(at);
+        true
+    }
+
+    fn pause(&self, at: u64) {
+        let target = (at - 1_700_000_000) * 1000;
+        self.millis
+            .set(self.millis.get().max(target + self.overshoot));
+    }
+}
+
+#[test]
+fn absolute_second_wakeups_are_checked_against_receipt() {
+    for pending in [false, true] {
+        let clock = ExactSecond {
+            millis: Cell::new(600),
+            overshoot: 0,
+        };
+        let server = server(pending, false);
+        let (report, sent) = run_on(
+            &clock,
+            &server,
+            &plan("httpsig", "EdDSA", false, false),
+            &|message| {
+                server
+                    .complete_interaction(message.rsplit('/').next().unwrap(), clock.now())
+                    .unwrap();
+            },
+            live_tokens,
+            &untouched,
+        );
+        let calls: Vec<_> = sent
+            .iter()
+            .filter(|(_, url, _)| url.contains("/continue"))
+            .map(|(m, _, at)| (m.as_str(), at - 1_700_000_000))
+            .collect();
+        if pending {
+            assert_eq!(calls, [("POST", 6), ("DELETE", 11)]);
+        } else {
+            assert_eq!(calls, [("DELETE", 6)]);
+        }
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        assert_eq!(report.exit_code(), 0, "{}", report.text());
+    }
+}
+
+#[test]
+fn rounding_a_cleanup_pause_never_spends_an_extra_second_past_the_cap() {
+    for (wait, expected) in [
+        (scenario::CLEANUP_WAIT - 1, Outcome::Passed),
+        (scenario::CLEANUP_WAIT, Outcome::Inconclusive),
+    ] {
+        let clock = ExactSecond {
+            millis: Cell::new(600),
+            overshoot: 0,
+        };
+        let (report, sent) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("httpsig", "EdDSA", false, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.method == "POST" && request.url == GRANT {
+                    let mut body: serde_json::Value =
+                        serde_json::from_slice(&response.body).unwrap();
+                    body["continue"]["wait"] = wait.into();
+                    return json_answer(200, &body);
+                }
+                response
+            },
+        );
+        assert_eq!(clock.millis.get(), scenario::CLEANUP_WAIT * 1000);
+        let sent_delete = sent
+            .iter()
+            .any(|(m, url, _)| m == "DELETE" && url.contains("/continue"));
+        assert_eq!(sent_delete, expected == Outcome::Passed);
+        assert_eq!(outcome(&report, "grant-revocation"), Some(expected));
+    }
+}
+
+#[test]
+fn a_final_poll_has_a_bounded_wakeup_tolerance() {
+    for (late_ms, count) in [(3, 1), (50, 1), (51, 0)] {
+        let clock = ExactSecond {
+            millis: Cell::new(998),
+            overshoot: 998 + late_ms,
+        };
+        let mut plan = plan("httpsig", "EdDSA", false, false);
+        plan.wait = 5;
+        let (report, sent) = run_on(
+            &clock,
+            &server(true, false),
+            &plan,
+            &|_| {},
+            live_tokens,
+            &untouched,
+        );
+        let polls = sent
+            .iter()
+            .filter(|(m, url, _)| m == "POST" && url.contains("/continue"))
+            .count();
+        assert_eq!(polls, count, "{late_ms} ms late: {}", report.text());
+    }
+}
+
 /// A wall-clock second alone cannot authorize an early or late poll.
 #[test]
 fn a_timer_outside_the_poll_window_never_sends_a_poll() {
