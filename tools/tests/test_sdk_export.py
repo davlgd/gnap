@@ -39,12 +39,12 @@ class SdkExportTests(unittest.TestCase):
         self.cargo = self.enterContext(mock.patch.object(sdk.subprocess, "run", side_effect=cargo))
         self.enterContext(mock.patch.dict(os.environ, {}, clear=True))
 
-    def command(self, *args, data="", failure=None):
+    def command(self, *args, data="", failure=None, diagnostics=io.StringIO):
         stdin = io.TextIOWrapper(io.BytesIO(data.encode("utf-8")), encoding="latin-1")
         stdout = io.TextIOWrapper(io.BytesIO(), encoding="latin-1", write_through=True)
         with mock.patch.object(sys, "argv", ["sdk_evidence.py", *args]), \
                 mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", stdout), \
-                mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr:
+                mock.patch.object(sys, "stderr", new_callable=diagnostics) as stderr:
             code = sdk.main()
         output = stdout.buffer.getvalue().decode("utf-8", errors="replace")
         self.diagnostic = stderr.getvalue()
@@ -80,6 +80,32 @@ class SdkExportTests(unittest.TestCase):
                 self.cargo.side_effect = None
                 self.cargo.return_value = mock.Mock(returncode=code, stdout=output)
                 self.command("--export", failure=error)
+
+    def test_export_flushes_each_target_before_cargo_starts(self):
+        progress = []
+
+        class Progress(io.StringIO):
+            def flush(self):
+                progress.append(self.getvalue().splitlines()[-1])
+                super().flush()
+
+        def check(command, **kwargs):
+            package = command[command.index("-p") + 1]
+            target = "lib" if "--lib" in command else command[command.index("--test") + 1]
+            self.assertEqual(progress, [f"Running {package}/{target}"])
+            progress.clear()
+            return cargo(command)
+
+        self.cargo.side_effect = check
+        self.command("--export", diagnostics=Progress)
+        self.assertEqual(self.cargo.call_count, 5)
+
+    def test_failed_cargo_without_harness_output_points_to_build_or_downloads(self):
+        self.cargo.side_effect = None
+        self.cargo.return_value = mock.Mock(returncode=101, stdout="")
+        self.command("--export", failure="gnap-client/lib: Cargo failed (no test output, check the build and downloads)")
+        self.assertEqual(self.diagnostic.count("no test output"), 5)
+        self.assertNotIn("FAILED", self.diagnostic)
 
     def test_export_reports_only_known_failures_and_the_private_receipt_path(self):
         def fail(command, **kwargs):

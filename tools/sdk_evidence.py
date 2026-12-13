@@ -160,7 +160,12 @@ def verify(root, receipt):
             output = result.get("stdout") if isinstance(result, dict) else None
             lines = output.strip().splitlines()[1:len(names) + 1] if isinstance(output, str) else []
             failed = [name for name in names if f"test {name} ... FAILED" in lines]
-            reason = "FAILED " + ", ".join(failed) if failed else "rerun locally for details"
+            if failed:
+                reason = "FAILED " + ", ".join(failed)
+            elif output == "" and result.get("exit"):
+                reason = "no test output, check the build and downloads"
+            else:
+                reason = "rerun locally for details"
             failures.append(f"{key}: {error} ({reason})")
     require(not failures, "\n".join(failures))
 
@@ -190,6 +195,8 @@ def run(root, *, export_inputs=None):
             selection = ["--lib"] if target == "lib" else ["--test", target]
             command = ["cargo", "test", "--locked", "--target-dir", str(Path(build) / "target"), "-p", package, *selection,
                        "--", "--exact", "--format", "pretty", "--test-threads=1", *names]
+            if exporting:
+                print(f"Running {package}/{target}", file=sys.stderr, flush=True)
             result = subprocess.run(command, cwd=source, stdout=subprocess.PIPE, stderr=stderr, text=True, check=False)
             receipt["results"][f"{package}/{target}"] = {"exit": result.returncode, "stdout": result.stdout}
     receipt["finished"] = int(time.time())
