@@ -2,8 +2,9 @@
 //!
 //! Each command sends only the requests it names, to the endpoint it is
 //! given, through this crate's bounded transport. The report goes to
-//! standard output, as text or as JSON, and the exit code says whether the
-//! selected checks passed (0), one failed (1), or none could be decided (2).
+//! standard output, as text or as JSON. If a check fails, the command exits
+//! with 1. If none fails, it exits with 2 when any check is inconclusive or
+//! none passed. Otherwise it exits with 0. Usage and output errors also give 2.
 
 use gnap_conformance::net::{self, Admitted, Bounded, Exact, Limits, Phased};
 use gnap_conformance::{cli, scenario};
@@ -36,8 +37,9 @@ Lifecycle options:
   --wait <seconds>       how long to wait for the interaction (default 120, at most 600)
 
 The endpoint is HTTPS on port 443 with a public DNS name, without credentials, query or
-fragment. Exit codes: 0 when every selected check that applied passed, 1 when one failed,
-2 for a usage error or when no check could be decided. Passing is not certification.";
+fragment. If a check fails, the command exits with 1. If none fails, it exits with 2
+when any check is inconclusive or none passed. Otherwise it exits with 0. Usage and
+output errors also give 2. Passing is not certification.";
 
 /// A command's checks, which send through the bounded transport.
 type Command = fn(&Bounded<Exact>, &str, u64) -> cli::Report;
