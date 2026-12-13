@@ -1141,3 +1141,56 @@ fn response_extensions_preserve_custom_fields_without_overwriting_typed_values()
         grant.extra.remove(field);
     }
 }
+
+/// Continuation and bound token extensions cannot replace protocol fields (§3.1).
+#[test]
+fn continuation_extensions_preserve_custom_fields_without_overwriting_typed_values() {
+    let value = serde_json::json!({
+        "uri": "https://as.example/continue",
+        "wait": 5,
+        "custom": "kept",
+        "access_token": {"value":"AAA", "custom":true}
+    });
+    let continuation: Continue = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&continuation).unwrap(), value);
+    assert_eq!(
+        serde_json::from_slice::<Continue>(&serde_json::to_vec(&continuation).unwrap()).unwrap(),
+        continuation
+    );
+    for field in ["uri", "access_token", "wait"] {
+        let mut bad = continuation.clone();
+        bad.extra.insert(field.to_owned(), 0.into());
+        assert!(serde_json::to_value(&bad).is_err(), "{field}");
+        assert!(serde_json::to_vec(&bad).is_err(), "{field}");
+    }
+    for field in ["value", "flags", "key", "manage"] {
+        let mut bad = continuation.clone();
+        bad.access_token.extra.insert(field.to_owned(), 0.into());
+        assert!(serde_json::to_value(&bad).is_err(), "{field}");
+        assert!(serde_json::to_vec(&bad).is_err(), "{field}");
+    }
+}
+
+/// Constructed continuation and management tokens obey §3.1 on the wire.
+#[test]
+fn bound_token_serialization_checks_the_wire_names_of_flags() {
+    use AccessTokenFlag::{Bearer, Durable, Unregistered};
+    use gnap_types::token::BoundToken;
+
+    let mut token: BoundToken = serde_json::from_str(r#"{"value":"ABC"}"#).unwrap();
+    for flags in [
+        vec![Bearer],
+        vec![Durable, Unregistered("bearer".into())],
+        vec![Durable, Durable],
+        vec![Durable, Unregistered("durable".into())],
+    ] {
+        token.flags = flags;
+        assert!(serde_json::to_value(&token).is_err(), "{:?}", token.flags);
+        assert!(serde_json::to_vec(&token).is_err(), "{:?}", token.flags);
+    }
+    token.flags = vec![Durable, Unregistered("custom".into())];
+    assert_eq!(
+        serde_json::from_slice::<BoundToken>(&serde_json::to_vec(&token).unwrap()).unwrap(),
+        token
+    );
+}

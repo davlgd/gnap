@@ -201,8 +201,15 @@ pub struct Continue {
     pub wait: Option<u64>,
 
     /// Extension fields, kept as they are.
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "continuation_extensions")]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn continuation_extensions<S: serde::Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serialize_extensions(extra, serializer, &["uri", "access_token", "wait"])
 }
 
 impl Continue {
