@@ -356,7 +356,7 @@ fn clock_uncertainty(clock: &dyn Clock) -> Duration {
     }
 }
 
-/// Cleanup needs a lower bound before declaring expiry or sending a DELETE.
+/// Cleanup needs a lower bound before declaring a token expired.
 fn cleanup_elapsed(clock: &dyn Clock, since: Duration) -> Duration {
     clock
         .elapsed_duration()
@@ -543,8 +543,15 @@ impl<T: HttpTransport> Run<'_, T> {
             .as_secs()
     }
 
+    /// Ticks left until the grant wait is certain. Include the uncertain
+    /// tick in the target exactly once, even in the receipt second.
     fn cleanup_wait(&self, wait: u64) -> u64 {
-        wait.saturating_sub(cleanup_elapsed(self.clock, self.continued_at).as_secs())
+        if wait == 0 {
+            return 0;
+        }
+        let target = u128::from(wait) + u128::from(clock_uncertainty(self.clock).as_secs());
+        let remaining = target.saturating_sub(u128::from(self.seconds_since_receipt()));
+        u64::try_from(remaining).unwrap_or(u64::MAX)
     }
 
     /// Time spent showing the interaction also counts toward the AS's wait.
@@ -1322,14 +1329,10 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         .map(gnap_types::message::Continue::effective_wait);
     // If even the full pause cannot satisfy the wait, only a managed
     // token gives cleanup work to do. Its DELETE can take more time.
-    let uncertainty = clock_uncertainty(run.clock);
-    // Compare before rounding the elapsed lower bound down to zero. A
-    // coarse clock starting in the receipt second needs one extra tick.
-    let fits = continuation.is_some_and(|wait| {
-        u128::from(wait) + u128::from(uncertainty.as_secs())
-            <= u128::from(run.seconds_since_receipt()) + u128::from(CLEANUP_WAIT)
-    });
-    if (managed && !run.management_refused.delete) || fits {
+    let remaining = continuation.map(|wait| run.cleanup_wait(wait));
+    if (managed && !run.management_refused.delete)
+        || remaining.is_some_and(|delay| delay <= CLEANUP_WAIT)
+    {
         // Cleanup waits before its first request, for at most CLEANUP_WAIT,
         // so that the wait never spends its network budget: until a second
         // no earlier request was signed at, so that a retried revocation
@@ -1338,13 +1341,8 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         let fresh = now
             .max(run.last_revocation.get().unwrap_or(0))
             .saturating_add(1);
-        // An absolute wake can land just short of the elapsed second.
-        // Reserve that tick up front when we cannot measure the fraction.
-        let delay = continuation.map_or(0, |wait| {
-            run.cleanup_wait(wait).saturating_add(uncertainty.as_secs())
-        });
         let ready = fresh
-            .max(now.saturating_add(delay))
+            .max(now.saturating_add(remaining.unwrap_or(0)))
             .max(continuation.map_or(now, |wait| run.requested_at.saturating_add(wait)));
         let pause_start = run.clock.elapsed_duration();
         run.clock.pause(ready.min(now.saturating_add(CLEANUP_WAIT)));
@@ -1355,7 +1353,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
                 .clock
                 .elapsed_duration()
                 .saturating_sub(pause_start)
-                .saturating_add(uncertainty)
+                .saturating_add(clock_uncertainty(run.clock))
                 <= Duration::from_secs(CLEANUP_WAIT - 1)
         {
             run.clock.pause(run.clock.now().saturating_add(1));

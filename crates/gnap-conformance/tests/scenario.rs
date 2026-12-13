@@ -4749,28 +4749,31 @@ fn rounded_cleanup_expired() {
 
 #[test]
 fn rounded_cleanup_grant() {
-    check_rounded_grant(5, Some(6000));
+    check_rounded_grant(5, 0, Some(6000));
     check_rounded_grant(
         scenario::CLEANUP_WAIT - 1,
+        0,
         Some(1000 * scenario::CLEANUP_WAIT),
     );
 }
 
 #[test]
 fn rounded_cleanup_grant_cap() {
-    check_rounded_grant(scenario::CLEANUP_WAIT, None);
+    check_rounded_grant(scenario::CLEANUP_WAIT, 0, None);
 }
 
 #[test]
 fn rounded_cleanup_grant_zero() {
-    check_rounded_grant(0, Some(1000));
+    check_rounded_grant(0, 0, Some(1000));
+    // A fresh signing second suffices even before the next elapsed tick.
+    check_rounded_grant(0, 50, Some(950));
 }
 
-fn check_rounded_grant(wait: u64, expected: Option<u64>) {
+fn check_rounded_grant(wait: u64, wall_offset: u64, expected: Option<u64>) {
     let clock = Rounded {
         ms: Cell::new(900),
         pauses: Cell::new(0),
-        wall_offset: 0,
+        wall_offset,
         stop_ms: u64::MAX,
     };
     let deleted = Cell::new(None);
@@ -4904,4 +4907,41 @@ fn check_offset_pause(wait: u64, stop_ms: u64, revoke: bool) {
             Outcome::Inconclusive
         })
     );
+}
+
+#[test]
+fn rounded_cleanup_counts_uncertainty_once_after_a_tick() {
+    for stop_ms in [950, 1100, 2100, 4100] {
+        let clock = Rounded {
+            ms: Cell::new(900),
+            pauses: Cell::new(0),
+            wall_offset: 0,
+            stop_ms,
+        };
+        let deleted = Cell::new(None);
+        let (report, sent) = run_on(
+            &clock,
+            &server(true, false),
+            &plan("httpsig", "EdDSA", false, false),
+            &|_| clock.ms.set(stop_ms),
+            live_tokens,
+            &|request, forward| {
+                if request.method == "DELETE" && request.url.contains("/continue") {
+                    assert!(deleted.replace(Some(clock.ms.get())).is_none());
+                }
+                forward()
+            },
+        );
+        assert_eq!(
+            outcome(&report, "operator-interrupt"),
+            Some(Outcome::Inconclusive)
+        );
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(
+            deleted.get(),
+            Some(6000),
+            "grant DELETE after interruption at {stop_ms} ms"
+        );
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+    }
 }
