@@ -420,12 +420,16 @@ impl<T: HttpTransport> Run<'_, T> {
             .as_secs()
     }
 
+    fn poll_fits(&self, wait: u64, deadline: Duration) -> bool {
+        Duration::from_secs(wait.max(1)) <= deadline.saturating_sub(self.clock.elapsed_duration())
+    }
+
     /// Wait at least a second per poll. If the wall clock moved back
     /// before or during sleep, allow one bounded catch-up within the plan.
     fn poll_time(&mut self, wait: u64, deadline: Duration) -> Option<u64> {
         let delay = wait.max(1);
         let clock = self.clock;
-        if Duration::from_secs(delay) > deadline.saturating_sub(clock.elapsed_duration()) {
+        if !self.poll_fits(wait, deadline) {
             self.push(
                 "interaction-outcome",
                 Outcome::Inconclusive,
@@ -730,20 +734,6 @@ pub fn lifecycle<T: HttpTransport>(
     run.continued_at = clock.elapsed_duration();
     run.obtained = result.is_ok();
     run.admit_held();
-    let mut approved_at = clock.now();
-    let mut issued = false;
-    let mut notices = InteractionNotices::default();
-    let mut approved = match &result {
-        Ok(Step::Approved(response)) => {
-            issued = response.access_token.is_some();
-            true
-        }
-        Ok(Step::Pending(response)) if !run.continuation_refused.post => {
-            notices.show(response, local, notify);
-            false
-        }
-        _ => false,
-    };
     // §3.6 — an error with a continuation lets the scenario poll, but the
     // request itself wasn't granted.
     let answered = if matches!(result, Ok(Step::Recoverable(_))) {
@@ -759,9 +749,22 @@ pub fn lifecycle<T: HttpTransport>(
          accepts. A GNAP error, such as an unknown client, is the AS's policy and leaves the \
          scenario inconclusive, even when it comes with a continuation the scenario polls.",
     );
-    if result.is_err() {
-        return finish(run, transport, started);
-    }
+    let mut approved_at = clock.now();
+    let mut issued = false;
+    let mut notices = InteractionNotices::default();
+    let mut pending = None;
+    let mut approved = match result {
+        Ok(Step::Approved(response)) => {
+            issued = response.access_token.is_some();
+            true
+        }
+        Ok(Step::Pending(response)) => {
+            pending = Some(response);
+            false
+        }
+        Ok(Step::Recoverable(_)) => false,
+        Err(_) => return finish(run, transport, started),
+    };
 
     // §5.2 — poll until approved, denied, or out of time.
     let deadline = clock
@@ -791,6 +794,14 @@ pub fn lifecycle<T: HttpTransport>(
             );
             return finish(run, transport, started);
         };
+        // The first offer and replacements share the same checks. A
+        // callback can take time, so poll_time rechecks before sleeping.
+        if let Some(response) = pending.take()
+            && run.poll_fits(wait, deadline)
+            && !clock.interrupted()
+        {
+            notices.show(&response, local, notify);
+        }
         let Some(requested_at) = run.poll_time(wait, deadline) else {
             return finish(run, transport, started);
         };
@@ -806,13 +817,7 @@ pub fn lifecycle<T: HttpTransport>(
                 approved = true;
                 approved_at = clock.now();
             }
-            // A poll can bring the interaction, as after a recoverable first
-            // answer: its link is shown once.
-            Ok(Step::Pending(response)) => {
-                if !run.continuation_refused.post {
-                    notices.show(&response, local, notify);
-                }
-            }
+            Ok(Step::Pending(response)) => pending = Some(response),
             Ok(Step::Recoverable(_)) => {
                 // §3.6 — such as too_fast, though the scenario waited as
                 // asked. Even if the scenario can poll again, the

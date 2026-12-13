@@ -2552,3 +2552,85 @@ fn an_unmanaged_token_reports_that_no_revocation_was_sent() {
     assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
     assert_eq!(report.exit_code(), 2);
 }
+
+/// Each pending response carries a different link, including the last
+/// response, for which there may be too little time left to poll.
+#[test]
+fn only_prompt_for_an_offer_that_fits_the_remaining_poll_window() {
+    for (budget, offered, polls) in [
+        (3, None, 0),
+        (0, Some(0), 0),
+        (5, None, 1),
+        (9, None, 1),
+        (10, None, 2),
+        (120, Some(200), 0),
+    ] {
+        let mut plan = plan("httpsig", "EdDSA", false, false);
+        plan.wait = budget;
+        let notices = RefCell::new(Vec::new());
+        let index = Cell::new(0);
+        let (report, sent) = run_with(
+            &server(true, false),
+            &plan,
+            &|message| notices.borrow_mut().push(message.to_owned()),
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.method != "POST" {
+                    return response;
+                }
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                if let Some(wait) = offered {
+                    body["continue"]["wait"] = wait.into();
+                } else {
+                    body["continue"].as_object_mut().unwrap().remove("wait");
+                }
+                index.set(index.get() + 1);
+                body["interact"] = serde_json::json!({"redirect":format!("https://as.example/offer/{}", index.get())});
+                json_answer(200, &body)
+            },
+        );
+        let notices = notices.into_inner();
+        assert_eq!(notices.len(), polls, "budget {budget}: {notices:?}");
+        for (i, notice) in notices.iter().enumerate() {
+            assert!(notice.ends_with(&format!("/offer/{}", i + 1)));
+        }
+        assert_eq!(
+            sent.iter()
+                .filter(|(method, uri, _)| method == "POST" && uri != GRANT)
+                .count(),
+            polls,
+            "{sent:?}"
+        );
+        assert_eq!(
+            outcome(&report, "interaction-outcome"),
+            Some(Outcome::Inconclusive)
+        );
+    }
+}
+
+#[test]
+fn an_interrupt_during_the_pending_response_suppresses_the_prompt() {
+    TRIGGER.with(|cell| cell.set(("POST", GRANT, 0)));
+    let prompts = Cell::new(0);
+    let (report, sent) = run_with(
+        &server(true, false),
+        &plan("httpsig", "EdDSA", false, false),
+        &|_| prompts.set(prompts.get() + 1),
+        live_tokens,
+        &interrupt_on_trigger,
+    );
+    INTERRUPTED.with(|flag| flag.set(false));
+    assert_eq!(
+        outcome(&report, "operator-interrupt"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(prompts.get(), 0, "prompt after interruption");
+    assert_eq!(
+        sent.iter()
+            .filter(|(method, _, _)| method == "POST")
+            .count(),
+        1
+    );
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+}
