@@ -77,14 +77,23 @@ impl Limits {
         addresses: 16,
     };
 
-    /// A command-line scenario that waits up to `wait` for an operator:
-    /// `wait` plus two minutes of exchanges, within at most 32 calls. The
-    /// budget saturates rather than overflow for an unbounded `wait`, which
-    /// [`crate::scenario::Plan::new`] refuses beyond its own bound.
+    /// A command-line scenario gets one poll per whole second of `wait`,
+    /// up to [`crate::scenario::MAX_WAIT`], plus eight other requests. The
+    /// time budget includes two extra minutes for exchanges and saturates
+    /// for waits beyond the scenario's own bound.
     #[must_use]
     pub const fn scenario(wait: Duration) -> Self {
+        // Discovery, grant, three resource reads, two rotations and revocation.
+        const OTHER_CALLS: usize = 8;
+        let polls = if wait.as_secs() > crate::scenario::MAX_WAIT {
+            crate::scenario::MAX_WAIT
+        } else {
+            wait.as_secs()
+        };
+        #[allow(clippy::cast_possible_truncation, reason = "MAX_WAIT is 600 seconds")]
+        let calls = OTHER_CALLS + polls as usize;
         Self {
-            calls: 32,
+            calls,
             budget: Duration::from_secs(wait.as_secs().saturating_add(120)),
             ..Self::LIFECYCLE
         }
@@ -538,6 +547,55 @@ mod tests {
             "the workbench's bound is kept"
         );
         assert_eq!(Limits::LIFECYCLE.calls, 16);
+    }
+
+    /// Drive the real transport at the fastest polling cadence without
+    /// sleeping between requests. The two cleanup calls have a separate budget.
+    #[test]
+    fn the_last_poll_leaves_room_for_the_rest_of_the_scenario() {
+        use crate::scenario::MAX_WAIT;
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/c", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for _ in 0..MAX_WAIT + 8 {
+                let (mut stream, _) = listener.accept().unwrap();
+                for line in BufReader::new(&stream).lines() {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                stream
+                    .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+            }
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let limits = Limits::scenario(Duration::from_secs(MAX_WAIT));
+        let transport = Bounded::with_limits(
+            Exact {
+                method: "POST",
+                url: url.clone(),
+            },
+            limits,
+            true,
+            runtime.handle().clone(),
+        );
+        for call in 1..=MAX_WAIT + 8 {
+            let response = transport.send(HttpRequest::new("POST", &url));
+            assert_eq!(response.map(|r| r.status), Ok(204), "call {call}");
+        }
+        server.join().unwrap();
+        assert_eq!(limits.calls, 608);
+        assert!(transport.send(HttpRequest::new("POST", &url)).is_err());
+        assert_eq!(*transport.calls.lock().unwrap(), limits.calls);
+        assert_eq!(Limits::scenario(Duration::ZERO).calls, 8);
+        assert_eq!(Limits::scenario(Duration::from_secs(120)).calls, 128);
+        assert_eq!(Limits::scenario(Duration::MAX).calls, limits.calls);
     }
 
     /// A caller's wait can't overflow the scenario's budget.
