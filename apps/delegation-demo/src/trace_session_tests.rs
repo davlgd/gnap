@@ -282,9 +282,14 @@ async fn a_local_refusal_does_not_restart_the_continuation_wait() {
     // This avoids racing the deadline to provoke a local refusal.
     let (code, refused) = post(&router, &origin, &id, "continue").await;
     assert_eq!(code, StatusCode::BAD_REQUEST, "{refused}");
-    assert!(refused["error"].as_str().unwrap().contains("callback"));
     let view = status(&router, &origin, Some(&id)).await;
     assert_eq!(routes(&view), ["grant"]);
+    let error = refused["error"].as_str().unwrap();
+    assert!(error.contains("callback"), "{error}");
+    assert!(
+        error.starts_with("Grant continuation refused locally. The client sent no request."),
+        "{error}"
+    );
     assert_eq!(view["continuation_open"], true);
     assert_eq!(view["continuation_wait_seconds"], 0);
 }

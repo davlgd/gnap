@@ -1341,6 +1341,9 @@ fn run_worker(
                             session.events.push("AS refused the request and closed continuation. Any previously issued tokens keep their own lifecycle; refusal is not revocation.".into());
                             return Ok(browser_view(session, &origin));
                         }
+                        Err(error @ ContinuationFailure::Client(ClientError::Usage(_))) => {
+                            return Err(error.grant_action("continuation"));
+                        }
                         Err(ContinuationFailure::Client(error)) => return Err(error.to_string()),
                     };
                     // §5-M11 — a refusal the grant survives, such as `too_fast`,
