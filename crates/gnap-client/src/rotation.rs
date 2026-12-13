@@ -60,13 +60,10 @@ pub(crate) fn presentable<'k>(
     // Each accepted rotation preserves the grant's proof parameters. A key
     // named by reference starts this session with the string form of httpsig.
     let unchanged = match proof {
-        SessionProof::Httpsig => {
-            gnap_crypto::httpsig::supports_parameters(object, replacement.algorithm())
-                && grant_key.map_or_else(
-                    || matches!(object.proof, gnap_types::key::Proof::Named(_)),
-                    |original| original.proof == object.proof,
-                )
-        }
+        SessionProof::Httpsig => grant_key.map_or_else(
+            || matches!(object.proof, gnap_types::key::Proof::Named(_)),
+            |original| original.proof == object.proof,
+        ),
         SessionProof::Jose(_) => !matches!(
             &object.proof,
             gnap_types::key::Proof::Detailed { params, .. } if !params.is_empty()
@@ -85,6 +82,13 @@ pub(crate) fn presentable<'k>(
              (RFC 9635 §6.1.1)",
             method.as_str()
         )));
+    }
+    if proof == SessionProof::Httpsig
+        && !gnap_crypto::httpsig::supports_parameters(object, replacement.algorithm())
+    {
+        return Err(usage(
+            "the httpsig parameters do not match the replacement key's algorithm (RFC 9635 §7.3.1)",
+        ));
     }
     let Some(jwk) = object.jwk.as_ref() else {
         return Err(usage(

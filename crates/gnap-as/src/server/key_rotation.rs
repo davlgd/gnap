@@ -66,9 +66,10 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
             return unsupported();
         };
         let enabled = self.jose.is_some();
-        if !valid_resolved_key(&previous, enabled)
-            || stored.is_some_and(|key| !resolved_binding_matches(key, &previous, enabled))
-        {
+        if stored.is_some_and(|key| unsupported_parameters(key, &previous)) {
+            return unsupported();
+        }
+        if !resolved_binding_matches(stored, &previous, enabled) {
             return misconfigured(
                 "the token key resolver returned an inconsistent current binding",
             );
@@ -88,16 +89,14 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
         else {
             return unsupported();
         };
-        if !resolved_binding_matches(&presented, &replacement, enabled) {
+        if unsupported_parameters(&presented, &replacement) {
+            return invalid_rotation("the httpsig parameters do not match the replacement key");
+        }
+        if !resolved_binding_matches(Some(&presented), &replacement, enabled) {
             return misconfigured("the token key resolver changed the requested public binding");
         }
         if !same_proof(&previous.key.proof, &replacement.key.proof) {
             return invalid_rotation("key rotation cannot change the proof method or parameters");
-        }
-        if !valid_resolved_key(&replacement, enabled) {
-            return misconfigured(
-                "the token key resolver returned an unusable replacement binding",
-            );
         }
         let proven = jose.map_or_else(
             || {
@@ -271,16 +270,34 @@ fn key_in(content: &[u8], request: &HttpRequest) -> Result<Key, HttpResponse> {
     Ok(key)
 }
 
+/// A stored declaration can predate parameter validation. A certificate's
+/// algorithm is known only after resolution. In both cases the resolver
+/// must have preserved the original key to attribute a refusal to it.
+pub(super) fn unsupported_parameters(binding: &Key, resolved: &ResolvedTokenKey) -> bool {
+    binding.as_value().is_some_and(|key| {
+        key == &resolved.key
+            && key.proof.method() == &KeyProofingMethod::Httpsig
+            && !gnap_crypto::httpsig::supports_parameters(
+                key,
+                key.jwk_algorithm()
+                    .unwrap_or_else(|| resolved.verifier.algorithm()),
+            )
+    })
+}
+
 /// A resolver may expand a reference, but may not substitute a by-value key.
 ///
 /// `jose` says whether the server accepts the JOSE proofs, without which a
 /// `jws` or `jwsd` binding isn't one it can use.
 pub(super) fn resolved_binding_matches(
-    binding: &Key,
+    binding: Option<&Key>,
     resolved: &ResolvedTokenKey,
     jose: bool,
 ) -> bool {
-    binding.as_value().is_none_or(|key| key == &resolved.key) && valid_resolved_key(resolved, jose)
+    binding
+        .and_then(Key::as_value)
+        .is_none_or(|key| key == &resolved.key)
+        && valid_resolved_key(resolved, jose)
 }
 
 fn valid_resolved_key(resolved: &ResolvedTokenKey, jose: bool) -> bool {

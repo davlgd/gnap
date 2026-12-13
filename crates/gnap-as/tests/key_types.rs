@@ -53,10 +53,12 @@ type Server = AuthorizationServer<Approve, PresentedKey, MemoryStorage, OsNonces
 struct Direct<'a> {
     server: &'a Server,
     now: Cell<u64>,
+    sent: Cell<usize>,
 }
 impl HttpTransport for Direct<'_> {
     type Error = std::convert::Infallible;
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, Self::Error> {
+        self.sent.set(self.sent.get() + 1);
         Ok(self.server.handle(&request, self.now.get()))
     }
 }
@@ -103,6 +105,7 @@ fn every_key_type_runs_a_grant_and_changes_to_every_other() {
             let wire = Direct {
                 server: &server,
                 now: Cell::new(NOW),
+                sent: Cell::new(0),
             };
             let original_key = presented(original.as_ref());
             let request: GrantRequest = serde_json::from_value(json!({
@@ -165,6 +168,7 @@ fn httpsig_parameters_are_checked_by_both_peers() {
     let wire = Direct {
         server: &server,
         now: Cell::new(NOW),
+        sent: Cell::new(0),
     };
     for proof in [
         json!({"method":"httpsig"}),
@@ -221,6 +225,7 @@ fn explicit_httpsig_parameters_survive_key_rotation() {
         let wire = Direct {
             server: &server,
             now: Cell::new(NOW),
+            sent: Cell::new(0),
         };
         let proof = json!({"method":"httpsig","alg":alg,"content-digest-alg":"sha-256"});
         let request = grant(first.as_ref(), &proof);
@@ -241,6 +246,54 @@ fn explicit_httpsig_parameters_survive_key_rotation() {
         assert_eq!(rotated.key, Some(key));
         session.revoke_token(None, NOW).unwrap();
     }
+}
+
+#[test]
+fn unchanged_parameters_must_still_match_the_replacement_key() {
+    let server = server();
+    let wire = Direct {
+        server: &server,
+        now: Cell::new(NOW),
+        sent: Cell::new(0),
+    };
+    let first = Ed25519Signer::generate("original").unwrap();
+    let proof = json!({"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-256"});
+    let request = grant(&first, &proof);
+    let mut session = Session::new(&wire, &first, GRANT);
+    assert!(matches!(
+        session.start(&request, NOW).unwrap(),
+        Step::Approved(_)
+    ));
+    let before = session.usable_tokens(NOW).unwrap()[0].clone();
+    assert_eq!(wire.sent.get(), 1);
+
+    // Only the replacement key's algorithm conflicts with the original proof.
+    let declared_key = |key: &dyn JwkSigner| {
+        let mut object = presented(key);
+        object.proof = serde_json::from_value(proof.clone()).unwrap();
+        Key::ByValue(Box::new(object))
+    };
+    let wrong = Arc::new(Es256Signer::generate("next").unwrap());
+    let key = declared_key(wrong.as_ref());
+    let result = session.rotate_key(None, wrong, &key, NOW);
+    assert_eq!(
+        wire.sent.get(),
+        1,
+        "the rotation left the client: {result:?}"
+    );
+    assert!(
+        matches!(&result, Err(gnap_client::ClientError::Usage(reason))
+            if reason.contains("do not match the replacement key")),
+        "{result:?}"
+    );
+    assert_eq!(session.usable_tokens(NOW).unwrap()[0], &before);
+    assert_eq!(session.signer_for(None).unwrap().key_id(), "original");
+
+    let matching = Arc::new(Ed25519Signer::generate("next").unwrap());
+    let key = declared_key(matching.as_ref());
+    let rotated = session.rotate_key(None, matching, &key, NOW).unwrap();
+    assert_eq!(rotated.key, Some(key));
+    assert_eq!(wire.sent.get(), 2);
 }
 
 /// Sign the digest as sent, including when it only contains SHA-512. A
