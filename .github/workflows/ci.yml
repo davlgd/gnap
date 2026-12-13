@@ -86,9 +86,15 @@ jobs:
         # docs.rs builds the gnap crate.
         run: cargo doc --workspace --no-deps --all-features
 
+      - name: Install Node.js for the independent C.1 test peer
+        uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          install_args: node
+
       - name: Run the examples
         # They are documentation as much as code, so they must keep working.
         run: |
+          cargo run -p gnap-client --example c1_peer --locked
           cargo run -p gnap-as --example flow
           cargo test -p gnap-as --example jwk_client --locked
           cargo run -p gnap-as --example jwk_client --locked
@@ -176,6 +182,19 @@ jobs:
             cargo test --manifest-path "apps/$app/Cargo.toml" --locked
             cargo build --manifest-path "apps/$app/Cargo.toml" --locked
           done
+      - name: Exercise identity consent and callbacks in Chromium
+        shell: bash
+        timeout-minutes: 6
+        working-directory: apps/delegation-demo
+        run: |
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/gnap-playwright"
+          npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
+          node tests/browser/node_modules/playwright-core/cli.js install chromium --only-shell
+          cargo clippy --locked --all-targets --features browser-tests -- -D warnings
+          cargo test --locked --features browser-tests -- identity::tests::browser::identity_redirect --exact --color never \
+            | tee "$RUNNER_TEMP/gnap-identity.log"
+          grep -Fx 'test identity::tests::browser::identity_redirect ... ok' "$RUNNER_TEMP/gnap-identity.log"
+
       - name: Exercise actual HTTP applications
         shell: bash
         run: |

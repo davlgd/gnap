@@ -1,0 +1,27 @@
+
+running 1 test
+audit_httpsig_parameters --- FAILED
+
+failures:
+
+---- audit_httpsig_parameters stdout ----
+proof="httpsig" status=200 issued=true
+proof={"alg":"ed25519","content-digest-alg":"sha-256","method":"httpsig"} status=200 issued=true
+proof={"content-digest-alg":"sha-256","method":"httpsig"} status=200 issued=true
+proof={"alg":"ed25519","method":"httpsig"} status=200 issued=true
+proof={"alg":"ed25519","content-digest-alg":"sha-512","method":"httpsig"} status=200 issued=true
+proof={"alg":"ecdsa-p256-sha256","content-digest-alg":"sha-256","method":"httpsig"} status=200 issued=true
+
+thread 'audit_httpsig_parameters' (168868566) panicked at crates/gnap-as/tests/key_types.rs:189:5:
+assertion `left == right` failed
+  left: [true, true, true, true, true, true]
+ right: [true, true, false, false, false, false]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    audit_httpsig_parameters
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.15s
+
+error: test failed, to rerun pass `-p gnap-as --test key_types`

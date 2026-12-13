@@ -18,7 +18,11 @@ Consent is committed before sending. There is one attempt, consumed once from th
 
 The sender reports `delivered` only after a bounded successful HTTP response, `refused_before_send` for a local preflight or capacity refusal, and `uncertain` for other failures or timeouts. A timeout can hide successful receipt: the client may have validated the callback even while the sender reports uncertain delivery. The client's separate `received` flag describes hash validation.
 
-The callback window lasts five minutes from local registration and is never extended by consent, delivery attempts or malformed callbacks. The SDK also enforces its finish deadline and the AS continuation wait period. The receiver returns 204 for the first valid callback, 400 with `unknown_interaction` for invalid JSON or a bad hash, and 404 with the same generic error for unknown, expired or consumed callback URIs. Oversized bodies receive 413. Registered callbacks share a sixty-attempt rolling minute limit; unknown IDs don't consume it. Queue saturation and receiver timeouts return 503 without claiming that the operation didn't happen.
+The registry measures five minutes from local registration on a monotonic clock. Consent, delivery attempts and malformed callbacks never extend this window. The SDK measures its own finish deadline in whole Unix seconds, so it can expire while the registry still accepts the URI. The AS continuation wait applies separately.
+
+The receiver returns 204 for the first valid callback. A request to an open URI gets 400 for invalid JSON, a bad hash or an expired SDK deadline. An unknown, expired or consumed registry entry gives 404. Both refusals carry `unknown_interaction`.
+
+Oversized bodies receive 413. Registered callbacks share a sixty-attempt rolling minute limit. Unknown IDs don't consume it. Queue saturation and receiver timeouts return 503 without indicating whether the operation completed.
 
 Refreshing `/api/status` only reads local client state. It never substitutes AS polling for a missing finish callback. If the callback is lost, wait for expiry or start a fresh grant. A callback validated within its window remains usable for continuation subject to the grant's own lifetime.
 

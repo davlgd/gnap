@@ -96,7 +96,9 @@ This SDK rejects other parameter sets and preserves the declaration on rotation.
 
 Enable `Session::with_continuation_clock` with a monotonic clock to measure the wait from response receipt. The [timing tests](../crates/gnap-client/src/session/tests/receipt.rs) exercise POST, PATCH and DELETE. Omitting `wait` means five seconds. An explicit zero permits immediate continuation. Installing a clock during a grant restarts the current wait. A backward jump in the caller's Unix time can prolong it.
 
-The [grant lifecycle tests](../crates/gnap-as/tests/ongoing.rs) distinguish a refusal from revocation. This SDK reads [§3.6](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6) together with [§5](https://www.rfc-editor.org/rfc/rfc9635.html#section-5). A pending grant can survive a refusal with a replacement continuation. A timing refusal precedes reevaluation. On an approved grant the AS returns `too_fast` alone and closes negotiation. Existing tokens keep their rights until replacement, revocation or expiry.
+The [AS tests](../crates/gnap-as/tests/interop.rs) check that authentication precedes the wait check. The AS uses [`Grant::check_continuation`](../crates/gnap-core/src/grant.rs) before interpreting the authenticated content. Even a wrong reference gives `too_fast` during the wait. A pending grant can survive a refusal with a replacement continuation.
+
+The [grant lifecycle tests](../crates/gnap-as/tests/ongoing.rs) distinguish a refusal from revocation. This SDK reads [§3.6](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6) together with [§5](https://www.rfc-editor.org/rfc/rfc9635.html#section-5). On an approved grant an early call gives `too_fast`. Once the wait ends, a continuation POST with an interaction reference gives [`too_many_attempts`](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1-3). Both errors close negotiation. Existing tokens keep their rights until replacement, revocation or expiry.
 
 The SDK rejects empty token arrays as a profile choice. The [issuance tests](../crates/gnap-as/tests/multiple_tokens.rs) cover signed malformed requests and partial approval with a single labelled array entry.
 

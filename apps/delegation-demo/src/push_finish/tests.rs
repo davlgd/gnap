@@ -227,52 +227,11 @@ async fn real_push_approves_denies_and_rejects_invalid_replayed_and_expired_call
     dispatch(&app, "deny".into(), "start-push".into())
         .await
         .unwrap();
-    let (reply, received) = tokio::sync::oneshot::channel();
-    app.commands
-        .send(WorkerCommand::Browser(Command {
-            proof: crate::lab::ProofChoice::default(),
-            session: "deny".into(),
-            action: "deny".into(),
-            reply,
-        }))
-        .unwrap();
-    received.await.unwrap().unwrap();
-    let (uri, body, status) = {
-        let mut choices = app.decisions.lock().unwrap();
-        let slot = choices
-            .push
-            .slots
-            .values_mut()
-            .find(|slot| slot.client == "deny")
-            .unwrap();
-        let job = slot.outbox.take().unwrap();
-        (job.uri, job.body, job.status)
-    };
+    let Notification { uri, body, status } = hold_notification(&app, "deny", "deny").await;
     dispatch(&app, "other".into(), "start-push".into())
         .await
         .unwrap();
-    let (reply, received) = tokio::sync::oneshot::channel();
-    app.commands
-        .send(WorkerCommand::Browser(Command {
-            proof: crate::lab::ProofChoice::default(),
-            session: "other".into(),
-            action: "approve".into(),
-            reply,
-        }))
-        .unwrap();
-    received.await.unwrap().unwrap();
-    let other = app
-        .decisions
-        .lock()
-        .unwrap()
-        .push
-        .slots
-        .values_mut()
-        .find(|slot| slot.client == "other")
-        .unwrap()
-        .outbox
-        .take()
-        .unwrap();
+    let other = hold_notification(&app, "other", "approve").await;
     let crossed = http
         .post(&uri)
         .header("content-type", "application/json")
@@ -417,4 +376,68 @@ async fn real_push_approves_denies_and_rejects_invalid_replayed_and_expired_call
     tokio::task::spawn_blocking(move || worker.join().unwrap())
         .await
         .unwrap();
+}
+
+/// Take the SDK's exact notification before the automatic sender runs.
+async fn hold_notification(app: &App, id: &str, action: &str) -> Notification {
+    let (reply, received) = tokio::sync::oneshot::channel();
+    app.commands
+        .send(WorkerCommand::Browser(Command {
+            proof: crate::lab::ProofChoice::default(),
+            session: id.into(),
+            action: action.into(),
+            reply,
+        }))
+        .unwrap();
+    received.await.unwrap().unwrap();
+    app.decisions
+        .lock()
+        .unwrap()
+        .push
+        .slots
+        .values_mut()
+        .find(|slot| slot.client == id)
+        .unwrap()
+        .outbox
+        .take()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn push_route_uses_the_clock_that_opened_the_window() {
+    use crate::trace_session_tests::{routes, start_with, status, timed_lab};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tower::ServiceExt;
+
+    let clock = Arc::new(AtomicU64::new(now()));
+    let worker_clock = clock.clone();
+    let (app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, move || {
+        worker_clock.load(Ordering::SeqCst)
+    })
+    .await;
+    for (offset, expected, state) in [
+        (299, StatusCode::NO_CONTENT, "ready"),
+        (300, StatusCode::BAD_REQUEST, "awaiting_push"),
+    ] {
+        let started = now() - 10;
+        clock.store(started, Ordering::SeqCst);
+        let id = start_with(&router, &origin, "start-push").await;
+        let job = hold_notification(&app, &id, "approve").await;
+        // Advance only the SDK clock. Expiry of the registry slot would give 404.
+        clock.store(started + offset, Ordering::SeqCst);
+        let request = Request::builder()
+            .method("POST")
+            .uri(job.uri.strip_prefix(&origin).unwrap())
+            .header("host", origin.strip_prefix("http://").unwrap())
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(job.body))
+            .unwrap();
+        let reply = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(reply.status(), expected, "push after {offset} seconds");
+        let view = status(&router, &origin, Some(&id)).await;
+        assert_eq!(view["state"], state);
+        assert_eq!(view["push_finish"]["received"], offset == 299);
+        assert_eq!(view["push_finish"]["expired"], false);
+        assert_eq!(routes(&view), ["grant"]);
+    }
 }

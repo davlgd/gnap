@@ -226,6 +226,7 @@ pub(super) fn process(
     sessions: &mut HashMap<String, BrowserSession<'_>>,
     decisions: &Decisions,
     incoming: Incoming,
+    interaction_time: impl FnOnce() -> u64,
 ) {
     let result = (|| {
         let choices = decisions
@@ -256,7 +257,7 @@ pub(super) fn process(
         }
         session
             .client
-            .accept_push(&incoming.body, now())
+            .accept_push(&incoming.body, interaction_time())
             .map_err(|_| StatusCode::BAD_REQUEST)?;
         status.received = true;
         session.state = "ready";

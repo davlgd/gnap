@@ -92,6 +92,11 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
     ) -> HttpResponse {
         let record = &mut aggregate.record;
         record.continuation_token = None;
+        // §5 requires too_fast even when the authenticated call's content
+        // would otherwise fail validation, including a wrong interaction reference.
+        if let Err(e) = record.grant.check_continuation(now) {
+            return self.recover(record, e.code, &e.reason, now);
+        }
         let has_content = !content.is_empty();
         let continuation: ContinueRequest = if revoking || !has_content {
             ContinueRequest::default()
@@ -106,45 +111,51 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
             };
             return self.recover(record, code, reason, now);
         };
-        // §5.3-Y05 — a modification may bring new interaction capabilities, and
-        // §2.5.2 applies to them exactly as it does to the initial request.
-        if let Some(finish) = continuation
-            .interact
-            .as_ref()
-            .and_then(|i| i.finish.as_ref())
-            && let Err(reason) = supported_finish(finish)
-        {
-            return self.recover(record, ErrorCode::InvalidRequest, &reason, now);
-        }
-        if continuation
-            .user
-            .as_ref()
-            .and_then(gnap_types::user::User::as_reference)
-            .is_some_and(|reference| !self.policy.recognises_user(reference))
-        {
-            return self.recover(
-                record,
-                ErrorCode::UnknownUser,
-                "the user reference is not one this AS recognises (RFC 9635 §2.4.1)",
-                now,
-            );
-        }
-
         let event = if revoking {
             Event::Revoke
+        } else if !modifying
+            && record.grant.state() == State::Approved
+            && let Some(reference) = &continuation.interact_ref
+        {
+            // §5.1 takes precedence over other fields on an approved POST.
+            // Let the same core guard finalize the grant for every reference.
+            Event::ContinueWithInteractRef(reference.clone())
         } else {
+            // §5.3-Y05 — a modification may bring new interaction capabilities, and
+            // §2.5.2 applies to them exactly as it does to the initial request.
+            if let Some(finish) = continuation
+                .interact
+                .as_ref()
+                .and_then(|i| i.finish.as_ref())
+                && let Err(reason) = supported_finish(finish)
+            {
+                return self.recover(record, ErrorCode::InvalidRequest, &reason, now);
+            }
+            if continuation
+                .user
+                .as_ref()
+                .and_then(gnap_types::user::User::as_reference)
+                .is_some_and(|reference| !self.policy.recognises_user(reference))
+            {
+                return self.recover(
+                    record,
+                    ErrorCode::UnknownUser,
+                    "the user reference is not one this AS recognises (RFC 9635 §2.4.1)",
+                    now,
+                );
+            }
+
             match classify(modifying, has_content, &continuation) {
                 Ok(event) => event,
                 Err(reason) => return self.recover(record, ErrorCode::InvalidRequest, reason, now),
             }
         };
 
-        // §4.2 — the reference is one the AS issued for this grant, and it is
-        // one-time-use. Without this check any string would do, and anyone able
-        // to reach the continuation endpoint could claim the interaction had
-        // finished.
+        // A reference presented while pending must match the one issued (§4.2).
+        // After approval the state machine rejects any reference under §5.1.
         let returning = matches!(event, Event::ContinueWithInteractRef(_));
         if let Event::ContinueWithInteractRef(presented) = &event
+            && record.grant.state() == State::Pending
             && record.interact_ref.as_deref() != Some(presented.as_str())
         {
             // The grant survives: presenting a wrong reference is not a
