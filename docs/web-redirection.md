@@ -10,7 +10,7 @@ From a checkout, run the [command](../crates/gnap-conformance/README.md#exercise
 cargo run --locked -p gnap-conformance -- c1 --json
 ```
 
-Look for `command` set to `c1` and `target` set to `local-sdk-in-memory`. Each finding names a decision, a role and a check. For example, `c1-allow-client-id-token` checks the approved identity. Its denial counterpart checks that the client retains no assertion. A successful refusal requires the specific `user_denied` response. If the AS sends an approval instead, its decision fails. The client checks for identity retention on refusal stay inconclusive.
+Look for `command` set to `c1` and `target` set to `local-sdk-in-memory`. Each finding names a decision, a role and a check. For example, `c1-allow-client-id-token` checks the approved identity. Its denial counterpart checks that the client retains no assertion. A successful refusal requires the specific `user_denied` response. If the AS sends an approval instead, its decision fails. The client checks for identity retention on refusal stay inconclusive. An unreadable denial leaves the AS identity checks inconclusive too.
 
 The [binary test](../crates/gnap-conformance/tests/cli.rs) checks the 36 identifiers and both output formats. The [controlled responses](../crates/gnap-conformance/src/cli/c1/tests.rs) test failure attribution and redaction. An exit code of 1 means a failed check. An inconclusive run without failures, a usage error or an output error gives 2.
 
@@ -23,7 +23,7 @@ The [binary test](../crates/gnap-conformance/tests/cli.rs) checks the 36 identif
 | `start` | Requests only redirect and accepts a valid offer | Returns a usable redirect before releasing access or identity |
 | `finish` | Requests redirect finish and presents the reference once | Builds a callback for the requested URI |
 | `sha256` | Rejects a changed hash and a replay | Binds both nonces, the reference and the grant endpoint |
-| `httpsig` | Sends `httpsig` as a string and signs both POSTs | Accepts both proofs and remembers their nonces |
+| `httpsig` | Sends `httpsig` as a string and signs both POSTs with distinct nonces | Accepts both proofs and remembers their nonces |
 | `jwk` | Sends one public key with `alg` | Imports the presented key |
 | `ps256` | Signs with the corresponding RSA key | Verifies both signatures |
 | `opaque` | Requests an opaque identifier and retains it on approval | Returns the requested identifier only on approval |
@@ -32,7 +32,9 @@ The [binary test](../crates/gnap-conformance/tests/cli.rs) checks the 36 identif
 
 The CLI judges the AS offer from the response and local grant state. It records a client's refusal of a valid offer separately. The scenario waits until the first permitted continuation before returning the callback, so the redirect must still be usable then.
 
-The CLI checks both client signatures separately from the AS verification count. It tests the local read token one second before expiry and at expiry without contacting a resource server. The lifetime comes from the test policy. Token key rotation requires a separate check. The CLI requires JSON and `Cache-Control: no-store` on both final responses.
+The CLI verifies the recorded requests separately from the AS. It requires a distinct, nonempty signature nonce on each accepted proof. This local check goes beyond the recommendation in [§7.3.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1). If a client repeats a nonce without a valid alternative, the AS nonce check stays inconclusive.
+
+The CLI tests the local read token one second before expiry and at expiry without contacting a resource server. The lifetime comes from the test policy. Token key rotation requires a separate check. The CLI requires JSON and `Cache-Control: no-store` on both final responses.
 
 The SDK follows [§7.1 for a single JWK](support-matrix.md#public-keys-and-management-credentials) where the appendix says `jwks`. The [identity profile](subject-assertions.md) uses the proof key thumbprint as the audience and the finish nonce as the assertion nonce. These are local conventions. The scenario compares the opaque identifier in the session with the synthetic owner. The ID Token signature alone doesn't bind that identifier.
 
