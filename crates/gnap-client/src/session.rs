@@ -704,6 +704,9 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// # Errors
     /// Fails when no continuation is offered, a state/wait guard refuses the
     /// request, the exchange fails, or the response does not confirm revocation.
+    /// On an approved grant, `too_fast` with a continuation returns
+    /// [`ClientError::Protocol`] (§3.6). The session retains its previous
+    /// continuation, which the AS may already have replaced.
     pub fn revoke_grant(&mut self, now: u64) -> Result<(), ClientError> {
         self.transaction(|session| session.revoke_grant_inner(now))
     }
