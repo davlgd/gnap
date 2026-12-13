@@ -206,7 +206,7 @@ fn check(
         "display-uris" | "continuation-uri" => "Replace relative URIs with absolute URIs. Do not paste a production token or private URL into this public tool.",
         "interaction-finish" => "Check finish method, absolute callback URI without fragment, and a nonempty ASCII nonce without newline.",
         "response-no-store" | "error-response-no-store" => "Add Cache-Control: no-store to the AS response, including error responses. If capture is incomplete, omit headers instead of submitting an empty captured list.",
-        "content-digest" => "Compute Content-Digest from the original exact body bytes; do not reformat JSON afterward. Use a supported sha-256 or sha-512 dictionary member and valid Structured Fields syntax.",
+        "content-digest" => "Compute Content-Digest over the original body bytes. Use a sha-256 dictionary member for GNAP HTTP signatures. Keep the JSON bytes unchanged after signing.",
         "user-identifiers" | "subject-identifiers" => "Ensure identifiers from the same issuer do not disagree about the subject; identity and assertion authenticity need separate validation.",
         "malformed-request-gnap-error-only" => "Return a GNAP error without access tokens or interaction results. An error response may include continue only for a pending grant.",
         "malformed-request-http-4xx" => "A suitable 4xx status is recommended by this deployment profile, not required by RFC 9635. Evaluate the GNAP error body separately.",
@@ -375,7 +375,7 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
             checks.push(check("response-no-store", input.headers.as_ref().map(|h| gnap_types::http::HttpResponse { status: 200, headers: h.clone(), body: vec![] }.has_no_store()), "The captured response must contain a no-store Cache-Control directive. Omitted headers mean not tested; an empty captured list fails.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-3"));
         }
     }
-    checks.push(check("content-digest", input.content_digest.as_ref().map(|d| gnap_crypto::verify_content_digest(input.body.as_bytes(), d).is_ok()), "Checks the separately supplied digest against the exact UTF-8 body bytes. Missing digest is not tested, not proof that omission is allowed. This is not a signature check.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1"));
+    checks.push(check("content-digest", input.content_digest.as_ref().map(|d| gnap_crypto::verify_content_digest(input.body.as_bytes(), d).is_ok()), "Checks the separately supplied digest against the exact UTF-8 body bytes. An absent digest is untested. This standalone check accepts SHA-512 alone. The SDK requires SHA-256 for GNAP HTTP signatures.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1"));
     checks.extend([
         check("request-proof", None, "Not tested: cryptographic signature, required covered components, trusted key, token binding, timestamps and nonce replay need full request context and state.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-7"),
         check("grant-lifecycle", None, "Not tested: consent, continuation timing, callback hash, rotation, revocation, expiration, state transitions, rights and cross-message relationships.", RFC),

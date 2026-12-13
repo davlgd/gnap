@@ -213,7 +213,7 @@ where
                 let mut obj = serde_json::Map::new();
                 while let Some((name, value)) = m.next_entry()? {
                     if obj.insert(name, value).is_some() {
-                        return Err(de::Error::custom("duplicate method field"));
+                        return Err(de::Error::custom("a method object repeats a field"));
                     }
                 }
                 let method = obj

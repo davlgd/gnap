@@ -199,7 +199,10 @@ fn http_loopback_is_an_explicit_discovery_deviation() {
 fn introspection_preserves_duplicate_proof_fields_for_validation() {
     let raw = r#"{"active":true,"access":[],"iss":"https://as.example/gnap","key":{"proof":{"method":"httpsig","alg":"other","alg":"ed25519","content-digest-alg":"sha-256"},"jwk":{"alg":"EdDSA","kid":"a"}}}"#;
     let err = serde_json::from_str::<IntrospectionResponse>(raw).unwrap_err();
-    assert!(err.to_string().contains("duplicate method field"), "{err}");
+    assert!(
+        err.to_string().contains("a method object repeats a field"),
+        "{err}"
+    );
     let valid = raw.replace(r#""alg":"other","#, "");
     assert!(serde_json::from_str::<IntrospectionResponse>(&valid).is_ok());
     for bad in [

@@ -1002,7 +1002,9 @@ fn proof_parameters_cannot_overwrite_an_earlier_declaration() {
     ] {
         let refusal = serde_json::from_str::<Proof>(raw).unwrap_err();
         assert!(
-            refusal.to_string().contains("duplicate method field"),
+            refusal
+                .to_string()
+                .contains("a method object repeats a field"),
             "{refusal}"
         );
     }
