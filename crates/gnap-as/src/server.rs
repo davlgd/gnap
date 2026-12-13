@@ -631,7 +631,8 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
     }
 
     fn parse<D: serde::de::DeserializeOwned>(content: &[u8]) -> Result<D, HttpResponse> {
-        serde_json::from_slice(content).map_err(|e| grant_request_error(content, &e.to_string()))
+        serde_json::from_slice(content)
+            .map_err(|_| grant_request_error(content, "invalid grant request"))
     }
 }
 
@@ -717,7 +718,16 @@ fn request_error<'a>(content: &[u8], fallback: &'a str) -> (ErrorCode, &'a str) 
     #[serde(untagged)]
     enum Requested {
         Single(Token),
-        Multiple(Vec<Token>),
+        Multiple(Vec<Entry>),
+    }
+
+    // One structurally invalid sibling must not mask a repeated flag on
+    // another entry. Invalid JSON still fails the entire diagnostic decode.
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        Readable(Token),
+        Malformed(serde::de::IgnoredAny),
     }
 
     #[derive(Deserialize)]
@@ -733,18 +743,21 @@ fn request_error<'a>(content: &[u8], fallback: &'a str) -> (ErrorCode, &'a str) 
     let Ok(request) = serde_json::from_slice::<Request>(content) else {
         return (ErrorCode::InvalidRequest, fallback);
     };
-    let tokens = match &request.access_token {
-        Requested::Single(token) => std::slice::from_ref(token),
-        Requested::Multiple(tokens) => tokens.as_slice(),
-    };
-    for token in tokens {
+    let repeated = |token: &Token| {
         let mut seen = HashSet::new();
-        if token.flags.iter().any(|flag| !seen.insert(flag)) {
-            return (
-                ErrorCode::InvalidFlag,
-                "a token request repeats a flag (RFC 9635 §2.1.1)",
-            );
-        }
+        token.flags.iter().any(|flag| !seen.insert(flag))
+    };
+    let duplicate = match &request.access_token {
+        Requested::Single(token) => repeated(token),
+        Requested::Multiple(entries) => entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::Readable(token) if repeated(token))),
+    };
+    if duplicate {
+        return (
+            ErrorCode::InvalidFlag,
+            "a token request repeats a flag (RFC 9635 §2.1.1)",
+        );
     }
     (ErrorCode::InvalidRequest, fallback)
 }

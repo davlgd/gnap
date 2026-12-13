@@ -4,6 +4,8 @@
 
 The AS returns `invalid_flag` for repeated flags on a token request. When constructing requests in Rust, use the typed `access_token` field. Serialization rejects duplicate flags and an `access_token` entry in request extensions.
 
+On an initial grant request, a malformed sibling no longer hides a repeated flag on another readable token. Other decoding failures return `invalid_request` with a generic description. Use the error code for program decisions.
+
 **Before upgrading from 0.1.1**, check the proof declarations on stored grants and tokens. The SDK now refuses unsupported `httpsig` objects, including `{"method":"httpsig"}`. Affected clients can no longer continue or revoke the grant, rotate the token or revoke it. Introspection reports affected tokens as inactive. Revoke them or let them expire before upgrading, then request fresh grants.
 
 Check registered resource server (RS) keys as well. If the RS sends its identity by value, update the registration and RS identity together before upgrading. They must match exactly. An unsupported declaration causes `invalid_resource_server` on introspection and resource set registration, and `request_denied` on downstream derivation. The RS authorizer reports `Unavailable` for an unsupported by-value identity before contacting the AS.
