@@ -959,8 +959,11 @@ pub fn lifecycle<T: HttpTransport>(
                         "key-rotation",
                         judged(&changed),
                         KEY_ROTATION,
-                        "The AS bound the token to a new key of the same method and algorithm, \
-                         proven by both keys. A refusal leaves the check inconclusive.",
+                        if adopted {
+                            "The AS bound the token to a new key of the same method and algorithm, proven by both keys."
+                        } else {
+                            "The scenario couldn't confirm key rotation through a management API."
+                        },
                     );
                     run.admit_held();
                     if adopted {

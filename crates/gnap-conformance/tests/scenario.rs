@@ -290,6 +290,12 @@ fn the_whole_lifecycle_passes_for_every_method() {
                 report.text()
             );
         }
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.id == "key-rotation" && f.detail.contains("AS bound the token"))
+        );
         assert_eq!(report.exit_code(), 0, "{proof} {alg}");
     }
 }
@@ -2502,7 +2508,7 @@ fn token_cleanup_reports_whether_revocation_was_confirmed() {
 fn an_unmanaged_token_reports_that_no_revocation_was_sent() {
     let (report, sent) = run_with(
         &server(false, false),
-        &plan("jwsd", "EdDSA", false, false),
+        &plan("jwsd", "EdDSA", false, true),
         &|_| {},
         live_tokens,
         &|request, forward| {
@@ -2537,6 +2543,13 @@ fn an_unmanaged_token_reports_that_no_revocation_was_sent() {
         "{}",
         rotation.detail
     );
+    let key = report
+        .findings
+        .iter()
+        .find(|f| f.id == "key-rotation")
+        .unwrap();
+    assert_eq!(key.outcome, Outcome::Inconclusive);
+    assert!(key.detail.contains("couldn't confirm"), "{}", key.detail);
     let finding = report
         .findings
         .iter()
