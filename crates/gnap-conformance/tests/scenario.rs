@@ -4853,6 +4853,8 @@ fn rounded_cleanup_never_extends_a_full_pause() {
 #[test]
 fn rounded_cleanup_corrects_a_short_pause_within_budget() {
     check_offset_pause(5, 100, true);
+    // The first pause plus uncertainty leaves exactly one correction.
+    check_offset_pause(scenario::CLEANUP_WAIT - 2, 100, true);
 }
 
 fn check_offset_pause(wait: u64, stop_ms: u64, revoke: bool) {
@@ -4892,7 +4894,13 @@ fn check_offset_pause(wait: u64, stop_ms: u64, revoke: bool) {
         if revoke { 2 } else { 1 },
         "unexpected pause count"
     );
-    assert_eq!(paused, if revoke { 6800 } else { 9800 });
+    let expected = if revoke {
+        // One uncertain tick and a correction, less the offset and notice.
+        (wait + 2) * 1000 - clock.wall_offset - stop_ms
+    } else {
+        9800
+    };
+    assert_eq!(paused, expected, "wait {wait}");
     assert_eq!(sent.len(), 1 + usize::from(revoke), "{sent:?}");
     if revoke {
         assert_eq!(sent[1].0, "DELETE");
