@@ -1431,3 +1431,55 @@ fn client_extensions_cannot_replace_the_key_or_identity() {
         serde_json::from_slice(wire.seen.borrow()[0].body.as_ref().unwrap()).unwrap();
     assert_eq!(sent["client"], identity);
 }
+
+#[test]
+fn a_challenge_referrer_reaches_the_grant_post_with_each_proof() {
+    use gnap_client::challenge::ResourceChallenge;
+    use gnap_crypto::Es256Signer;
+    use serde_json::json;
+
+    let resource = "https://rs.example/doc?part=1";
+    let response = HttpResponse {
+        status: 401,
+        headers: vec![(
+            "WWW-Authenticate".into(),
+            format!(r#"GNAP referrer="{resource}""#),
+        )],
+        body: vec![],
+    };
+    let challenge = ResourceChallenge::parse(&response, resource, ENDPOINT).unwrap();
+    let signer = Es256Signer::generate("client").unwrap();
+    let jwk = signer.public_jwk().unwrap();
+    for proof in ["jws", "jwsd", "httpsig", "reference"] {
+        let key = if proof == "reference" {
+            json!("client-key")
+        } else {
+            json!({"proof":proof, "jwk":jwk})
+        };
+        let request = serde_json::from_value(json!({
+            "client":{"key": key}, "access_token":{"access":["dolphin-metadata"]}
+        }))
+        .unwrap();
+        let wire = FakeAs::with(vec![APPROVED]);
+        let mut session = Session::new(&wire, &signer, ENDPOINT);
+        let step = session
+            .start_from_challenge(&challenge, &request, 1000)
+            .unwrap();
+        assert!(matches!(step, Step::Approved(_)));
+        let calls = wire.seen.borrow();
+        assert_eq!(calls.len(), 1);
+        let sent = &calls[0];
+        assert_eq!(sent.method, "POST");
+        assert_eq!(sent.url, ENDPOINT);
+        assert_eq!(
+            sent.header_values("referer").collect::<Vec<_>>(),
+            [resource],
+            "{proof}"
+        );
+        match proof {
+            "jws" => assert_eq!(sent.header_value("content-type"), Some("application/jose")),
+            "jwsd" => assert!(sent.header_value("detached-jws").is_some()),
+            _ => assert!(sent.header_value("signature").is_some()),
+        }
+    }
+}
