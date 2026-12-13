@@ -68,7 +68,9 @@ These tools need Python 3.11 or newer, and no third-party package.
 
 `conformance_ledger.py check` is offline and read-only: it verifies the vendored RFC sources, the evidence receipts, and the generated inventory. Its `run-tests` command tests the ledger tooling itself, not GNAP. Its `discovery-tests` command runs six independent assertions on a discovery response: against the bundled synthetic fixture by default, or against a reviewed capture, which gives a dated observation of one server, not a proof of conformance. The [ledger guide](../conformance/README.md) explains the inventory, the applicability decisions, and the receipts.
 
-To keep a private SDK receipt, run `python3 -B tools/sdk_evidence.py` with committed sources. It builds and runs six Rust tests in isolation and prints the path of a new receipt. Pass that path to `python3 -B tools/sdk_evidence.py --verify` on the same revision. The [SDK receipt](../conformance/README.md#local-sdk-assertions) records a local observation and cannot support claims in `evidence.json`. The [CI job](../conformance/README.md#sdk-results-in-ci) runs the same cases and shares a separate JSON result in its summary.
+CI runs six Rust tests in isolation with `python3 -B tools/sdk_evidence.py --export`. It checks the JSON with `python3 -B tools/sdk_evidence.py --verify-export` before sharing it in the job summary. Run the [same commands](../conformance/README.md#sdk-results-in-ci) with committed sources. A match shows that the result fits the checkout. It doesn't authenticate the run.
+
+To keep a private SDK receipt, run `python3 -B tools/sdk_evidence.py` without an option. It runs the same tests and prints the path of a new receipt. Pass that path to `python3 -B tools/sdk_evidence.py --verify` on the same revision. The [SDK receipt](../conformance/README.md#local-sdk-assertions) records a local observation and cannot support claims in `evidence.json`.
 
 ## Applications
 

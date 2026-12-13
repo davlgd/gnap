@@ -184,7 +184,9 @@ python3 -B tools/sdk_evidence.py --export > "$result"
 python3 -B tools/sdk_evidence.py --verify-export < "$result"
 ```
 
-The export writes the private receipt path to standard error. On failure it names each failed target and any selected tests the harness marked `FAILED`. It suppresses Cargo diagnostics and keeps harness output private because they can contain sensitive data. CI discards the receipt with the runner. For details, rerun locally without `--export` and inspect the receipt.
+The export writes each target to standard error before running it, then prints the private receipt path on the same stream. On failure it names the targets and any selected tests the harness marked `FAILED`. If Cargo fails without test output, check the build and downloads.
+
+The export suppresses Cargo diagnostics and keeps harness output private because they can contain sensitive data. CI discards the receipt with the runner. For details, rerun locally without `--export` and inspect the receipt.
 
 To check a CI result offline, copy the JSON from the summary into a UTF-8 file. Preserve the indentation and LF line endings, including the final newline. Pass `--github-run` with the run ID and attempt from GitHub, for example `--github-run 125/2`. Without it, `--verify-export` expects a local result.
 
