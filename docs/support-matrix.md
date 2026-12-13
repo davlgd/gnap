@@ -100,6 +100,16 @@ The [grant lifecycle tests](../crates/gnap-as/tests/ongoing.rs) distinguish a re
 
 The SDK rejects empty token arrays as a profile choice. The [issuance tests](../crates/gnap-as/tests/multiple_tokens.rs) cover signed malformed requests and partial approval with a single labelled array entry.
 
+### Public keys and management credentials
+
+For the selected profile, the SDK follows [§7.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.1) and uses the singular `jwk` field for one public key. The `jwks` spelling in Appendix C does not enable a key set. The client and RS treat key references as deployment agreements.
+
+With an inline `httpsig` JWK, [the client](../crates/gnap-client/tests/flow.rs) and [the RS](../crates/gnap-rs/tests/authorize.rs) verify their outgoing signature locally. Matching `kid` and algorithm alone cannot establish key identity. At the RS, a single candidate must satisfy all signature and policy checks before it consumes a nonce.
+
+The [management tests](../crates/gnap-as/tests/multiple_tokens.rs) pair each sibling with its own management credential. After deletion the AS drops that binding. A second signed DELETE gets the same HTTP 400 `invalid_client` response as a crossed credential pair. This is the SDK's repeat-delete policy for [§6.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-6.2).
+
+The [introspection tests](../crates/gnap-as/tests/rs.rs) compare structured and opaque rights exactly, including case and Unicode spelling. The deployment policy decides which RS may see which rights for an ordinary opaque token.
+
 ## Diagnostics and deployment
 
 | Capability                                                       | RFC condition                                                                       | Project decision                                  | State and evidence                                                                                                                                                                                                                |
