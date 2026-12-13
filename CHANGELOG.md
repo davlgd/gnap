@@ -4,7 +4,7 @@
 
 The AS returns `invalid_flag` for repeated flags on a token request. When constructing requests in Rust, use the typed `access_token` field. Serialization rejects duplicate flags and an `access_token` entry in request extensions.
 
-On an initial grant request, a malformed sibling no longer hides a repeated flag on another readable token. Other decoding failures return `invalid_request` with a generic description. Use the error code for program decisions.
+On an initial grant request, a derivation request or a PATCH modification, a malformed sibling no longer hides a repeated flag on another readable token. Other decoding failures return `invalid_request` with a generic description. Use the error code for program decisions.
 
 **Before upgrading from 0.1.1**, check the proof declarations on stored grants and tokens. The SDK now refuses unsupported `httpsig` objects, including `{"method":"httpsig"}`. Affected clients can no longer continue or revoke the grant, rotate the token or revoke it. Introspection reports affected tokens as inactive. Revoke them or let them expire before upgrading, then request fresh grants.
 
@@ -18,7 +18,7 @@ The GNAP request verifier now requires SHA-256 in any `Content-Digest` field. Th
 
 Use `Session::with_continuation_clock` to enforce the wait from receipt on POST, PATCH and DELETE. Supply a monotonic clock, for example `move || origin.elapsed()` with `origin` set to `std::time::Instant::now()`. Without this clock, continue to wait from receipt yourself. Existing calls still use `now` for signing, expiry and the original wait check.
 
-Omit `access_token` instead of sending an empty array. A single token structure must contain exactly one entry. Arrays require distinct labels, including on partial approvals. These checks also apply when you construct messages in Rust. Keep typed fields out of extension maps. Send `interact_ref` on continuation only and `existing_access_token` on initial derivation only.
+Omit `access_token` instead of sending an empty array. A single token structure must contain exactly one entry. Arrays require distinct labels, including on partial approvals. These checks also apply when you construct messages in Rust. Keep typed fields out of extension maps, including those on continuations and their bound tokens. For continuation and management tokens, serialization rejects `key` and `manage` extensions, the `bearer` flag and repeated flags. Send `interact_ref` on continuation only and `existing_access_token` on initial derivation only.
 
 Omit `error` on success. A null value fails decoding. An error accompanied by unrelated fields, even null, no longer closes the client session.
 
