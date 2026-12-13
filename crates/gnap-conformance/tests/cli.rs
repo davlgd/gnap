@@ -13,6 +13,7 @@ fn cli() -> Command {
 fn usage_errors_exit_with_two_before_any_network() {
     for arguments in [
         vec![],
+        vec!["C1"],
         vec!["discover"],
         vec!["unknown", "https://as.example/gnap"],
         vec!["discover", "https://as.example/gnap", "--unknown"],
@@ -26,6 +27,16 @@ fn usage_errors_exit_with_two_before_any_network() {
             output.stdout.is_empty(),
             "{arguments:?}: a usage error prints no report"
         );
+        if arguments.len() < 2 {
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                error.lines().next(),
+                Some(
+                    "gnap-conformance: use c1 without an endpoint or supply one grant endpoint for discover, probe or lifecycle"
+                ),
+                "{arguments:?}"
+            );
+        }
     }
     // A refusal repeats none of its input: not a secret in the endpoint, nor
     // a terminal control character.

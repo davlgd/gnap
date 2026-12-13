@@ -373,6 +373,13 @@ fn a_damaged_offer_is_an_as_failure_before_finish() {
         },
         |r| {
             change(r, |v| {
+                if let Some(interact) = v.get_mut("interact") {
+                    interact["other_mode"] = json!("unexpected");
+                }
+            });
+        },
+        |r| {
+            change(r, |v| {
                 v["interact"]["user_code"] = json!("ABCD");
             });
         },
