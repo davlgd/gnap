@@ -25,13 +25,15 @@ gnap-conformance lifecycle https://as.example/gnap \
 
 Use these options only with `lifecycle`. Choose `httpsig` with PS256, ES256 or EdDSA, or `jws` or `jwsd` with RS256, ES256 or EdDSA. Pass `--access` up to eight times, with a string or a JSON object for each right.
 
-The scenario requests a token with a redirect start and no finish. While the grant is pending, it polls for up to `--wait` seconds (120 by default, at most 600). It prints the interaction link on standard error only if the link passes its checks, including visible ASCII without spaces. It never follows the link.
+The scenario requests a token with a redirect start and no finish. While the grant is pending, it polls for up to `--wait` seconds (120 by default, at most 600). It never follows the interaction link. To appear on standard error, the link must pass the URL checks and contain only visible ASCII without spaces.
 
 The scenario rotates the token's value and then revokes it. With `--rotate-key`, it also tries to change the key before revocation if the AS announces support. Discovery accepts up to 32 KiB. Failed discovery leaves key rotation inconclusive. A valid document that omits support or declares it false skips the check.
 
 With `--resource`, the scenario sends a GET after issuance, just before revocation and again after revocation. Each request uses a fresh proof. The checks use the HTTP status and discard the body. A refusal after revocation counts only if the resource accepted the same token and key just before revocation.
 
-Cleanup has its own budget. It tries to revoke any remaining managed token, then the grant if it still has a continuation. It waits up to ten seconds before its first request. If the continuation wait still hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active. One interrupt starts cleanup, a second quits.
+Cleanup has its own budget. It tries to revoke any remaining managed token, then the grant if it still has a continuation. It waits up to ten seconds before its first request. If the continuation wait still hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active.
+
+If the AS creates a grant but its answer is lost or too large, the scenario receives no usable continuation. It can't revoke the grant, and the report omits `grant-revocation`. Check the grant at the AS. The first interrupt starts cleanup. A second interrupt quits.
 
 The scenario contacts only the destinations you supply and the exact continuation and management URIs on the grant endpoint's origin that the AS returns. It reports other origins without following them. A denial by the resource owner ends the scenario without a failure. Other GNAP errors on continuation leave the interaction inconclusive.
 
@@ -39,7 +41,7 @@ The scenario contacts only the destinations you supply and the exact continuatio
 
 Use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. For local tests, `--allow-loopback-http` admits HTTP on `localhost`, `127.0.0.1` or `[::1]`.
 
-Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Use `--json` for the `gnap-conformance/1` schema. The lifecycle profile records the proof, algorithm, number of rights, wait and requested checks. It omits the rights and resource URI.
+Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Use `--json` for the `gnap-conformance/1` schema. The lifecycle profile records the proof, algorithm, number of rights, wait and requested checks. It omits the rights themselves and the resource URI. A step the scenario never reaches appears as `skipped`.
 
 If a check fails, the command exits with 1. If none fails, it exits with 2 when any check is inconclusive or none passed. Otherwise it exits with 0. Usage and output errors also give 2. Passing selected checks doesn't establish conformance.
 
