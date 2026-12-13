@@ -342,15 +342,21 @@ fn showable(link: &str, local: bool) -> bool {
     url.username().is_empty() && url.password().is_none() && (url.scheme() == "https" || loopback)
 }
 
-/// Two truncated readings can overstate an interval by almost a second.
+/// Subtracting two truncated readings can miss almost a second either way.
+fn clock_uncertainty(clock: &dyn Clock) -> Duration {
+    if clock.precise_elapsed_time() {
+        Duration::ZERO
+    } else {
+        CLOCK_GRANULARITY
+    }
+}
+
 /// Cleanup needs a lower bound before declaring expiry or sending a DELETE.
 fn cleanup_elapsed(clock: &dyn Clock, since: Duration) -> Duration {
-    let elapsed = clock.elapsed_duration().saturating_sub(since);
-    if clock.precise_elapsed_time() {
-        elapsed
-    } else {
-        elapsed.saturating_sub(CLOCK_GRANULARITY)
-    }
+    clock
+        .elapsed_duration()
+        .saturating_sub(since)
+        .saturating_sub(clock_uncertainty(clock))
 }
 
 /// Session validity starts at the request. Cleanup must also account
@@ -1325,15 +1331,25 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         let fresh = now
             .max(run.last_revocation.get().unwrap_or(0))
             .saturating_add(1);
+        // An absolute wake can land just short of the elapsed second.
+        // Reserve that tick up front when we cannot measure the fraction.
+        let uncertainty = clock_uncertainty(run.clock);
+        let delay = remaining
+            .filter(|&s| s > 0)
+            .map_or(0, |s| s.saturating_add(uncertainty.as_secs()));
         let ready = fresh
-            .max(now.saturating_add(remaining.unwrap_or(0)))
+            .max(now.saturating_add(delay))
             .max(continuation.map_or(now, |wait| run.requested_at.saturating_add(wait)));
         let pause_start = run.clock.elapsed_duration();
         run.clock.pause(ready.min(now.saturating_add(CLEANUP_WAIT)));
-        // A clock that stops on the requested Unix second may have
-        // waited a fraction of a second too little since receipt.
+        // The two clocks can tick at different instants. Charge the upper
+        // bound of the first pause before allowing a correction.
         if continuation.is_some_and(|wait| run.cleanup_wait(wait) == 1)
-            && run.clock.elapsed_duration().saturating_sub(pause_start)
+            && run
+                .clock
+                .elapsed_duration()
+                .saturating_sub(pause_start)
+                .saturating_add(uncertainty)
                 <= Duration::from_secs(CLEANUP_WAIT - 1)
         {
             run.clock.pause(run.clock.now().saturating_add(1));
