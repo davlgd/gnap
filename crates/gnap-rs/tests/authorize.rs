@@ -819,6 +819,111 @@ fn nonce_is_required_even_when_otherwise_valid_signature_omits_it() {
 }
 
 #[test]
+fn httpsig_requires_one_complete_candidate_and_spends_only_its_nonce() {
+    let nonces = Replay::default();
+    let mut first = resource_request("GET");
+    // Sign the wrong tag, so the signature itself still verifies.
+    add_signature(
+        &mut first,
+        "first",
+        client(),
+        Tag::GnapRotate,
+        1000,
+        Some("rotate"),
+    );
+    assert_eq!(
+        check_proof(&first, &nonces),
+        Err(AuthorizationError::Denied)
+    );
+    assert!(nonces.0.borrow().is_empty());
+
+    // The second signature has the right tag and key ID, but the wrong key.
+    assert_eq!(client().key_id(), rs().key_id());
+    let mut split = first.clone();
+    add_signature(
+        &mut split,
+        "second",
+        rs(),
+        Tag::Gnap,
+        1000,
+        Some("ordinary"),
+    );
+    assert_eq!(
+        check_proof(&split, &nonces),
+        Err(AuthorizationError::Denied)
+    );
+    assert!(nonces.0.borrow().is_empty());
+
+    add_signature(
+        &mut first,
+        "second",
+        client(),
+        Tag::Gnap,
+        1000,
+        Some("ordinary"),
+    );
+    assert_eq!(check_proof(&first, &nonces), Ok(()));
+    assert_eq!(*nonces.0.borrow(), HashSet::from(["ordinary".to_owned()]));
+    assert_eq!(
+        check_proof(&first, &nonces),
+        Err(AuthorizationError::Denied)
+    );
+}
+
+#[test]
+fn httpsig_skips_a_valid_signature_without_the_required_nonce() {
+    let mut request = resource_request("GET");
+    add_signature(&mut request, "first", client(), Tag::Gnap, 1000, None);
+    add_signature(
+        &mut request,
+        "second",
+        client(),
+        Tag::Gnap,
+        1000,
+        Some("fresh"),
+    );
+    let nonces = Replay::default();
+    assert_eq!(check_proof(&request, &nonces), Ok(()));
+    assert_eq!(*nonces.0.borrow(), HashSet::from(["fresh".to_owned()]));
+}
+
+#[test]
+fn httpsig_accepts_both_clock_limits_and_refuses_one_second_beyond() {
+    // Keep token validity and all three clock reads fixed. Only created varies.
+    let skew = gnap_rs::MAX_CLOCK_SKEW;
+    for (limit, beyond) in [
+        (1000 - skew, 1000 - skew - 1),
+        (1000 + skew, 1000 + skew + 1),
+    ] {
+        let nonces = Replay::default();
+        let signed = |created| {
+            let mut request = resource_request("GET");
+            add_signature(
+                &mut request,
+                "sig1",
+                client(),
+                Tag::Gnap,
+                created,
+                Some("timed"),
+            );
+            request
+        };
+        assert_eq!(
+            check_proof(&signed(beyond), &nonces),
+            Err(AuthorizationError::Denied),
+            "created={beyond}"
+        );
+        assert!(nonces.0.borrow().is_empty());
+        assert_eq!(
+            check_proof(&signed(limit), &nonces),
+            Ok(()),
+            "created={limit}"
+        );
+        assert!(nonces.0.borrow().contains("timed"));
+    }
+}
+
+#[test]
 fn httpsig_requires_a_signed_sha256_digest_matching_the_received_body() {
     use gnap_crypto::digest::{DigestAlgorithm, content_digest};
     let body = b"{}";
