@@ -1679,3 +1679,100 @@ fn an_access_object_with_a_repeated_member_is_refused() {
     let access = ["{\"type\":\"files\",\"type\":\"photos\"}".to_owned()];
     assert!(Plan::new(GRANT, "httpsig", "ES256", &access, None, false, 30).is_err());
 }
+
+/// A fresh continuation with this wait would outlast the cleanup budget.
+fn with_long_wait(response: &HttpResponse) -> HttpResponse {
+    let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+    body["continue"]["wait"] = (scenario::CLEANUP_WAIT + 1).into();
+    json_answer(200, &body)
+}
+
+/// A failed poll leaves the original continuation and its receipt time intact.
+#[test]
+fn cleanup_after_a_failed_poll_keeps_the_original_wait() {
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let poll_at = clock.now() + scenario::CLEANUP_WAIT + 1;
+    let (report, sent) = run_on(
+        &clock,
+        &server(true, false),
+        &plan("httpsig", "EdDSA", false, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            if request.method == "POST" && request.url == GRANT {
+                return with_long_wait(&forward());
+            }
+            if request.method == "POST" && request.url.starts_with("https://as.example/continue") {
+                return HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: vec![],
+                };
+            }
+            forward()
+        },
+    );
+    let calls: Vec<_> = sent
+        .iter()
+        .filter(|(_, url, _)| url.starts_with("https://as.example/continue"))
+        .map(|(method, _, at)| (method.as_str(), *at))
+        .collect();
+    assert_eq!(
+        outcome(&report, "interaction-outcome"),
+        Some(Outcome::Failed)
+    );
+    assert_eq!(calls, [("POST", poll_at), ("DELETE", poll_at + 1)]);
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+}
+
+/// The token retry itself spends the last second of the continuation wait.
+#[test]
+fn cleanup_counts_time_spent_revoking_the_token() {
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let start = clock.now();
+    let retry_at = start + scenario::CLEANUP_WAIT;
+    let refused = Cell::new(false);
+    let (report, sent) = run_on(
+        &clock,
+        &server(false, false),
+        &plan("httpsig", "EdDSA", false, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            if request.method == "POST" && request.url == GRANT {
+                return with_long_wait(&forward());
+            }
+            if request.method == "DELETE" && request.url.starts_with("https://as.example/manage") {
+                if !refused.replace(true) {
+                    return HttpResponse {
+                        status: 500,
+                        headers: vec![],
+                        body: vec![],
+                    };
+                }
+                let response = forward();
+                clock.pause(clock.now() + 1);
+                return response;
+            }
+            forward()
+        },
+    );
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Failed));
+    assert_eq!(outcome(&report, "token-cleanup"), Some(Outcome::Passed));
+    let deletes: Vec<_> = sent
+        .iter()
+        .filter(|(method, _, _)| method == "DELETE")
+        .map(|(_, url, at)| (url.as_str(), *at))
+        .collect();
+    let manage = deletes.first().unwrap().0;
+    assert!(manage.starts_with("https://as.example/manage/"));
+    assert_eq!(
+        deletes,
+        [
+            (manage, start),
+            (manage, retry_at),
+            ("https://as.example/continue", retry_at + 1),
+        ]
+    );
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+}
