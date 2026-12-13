@@ -1676,6 +1676,111 @@ fn the_grant_endpoint_accepts_json_post_and_advertises_options() {
     }
 }
 
+#[test]
+fn continuation_authentication_precedes_the_wait_check() {
+    use gnap_as::{GrantSelector, GrantStore};
+    use gnap_registry::ErrorCode::{InvalidClient, InvalidContinuation};
+
+    let as_ = server();
+    let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
+    let cont = pending_grant(&as_, &signer);
+    let token = cont.access_token.value.as_str();
+    let lookup = || {
+        as_.storage()
+            .lookup(GrantSelector::Continuation(token))
+            .unwrap()
+            .unwrap()
+    };
+    let before = lookup();
+    let now = 1_000 + cont.wait.unwrap() - 1;
+    let poll = |value| signed_continuation(&signer, "POST", &cont.uri, value, None, now);
+    let unknown = poll("unknown");
+    let invalid = with_a_signature_that_cannot_verify(poll(token), &unknown);
+    for (call, code) in [(unknown, InvalidContinuation), (invalid, InvalidClient)] {
+        let response = as_.handle(&call, now);
+        assert_grant_error(&response, &code);
+        let message: gnap_types::message::GrantResponse =
+            serde_json::from_slice(&response.body).unwrap();
+        assert!(message.r#continue.is_none());
+        assert_eq!(lookup().revision, before.revision);
+    }
+}
+
+/// §5 requires too_fast before interpreting an authenticated continuation.
+#[test]
+fn continuation_wait_precedes_content_checks_and_preserves_the_reference() {
+    use gnap_as::{GrantSelector, GrantStore};
+    use gnap_registry::ErrorCode::{InvalidInteraction, InvalidRequest, TooFast, UnknownUser};
+
+    let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
+    for (method, body, on_time) in [
+        ("POST", r#"{"interact_ref":"other"}"#, InvalidInteraction),
+        ("POST", "{", InvalidRequest),
+        ("PATCH", r#"{"user":"unknown-user"}"#, UnknownUser),
+        ("PATCH", r#"{"interact_ref":"other"}"#, InvalidRequest),
+    ] {
+        let as_ = server();
+        let transport = Direct::wrapping(&as_);
+        let mut client = Session::new(&transport, &signer, GRANT);
+        let step = client.start(&request(), 1_000).unwrap();
+        let mut cont = step.response().r#continue.clone().unwrap();
+        let redirect = step.response().interact.clone().unwrap().redirect.unwrap();
+        let handle = redirect.rsplit('/').next().unwrap();
+        let Finish::Redirect { uri } = as_.complete_interaction(handle, 1_001).unwrap() else {
+            panic!("expected redirect");
+        };
+        let reference = InteractCallback::from_redirect(&uri).unwrap().interact_ref;
+        assert_ne!(reference, "other");
+        let lookup = |token: &str| {
+            as_.storage()
+                .lookup(GrantSelector::Continuation(token))
+                .unwrap()
+        };
+        let id = lookup(cont.access_token.value.as_str()).unwrap().id;
+        let mut now = 1_000;
+        // The replacement starts a fresh wait, even past the original deadline.
+        for (early, expected) in [(true, TooFast), (true, TooFast), (false, on_time)] {
+            now += cont.wait.unwrap() - u64::from(early);
+            let token = cont.access_token.value.as_str();
+            let call = signed_continuation(
+                &signer,
+                method,
+                &cont.uri,
+                token,
+                Some(body.as_bytes().to_vec()),
+                now,
+            );
+            let response = as_.handle(&call, now);
+            assert_grant_error(&response, &expected);
+            assert!(lookup(token).is_none());
+            cont = continuation_of(&response);
+            let saved = lookup(cont.access_token.value.as_str()).unwrap();
+            assert_eq!(saved.id, id);
+            assert_eq!(saved.aggregate.record.grant.state(), State::Pending);
+            assert!(saved.aggregate.tokens.is_empty());
+            assert_eq!(
+                saved.aggregate.record.interact_ref.as_ref(),
+                Some(&reference)
+            );
+        }
+        now += cont.wait.unwrap();
+        let valid = format!(r#"{{"interact_ref":"{reference}"}}"#);
+        let retry = signed_continuation(
+            &signer,
+            "POST",
+            &cont.uri,
+            cont.access_token.value.as_str(),
+            Some(valid.into_bytes()),
+            now,
+        );
+        let response = as_.handle(&retry, now);
+        assert_eq!(response.status, 200);
+        let grant: gnap_types::message::GrantResponse =
+            serde_json::from_slice(&response.body).unwrap();
+        assert!(grant.access_token.is_some());
+    }
+}
+
 /// GNAP-9635-§4.2-M05 — a refused continuation must not spend the reference.
 ///
 /// The reference is one-time-use, and the client can never obtain another one:
@@ -4083,7 +4188,7 @@ fn assert_grant_error(response: &HttpResponse, code: &gnap_registry::ErrorCode) 
         let description = failure.description.as_deref().unwrap();
         assert!(!description.contains("invalid_flag"), "{description}");
     }
-    assert!(body.access_token.is_none());
+    assert!(body.access_token.is_none() && body.subject.is_none());
 }
 
 /// GNAP-9635-§2.1.1-M07 applies per token. Check the wire code, not the

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+`gnap-core` adds `Grant::check_continuation(now)` to check the grant state, continuation offer and wait without changing the grant. `Grant::apply` still checks these conditions.
+
+After authentication, `gnap-as` now returns `too_fast` during the announced wait before it evaluates the continuation content. Once the wait ends, a POST with an interaction reference on an approved grant returns `too_many_attempts`. A wrong reference on a pending grant still returns `invalid_interaction` at that point.
+
+On an approved grant, `too_fast` and `too_many_attempts` close negotiation and preserve issued access. A pending grant can continue with the replacement credential after the new wait.
+
 ## 0.2.2
 
 `gnap-conformance lifecycle` now stops using a token for resource reads at the client's conservative deadline. A late refusal leaves the check inconclusive because expiry could explain it. After prior acceptance and confirmed revocation, even a late 2xx fails the check. Cleanup allows for delayed delivery and checks the advertised lifetime after its last exchange.
