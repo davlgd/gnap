@@ -2,6 +2,8 @@
 
 The [audit](README.md) records the baseline. The [backlog](backlog.md) gives the checks for each work item. Treat the versions below as proposals.
 
+Keep GRANT, LIFE, TOKEN, KEY, PROOF, ROTATE, RIGHTS and DISC as regression checks for every release.
+
 ## 0.3.0 · Web-Based Redirection
 
 Publish a [C.1 checklist](README.md#appendix-c-checklist) by role. Record the client subset and the [single JWK interpretation](../support-matrix.md#public-keys-and-management-credentials) next to the results.
@@ -25,7 +27,9 @@ Complete DEVICE and PUSH. Run the existing polling route separately. Introduce a
 
 **Goal** — A separately operated RS can use the GNAP endpoints with its own key and explicit AS trust.
 
-Complete METADATA, RS and DERIVE. Revisit REGISTER under a second RS identity. Split the AS, RS1 and RS2 into independent processes. Run the identity, access and expiry decisions across those boundaries.
+Complete METADATA, RS and DERIVE. Revisit REGISTER under a second RS identity. Split the AS, RS1 and RS2 into independent processes. Check identity, access and expiry across those boundaries.
+
+Repeat FIRST with separate peers, from the initial challenge to the refused read after revocation.
 
 **Release check** — An AS credential never authorizes a resource read. An active introspection result alone cannot grant access. Each downstream token is bound to the correct RS key, audience and parent lifecycle. Publish the exact RFC 9767 cases that ran.
 
