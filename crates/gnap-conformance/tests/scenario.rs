@@ -1799,3 +1799,66 @@ fn cleanup_counts_time_spent_revoking_the_token() {
     );
     assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
 }
+
+/// Only a confirmed grant DELETE warrants telling the operator it succeeded.
+#[test]
+fn grant_revocation_reports_the_delete_result() {
+    const CONTINUE: &str = "https://as.example/continue";
+    let unavailable = HttpResponse {
+        status: 500,
+        headers: vec![],
+        body: vec![],
+    };
+    let refused = json_answer(
+        400,
+        &serde_json::json!({"error": {"code": "invalid_client"}}),
+    );
+    for (reply, expected, exit) in [
+        (None, Outcome::Passed, 0),
+        (Some(unavailable), Outcome::Failed, 1),
+        (Some(refused), Outcome::Inconclusive, 2),
+    ] {
+        let (report, sent) = run_with(
+            &server(false, false),
+            &plan("httpsig", "EdDSA", false, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method != "DELETE" || request.url != CONTINUE {
+                    return forward();
+                }
+                reply.clone().unwrap_or_else(|| {
+                    let response = forward();
+                    assert_eq!(response.status, 204);
+                    response
+                })
+            },
+        );
+        assert_eq!(
+            sent.iter()
+                .filter(|(method, uri, _)| method == "DELETE" && uri == CONTINUE)
+                .count(),
+            1
+        );
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "grant-revocation")
+            .unwrap();
+        assert_eq!(finding.outcome, expected, "{}", report.text());
+        if expected == Outcome::Passed {
+            assert_eq!(
+                finding.detail,
+                "The AS confirmed grant revocation with HTTP 204."
+            );
+        } else {
+            assert!(
+                finding.detail.contains("may remain active"),
+                "{}",
+                finding.detail
+            );
+            assert!(!finding.detail.contains("204"), "{}", finding.detail);
+        }
+        assert_eq!(report.exit_code(), exit, "{}", report.text());
+    }
+}

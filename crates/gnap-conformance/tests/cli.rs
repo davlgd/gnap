@@ -150,6 +150,16 @@ fn only_lifecycle_accepts_scenario_options_even_with_default_values() {
         .unwrap();
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["command"], "lifecycle");
+    // Even when the grant request also fails, discovery has its own finding.
+    let rotation: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["id"] == "key-rotation")
+        .map(|finding| finding["outcome"].as_str().unwrap())
+        .collect();
+    assert_eq!(rotation, ["inconclusive"]);
+    assert_eq!(output.status.code(), Some(2));
 }
 
 #[test]
