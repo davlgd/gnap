@@ -532,73 +532,148 @@ fn callback_trials_send_nothing_and_continuation_is_sent_once() {
     no_role_failure(&repeated, "-as-");
 }
 
+fn signed_at(request: &mut HttpRequest, nonce: Option<&str>, skew: u64) {
+    use gnap_crypto::{
+        Signer,
+        httpsig::{Component, Message, SignatureInput, Tag, sign},
+    };
+    let mut components = vec![
+        Component::Method,
+        Component::TargetUri,
+        Component::ContentDigest,
+    ];
+    let mut created = START + skew;
+    let authorization = request.header_value("Authorization");
+    if request.url == CONTINUATION {
+        components.push(Component::Authorization);
+        created += gnap_types::message::Continue::DEFAULT_WAIT;
+    }
+    let message = Message {
+        method: &request.method,
+        target_uri: &request.url,
+        content_digest: request.header_value("Content-Digest"),
+        authorization,
+        other: vec![],
+    };
+    let input = SignatureInput {
+        components,
+        created,
+        keyid: keys().0.key_id().to_owned(),
+        nonce: nonce.map(str::to_owned),
+        tag: Tag::Gnap,
+    };
+    let (params, proof) = sign(&message, &input, &keys().0, "sig").unwrap();
+    remove(&mut request.headers, "Signature-Input");
+    remove(&mut request.headers, "Signature");
+    request.headers.push(("Signature-Input".into(), params));
+    request.headers.push(("Signature".into(), proof));
+}
+
+fn add_second_signature(request: &mut HttpRequest) {
+    let mut next = request.clone();
+    signed_at(&mut next, Some("second"), 0);
+    for field in ["Signature-Input", "Signature"] {
+        let value = next
+            .header_value(field)
+            .unwrap()
+            .replacen("sig=", "second=", 1);
+        request.headers.push((field.to_owned(), value));
+    }
+}
+
+#[test]
+fn the_recheck_follows_the_server_when_signature_times_differ() {
+    // The AS selects the first valid candidate within its own tolerance.
+    // A later exact-time candidate must not change the observed nonce pair.
+    let no_nonce = exercise(Observe {
+        before: |request| {
+            if request.url == GRANT {
+                signed_at(request, Some("first"), 0);
+            } else {
+                signed_at(request, None, 1);
+                add_second_signature(request);
+            }
+        },
+        ..UNCHANGED
+    });
+    let replay = exercise(Observe {
+        before: |request| {
+            if request.url == GRANT {
+                signed_at(request, Some("first"), 1);
+                add_second_signature(request);
+            } else {
+                signed_at(request, Some("first"), 0);
+            }
+        },
+        ..UNCHANGED
+    });
+    let skewed = exercise(Observe {
+        before: |request| {
+            let skew = u64::from(request.url == CONTINUATION);
+            signed_at(request, Some("first"), skew);
+        },
+        ..UNCHANGED
+    });
+    for report in [&no_nonce, &replay, &skewed] {
+        both(report, "as-httpsig", Outcome::Inconclusive);
+        both(report, "as-ps256", Outcome::Passed);
+        no_role_failure(report, "-as-");
+        both(report, "client-ps256", Outcome::Passed);
+        both(report, "client-httpsig", Outcome::Failed);
+        both(report, "as-decision", Outcome::Inconclusive);
+    }
+}
+
+#[test]
+fn the_recheck_respects_the_server_clock_window() {
+    let edge = exercise(Observe {
+        before: |r| {
+            if r.url == CONTINUATION {
+                signed_at(r, Some("edge"), gnap_as::MAX_CLOCK_SKEW);
+            }
+        },
+        ..UNCHANGED
+    });
+    assert_eq!(edge.exit_code(), 0);
+    let late = exercise(Observe {
+        before: |r| {
+            if r.url == CONTINUATION {
+                signed_at(r, Some("late"), gnap_as::MAX_CLOCK_SKEW + 1);
+            }
+        },
+        ..UNCHANGED
+    });
+    both(&late, "client-ps256", Outcome::Failed);
+    no_role_failure(&late, "-as-");
+
+    // An unverifiable observation and a short nonce history cannot, by
+    // themselves, establish which party failed the nonce requirement.
+    let unknown = exercise(Observe {
+        sent: |request, _| {
+            if request.url == CONTINUATION {
+                corrupt_signature(request);
+            }
+        },
+        nonces: |_| Some(1),
+        ..UNCHANGED
+    });
+    both(&unknown, "client-ps256", Outcome::Failed);
+    both(&unknown, "as-ps256", Outcome::Passed);
+    both(&unknown, "as-httpsig", Outcome::Inconclusive);
+    no_role_failure(&unknown, "-as-");
+}
+
 #[test]
 fn the_client_must_supply_distinct_signature_nonces() {
     fn signed(request: &mut HttpRequest, nonce: Option<&str>) {
         signed_at(request, nonce, 0);
     }
-    fn signed_at(request: &mut HttpRequest, nonce: Option<&str>, skew: u64) {
-        use gnap_crypto::{
-            Signer,
-            httpsig::{Component, Message, SignatureInput, Tag, sign},
-        };
-        let mut components = vec![
-            Component::Method,
-            Component::TargetUri,
-            Component::ContentDigest,
-        ];
-        let mut created = START;
-        let authorization = request.header_value("Authorization");
-        if request.url == CONTINUATION {
-            components.push(Component::Authorization);
-            created += gnap_types::message::Continue::DEFAULT_WAIT + skew;
-        }
-        let message = Message {
-            method: &request.method,
-            target_uri: &request.url,
-            content_digest: request.header_value("Content-Digest"),
-            authorization,
-            other: vec![],
-        };
-        let input = SignatureInput {
-            components,
-            created,
-            keyid: keys().0.key_id().to_owned(),
-            nonce: nonce.map(str::to_owned),
-            tag: Tag::Gnap,
-        };
-        let (params, proof) = sign(&message, &input, &keys().0, "sig").unwrap();
-        remove(&mut request.headers, "Signature-Input");
-        remove(&mut request.headers, "Signature");
-        request.headers.push(("Signature-Input".into(), params));
-        request.headers.push(("Signature".into(), proof));
-    }
-    // A one-second skew is allowed by the AS but fails the strict recheck.
-    // Without a trustworthy count, a short nonce history cannot fault the AS.
-    let skewed = exercise(Observe {
-        before: |request| signed_at(request, Some("same-nonce"), 1),
-        ..UNCHANGED
-    });
-    both(&skewed, "client-ps256", Outcome::Failed);
-    both(&skewed, "client-httpsig", Outcome::Inconclusive);
-    both(&skewed, "as-ps256", Outcome::Passed);
-    both(&skewed, "as-httpsig", Outcome::Inconclusive);
-    no_role_failure(&skewed, "-as-");
-
     // A replayed candidate can precede the accepted proof on the same POST.
     let multiple = exercise(Observe {
         before: |request| {
             signed(request, Some("first"));
             if request.url == CONTINUATION {
-                let mut next = request.clone();
-                signed(&mut next, Some("second"));
-                for field in ["Signature-Input", "Signature"] {
-                    let value = next
-                        .header_value(field)
-                        .unwrap()
-                        .replacen("sig=", "second=", 1);
-                    request.headers.push((field.to_owned(), value));
-                }
+                add_second_signature(request);
             }
         },
         ..UNCHANGED

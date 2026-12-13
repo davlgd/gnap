@@ -766,7 +766,9 @@ fn signature_nonces<const N: usize>(
             &key,
             &Expectations {
                 now,
-                max_clock_skew: 0,
+                // Match the AS so both checks select the same signature
+                // when several candidates carry different creation times.
+                max_clock_skew: gnap_as::MAX_CLOCK_SKEW,
                 key_id: key.expected_key_id(),
             },
             &|nonce: &str, _: u64| {
