@@ -92,6 +92,11 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
     ) -> HttpResponse {
         let record = &mut aggregate.record;
         record.continuation_token = None;
+        // §5 requires too_fast even when the authenticated call's content
+        // would otherwise fail validation, including a wrong interaction reference.
+        if let Err(e) = record.grant.check_continuation(now) {
+            return self.recover(record, e.code, &e.reason, now);
+        }
         let has_content = !content.is_empty();
         let continuation: ContinueRequest = if revoking || !has_content {
             ContinueRequest::default()
@@ -140,7 +145,7 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
         };
 
         // A reference presented while pending must match the one issued (§4.2).
-        // Otherwise let the state machine check the wait before §5.1.
+        // After approval the state machine rejects any reference under §5.1.
         let returning = matches!(event, Event::ContinueWithInteractRef(_));
         if let Event::ContinueWithInteractRef(presented) = &event
             && record.grant.state() == State::Pending

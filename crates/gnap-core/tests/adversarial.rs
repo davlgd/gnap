@@ -141,6 +141,31 @@ fn polling_faster_than_the_wait_period_is_refused() {
     );
 }
 
+#[test]
+fn continuation_checks_are_read_only_and_follow_guard_order() {
+    let mut grant = Grant::new();
+    grant.apply(Event::AsRequiresInteraction, 100).unwrap();
+    grant.offer_continuation(100, Some(5));
+    let original = grant.clone();
+    let early = grant.check_continuation(104).unwrap_err();
+    assert_eq!(early.code.as_str(), "too_fast");
+    assert!(!early.finalizes);
+    assert_eq!(grant.check_continuation(105), Ok(()));
+    assert_eq!(grant, original);
+    assert_eq!(grant.apply(Event::Modify, 104), Err(early));
+
+    // Both G05 and G04 fail, then G03 takes priority over both.
+    grant.withhold_continuation();
+    let missing = grant.check_continuation(104).unwrap_err();
+    assert_eq!(missing.code.as_str(), "invalid_continuation");
+    assert!(missing.reason.contains("no continuation"));
+    grant.finalize_on_error();
+    let closed = grant.check_continuation(104).unwrap_err();
+    assert_eq!(closed.code.as_str(), "invalid_continuation");
+    assert!(closed.reason.contains("§5.4"));
+    assert_eq!(grant.apply(Event::Revoke, 104), Err(closed));
+}
+
 /// GNAP-9635-§5-MN13 — a client that continues without being invited to.
 #[test]
 fn continuing_without_an_offer_is_refused() {

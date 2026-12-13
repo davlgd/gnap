@@ -196,6 +196,23 @@ impl Grant {
         self.state = State::Finalized;
     }
 
+    /// Checks the guards common to every continuation call (§5) without
+    /// changing the grant.
+    ///
+    /// Use this after authenticating the call and before interpreting its
+    /// content. [`Self::apply`] checks these guards again and enforces the
+    /// rules for the specific event. `now` is in seconds since the Unix epoch.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalid_continuation` if the grant is finalized or no
+    /// continuation was offered, then `too_fast` if the wait has not elapsed.
+    pub fn check_continuation(&self, now: u64) -> Result<(), TransitionError> {
+        self.g03_finalized_is_absorbing()?;
+        self.g05_continuation_was_offered()?;
+        self.g04_wait_period_elapsed(now)
+    }
+
     /// Applies an event, returning the new state or the error the AS must send.
     ///
     /// The guards run before the transition, in the order of the state machine
@@ -269,10 +286,10 @@ impl Grant {
     /// `vectors/state-machine.json`, so the code and the specification can be
     /// read side by side.
     fn check_guards(&mut self, event: &Event, now: u64) -> Result<(), TransitionError> {
-        self.g03_finalized_is_absorbing()?;
         if event.is_continuation() {
-            self.g05_continuation_was_offered()?;
-            self.g04_wait_period_elapsed(now)?;
+            self.check_continuation(now)?;
+        } else {
+            self.g03_finalized_is_absorbing()?;
         }
         match event {
             Event::ContinueWithInteractRef(r) => {
