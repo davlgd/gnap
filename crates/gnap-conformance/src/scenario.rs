@@ -1047,6 +1047,9 @@ pub fn lifecycle<T: HttpTransport>(
         REVOCATION,
         match &revoked {
             Ok(()) => "The AS confirmed token revocation with HTTP 204.",
+            Err(ClientError::Usage(_)) if run.session.usable_tokens(revoking_at).is_none() => {
+                "The client couldn't use a token management API. The scenario sent no token DELETE. The token had already expired."
+            }
             Err(ClientError::Usage(_)) => {
                 "The client couldn't use a token management API. The scenario sent no token DELETE. The token may remain active."
             }

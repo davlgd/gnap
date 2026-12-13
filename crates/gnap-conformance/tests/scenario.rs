@@ -2772,3 +2772,58 @@ fn an_interrupted_run_warns_once_about_a_live_unmanaged_token() {
         }
     }
 }
+
+/// The token is live on the first resource read. It can expire while
+/// waiting for the proof second of the read just before revocation.
+#[test]
+fn an_unmanaged_token_warns_only_while_still_live_at_revocation() {
+    for lifetime in [2, 3] {
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let (report, sent) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("jwsd", "EdDSA", true, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.url != GRANT || request.method != "POST" {
+                    return response;
+                }
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                assert!(
+                    body["access_token"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("manage")
+                        .is_some()
+                );
+                body["access_token"]["expires_in"] = lifetime.into();
+                json_answer(200, &body)
+            },
+        );
+        let reads: Vec<_> = sent
+            .iter()
+            .filter(|(_, uri, _)| uri == RESOURCE)
+            .map(|(_, _, at)| *at)
+            .collect();
+        assert_eq!(reads.len(), if lifetime == 2 { 1 } else { 2 }, "{sent:?}");
+        assert_eq!(reads[0], 1_700_000_001);
+        assert!(sent.iter().all(|(_, uri, _)| !uri.contains("/manage")));
+        let revocation = report
+            .findings
+            .iter()
+            .find(|f| f.id == "token-revocation")
+            .unwrap();
+        assert_eq!(revocation.outcome, Outcome::Inconclusive);
+        assert!(revocation.detail.contains("no token DELETE"));
+        assert_eq!(
+            revocation.detail.contains("may remain active"),
+            lifetime == 3,
+            "{}",
+            revocation.detail
+        );
+        assert_eq!(revocation.detail.contains("expired"), lifetime == 2);
+        assert_eq!(outcome(&report, "token-cleanup"), None);
+    }
+}
