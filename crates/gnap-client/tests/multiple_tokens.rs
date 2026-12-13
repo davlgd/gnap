@@ -139,7 +139,7 @@ fn a_partial_lot_is_held_under_the_labels_that_were_asked_for() {
     assert_eq!(held[1].value.as_str(), REPORTS);
 }
 
-/// GNAP-9635-§3.2.2-M02 — "Each object MUST have a unique label field,
+/// GNAP-9635-§3.2.2-M01 — "Each object MUST have a unique label field,
 /// corresponding to the token labels chosen by the client instance in the
 /// request for multiple access tokens."
 ///
@@ -189,7 +189,7 @@ fn a_label_that_was_never_requested_or_repeats_is_refused_without_adoption() {
     }
 }
 
-/// GNAP-9635-§3.2.1-M02 — `label` is "REQUIRED for multiple access tokens or
+/// GNAP-9635-§3.2.1-R03 — `label` is "REQUIRED for multiple access tokens or
 /// if a label was included in the single access token request; OPTIONAL for a
 /// single access token where no label was included in the request."
 #[test]

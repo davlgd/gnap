@@ -567,7 +567,7 @@ fn a_symmetric_key_is_never_sent_by_value() {
     assert_eq!(k.validate(), Ok(()));
 }
 
-/// GNAP-9635-§7.1-M01 — "A key presented by value MUST be a public key".
+/// GNAP-9635-§7.1-M02 — "A key presented by value MUST be a public key".
 ///
 /// Every private member of the RSA, EC, and OKP key types is refused, even
 /// with a null value, and the member is named.

@@ -4027,7 +4027,7 @@ fn invalid_generated_values_preserve_the_existing_deadline() {
     assert_eq!(preserved.management_token, original.management_token);
 }
 
-/// GNAP-9635-§7.1-M01 — "A key presented by value MUST be a public key".
+/// GNAP-9635-§7.1-M02 — "A key presented by value MUST be a public key".
 ///
 /// A grant whose JWK carries a private member is refused as an invalid
 /// client before its key is used: the key it presents isn't a public key.

@@ -1085,7 +1085,7 @@ fn a_rotated_token_starts_its_own_expiry_clock() {
 
 /// GNAP-9635-§2.3-MN09 — "The client instance MUST NOT send a symmetric key by
 /// value in the key field of the request".
-/// GNAP-9635-§7.1-M01 — "A key presented by value MUST be a public key".
+/// GNAP-9635-§7.1-M02 — "A key presented by value MUST be a public key".
 /// GNAP-9635-§2.3.2-M03 and GNAP-9635-§2.3.2-M05 — the display URIs are
 /// absolute.
 ///
@@ -1279,7 +1279,7 @@ fn only_a_new_interaction_response_replaces_the_finish_deadline() {
     }
 }
 
-/// GNAP-9635-§7.1-M01 — "A key presented by value MUST be a public key".
+/// GNAP-9635-§7.1-M02 — "A key presented by value MUST be a public key".
 ///
 /// Whichever private member a JWK carries, even null, nothing leaves the
 /// client; a public key, and a key named by reference, still do.
