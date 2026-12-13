@@ -230,6 +230,7 @@ fn an_option_cannot_supply_a_missing_value() {
     }
     check(&["--access"]);
     check(&["--access="]);
+    check(&["--access", ""]);
 }
 
 #[test]

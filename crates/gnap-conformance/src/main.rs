@@ -31,7 +31,7 @@ Lifecycle options:
   --proof <method>       httpsig, jws or jwsd (default httpsig)
   --alg <algorithm>      PS256, ES256 or EdDSA for httpsig; RS256, ES256 or EdDSA for JOSE
                          (default ES256)
-  --access <right>       a requested access entry, a string or a JSON object; repeat up to 8
+  --access <right>       a nonempty string or a JSON object, repeated up to 8 times
   --access=<right>       use this form for a right matching an option
                          (for example, --access=--rotate-key)
   --resource <url>       a resource to read with the token, before and after revocation
@@ -135,7 +135,7 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
         let mut value = || {
             arguments
                 .next()
-                .filter(|next| matches!(classify(next), Argument::Other))
+                .filter(|next| !next.is_empty() && matches!(classify(next), Argument::Other))
                 .ok_or_else(|| "an option needs a value".to_owned())
         };
         match classify(&argument) {
