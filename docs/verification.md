@@ -84,6 +84,14 @@ done
 
 CI then starts the applications on the loopback interface and drives them with [`smoke_ecosystem.py`](../tools/smoke_ecosystem.py), [`smoke_lifecycle.py`](../tools/smoke_lifecycle.py), and [`smoke_biscuit.py`](../tools/smoke_biscuit.py). These scenarios use plain HTTP, so they don't exercise certificate validation.
 
+CI also checks the delegation lab with the browser feature enabled. Follow the [Chromium setup and test commands](../apps/delegation-demo/README.md#test-identity-in-chromium). In `apps/delegation-demo`, run Clippy with the same feature.
+
+```bash
+cargo clippy --locked --all-targets --features browser-tests -- -D warnings
+```
+
+Look for one passing `identity::tests::browser::identity_redirect` test. It checks consent, denial and callback handling in two browser sessions over loopback HTTPS. The test uses an ephemeral certificate and leaves the system trust store unchanged.
+
 The applications and `gnap-conformance` make HTTPS requests through rustls, which loads the certificate authorities of the system on Linux and fails if it finds none. Install the system CA bundle in a deployment image, and a C compiler, which the AWS-LC backend needs to build. Check an outbound HTTPS request from the target image before you deploy. The other SDK crates don't depend on this stack.
 
 ## IANA registries
