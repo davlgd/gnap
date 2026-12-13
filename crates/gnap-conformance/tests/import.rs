@@ -76,3 +76,48 @@ fn empty_token_arrays_fail_the_sdk_profile_only() {
         assert_eq!(find("labels").status, Status::NotTested);
     }
 }
+
+#[test]
+fn message_shape_explains_misplaced_fields_without_repeating_the_input() {
+    for (kind, mut message, field, value, advice) in [
+        (
+            MessageKind::GrantRequest,
+            json!({"client":"client-1"}),
+            "interact_ref",
+            json!("private-ref"),
+            "initial grant request must not carry interact_ref",
+        ),
+        (
+            MessageKind::ContinueRequest,
+            json!({"access_token":{"access":["read"]}}),
+            "existing_access_token",
+            json!("private-token"),
+            "continuation must not repeat client or carry existing_access_token",
+        ),
+        (
+            MessageKind::GrantResponse,
+            json!({"access_token":{"value":"private-token","access":["read"]}}),
+            "error",
+            json!(null),
+            "Omit error on success instead of sending null",
+        ),
+    ] {
+        let control = report(kind, &message);
+        assert!(
+            control
+                .checks
+                .iter()
+                .any(|c| c.id == "message-shape" && c.status == Status::Pass)
+        );
+        message[field] = value;
+        let result = report(kind, &message);
+        let shape = result
+            .checks
+            .iter()
+            .find(|c| c.id == "message-shape")
+            .unwrap();
+        assert_eq!(shape.status, Status::Fail, "{field}");
+        assert!(shape.remediation.unwrap().contains(advice), "{field}");
+        assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
+    }
+}

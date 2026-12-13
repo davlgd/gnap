@@ -82,7 +82,7 @@ The discovery suite now uses the dedicated `discovery-tests` command below to bi
 
 Each future `evidence.json` claim has a `clause_id`; a `run`, which names a JSON receipt under `conformance/runs/` or a reviewed public receipt under `conformance/receipts/`; a `case_id`; and a description of the `assertion`. The validator requires a reviewed applicable decision, the actual named case result, and unchanged recorded source hashes. It also checks that the named class/method is still declared in the recorded Python module using AST parsing, without importing or executing tests during `check`. This first adapter supports directly declared unittest methods; inherited/dynamically generated case declarations need a future adapter rather than being counted blindly. Reading a GNAP receipt also verifies that every case module resolves under `conformance/scenarios/`; changing a tooling receipt's `scope` field can't relabel its tests as GNAP evidence. The recorded hash of `tools/conformance_ledger.py` is mandatory and must match the current tool; after changing the runner, rerun the suite instead of trusting its old receipt. It refuses unknown IDs, missing receipts, tooling receipts and source-only `by: test/vector/analysis` claims. Skips and expected failures are inconclusive, never passes; a failure is never hidden by another passing observation. Even successful execution is reported only as `passing_observation_not_completion`: this source-block inventory has not yet reviewed every atomic obligation or whether an assertion is sufficient.
 
-Receipts are **trusted local execution records, not cryptographic attestations**. An operator can edit a JSON file or write a meaningless test. Review remains necessary. This first runner hashes test modules and itself, not every dependency or deployed server; target revision, toolchains, configuration, redacted wire artifacts and dependency provenance must be added before live results support a release claim. The discovery adapter below now binds capture/configuration and helper hashes, but doesn't attest remote code. Stale, unrelated, source-only and skipped evidence mustn't become conformance claims. Rust, nextest, JUnit, and workbench runs have no receipt adapter.
+Receipts are **trusted local execution records, not cryptographic attestations**. An operator can edit a JSON file or write a meaningless test. Review remains necessary. This first runner hashes test modules and itself, not every dependency or deployed server; target revision, toolchains, configuration, redacted wire artifacts and dependency provenance must be added before live results support a release claim. The discovery adapter below now binds capture/configuration and helper hashes, but doesn't attest remote code. Stale, unrelated, source-only and skipped evidence mustn't become conformance claims. Only the Python unittest runner supplies receipts accepted for claims in `evidence.json`. The [local SDK adapter](#local-sdk-assertions) records six Rust tests separately. There is no adapter for nextest, JUnit or workbench runs.
 
 ## First executable group: discovery response, RFC 9635 section 9
 
@@ -157,6 +157,20 @@ That older body holds only the public grant endpoint, announced `httpsig` proof 
 The [receipt](archive/receipts/gnap-delegation-discovery-2026-09-06.json) of 6 September replays a [new live capture](captures/gnap-delegation-discovery-2026-09-06.json), acquired at UTC Unix `1788712167` after the two applications were redeployed. The body also announces the `redirect`, `user_code` and `user_code_uri` start modes. Six cases ran from clean commit `18987d2dcecb5695b8f947cae5b4aca4c24f0896` and supported the same six assertions on the same two blocks; no additional obligation was counted as completed. It is preserved byte for byte, like the earlier replay receipt, since the report generator changed on 10 November.
 
 The active [receipt](receipts/gnap-delegation-discovery-replay-2026-11-10.json) replays that same capture of 6 September from clean commit `b4e16eaf70f36e015fe13d595a1328abf9c3d1fc`, where only the report's layout changed: no new network observation was made, and the six cases support the same six assertions on the same two blocks. See the [dated validation record](../docs/validation-2026-09-06.md) for separate HTTPS application observations and their limits. The receipt still reports `remote_revision: "unknown"`, not a remote-code attestation.
+
+## Local SDK assertions
+
+Run [the SDK adapter](../tools/sdk_evidence.py) from a checkout with committed SDK and evidence sources. It executes six Rust tests for repeated flags, HTTP signature parameters and continuation waits. The command prints a new path in `conformance/runs/`. Pass that path to `--verify` to check the receipt again on the same revision.
+
+```bash
+python3 -B tools/sdk_evidence.py
+```
+
+Each case links an exact test name, role, profile, precondition and assertion to the relevant sentence and keyword occurrences. The adapter checks these links against the pinned RFC inventory. A test can exercise part of a sentence or a stricter SDK rule.
+
+The adapter copies the recorded sources into a fresh build directory. It records the Git revision, source hashes, local environment and Rust harness output. Verification rejects stale inputs, failures, skipped cases and unexpected test names. It checks consistency only. A receipt is unsigned and anyone with write access could fabricate one.
+
+Keep previous files unchanged when you rerun a case. These local runs leave the discovery history and [published report](REPORT.md) unchanged. They establish neither interoperability nor completion of an RFC clause.
 
 ## Next steps
 

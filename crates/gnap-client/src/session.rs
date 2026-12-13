@@ -476,8 +476,11 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     ///
     /// Use [`Session::with_continuation_clock`] to enforce §3.1 locally
     /// or wait [`Continue::effective_wait`] seconds after receipt yourself. An AS
-    /// that still finds the call too early answers `too_fast`: with a new
-    /// continuation, the answer returns as [`Step::Recoverable`].
+    /// that still finds the call too early answers `too_fast`. With a new
+    /// continuation, this returns [`Step::Recoverable`] on a pending grant.
+    /// On an approved grant, §3.6 forbids that continuation. The call returns
+    /// [`ClientError::Protocol`] and the session retains its previous continuation,
+    /// which the AS may already have replaced.
     ///
     /// `now` is the current time in seconds since the Unix epoch; see
     /// [`unix_now`](gnap_types::unix_now).
@@ -591,6 +594,9 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// Fails when the AS offered no continuation, when `changes` carries an
     /// interaction reference — §5.3 forbids a modification from carrying a
     /// post-interaction response — or when the exchange or the response does.
+    /// On an approved grant, `too_fast` with a continuation returns
+    /// [`ClientError::Protocol`] (§3.6). The session retains its previous
+    /// continuation, which the AS may already have replaced.
     pub fn modify_grant(
         &mut self,
         changes: &ContinueRequest,
