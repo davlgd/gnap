@@ -415,6 +415,30 @@ fn redirect_checks_use_the_sent_requests_and_returned_uri() {
     both(&destination, "as-finish", Outcome::Failed);
     both(&destination, "as-sha256", Outcome::Passed);
     both(&destination, "client-finish", Outcome::Inconclusive);
+
+    let grant_url = sent(|req, _| {
+        if req.url == GRANT {
+            req.url = "https://as.example/other".into();
+        }
+    });
+    both(&grant_url, "client-start", Outcome::Failed);
+    both(&grant_url, "as-start", Outcome::Passed);
+
+    let continuation_url = sent(|req, _| {
+        if req.url == CONTINUATION {
+            req.url = "https://as.example/other".into();
+        }
+    });
+    both(&continuation_url, "client-finish", Outcome::Failed);
+    both(&continuation_url, "as-finish", Outcome::Passed);
+
+    let unreadable = exercise(Observe {
+        callback: |uri| uri.replace("hash=", "other="),
+        ..UNCHANGED
+    });
+    both(&unreadable, "as-finish", Outcome::Failed);
+    both(&unreadable, "as-sha256", Outcome::Inconclusive);
+    both(&unreadable, "client-finish", Outcome::Inconclusive);
 }
 
 #[test]
@@ -636,6 +660,57 @@ fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
     both(&forgotten, "as-httpsig", Outcome::Failed);
     both(&forgotten, "as-ps256", Outcome::Passed);
     assert_eq!(forgotten.summary.failed, 2);
+}
+
+#[test]
+fn ambiguous_approvals_cannot_establish_identity() {
+    fn duplicate(r: &mut HttpResponse, field: &str, before: bool) {
+        let v: Value = serde_json::from_slice(&r.body).unwrap();
+        if v.get("access_token").is_none() {
+            return;
+        }
+        let (original, other) = match field {
+            "subject" => (
+                &v[field],
+                json!({"sub_ids":[{"format":"opaque","id":"other"}]}),
+            ),
+            "id" => (&v["subject"]["sub_ids"][0][field], json!("other")),
+            _ => (&v["subject"][field], json!([])),
+        };
+        assert!(!original.is_null());
+        let name = json!(field);
+        let source = v.to_string();
+        let member = format!("{name}:{original}");
+        let extra = format!("{name}:{other}");
+        let pair = if before {
+            format!("{extra},{member}")
+        } else {
+            format!("{member},{extra}")
+        };
+        assert_eq!(source.matches(&member).count(), 1);
+        r.body = source.replace(&member, &pair).into_bytes();
+    }
+    let edits: &[fn(&mut HttpResponse)] = &[
+        |r| duplicate(r, "subject", true),
+        |r| duplicate(r, "subject", false),
+        |r| duplicate(r, "sub_ids", true),
+        |r| duplicate(r, "assertions", true),
+        |r| duplicate(r, "id", true),
+    ];
+    for &reply in edits {
+        let report = exercise(Observe { reply, ..UNCHANGED });
+        assert_eq!(outcome(&report, "c1-allow-as-decision"), Outcome::Failed);
+        for id in [
+            "c1-allow-as-opaque",
+            "c1-allow-as-id-token",
+            "c1-allow-client-opaque",
+            "c1-allow-client-id-token",
+            "c1-allow-client-decision",
+        ] {
+            assert_eq!(outcome(&report, id), Outcome::Inconclusive, "{id}");
+        }
+        assert_eq!(report.summary.failed, 1);
+    }
 }
 
 #[test]

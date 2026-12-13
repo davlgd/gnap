@@ -373,6 +373,12 @@ impl Case {
         let pending = session.start(&request, START);
         let sent = self.initial(&local, &jwk, &nonce)?;
         let (reply, result) = self.redirect(&local, &mut session, pending, &sent)?;
+        // A last-wins JSON map cannot establish what identity the AS sent.
+        // Apply the same recursive ambiguity check to both final outcomes.
+        let Some(response) = final_object(&reply.body) else {
+            self.as_decision = Some(false);
+            return None;
+        };
         let at = now.get();
         let trust = Trust {
             as_endpoint: GRANT,
@@ -384,6 +390,7 @@ impl Case {
         let outcome = Final {
             session: &session,
             reply: &reply,
+            response,
             result,
             owner: &owner,
             at,
@@ -558,11 +565,11 @@ impl Case {
         let Final {
             session,
             reply,
+            response,
             result,
             owner,
             at,
         } = outcome;
-        let response = serde_json::from_slice::<Value>(&reply.body).unwrap_or_default();
         let issued = serde_json::from_value::<AccessToken>(response["access_token"].clone()).ok();
         self.as_decision = Some(
             reply.status == 200
@@ -584,7 +591,7 @@ impl Case {
         let identity = assertion_subject(&response["subject"])
             .and_then(|s| trust.verify_subject(&s, GRANT, audience, nonce, *at).ok());
         self.as_assertion = Some(identity.as_ref().is_some_and(|id| id.subject() == *owner));
-        // Field checks cannot detect a malformed envelope, e.g. a duplicate field.
+        // Field checks cannot detect every malformed envelope.
         // Attribute a bad subject to its own check even if it prevents parsing.
         if self.as_decision == Some(true)
             && serde_json::from_slice::<GrantResponse>(&reply.body).is_err()
@@ -636,11 +643,11 @@ impl Case {
         let Final {
             session,
             reply,
+            response,
             result,
             at,
             ..
         } = outcome;
-        let response = serde_json::from_slice::<Value>(&reply.body).unwrap_or_default();
         self.as_decision = Some(
             reply.status == 400
                 && reply.has_json_content_type()
@@ -656,18 +663,14 @@ impl Case {
                     && session.continuation().is_none(),
             );
         }
-        // A generic JSON value would silently keep the last of two subjects.
-        // Inspect each field independently, even on an invalid denial.
-        if !response.is_object() {
-            return;
-        }
-        if let Ok(fields) = serde_json::from_slice::<Disclosure>(&reply.body) {
-            self.as_subject = Some(!fields.subject.contains_key("sub_ids"));
-            self.as_assertion = Some(!fields.subject.contains_key("assertions"));
-        }
-        // Only a readable error establishes a refusal. A refusal can still
-        // leak identity beside the error.
-        if serde_json::from_slice::<Refusal>(&reply.body).is_err() {
+        let withheld = |field: &str| match response.get("subject") {
+            None => Some(true),
+            Some(subject) => Some(!subject.as_object()?.contains_key(field)),
+        };
+        self.as_subject = withheld("sub_ids");
+        self.as_assertion = withheld("assertions");
+        // A readable refusal can still leak identity beside the error.
+        if serde_json::from_value::<gnap_types::GnapError>(response["error"].clone()).is_err() {
             return;
         }
         self.client_subject = Some(
@@ -683,16 +686,13 @@ impl Case {
     }
 }
 
-#[derive(serde::Deserialize)]
-struct Disclosure {
-    #[serde(default)]
-    subject: serde_json::Map<String, Value>,
-}
-
-#[derive(serde::Deserialize)]
-struct Refusal {
-    #[serde(rename = "error")]
-    _error: gnap_types::GnapError,
+fn final_object(bytes: &[u8]) -> Option<Value> {
+    let raw = std::str::from_utf8(bytes).ok()?;
+    if !crate::rs_import::unambiguous(raw) {
+        return None;
+    }
+    let response: Value = serde_json::from_str(raw).ok()?;
+    response.is_object().then_some(response)
 }
 
 // Only the report can recover a partial subject. The session still receives
@@ -715,6 +715,7 @@ type ClientSession<'a> = Session<&'a Local<'a>, &'a Ps256Signer>;
 struct Final<'a> {
     session: &'a ClientSession<'a>,
     reply: &'a HttpResponse,
+    response: Value,
     result: Result<Step, ClientError>,
     owner: &'a str,
     at: u64,
