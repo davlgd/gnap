@@ -166,10 +166,39 @@ mod tests {
         };
         let mut client = Session::new(&wire, &signer, GRANT);
         let error = client.start(&request, 1000).unwrap_err();
-        let gnap_client::ClientError::Server(error) = error else {
-            panic!("the AS should reject the unproven key: {error}");
+        assert!(matches!(
+            error,
+            gnap_client::ClientError::Usage(reason) if reason.contains("proof doesn't verify")
+        ));
+
+        // Exercise the AS independently of the session's local key check.
+        // Sign the exact body in each case so only the JWK binding changes.
+        let send = |body: &serde_json::Value| {
+            let post = HttpRequest::new("POST", GRANT).json_body(serde_json::to_vec(body).unwrap());
+            let signed = gnap_client::sign_request(post, &signer, None, 1000).unwrap();
+            wire.send(signed).unwrap()
         };
+        let mut body = serde_json::to_value(&request).unwrap();
+        let refused = send(&body);
+        assert_eq!(refused.status, 400);
+        let response: gnap_types::message::GrantResponse =
+            serde_json::from_slice(&refused.body).unwrap();
+        let error = response.error.unwrap();
         assert_eq!(error.code.as_str(), "invalid_client");
+        assert!(
+            error
+                .description
+                .as_deref()
+                .unwrap()
+                .contains("verification")
+        );
+        assert!(response.access_token.is_none());
         assert_eq!(server.storage().len().unwrap(), 0);
+
+        body["client"]["key"]["jwk"] = serde_json::Value::Object(signer.public_jwk().unwrap());
+        let approved = send(&body);
+        assert_eq!(approved.status, 200);
+        let response: serde_json::Value = serde_json::from_slice(&approved.body).unwrap();
+        assert!(response["access_token"]["value"].is_string());
     }
 }
