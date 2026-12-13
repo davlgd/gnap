@@ -217,7 +217,11 @@ fn extend_server_wait(app: &App) {
 }
 
 async fn ready_session() -> (App, Router, String, String) {
-    let (app, router, origin) = lab(SESSION_LIFETIME).await;
+    ready_at(now).await
+}
+
+async fn ready_at(clock: impl Fn() -> u64 + Send + 'static) -> (App, Router, String, String) {
+    let (app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, clock).await;
     let id = start(&router, &origin).await;
     let finish = dispatch(&app, id.clone(), "approve".into()).await.unwrap();
     let ready = dispatch(
@@ -301,7 +305,10 @@ async fn terminal_poll_refusal_closes_continuation() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn terminal_modification_refusal_closes_continuation_but_keeps_rights() {
-    let (app, router, origin, id) = ready_session().await;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let offset = Arc::new(AtomicU64::new(0));
+    let clock = offset.clone();
+    let (app, router, origin, id) = ready_at(move || now() + clock.load(Ordering::SeqCst)).await;
     tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
     let (code, approved) = post(&router, &origin, &id, "continue").await;
     assert_eq!(code, StatusCode::OK, "{approved}");
@@ -311,10 +318,18 @@ async fn terminal_modification_refusal_closes_continuation_but_keeps_rights() {
     // The approval replaces the first offer. The browser sees a new wait,
     // and an immediate PATCH must stay local.
     assert!(approved["continuation_wait_seconds"].as_u64().unwrap() > 0);
+    // Advance only the PATCH timestamp past the SDK's Unix-time guard,
+    // leaving the monotonic receipt clock and the AS clock untouched.
+    offset.store(10, Ordering::SeqCst);
     let (early, _) = post(&router, &origin, &id, "downscope").await;
+    offset.store(0, Ordering::SeqCst);
     assert_eq!(early, StatusCode::BAD_REQUEST);
     let view = status(&router, &origin, Some(&id)).await;
-    assert_eq!(routes(&view), ["grant", "continue"]);
+    assert_eq!(
+        routes(&view),
+        ["grant", "continue"],
+        "early PATCH reached the AS"
+    );
     assert_eq!(view["state"], "approved");
 
     // On an approved grant the AS returns too_fast without a new continuation.
