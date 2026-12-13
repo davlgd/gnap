@@ -10,9 +10,11 @@ The CLI rejects missing or empty option values before connecting. Use `--access=
 
 Resource checks require a presentation key known to the session. A bearer token or an unresolved binding leaves requested reads inconclusive. The client can rotate and revoke a bearer token with its own key. An unresolved token key prevents token management, but grant cleanup can still proceed. Neither case allows a key change.
 
-The CLI counts time spent showing an interaction toward the next poll. Resource proof waits use a bounded relative delay. For custom clocks, the new `Clock::precise_poll_timing` defaults to false to preserve full waits with whole-second readings. The new `Clock::sleep_duration` rounds up and calls `sleep_for` by default.
+The CLI counts time spent showing an interaction toward the next poll. Resource proof waits use a bounded relative delay. The new `Clock::sleep_duration` rounds up and calls `sleep_for` by default.
 
-To credit elapsed time, provide precise monotonic `elapsed_duration` readings and return true from `precise_poll_timing`. Override `sleep_duration` for fractional delays and `sleep_for` for whole seconds with interruptible monotonic timers.
+For custom clocks, the new `Clock::precise_elapsed_time` defaults to false. Polling requests the full delay after notification. Cleanup discounts one second from elapsed time before declaring a token expired or revoking a grant. If it can't confirm the wait within its budget, it skips the grant DELETE and reports the uncertainty.
+
+If your clock provides precise monotonic `elapsed_duration` readings, return true from `precise_elapsed_time` to use that precision for polling and cleanup. Override `sleep_duration` for fractional delays and `sleep_for` for whole seconds with interruptible monotonic timers.
 
 ## 0.2.1
 

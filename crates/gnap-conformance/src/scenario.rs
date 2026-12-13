@@ -33,6 +33,8 @@ pub const MAX_WAIT: u64 = 600;
 pub const FRESH_PROOF_WAIT: u64 = 5;
 /// Maximum extra seconds to let a backward wall-clock step catch up for a poll.
 const POLL_CLOCK_TOLERANCE: u64 = 5;
+/// Resolution of the default whole-second monotonic clock.
+const CLOCK_GRANULARITY: Duration = Duration::from_secs(1);
 /// Scheduling slack at the end of the polling window, never per poll.
 const POLL_WAKE_SLACK: Duration = Duration::from_millis(50);
 /// Longest wait before cleanup's first request, in seconds: cleanup takes
@@ -174,11 +176,15 @@ pub trait Clock {
     fn sleep_for(&self, seconds: u64) -> bool {
         self.sleep_until(self.now().saturating_add(seconds))
     }
-    /// Whether [`Self::elapsed_duration`] measures time spent notifying the
-    /// operator precisely enough to subtract it from a polling delay. Leave
-    /// this false for clocks that truncate readings to whole seconds. A
-    /// partial second crossing a boundary could otherwise count as a full one.
-    fn precise_poll_timing(&self) -> bool {
+    /// Whether differences between [`Self::elapsed_duration`] readings can
+    /// measure full waits and token lifetimes across second boundaries.
+    /// Leave this false for readings truncated to seconds. Polling then
+    /// requests the full delay after notification and cleanup discounts one
+    /// second of uncertain elapsed time. With whole-second readings, also
+    /// override [`Self::sleep_for`] with a full relative wait. Polling can't
+    /// detect a fractional early wake on that clock. The CLI uses precise
+    /// readings and interruptible monotonic timers.
+    fn precise_elapsed_time(&self) -> bool {
         false
     }
     /// Waits for the remaining part of a polling delay. Returns false on
@@ -199,9 +205,11 @@ pub trait Clock {
     /// Seconds elapsed since an origin of the clock's choosing, which a
     /// change of the wall clock doesn't move: deadlines use it.
     fn elapsed(&self) -> u64;
-    /// Monotonic time since the same origin as [`Self::elapsed`]. Override
-    /// this for clocks with subsecond precision so polling and cleanup
-    /// measure whole seconds between readings, even across a second boundary.
+    /// Monotonic time since the same origin as [`Self::elapsed`]. If your
+    /// clock measures fractions of a second, override this and return true
+    /// from [`Self::precise_elapsed_time`] to use that precision for polling
+    /// and cleanup. Otherwise cleanup can skip a grant DELETE when it
+    /// cannot confirm the wait within its budget.
     fn elapsed_duration(&self) -> Duration {
         Duration::from_secs(self.elapsed())
     }
@@ -339,6 +347,23 @@ fn showable(link: &str, local: bool) -> bool {
     url.username().is_empty() && url.password().is_none() && (url.scheme() == "https" || loopback)
 }
 
+/// Subtracting two truncated readings can miss almost a second either way.
+fn clock_uncertainty(clock: &dyn Clock) -> Duration {
+    if clock.precise_elapsed_time() {
+        Duration::ZERO
+    } else {
+        CLOCK_GRANULARITY
+    }
+}
+
+/// Cleanup needs a lower bound before declaring a token expired.
+fn cleanup_elapsed(clock: &dyn Clock, since: Duration) -> Duration {
+    clock
+        .elapsed_duration()
+        .saturating_sub(since)
+        .saturating_sub(clock_uncertainty(clock))
+}
+
 /// Session validity starts at the request. Cleanup must also account
 /// for the full advertised lifetime measured from response receipt.
 #[derive(Clone, Copy)]
@@ -367,7 +392,7 @@ impl Held {
 
     fn lifetime_elapsed(&self, clock: &dyn Clock) -> bool {
         self.lifetime
-            .is_some_and(|life| clock.elapsed_duration().saturating_sub(life.received) >= life.ttl)
+            .is_some_and(|life| cleanup_elapsed(clock, life.received) >= life.ttl)
     }
 }
 
@@ -518,10 +543,21 @@ impl<T: HttpTransport> Run<'_, T> {
             .as_secs()
     }
 
+    /// Ticks left until the grant wait is certain. Include the uncertain
+    /// tick in the target exactly once, even in the receipt second.
+    fn cleanup_wait(&self, wait: u64) -> u64 {
+        if wait == 0 {
+            return 0;
+        }
+        let target = u128::from(wait) + u128::from(clock_uncertainty(self.clock).as_secs());
+        let remaining = target.saturating_sub(u128::from(self.seconds_since_receipt()));
+        u64::try_from(remaining).unwrap_or(u64::MAX)
+    }
+
     /// Time spent showing the interaction also counts toward the AS's wait.
     fn poll_delay(&self, wait: u64, deadline: Duration) -> Option<Duration> {
         let now = self.clock.elapsed_duration();
-        let from = if self.clock.precise_poll_timing() {
+        let from = if self.clock.precise_elapsed_time() {
             self.continued_at
         } else {
             now
@@ -1008,16 +1044,14 @@ pub fn lifecycle<T: HttpTransport>(
             }
             Ok(Step::Pending(response)) => pending = Some(response),
             Ok(Step::Recoverable(_)) => {
-                // §3.6 — such as too_fast, though the scenario waited as
-                // asked. Even if the scenario can poll again, the
-                // interaction's outcome can't be read as clean.
+                // §3.6 — even if the scenario can poll again, the error
+                // leaves the interaction's outcome inconclusive.
                 if run.findings.iter().all(|f| f.id != "continuation-error") {
                     run.push(
                         "continuation-error",
                         Outcome::Inconclusive,
                         CONTINUATION,
-                        "The AS answered a poll with a GNAP error and a new continuation, \
-                         after the scenario waited as asked.",
+                        "The AS answered a poll with a GNAP error and a new continuation.",
                     );
                 }
             }
@@ -1295,7 +1329,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         .map(gnap_types::message::Continue::effective_wait);
     // If even the full pause cannot satisfy the wait, only a managed
     // token gives cleanup work to do. Its DELETE can take more time.
-    let remaining = continuation.map(|wait| wait.saturating_sub(run.seconds_since_receipt()));
+    let remaining = continuation.map(|wait| run.cleanup_wait(wait));
     if (managed && !run.management_refused.delete)
         || remaining.is_some_and(|delay| delay <= CLEANUP_WAIT)
     {
@@ -1312,10 +1346,14 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
             .max(continuation.map_or(now, |wait| run.requested_at.saturating_add(wait)));
         let pause_start = run.clock.elapsed_duration();
         run.clock.pause(ready.min(now.saturating_add(CLEANUP_WAIT)));
-        // A clock that stops on the requested Unix second may have
-        // waited a fraction of a second too little since receipt.
-        if continuation.is_some_and(|wait| wait.saturating_sub(run.seconds_since_receipt()) == 1)
-            && run.clock.elapsed_duration().saturating_sub(pause_start)
+        // The two clocks can tick at different instants. Charge the upper
+        // bound of the first pause before allowing a correction.
+        if continuation.is_some_and(|wait| run.cleanup_wait(wait) == 1)
+            && run
+                .clock
+                .elapsed_duration()
+                .saturating_sub(pause_start)
+                .saturating_add(clock_uncertainty(run.clock))
                 <= Duration::from_secs(CLEANUP_WAIT - 1)
         {
             run.clock.pause(run.clock.now().saturating_add(1));
@@ -1325,10 +1363,10 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
     if let Some(wait) = continuation {
         // Token cleanup may itself have taken the remainder of the wait.
         let revoke_at = run.clock.now();
-        let (outcome, detail) = if run.seconds_since_receipt() < wait {
+        let (outcome, detail) = if run.cleanup_wait(wait) > 0 {
             (
                 Outcome::Inconclusive,
-                "The continuation wait exceeded the cleanup budget. The scenario sent no grant DELETE. The grant may remain active at the AS.",
+                "The scenario couldn't confirm within the cleanup budget that the continuation wait had elapsed. The scenario sent no grant DELETE. The grant may remain active at the AS.",
             )
         } else if u128::from(revoke_at) < u128::from(run.requested_at) + u128::from(wait) {
             (
