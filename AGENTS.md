@@ -38,6 +38,12 @@ The evidence receipts in `conformance/` record the digests of the sources they r
 
 ## Actions with external effects
 
-Deploy, publish to a registry, change a repository setting, or delete a branch only when the maintainer has asked for it. Run a mutating hosted test on a temporary deployment unless the maintainer names a public instance, and once the test ends, record the revision each one ran, then delete only the resources you created for it. A branch can be deleted once its exact commits are reachable from `main` or archived, and nothing uses it: no open review, worktree, deployment, or documentation link. Never commit keys, credentials, account identifiers, or real user data.
+Leave [crate publication](docs/releasing.md#publish) to the maintainer. Never upload a crate, including on a retry.
+
+Deploy, publish other artifacts to a registry, change a repository setting, or delete a branch only when the maintainer has asked for it.
+
+Run a mutating hosted test on a temporary deployment unless the maintainer names a public instance, and once the test ends, record the revision each one ran, then delete only the resources you created for it.
+
+A branch can be deleted once its exact commits are reachable from `main` or archived, and nothing uses it: no open review, worktree, deployment, or documentation link. Never commit keys, credentials, account identifiers, or real user data.
 
 Print the names of environment variables rather than a global dump, and show a value only when it isn't secret. Pass a secret through standard input or a private file, never as a command argument. A line filter doesn't hide a value that spans several lines, such as a PEM key.

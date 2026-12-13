@@ -79,7 +79,9 @@ To print the commands without running even the Cargo dry run, use `mise run --dr
 
 ## Publish
 
-Only the maintainer publishes. Before any upload, confirm that the [release review](#review-the-release), CI, [package checks](#check-the-package-contents), [upload review](#review-before-an-upload) and [rehearsal](#rehearse-the-release) passed for the same release commit. Record its full identifier with the results.
+Only the maintainer publishes the crates. Coding agents and CI must never upload a crate, including on a retry.
+
+Before any upload, confirm that the [release review](#review-the-release), CI, [package checks](#check-the-package-contents), [upload review](#review-before-an-upload) and [rehearsal](#rehearse-the-release) passed for the same release commit. Record its full identifier with the results.
 
 Before the first upload and each retry, repeat the [dependency checks](verification.md#dependencies) with current advisory data. Verify the result for each of the four workspaces. Stop and review any new finding before uploading.
 
