@@ -547,6 +547,73 @@ fn approving_a_pending_modification_does_not_leave_the_client_waiting_for_an_old
 }
 
 #[test]
+fn an_unrotated_grant_uses_the_stored_client_proof_for_continuation_and_deletion() {
+    use serde_json::json;
+    let key = signer();
+    let identity = |proof| {
+        serde_json::from_value::<Client>(json!({
+            "key": {"proof":proof, "jwk":key.public_jwk().unwrap()}
+        }))
+        .unwrap()
+    };
+    for (method, manage_token, expected) in [
+        ("POST", false, 200),
+        ("DELETE", false, 204),
+        ("DELETE", true, 204),
+    ] {
+        for stale in [false, true] {
+            let (server, _) = server();
+            let transport = Direct {
+                server: &server,
+                now: Cell::new(1_000),
+            };
+            let mut session = Session::new(&transport, &key, GRANT);
+            let mut grant = request();
+            grant.client = identity(json!("httpsig"));
+            session.start(&grant, 1_000).unwrap();
+            let token = held(&session, 1_000);
+            let continuation = session.continuation().unwrap();
+            let manage = token.manage.as_ref().unwrap();
+            let (url, credential) = if manage_token {
+                (&manage.uri, &manage.access_token.value)
+            } else {
+                (&continuation.uri, &continuation.access_token.value)
+            };
+
+            // In 0.1.1 an unrotated token inherited its client's key. The
+            // continuation and management routes read separate client copies.
+            let store = server.storage();
+            let selector = GrantSelector::AccessToken(token.value.as_str());
+            let mut stored = store.lookup(selector).unwrap().unwrap();
+            let record = stored.aggregate.tokens.values_mut().next().unwrap();
+            assert!(record.token.key.is_none());
+            assert_eq!(record.client, grant.client);
+            if stale {
+                record.client = identity(json!({"method":"httpsig"}));
+                stored.aggregate.record.request.client = record.client.clone();
+            }
+            // Reload the fixture because compare_exchange forbids changing clients.
+            store.remove(stored.id, stored.revision).unwrap();
+            let before = store.create(stored.aggregate).unwrap();
+            let response = call(&server, method, url, credential, None, 1_005);
+            if stale {
+                assert_eq!(response.status, 400, "{method} {url}");
+                assert!(response.has_no_store());
+                let body: GrantResponse = serde_json::from_slice(&response.body).unwrap();
+                let error = body.error.unwrap();
+                assert_eq!(error.code, gnap_registry::ErrorCode::InvalidClient);
+                assert!(error.description.unwrap().contains("httpsig parameters"));
+                let after = store.lookup(selector).unwrap().unwrap();
+                assert_eq!(after.id, before.id);
+                assert_eq!(after.revision, before.revision);
+            } else {
+                assert_eq!(response.status, expected, "{method} {url}");
+            }
+        }
+    }
+}
+
+#[test]
 fn replacing_pending_interaction_invalidates_the_old_handle_and_callback() {
     let (server, control) = server();
     control.choice.set(Choice::Interact);

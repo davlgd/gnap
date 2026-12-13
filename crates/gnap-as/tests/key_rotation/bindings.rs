@@ -366,6 +366,8 @@ fn a_custom_replacement_cannot_keep_an_incompatible_explicit_algorithm() {
     jwk.insert("alg".into(), json!("X-CUSTOM"));
     let response = explicit_rotation(&old, "ed25519", json!({"jwk": jwk}), new_key());
     assert_eq!(error_code(&response), "invalid_rotation");
+    // This diagnostic is specific to the check before resolution.
+    assert!(String::from_utf8_lossy(&response.body).contains("cannot be used with httpsig"));
     assert!(response.has_no_store());
 }
 

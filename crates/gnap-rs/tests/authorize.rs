@@ -1,6 +1,7 @@
 //! Wire requests and independently scripted AS responses, without an AS store.
 use gnap_client::{HttpTransport, sign_request};
 use gnap_crypto::{
+    httpsig::{Component, Message, SignatureInput, Tag, sign},
     proof::Signer,
     ps256::Ps256Signer,
     verify::{Expectations, NonceMemory, SignedRequest, verify_request},
@@ -748,52 +749,115 @@ fn network_status_mime_json_and_body_limits_are_redacted_unavailability() {
     );
 }
 
+fn resource_request(method: &str) -> HttpRequest {
+    HttpRequest::new(method, RESOURCE).header("Authorization", format!("GNAP {VALUE}"))
+}
+
+fn add_signature(
+    request: &mut HttpRequest,
+    label: &str,
+    signer: &Ps256Signer,
+    tag: Tag,
+    created: u64,
+    nonce: Option<&str>,
+) {
+    let message = Message {
+        method: &request.method,
+        target_uri: &request.url,
+        authorization: request.header_value("authorization"),
+        content_digest: request.header_value("content-digest"),
+        other: Vec::new(),
+    };
+    let mut components = vec![
+        Component::Method,
+        Component::TargetUri,
+        Component::Authorization,
+    ];
+    if message.content_digest.is_some() {
+        components.push(Component::ContentDigest);
+    }
+    let headers = sign(
+        &message,
+        &SignatureInput {
+            components,
+            created,
+            keyid: signer.key_id().into(),
+            nonce: nonce.map(str::to_owned),
+            tag,
+        },
+        signer,
+        label,
+    )
+    .unwrap();
+    request.headers.push(("Signature-Input".into(), headers.0));
+    request.headers.push(("Signature".into(), headers.1));
+}
+
+fn check_proof(request: &HttpRequest, nonces: &Replay) -> Result<(), AuthorizationError> {
+    authorize(
+        &Scripted::new(),
+        nonces,
+        request,
+        &AudiencePolicy::IntrospectionContext,
+        &permit,
+        || 1000,
+    )
+}
+
 #[test]
 fn nonce_is_required_even_when_otherwise_valid_signature_omits_it() {
-    use gnap_crypto::httpsig::{Component, Message, SignatureInput, Tag, sign};
     for nonce in [None, Some("")] {
-        let mut request = HttpRequest::new("GET", RESOURCE);
-        request
-            .headers
-            .push(("Authorization".into(), format!("GNAP {VALUE}")));
-        let message = Message {
-            method: &request.method,
-            target_uri: &request.url,
-            authorization: request.header_value("authorization"),
-            content_digest: None,
-            other: Vec::new(),
-        };
-        let headers = sign(
-            &message,
-            &SignatureInput {
-                components: vec![
-                    Component::Method,
-                    Component::TargetUri,
-                    Component::Authorization,
-                ],
-                created: 1000,
-                keyid: client().key_id().into(),
-                nonce: nonce.map(str::to_owned),
-                tag: Tag::Gnap,
-            },
-            client(),
-            "sig1",
-        )
-        .unwrap();
-        request.headers.push(("Signature-Input".into(), headers.0));
-        request.headers.push(("Signature".into(), headers.1));
+        let mut request = resource_request("GET");
+        add_signature(&mut request, "sig1", client(), Tag::Gnap, 1000, nonce);
+        let nonces = Replay::default();
         assert_eq!(
-            authorize(
-                &Scripted::new(),
-                &Replay::default(),
-                &request,
-                &AudiencePolicy::IntrospectionContext,
-                &permit,
-                || 1000
-            ),
+            check_proof(&request, &nonces),
             Err(AuthorizationError::Denied)
         );
+        assert!(nonces.0.borrow().is_empty());
     }
+}
+
+#[test]
+fn httpsig_requires_a_signed_sha256_digest_matching_the_received_body() {
+    use gnap_crypto::digest::{DigestAlgorithm, content_digest};
+    let body = b"{}";
+    let digest = content_digest(body, DigestAlgorithm::Sha256);
+    let signed = |field: Option<&str>| {
+        let mut request = resource_request("POST").json_body(body.to_vec());
+        if let Some(value) = field {
+            request = request.header("Content-Digest", value);
+        }
+        add_signature(
+            &mut request,
+            "sig1",
+            client(),
+            Tag::Gnap,
+            1000,
+            Some("body"),
+        );
+        request
+    };
+    let sha512 = content_digest(body, DigestAlgorithm::Sha512);
+    let valid = signed(Some(&format!("{sha512}, {digest}")));
+    let mut stripped = valid.clone();
+    stripped.body = None;
+    let nonces = Replay::default();
+    for (case, request) in [
+        ("changed", valid.clone().json_body(b"[]".to_vec())),
+        ("stripped", stripped),
+        ("uncovered", signed(None).header("Content-Digest", &digest)),
+        ("sha-512 only", signed(Some(&sha512))),
+    ] {
+        assert_eq!(
+            check_proof(&request, &nonces),
+            Err(AuthorizationError::Denied),
+            "{case}"
+        );
+        assert!(nonces.0.borrow().is_empty(), "{case}");
+    }
+    assert_eq!(check_proof(&valid, &nonces), Ok(()));
+    assert!(nonces.0.borrow().contains("body"));
 }
 
 #[test]
