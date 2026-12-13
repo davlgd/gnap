@@ -1,8 +1,13 @@
 """Check the local SDK evidence adapter with synthetic harness output."""
 
 import copy
+import hashlib
+import io
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -21,11 +26,91 @@ def result(names):
 class SdkEvidenceTests(unittest.TestCase):
     def test_empty_verify_path_never_starts_a_run(self):
         with mock.patch.object(sys, "argv", ["sdk_evidence.py", "--verify", ""]), \
-                mock.patch.object(sdk, "run") as run, mock.patch.object(sys, "stderr") as errors:
+                mock.patch.object(sdk, "run") as run, mock.patch.object(sys, "stderr", new_callable=io.StringIO) as errors:
             code = sdk.main()
         run.assert_not_called()
         self.assertEqual(code, 1)
-        self.assertIn("Paths must be nonempty", str(errors.write.call_args_list))
+        self.assertIn("Paths must be nonempty", errors.getvalue())
+
+    def test_inputs_bind_clean_sources_to_the_actual_commit(self):
+        # Keep Git away from the calling worktree, global hooks and signing settings.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True):
+            root = Path(tmp).resolve()
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
+                    cwd=root, text=True,
+                ).strip()
+
+            git("init", "--quiet", "--template=")
+            files = {"Cargo.lock": b"locked", "tools/sdk_evidence.py": b"runner",
+                     "crates/example/src/lib.rs": b"pub fn first() {}"}
+            for name, content in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            git("add", "--", *files)
+            git("commit", "-qm", "initial")
+            before = sdk.inputs(root)
+            self.assertEqual(before["revision"], git("rev-parse", "HEAD"))
+            self.assertEqual(before["sources"], {
+                name: hashlib.sha256(content).hexdigest() for name, content in files.items()
+            })
+
+            name = "crates/example/src/lib.rs"
+            changed = b"pub fn second() {}"
+            (root / name).write_bytes(changed)
+            with self.assertRaisesRegex(sdk.ledger.LedgerError, "Commit SDK"):
+                sdk.inputs(root)
+            git("add", "--", name)
+            with self.assertRaisesRegex(sdk.ledger.LedgerError, "Commit SDK"):
+                sdk.inputs(root)
+            git("commit", "-qm", "change")
+            after = sdk.inputs(root)
+            self.assertEqual(after["revision"], git("rev-parse", "HEAD"))
+            self.assertNotEqual(before["revision"], after["revision"])
+            self.assertEqual(after["sources"][name], hashlib.sha256(changed).hexdigest())
+            (root / "crates/new.rs").write_text("untracked", encoding="utf-8")
+            with self.assertRaisesRegex(sdk.ledger.LedgerError, "Commit SDK"):
+                sdk.inputs(root)
+
+    def test_verify_rejects_files_outside_the_run_directory_before_reading(self):
+        with mock.patch.object(sys, "argv", ["sdk_evidence.py", "--verify", "conformance/README.md"]), \
+                mock.patch.object(sdk.ledger, "read_json") as read, \
+                mock.patch.object(sys, "stderr", new_callable=io.StringIO) as errors:
+            self.assertEqual(sdk.main(), 1)
+        read.assert_not_called()
+        self.assertIn("Expected a local receipt", errors.getvalue())
+
+    def test_copy_rechecks_the_bytes_before_building(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "conformance").mkdir()
+            (root / "Cargo.lock").write_bytes(b"changed")
+            snapshot = {"sources": {"Cargo.lock": sdk.ledger.digest(b"original")}}
+            with mock.patch.object(sdk, "groups", return_value={("gnap-client", "lib"): ["test"]}), \
+                    mock.patch.object(sdk, "inputs", return_value=snapshot), \
+                    mock.patch.object(sdk.subprocess, "check_output", side_effect=AssertionError("built changed sources")), \
+                    self.assertRaisesRegex(sdk.ledger.LedgerError, "Source changed while copying Cargo.lock"):
+                sdk.run(root)
+            self.assertEqual(list((root / "conformance/runs").iterdir()), [])
+
+    def test_case_names_still_point_to_rust_tests(self):
+        # A quick source check for these direct declarations. The receipt
+        # separately requires the exact harness names to run successfully.
+        for item in sdk.CASES:
+            package, target, name = item["case_id"].split("/")
+            crate = ROOT / "crates" / package
+            *modules, function = name.split("::")
+            path = (crate / "src").joinpath(*modules).with_suffix(".rs") if target == "lib" else (
+                crate / "tests" / f"{target}.rs"
+            )
+            with self.subTest(case=item["case_id"]):
+                self.assertTrue(f"#[test]\nfn {function}()" in path.read_text(encoding="utf-8"),
+                                f"Missing Rust test {function} in {path.relative_to(ROOT)}")
 
     def test_only_the_expected_tests_count(self):
         names = ["first", "second"]
@@ -83,8 +168,6 @@ class SdkEvidenceTests(unittest.TestCase):
                     sdk.verify(ROOT, {**receipt, key: value})
 
     def test_source_drift_cannot_leave_a_reusable_receipt(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             (root / "conformance").mkdir()
