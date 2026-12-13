@@ -516,6 +516,29 @@ fn the_client_must_supply_distinct_signature_nonces() {
         request.headers.push(("Signature-Input".into(), params));
         request.headers.push(("Signature".into(), proof));
     }
+    // A replayed candidate can precede the accepted proof on the same POST.
+    let multiple = exercise(Observe {
+        before: |request| {
+            signed(request, Some("first"));
+            if request.url == CONTINUATION {
+                let mut next = request.clone();
+                signed(&mut next, Some("second"));
+                for field in ["Signature-Input", "Signature"] {
+                    let value = next
+                        .header_value(field)
+                        .unwrap()
+                        .replacen("sig=", "second=", 1);
+                    request.headers.push((field.to_owned(), value));
+                }
+            }
+        },
+        ..UNCHANGED
+    });
+    both(&multiple, "as-ps256", Outcome::Passed);
+    both(&multiple, "client-httpsig", Outcome::Passed);
+    both(&multiple, "as-httpsig", Outcome::Passed);
+    assert_eq!(multiple.exit_code(), 0);
+
     let edits: [fn(&mut HttpRequest); 4] = [
         |r| {
             if r.url == CONTINUATION {
@@ -569,7 +592,7 @@ fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
         }
     });
     both(&bad_signature, "client-ps256", Outcome::Failed);
-    both(&bad_signature, "client-httpsig", Outcome::Passed);
+    both(&bad_signature, "client-httpsig", Outcome::Inconclusive);
     both(&bad_signature, "as-ps256", Outcome::Passed);
     assert_eq!(bad_signature.summary.failed, 2);
 
@@ -952,12 +975,23 @@ fn bad_requests_delivered_to_the_server_do_not_fail_its_checks() {
     both(&bad_proof, "client-ps256", Outcome::Failed);
     both(&bad_proof, "client-httpsig", Outcome::Failed);
     both(&bad_proof, "client-finish", Outcome::Passed);
+    let invalid_input = run(|request| {
+        if request.url == CONTINUATION {
+            remove(&mut request.headers, "Signature-Input");
+            request
+                .headers
+                .push(("Signature-Input".into(), "unreadable".into()));
+        }
+    });
+    both(&invalid_input, "client-httpsig", Outcome::Inconclusive);
+    both(&invalid_input, "client-ps256", Outcome::Failed);
+    no_role_failure(&invalid_input, "-as-");
     let invalid_signature = run(|request| {
         if request.url == CONTINUATION {
             corrupt_signature(request);
         }
     });
-    both(&invalid_signature, "client-httpsig", Outcome::Passed);
+    both(&invalid_signature, "client-httpsig", Outcome::Inconclusive);
     both(&invalid_signature, "client-ps256", Outcome::Failed);
     let bad_type = run(|request| {
         if request.url == CONTINUATION {

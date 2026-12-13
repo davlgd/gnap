@@ -303,7 +303,13 @@ impl HttpTransport for Local<'_> {
 
     fn send(&self, mut request: HttpRequest) -> Result<HttpResponse, Self::Error> {
         (self.observe.before)(&mut request);
+        // Count requests with a verified signature. The AS can try more
+        // than one candidate on a single request before accepting a nonce.
+        let prior = self.verified.get();
         let mut response = self.server.handle(&request, self.now.get());
+        if self.verified.get() > prior {
+            self.verified.set(prior + 1);
+        }
         (self.observe.sent)(&mut request, &self.verified);
         (self.observe.reply)(&mut response);
         self.messages.borrow_mut().push((request, response.clone()));
@@ -520,8 +526,13 @@ impl Case {
             &sent["client"]["key"]["jwk"],
         );
         let signed = nonces.is_some();
-        let nonce_defect = nonces.is_some_and(|count| count != 2);
-        self.client_proof = Some(signed_post(second) && !nonce_defect);
+        let distinct = nonces.map(|count| count == 2);
+        let nonce_defect = distinct == Some(false);
+        self.client_proof = if signed_post(second) {
+            distinct
+        } else {
+            Some(false)
+        };
         self.client_algorithm = Some(signed);
         // An invalid proof or credential can legitimately stop verification.
         // A signed but wrong reference still lets us observe the AS proofs.
@@ -723,9 +734,10 @@ fn signature_nonces<const N: usize>(
     jwk: &Value,
 ) -> Option<usize> {
     let key = Ps256Verifier::from_public_jwk(jwk.as_object()?).ok()?;
-    let mut seen = HashSet::new();
+    let seen = RefCell::new(HashSet::new());
     for (req, now) in requests {
-        let accepted = verify_request(
+        let replay = Cell::new(false);
+        let result = verify_request(
             &SignedRequest {
                 method: &req.method,
                 target_uri: &req.url,
@@ -738,13 +750,20 @@ fn signature_nonces<const N: usize>(
                 max_clock_skew: 0,
                 key_id: key.expected_key_id(),
             },
-            &|_: &str, _: u64| true,
-        )
-        .ok()?;
-        if let Some(nonce) = accepted.params.nonce.filter(|n| !n.is_empty()) {
-            seen.insert(nonce);
+            &|nonce: &str, _: u64| {
+                // Only authenticated candidates reach nonce consumption.
+                // Let the verifier try another label after a replay.
+                let fresh = seen.borrow_mut().insert(nonce.to_owned());
+                replay.set(!fresh);
+                fresh
+            },
+        );
+        if result.is_err() && !replay.get() {
+            return None;
         }
     }
+    let mut seen = seen.into_inner();
+    seen.remove("");
     Some(seen.len())
 }
 
