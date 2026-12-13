@@ -110,3 +110,44 @@ fn discover_checks_a_loopback_server_through_the_bounded_transport() {
     // check fails and the exit code says so.
     assert_eq!(output.status.code(), Some(1), "{report}");
 }
+
+#[test]
+fn only_lifecycle_accepts_scenario_options_even_with_default_values() {
+    let endpoint = "http://127.0.0.1:0/gnap";
+    let options: &[&[&str]] = &[
+        &["--proof", "httpsig"],
+        &["--alg", "ES256"],
+        &["--access", "read"],
+        &["--resource", "http://127.0.0.1:0/files"],
+        &["--rotate-key"],
+        &["--wait", "120"],
+    ];
+    for command in ["discover", "probe"] {
+        for option in options {
+            let output = cli()
+                .args(*option)
+                .args([command, endpoint, "--allow-loopback-http"])
+                .output()
+                .unwrap();
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{command} {option:?}");
+            assert!(
+                error.contains("requires lifecycle"),
+                "{command} {option:?}: {error}"
+            );
+            assert!(
+                output.stdout.is_empty(),
+                "{command} {option:?} printed a report"
+            );
+        }
+    }
+
+    // An unreachable endpoint still produces a report after successful parsing.
+    let output = cli()
+        .args(["lifecycle", endpoint, "--allow-loopback-http", "--json"])
+        .args(options.iter().copied().flatten())
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["command"], "lifecycle");
+}

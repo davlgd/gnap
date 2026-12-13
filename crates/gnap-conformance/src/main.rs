@@ -65,7 +65,7 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
     let mut json = false;
     let mut local = false;
     let mut positional = Vec::new();
-    let mut options = Lifecycle::default();
+    let mut options = None::<Lifecycle>;
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         let mut value = || {
@@ -74,13 +74,13 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
                 .ok_or_else(|| "an option needs a value".to_owned())
         };
         match argument.as_str() {
-            "--proof" => options.proof = value()?,
-            "--alg" => options.alg = value()?,
-            "--access" => options.access.push(value()?),
-            "--resource" => options.resource = Some(value()?),
-            "--rotate-key" => options.rotate_key = true,
+            "--proof" => options.get_or_insert_default().proof = value()?,
+            "--alg" => options.get_or_insert_default().alg = value()?,
+            "--access" => options.get_or_insert_default().access.push(value()?),
+            "--resource" => options.get_or_insert_default().resource = Some(value()?),
+            "--rotate-key" => options.get_or_insert_default().rotate_key = true,
             "--wait" => {
-                options.wait = value()?
+                options.get_or_insert_default().wait = value()?
                     .parse()
                     .map_err(|_| "the wait is a number of seconds".to_owned())?;
             }
@@ -104,7 +104,10 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
         return Err("a command and a grant endpoint are required".into());
     };
     if command == "lifecycle" {
-        return lifecycle(endpoint, &options, local, json);
+        return lifecycle(endpoint, &options.unwrap_or_default(), local, json);
+    }
+    if options.is_some() {
+        return Err("a scenario option requires lifecycle".into());
     }
     let (method, check): (&'static str, Command) = match command.as_str() {
         "discover" => ("OPTIONS", |t, e, s| cli::discover(t, e, s)),
