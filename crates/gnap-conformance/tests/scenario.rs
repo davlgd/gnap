@@ -1862,3 +1862,37 @@ fn grant_revocation_reports_the_delete_result() {
         assert_eq!(report.exit_code(), exit, "{}", report.text());
     }
 }
+
+/// A warning neither replaces the last valid link nor hides the next one.
+#[test]
+fn polling_warns_once_and_shows_each_new_interaction_link() {
+    let hidden = "https://as.example/interaction unsafe";
+    let first = "https://as.example/first";
+    let second = "https://as.example/second";
+    let links = RefCell::new([first, hidden, hidden, first, hidden, second].into_iter());
+    let messages = RefCell::new(Vec::new());
+    let (report, _) = run_with(
+        &server(true, false),
+        &plan("httpsig", "EdDSA", false, false),
+        &|message| messages.borrow_mut().push(message.to_owned()),
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if request.method != "POST" {
+                return response;
+            }
+            let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            let link = links.borrow_mut().next().unwrap_or(second);
+            body["interact"] = serde_json::json!({"redirect": link});
+            json_answer(200, &body)
+        },
+    );
+    assert_eq!(links.into_inner().len(), 0, "{}", report.text());
+    let messages = messages.into_inner();
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert!(messages[1].contains("can't show"));
+    assert!(messages.iter().all(|message| !message.contains(hidden)));
+    assert!(messages[0].ends_with(first));
+    assert!(messages[2].ends_with(second));
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+}

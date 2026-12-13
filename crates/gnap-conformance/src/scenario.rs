@@ -313,29 +313,43 @@ fn showable(link: &str, local: bool) -> bool {
 /// A token the scenario holds: its value, its key, and when it expires.
 type Held = (TokenValue, Key, Option<u64>);
 
-/// Shows the operator the interaction a pending answer asks for, unless it
-/// is the one already shown; returns the link now shown.
-fn show_interaction(
-    response: &gnap_types::message::GrantResponse,
-    shown: Option<String>,
-    local: bool,
-    notify: &dyn Fn(&str),
-) -> Option<String> {
-    let Some(interact) = response.interact.as_ref() else {
-        return shown;
-    };
-    let link = interact
-        .redirect
-        .as_deref()
-        .filter(|link| showable(link, local));
-    match link {
-        Some(link) if shown.as_deref() == Some(link) => {}
-        Some(link) => notify(&format!(
-            "Open this link to approve the scenario's request, then wait: {link}"
-        )),
-        None => notify("The AS asked for an interaction this scenario can't show; it polls."),
+/// Keep the last link and the one warning independent across all polls.
+#[derive(Default)]
+struct InteractionNotices {
+    last_link: Option<String>,
+    warned: bool,
+}
+
+impl InteractionNotices {
+    fn show(
+        &mut self,
+        response: &gnap_types::message::GrantResponse,
+        local: bool,
+        notify: &dyn Fn(&str),
+    ) {
+        let Some(interact) = &response.interact else {
+            return;
+        };
+        let link = interact
+            .redirect
+            .as_deref()
+            .filter(|link| showable(link, local));
+        match link {
+            Some(link) if self.last_link.as_deref() != Some(link) => {
+                notify(&format!(
+                    "Open this link to approve the scenario's request, then wait: {link}"
+                ));
+                self.last_link = Some(link.to_owned());
+            }
+            None if !self.warned => {
+                notify(
+                    "The AS asked for an interaction this scenario can't show. Polling continues.",
+                );
+                self.warned = true;
+            }
+            _ => {}
+        }
     }
-    link.map(str::to_owned).or(shown)
 }
 
 /// What a resource read observed.
@@ -643,14 +657,14 @@ pub fn lifecycle<T: HttpTransport>(
     run.admit_held();
     let mut approved_at = clock.now();
     let mut issued = false;
-    let mut shown = None;
+    let mut notices = InteractionNotices::default();
     let mut approved = match &result {
         Ok(Step::Approved(response)) => {
             issued = response.access_token.is_some();
             true
         }
         Ok(Step::Pending(response)) => {
-            shown = show_interaction(response, None, local, notify);
+            notices.show(response, local, notify);
             false
         }
         _ => false,
@@ -708,7 +722,7 @@ pub fn lifecycle<T: HttpTransport>(
             // A poll can bring the interaction, as after a recoverable first
             // answer: its link is shown once.
             Ok(Step::Pending(response)) => {
-                shown = show_interaction(&response, shown, local, notify);
+                notices.show(&response, local, notify);
             }
             Ok(Step::Recoverable(_)) => {
                 // §3.6 — such as too_fast, though the scenario waited as
