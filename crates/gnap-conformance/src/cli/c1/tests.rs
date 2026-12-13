@@ -387,6 +387,17 @@ fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
     both(&second, "as-ps256", Outcome::Failed);
     both(&second, "client-httpsig", Outcome::Passed);
     both(&second, "client-ps256", Outcome::Passed);
+
+    let forgotten = exercise(Observe {
+        nonces: |count| {
+            assert_eq!(count, Some(2));
+            Some(1)
+        },
+        ..UNCHANGED
+    });
+    both(&forgotten, "as-httpsig", Outcome::Failed);
+    both(&forgotten, "as-ps256", Outcome::Passed);
+    assert_eq!(forgotten.summary.failed, 2);
 }
 
 #[test]
@@ -473,7 +484,7 @@ fn denial_retention_checks_each_kind_of_identity_separately() {
         reply: |r| {
             if r.status == 400 {
                 change(r, |v| {
-                    v["subject"] = json!({"sub_ids":[{"format":"opaque","id":"owner"}]})
+                    v["subject"] = json!({"sub_ids":[{"format":"opaque","id":"owner"}]});
                 });
             }
         },
@@ -492,7 +503,7 @@ fn approval_compares_the_received_identifier_with_the_owner() {
                 if let Some(subject) = v.get_mut("subject") {
                     subject["sub_ids"][0]["id"] = json!("different");
                 }
-            })
+            });
         },
         ..UNCHANGED
     });
@@ -797,6 +808,50 @@ fn the_final_reply_needs_json_and_no_store_in_both_cases() {
         assert_eq!(outcome(&report, id), Outcome::Failed, "{id}");
     }
     no_role_failure(&report, "-as-");
+}
+
+#[test]
+fn approval_requires_http_200_and_a_final_response() {
+    fn add(r: &mut HttpResponse, field: &str, value: Value) {
+        change(r, |v| {
+            if v.get("access_token").is_some() {
+                v[field] = value;
+            }
+        });
+    }
+    let edits: &[fn(&mut HttpResponse)] = &[
+        |r| {
+            if serde_json::from_slice::<Value>(&r.body)
+                .unwrap()
+                .get("access_token")
+                .is_some()
+            {
+                r.status = 202;
+            }
+        },
+        |r| add(r, "error", json!("user_denied")),
+        |r| {
+            add(
+                r,
+                "continue",
+                json!({"uri":CONTINUATION,"access_token":{"value":"more"}}),
+            );
+        },
+        |r| add(r, "interact", json!({"redirect":INTERACTION})),
+    ];
+    for (index, &reply) in edits.iter().enumerate() {
+        let report = exercise(Observe { reply, ..UNCHANGED });
+        assert_eq!(
+            outcome(&report, "c1-allow-as-decision"),
+            Outcome::Failed,
+            "edit {index}"
+        );
+        assert_eq!(
+            outcome(&report, "c1-allow-client-decision"),
+            Outcome::Inconclusive
+        );
+        assert_eq!(report.summary.failed, 1);
+    }
 }
 
 #[test]

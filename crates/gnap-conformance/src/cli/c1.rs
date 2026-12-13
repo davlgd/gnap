@@ -57,6 +57,7 @@ struct Observe {
     offer: fn(Result<Step, ClientError>) -> Result<Step, ClientError>,
     received: fn(&mut HttpResponse),
     callback: fn(String) -> String,
+    nonces: fn(Option<usize>) -> Option<usize>,
     rejection: ObserveRejection,
 }
 
@@ -75,6 +76,7 @@ const UNCHANGED: Observe = Observe {
     offer: std::convert::identity,
     received: |_| {},
     callback: std::convert::identity,
+    nonces: std::convert::identity,
     rejection: |_, result| result,
 };
 
@@ -518,7 +520,9 @@ impl Case {
         let verified = local.verified.get() == 2;
         let valid = continued && signed_post(second) && signed;
         if verified || valid {
-            self.as_proof = Some(verified && local.server.storage().remembered_nonces() == Ok(2));
+            let remembered =
+                (local.observe.nonces)(local.server.storage().remembered_nonces().ok());
+            self.as_proof = Some(verified && remembered == Some(2));
             self.as_algorithm = Some(self.as_key == Some(true) && verified);
         }
         if !valid || !reference {
