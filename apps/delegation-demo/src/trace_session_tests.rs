@@ -242,6 +242,14 @@ async fn ready_at(clock: impl Fn() -> u64 + Send + 'static) -> (App, Router, Str
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_too_fast_continuation_is_an_error_not_an_approval() {
     let (app, router, origin, id) = ready_session().await;
+    let ready = status(&router, &origin, Some(&id)).await;
+    assert!(
+        ready["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e.as_str().unwrap().contains("once the AS wait has elapsed"))
+    );
     extend_server_wait(&app);
     let wait =
         |view: Value| Duration::from_secs(view["continuation_wait_seconds"].as_u64().unwrap());
@@ -321,15 +329,15 @@ async fn terminal_modification_refusal_closes_continuation_but_keeps_rights() {
     // Advance only the PATCH timestamp past the SDK's Unix-time guard,
     // leaving the monotonic receipt clock and the AS clock untouched.
     offset.store(10, Ordering::SeqCst);
-    let (early, _) = post(&router, &origin, &id, "downscope").await;
+    let (early, refused) = post(&router, &origin, &id, "downscope").await;
     offset.store(0, Ordering::SeqCst);
-    assert_eq!(early, StatusCode::BAD_REQUEST);
     let view = status(&router, &origin, Some(&id)).await;
     assert_eq!(
         routes(&view),
         ["grant", "continue"],
         "early PATCH reached the AS"
     );
+    assert_local_wait(early, &refused);
     assert_eq!(view["state"], "approved");
 
     // On an approved grant the AS returns too_fast without a new continuation.
@@ -357,6 +365,14 @@ async fn delayed_code_waits_from_receipt() {
     check_delay("start-code").await;
 }
 
+fn assert_local_wait(code: StatusCode, refused: &Value) {
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused["error"],
+        "The continuation wait since receipt has not elapsed. The client sent no request."
+    );
+}
+
 async fn check_delay(action: &str) {
     // Simulate elapsed round-trip time without changing the AS clock.
     let (_app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, || now() - 10).await;
@@ -367,22 +383,17 @@ async fn check_delay(action: &str) {
     assert_eq!(routes(&view), ["grant"]);
     if action == "start-code" {
         let (code, refused) = post(&router, &origin, &id, "continue").await;
-        assert_eq!(code, StatusCode::BAD_REQUEST);
-        assert!(
-            refused["error"]
-                .as_str()
-                .unwrap()
-                .contains("wait since receipt")
-        );
         assert_eq!(
             routes(&status(&router, &origin, Some(&id)).await),
-            ["grant"]
+            ["grant"],
+            "early poll reached the AS"
         );
+        assert_local_wait(code, &refused);
     }
-    let (early, _) = post(&router, &origin, &id, "revoke-grant").await;
-    assert_eq!(early, StatusCode::BAD_REQUEST);
+    let (early, refused) = post(&router, &origin, &id, "revoke-grant").await;
     let view = status(&router, &origin, Some(&id)).await;
     assert_eq!(routes(&view), ["grant"], "early revocation reached the AS");
+    assert_local_wait(early, &refused);
     tokio::time::sleep(Duration::from_secs(wait)).await;
     let (code, revoked) = post(&router, &origin, &id, "revoke-grant").await;
     assert_eq!(code, StatusCode::OK);

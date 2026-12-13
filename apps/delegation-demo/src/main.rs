@@ -763,6 +763,27 @@ struct BrowserSession<'a> {
     mode: multiple::Mode,
 }
 
+/// A local countdown is distinct from an error returned by the SDK.
+enum ContinuationFailure {
+    Waiting,
+    Client(ClientError),
+}
+
+impl ContinuationFailure {
+    fn grant_action(self, action: &str) -> String {
+        match self {
+            Self::Waiting => WAIT_MESSAGE.to_owned(),
+            Self::Client(ClientError::Server(error)) => {
+                format!("AS refused grant {action} with {}", error.code.as_str())
+            }
+            Self::Client(_) => format!("Grant {action} refused or AS unavailable"),
+        }
+    }
+}
+
+const WAIT_MESSAGE: &str =
+    "The continuation wait since receipt has not elapsed. The client sent no request.";
+
 impl<'a> BrowserSession<'a> {
     fn remaining_wait(&self) -> Option<u64> {
         continuation_wait(
@@ -774,11 +795,9 @@ impl<'a> BrowserSession<'a> {
     fn call_continuation<T>(
         &mut self,
         call: impl FnOnce(&mut LabClient<'a>) -> Result<T, ClientError>,
-    ) -> Result<T, ClientError> {
+    ) -> Result<T, ContinuationFailure> {
         if self.remaining_wait().is_some_and(|seconds| seconds > 0) {
-            return Err(ClientError::Usage(
-                "the continuation wait since receipt has not elapsed".into(),
-            ));
+            return Err(ContinuationFailure::Waiting);
         }
         let result = call(&mut self.client);
         // The SDK commits valid GNAP refusals as well as successes. Other
@@ -786,7 +805,7 @@ impl<'a> BrowserSession<'a> {
         if matches!(result, Ok(_) | Err(ClientError::Server(_))) {
             self.continuation_received = Instant::now();
         }
-        result
+        result.map_err(ContinuationFailure::Client)
     }
 
     fn received(
@@ -1301,7 +1320,7 @@ fn run_worker(
                         .accept_callback(&callback, interaction_time())
                         .map_err(|e| e.to_string())?;
                     session.state = "ready";
-                    session.events.push("Client validated the interaction callback hash; continuation is now available.".into());
+                    session.events.push("Client validated the interaction callback hash. Continue once the AS wait has elapsed.".into());
                 }
                 "continue" => {
                     let before =
@@ -1310,7 +1329,8 @@ fn run_worker(
                         .call_continuation(|client| client.continue_grant(now()))
                     {
                         Ok(step) => step,
-                        Err(ClientError::Server(error))
+                        Err(ContinuationFailure::Waiting) => return Err(WAIT_MESSAGE.to_owned()),
+                        Err(ContinuationFailure::Client(ClientError::Server(error)))
                             if error.code == gnap_registry::ErrorCode::UserDenied =>
                         {
                             session.state = "denied";
@@ -1318,7 +1338,7 @@ fn run_worker(
                             session.events.push("AS refused the request and closed continuation. Any previously issued tokens keep their own lifecycle; refusal is not revocation.".into());
                             return Ok(browser_view(session, &origin));
                         }
-                        Err(error) => return Err(error.to_string()),
+                        Err(ContinuationFailure::Client(error)) => return Err(error.to_string()),
                     };
                     // §5-M11 — a refusal the grant survives, such as `too_fast`,
                     // comes with a new continuation and its own wait. Nothing
@@ -1357,13 +1377,7 @@ fn run_worker(
                         .call_continuation(|client| {
                             client.modify_grant(&changes, interaction_time())
                         })
-                        .map_err(|error| match error {
-                            ClientError::Server(error) => format!(
-                                "AS refused grant modification with {}",
-                                error.code.as_str()
-                            ),
-                            _ => "Grant modification refused or AS unavailable".to_owned(),
-                        })?;
+                        .map_err(|error| error.grant_action("modification"))?;
                     if let gnap_client::Step::Recoverable(response) = &step {
                         let code = response
                             .error
@@ -1435,17 +1449,9 @@ fn run_worker(
                 "revoke-grant" => {
                     let retiring =
                         multiple::primary(session.client.usable_tokens(now()), session.mode);
-                    if let Err(error) =
-                        session.call_continuation(|client| client.revoke_grant(now()))
-                    {
-                        if let ClientError::Server(error) = error {
-                            return Err(format!(
-                                "AS refused grant revocation with {}",
-                                error.code.as_str()
-                            ));
-                        }
-                        return Err("Grant revocation refused or AS unavailable".into());
-                    }
+                    session
+                        .call_continuation(|client| client.revoke_grant(now()))
+                        .map_err(|error| error.grant_action("revocation"))?;
                     session.retired = retiring;
                     session.state = "grant_revoked";
                     session.folder = None;
