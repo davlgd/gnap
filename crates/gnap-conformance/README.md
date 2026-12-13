@@ -25,11 +25,13 @@ gnap-conformance lifecycle https://as.example/gnap \
 
 Use these options only with `lifecycle`. Choose `httpsig` with PS256, ES256 or EdDSA, or `jws` or `jwsd` with RS256, ES256 or EdDSA. Pass `--access` up to eight times, with a string or a JSON object for each right.
 
-The scenario requests a token with a redirect start and no finish. While the grant is pending, it polls for up to `--wait` seconds (120 by default, at most 600). It never follows the interaction link. To appear on standard error, the link must pass the URL checks and contain only visible ASCII without spaces.
+The scenario requests a token with a redirect start and no finish. While the grant is pending, it polls for up to `--wait` seconds (120 by default, at most 600). It never follows the interaction link. It shows the link only if the profile allows the next poll and its delay fits in the remaining time. To appear on standard error, the link must pass the URL checks and contain only visible ASCII without spaces.
 
-The scenario rotates the token's value and then revokes it. With `--rotate-key`, it also tries to change the key before revocation if the AS announces support. Discovery accepts up to 32 KiB. Failed discovery leaves key rotation inconclusive. A valid document that omits support or declares it false skips the check.
+With a management API, the scenario tries to rotate the token's value and then revoke it. Only HTTP 204 confirms revocation. Without a management API, the scenario can't rotate or revoke the token. The report warns if the token may remain active.
 
-With `--resource`, the scenario sends a GET after issuance, just before revocation and again after revocation. Each request uses a fresh proof. The checks use the HTTP status and discard the body. A refusal after revocation counts only if the resource accepted the same token and key just before revocation.
+With `--rotate-key`, the scenario also tries to change the key before revocation if the AS announces support. Discovery accepts up to 32 KiB. Failed discovery leaves key rotation inconclusive. A valid document that omits support or declares it false skips the check.
+
+With `--resource`, the scenario tries a GET after issuance, just before revocation and again after confirmed revocation. Each request uses a fresh proof. The checks use the HTTP status and discard the body. A refusal after revocation counts only if the resource accepted the same token and key just before revocation.
 
 Cleanup has its own budget. It tries to revoke any remaining managed token, then the grant if it still has a continuation. It waits up to ten seconds before its first request. If the continuation wait still hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active.
 

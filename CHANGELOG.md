@@ -6,6 +6,10 @@
 
 `lifecycle --rotate-key` reports failed discovery as inconclusive. The report counts a refused destination profile once and distinguishes an unavailable continuation from a grant deletion. If the continuation wait outlasts cleanup, the grant may remain active.
 
+`lifecycle` skips the interaction prompt when the profile refuses the poll or the wait exceeds the remaining time. It can still revoke the grant if the profile allows deletion. Even with `wait: 0`, successive polls use distinct signing seconds.
+
+The report warns that a token may remain active when it lacks a management API or cleanup can't confirm revocation. Only HTTP 204 confirms revocation.
+
 `Limits::scenario` allows eight requests plus one per whole second of the requested wait, up to 608 requests. Use the new `Bounded::for_scenario` for the CLI's transport policy. It accepts up to 32 KiB for OPTIONS and discards GET response bodies after checking headers. Existing `Bounded::with_limits` callers keep their configured body limits.
 
 The new `Clock::elapsed_duration` defaults to whole seconds from `elapsed`. If your clock has finer precision, override it with a monotonic duration from the same origin. Cleanup uses that precision to measure the wait from receipt of the continuation.

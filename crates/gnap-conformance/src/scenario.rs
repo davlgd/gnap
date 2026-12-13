@@ -367,13 +367,20 @@ enum Read {
     Status(u16),
 }
 
+/// A policy may refuse the next poll but allow cleanup at the same URI.
+#[derive(Default)]
+struct Refused {
+    post: bool,
+    delete: bool,
+}
+
 /// The state the scenario keeps besides the session.
 struct Run<'a, T: HttpTransport> {
     session: Session<&'a T, Key>,
     plan: &'a Plan,
     admission: &'a dyn Admission,
-    /// Cleanup uses the current destinations, which a poll or rotation can replace.
-    grant_delete_refused: bool,
+    /// A poll or rotation can replace the current destinations.
+    continuation_refused: Refused,
     token_delete_refused: bool,
     clock: &'a dyn Clock,
     findings: Vec<Finding>,
@@ -413,17 +420,21 @@ impl<T: HttpTransport> Run<'_, T> {
             .as_secs()
     }
 
+    fn poll_fits(&self, wait: u64, deadline: Duration) -> bool {
+        Duration::from_secs(wait.max(1)) <= deadline.saturating_sub(self.clock.elapsed_duration())
+    }
+
     /// Wait at least a second per poll. If the wall clock moved back
     /// before or during sleep, allow one bounded catch-up within the plan.
     fn poll_time(&mut self, wait: u64, deadline: Duration) -> Option<u64> {
         let delay = wait.max(1);
         let clock = self.clock;
-        if Duration::from_secs(delay) > deadline.saturating_sub(clock.elapsed_duration()) {
+        if !self.poll_fits(wait, deadline) {
             self.push(
                 "interaction-outcome",
                 Outcome::Inconclusive,
                 CONTINUATION,
-                "The interaction wasn't completed within the scenario's wait.",
+                "The delay before the next poll exceeded the remaining time. The scenario sent no poll for this offer.",
             );
             return None;
         }
@@ -431,7 +442,9 @@ impl<T: HttpTransport> Run<'_, T> {
             return None;
         }
         let mut now = clock.now();
-        let earliest = u128::from(self.requested_at) + u128::from(wait);
+        // Even with wait = 0, repeating the previous second can repeat
+        // a JOSE proof when the continuation URI and token are unchanged.
+        let earliest = u128::from(self.requested_at) + u128::from(delay);
         // An absolute-second timer can wake partway through the final
         // second of the relative wait. Cover that and any wall-clock gap
         // with one correction, only if it fits in the original window.
@@ -472,23 +485,27 @@ impl<T: HttpTransport> Run<'_, T> {
 
     /// Admits the exact continuation and management URIs the session holds.
     fn admit_held(&mut self) {
-        let mut outside_profile = false;
-        let mut delete_refused = |uri: &str| {
-            let post = self.admission.admit("POST", uri);
-            let delete = self.admission.admit("DELETE", uri);
-            outside_profile |= !post || !delete;
-            !delete
+        let refusals = |uri: &str| Refused {
+            post: !self.admission.admit("POST", uri),
+            delete: !self.admission.admit("DELETE", uri),
         };
-        self.grant_delete_refused = self
+        self.continuation_refused = self
             .session
             .continuation()
-            .is_some_and(|offer| delete_refused(&offer.uri));
+            .map(|offer| refusals(&offer.uri))
+            .unwrap_or_default();
         // The plan requests a single token.
-        self.token_delete_refused = self
+        let management = self
             .session
             .usable_tokens(self.clock.now())
             .and_then(|tokens| tokens.first()?.manage.as_ref())
-            .is_some_and(|manage| delete_refused(&manage.uri));
+            .map(|manage| refusals(&manage.uri))
+            .unwrap_or_default();
+        self.token_delete_refused = management.delete;
+        let outside_profile = self.continuation_refused.post
+            || self.continuation_refused.delete
+            || management.post
+            || management.delete;
         if outside_profile && self.findings.iter().all(|f| f.id != "destination-profile") {
             self.push(
                 "destination-profile",
@@ -501,17 +518,43 @@ impl<T: HttpTransport> Run<'_, T> {
         }
     }
 
+    /// A successful revocation removes the token from the session. If the
+    /// revocation step was skipped, cleanup must report an unmanaged token.
+    fn needs_token_cleanup(&mut self, now: u64) -> bool {
+        let Some(tokens) = self.session.usable_tokens(now) else {
+            return false;
+        };
+        if tokens.first().is_some_and(|token| token.manage.is_some()) {
+            return true;
+        }
+        if self.last_revocation.get().is_none() {
+            self.push(
+                "token-cleanup",
+                Outcome::Inconclusive,
+                REVOCATION,
+                "The token has no management API. The scenario sent no token DELETE. The token may remain active.",
+            );
+        }
+        false
+    }
+
     /// Revoke a token still held after the scenario's own attempt.
     fn cleanup_token(&mut self) {
         // A retry signed at the second of the revocation it retries would repeat
         // its proof: when the wall clock went back too far to wait it out, the
         // scenario doesn't send it.
         let retry_at = self.clock.now();
+        // The wait for the grant may have outlasted the token.
+        let expired = self.session.usable_tokens(retry_at).is_none();
         let repeats = self.last_revocation.get().is_some_and(|at| retry_at <= at);
         let (outcome, detail) = if self.token_delete_refused {
             (
                 Outcome::Inconclusive,
-                "The management URI is outside the scenario's profile. The token may remain active.",
+                if expired {
+                    "The management URI is outside the scenario's profile. The token had already expired."
+                } else {
+                    "The management URI is outside the scenario's profile. The token may remain active."
+                },
             )
         } else if repeats {
             (
@@ -521,10 +564,14 @@ impl<T: HttpTransport> Run<'_, T> {
             )
         } else {
             let revoked = self.session.revoke_token(None, retry_at);
-            (
-                judged(&revoked),
-                "Only an HTTP 204 confirms revocation of the remaining token during cleanup.",
-            )
+            let detail = if revoked.is_ok() {
+                "The AS confirmed token revocation with HTTP 204."
+            } else if expired {
+                "The scenario couldn't confirm token revocation. The token had already expired."
+            } else {
+                "The scenario couldn't confirm token revocation. The token may remain active."
+            };
+            (judged(&revoked), detail)
         };
         self.push("token-cleanup", outcome, REVOCATION, detail);
     }
@@ -660,7 +707,7 @@ pub fn lifecycle<T: HttpTransport>(
         session: Session::new(transport, Arc::clone(&key), plan.endpoint.as_str()),
         plan,
         admission,
-        grant_delete_refused: false,
+        continuation_refused: Refused::default(),
         token_delete_refused: false,
         clock,
         findings: Vec::new(),
@@ -715,20 +762,6 @@ pub fn lifecycle<T: HttpTransport>(
     run.continued_at = clock.elapsed_duration();
     run.obtained = result.is_ok();
     run.admit_held();
-    let mut approved_at = clock.now();
-    let mut issued = false;
-    let mut notices = InteractionNotices::default();
-    let mut approved = match &result {
-        Ok(Step::Approved(response)) => {
-            issued = response.access_token.is_some();
-            true
-        }
-        Ok(Step::Pending(response)) => {
-            notices.show(response, local, notify);
-            false
-        }
-        _ => false,
-    };
     // §3.6 — an error with a continuation lets the scenario poll, but the
     // request itself wasn't granted.
     let answered = if matches!(result, Ok(Step::Recoverable(_))) {
@@ -744,9 +777,22 @@ pub fn lifecycle<T: HttpTransport>(
          accepts. A GNAP error, such as an unknown client, is the AS's policy and leaves the \
          scenario inconclusive, even when it comes with a continuation the scenario polls.",
     );
-    if result.is_err() {
-        return finish(run, transport, started);
-    }
+    let mut approved_at = clock.now();
+    let mut issued = false;
+    let mut notices = InteractionNotices::default();
+    let mut pending = None;
+    let mut approved = match result {
+        Ok(Step::Approved(response)) => {
+            issued = response.access_token.is_some();
+            true
+        }
+        Ok(Step::Pending(response)) => {
+            pending = Some(response);
+            false
+        }
+        Ok(Step::Recoverable(_)) => false,
+        Err(_) => return finish(run, transport, started),
+    };
 
     // §5.2 — poll until approved, denied, or out of time.
     let deadline = clock
@@ -754,6 +800,15 @@ pub fn lifecycle<T: HttpTransport>(
         .saturating_add(Duration::from_secs(plan.wait))
         .saturating_add(POLL_WAKE_SLACK);
     while !approved {
+        if run.continuation_refused.post {
+            run.push(
+                "interaction-outcome",
+                Outcome::Inconclusive,
+                CONTINUATION,
+                "Polling this continuation is outside the scenario's profile. The scenario sent no poll for this offer.",
+            );
+            return finish(run, transport, started);
+        }
         let Some(wait) = run
             .session
             .continuation()
@@ -767,6 +822,14 @@ pub fn lifecycle<T: HttpTransport>(
             );
             return finish(run, transport, started);
         };
+        // The first offer and replacements share the same checks. A
+        // callback can take time, so poll_time rechecks before sleeping.
+        if let Some(response) = pending.take()
+            && run.poll_fits(wait, deadline)
+            && !clock.interrupted()
+        {
+            notices.show(&response, local, notify);
+        }
         let Some(requested_at) = run.poll_time(wait, deadline) else {
             return finish(run, transport, started);
         };
@@ -782,14 +845,10 @@ pub fn lifecycle<T: HttpTransport>(
                 approved = true;
                 approved_at = clock.now();
             }
-            // A poll can bring the interaction, as after a recoverable first
-            // answer: its link is shown once.
-            Ok(Step::Pending(response)) => {
-                notices.show(&response, local, notify);
-            }
+            Ok(Step::Pending(response)) => pending = Some(response),
             Ok(Step::Recoverable(_)) => {
                 // §3.6 — such as too_fast, though the scenario waited as
-                // asked: the scenario follows the new continuation, and the
+                // asked. Even if the scenario can poll again, the
                 // interaction's outcome can't be read as clean.
                 if run.findings.iter().all(|f| f.id != "continuation-error") {
                     run.push(
@@ -797,7 +856,7 @@ pub fn lifecycle<T: HttpTransport>(
                         Outcome::Inconclusive,
                         CONTINUATION,
                         "The AS answered a poll with a GNAP error and a new continuation, \
-                         after the scenario waited as asked; it followed the new continuation.",
+                         after the scenario waited as asked.",
                     );
                 }
             }
@@ -875,8 +934,11 @@ pub fn lifecycle<T: HttpTransport>(
         "token-rotation",
         judged(&rotated),
         ROTATION,
-        "The AS rotated the token's value, with the same rights, through its management API. \
-         Without a management API, or after a refusal, the check is inconclusive.",
+        if rotated.is_ok() {
+            "The AS rotated the token's value, with the same rights, through its management API."
+        } else {
+            "The scenario couldn't confirm token rotation through a management API."
+        },
     );
     run.admit_held();
     // A failed rotation keeps the token and the lifetime it had.
@@ -925,8 +987,11 @@ pub fn lifecycle<T: HttpTransport>(
                         "key-rotation",
                         judged(&changed),
                         KEY_ROTATION,
-                        "The AS bound the token to a new key of the same method and algorithm, \
-                         proven by both keys. A refusal leaves the check inconclusive.",
+                        if adopted {
+                            "The AS bound the token to a new key of the same method and algorithm, proven by both keys."
+                        } else {
+                            "The scenario couldn't confirm key rotation through a management API."
+                        },
                     );
                     run.admit_held();
                     if adopted {
@@ -988,8 +1053,16 @@ pub fn lifecycle<T: HttpTransport>(
         "token-revocation",
         judged(&revoked),
         REVOCATION,
-        "The AS revoked the token through its management API with 204. A refusal leaves the \
-         check inconclusive.",
+        match &revoked {
+            Ok(()) => "The AS confirmed token revocation with HTTP 204.",
+            Err(ClientError::Usage(_)) if run.session.usable_tokens(revoking_at).is_none() => {
+                "The client couldn't use a token management API. The scenario sent no token DELETE. The token had already expired."
+            }
+            Err(ClientError::Usage(_)) => {
+                "The client couldn't use a token management API. The scenario sent no token DELETE. The token may remain active."
+            }
+            Err(_) => "The scenario couldn't confirm token revocation at this step.",
+        },
     );
     if let (Ok(()), Some(held)) = (&revoked, last) {
         let read = run.present(transport, &held, clock.now());
@@ -1027,18 +1100,12 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         );
     }
     skip_unreached(&mut run.findings);
-    // A revoked token leaves the session, so a managed token it still holds
-    // is one the scenario didn't revoke.
     let now = run.clock.now();
-    let managed = run
-        .session
-        .usable_tokens(now)
-        .and_then(|tokens| tokens.first().map(|token| token.manage.is_some()))
-        .unwrap_or(false);
+    let managed = run.needs_token_cleanup(now);
     let continuation = run
         .session
         .continuation()
-        .filter(|_| !run.grant_delete_refused)
+        .filter(|_| !run.continuation_refused.delete)
         .map(gnap_types::message::Continue::effective_wait);
     // If even the full pause cannot satisfy the wait, only a managed
     // token gives cleanup work to do. Its DELETE can take more time.
@@ -1094,7 +1161,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
             (judged(&revoked), detail)
         };
         run.push("grant-revocation", outcome, GRANT_REVOCATION, detail);
-    } else if run.grant_delete_refused {
+    } else if run.continuation_refused.delete {
         run.push(
             "grant-revocation",
             Outcome::Inconclusive,
