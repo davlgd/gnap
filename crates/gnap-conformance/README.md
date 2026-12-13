@@ -4,6 +4,16 @@ Selected checks of GNAP ([RFC 9635](https://www.rfc-editor.org/rfc/rfc9635)) and
 
 Install the command with `cargo install gnap-conformance`, or add the library with `cargo add gnap-conformance`.
 
+## Exercise Web redirection locally
+
+Run `gnap-conformance c1 --json` to check the client and authorization server in memory. Omit `--json` for text. The command accepts no endpoint or network options. It simulates approval and denial in separate sessions, advances a virtual clock and passes the callback directly to the client.
+
+Each ID names the case (`allow` or `deny`), role (`client` or `as`) and check. Both roles report the eight [Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1) features and a decision. A denial passes when the server returns `user_denied`, the client recognizes it and neither access nor identity is released. Missing observations stay inconclusive.
+
+The client sends `httpsig` without parameters and one public `jwk` with `alg` set to PS256. The SDK follows [§7.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.1) for the `jwks` wording in Appendix C. Both roles use redirect start and finish with SHA-256. The client tries an altered hash and a replay alongside the valid callback.
+
+The test pins the AS endpoint, issuer and a separate assertion key. It uses the client's key thumbprint as the ID Token audience and the finish nonce as the assertion nonce. These are local conventions. The client verifies the ID Token and checks the opaque identifier separately against the synthetic owner. These results cover one SDK. They leave browser sessions and independent interoperability untested.
+
 ## Check a server from the command line
 
 `gnap-conformance` runs selected checks against an authorization server you name, and prints a report. Install it from crates.io:

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+`gnap-conformance c1 [--json]` and `gnap_conformance::cli::c1(started)` check Web redirection with both SDK roles in memory. The report covers simulated approval and denial. It uses `local-sdk-in-memory` as its target. Existing commands keep their endpoint arguments.
+
 ## 0.2.2
 
 `gnap-conformance lifecycle` now stops using a token for resource reads at the client's conservative deadline. A late refusal leaves the check inconclusive because expiry could explain it. After prior acceptance and confirmed revocation, even a late 2xx fails the check. Cleanup allows for delayed delivery and checks the advertised lifetime after its last exchange.
