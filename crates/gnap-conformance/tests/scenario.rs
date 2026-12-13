@@ -3386,7 +3386,7 @@ fn a_clock_step_cannot_extend_reads_or_cancel_cleanup() {
 
 /// The token is live on receipt. Its advertised lifetime can end
 /// before, exactly at, or after the cleanup pause for grant revocation.
-fn check_unmanaged_after_pause(lifetime: u64, wait: u64, warn: bool) {
+fn check_unmanaged_after_pause(lifetime: u64, wait: u64, delay: u64, warn: bool) {
     for interrupted in [true, false] {
         let clock = Virtual(Cell::new(1_700_000_000));
         let start = clock.now();
@@ -3398,6 +3398,9 @@ fn check_unmanaged_after_pause(lifetime: u64, wait: u64, warn: bool) {
             live_tokens,
             &|request, forward| {
                 let response = forward();
+                if request.method == "DELETE" {
+                    clock.pause(clock.now() + delay);
+                }
                 if request.method != "POST" || request.url != GRANT {
                     return response;
                 }
@@ -3442,7 +3445,7 @@ fn check_unmanaged_after_pause(lifetime: u64, wait: u64, warn: bool) {
         assert_eq!(report.exit_code(), 2);
         assert_eq!(sent[0], ("POST".to_owned(), GRANT.to_owned(), start));
         if wait <= scenario::CLEANUP_WAIT {
-            assert_eq!(clock.now(), start + wait);
+            assert_eq!(clock.now(), start + wait + delay);
             assert_eq!(sent.len(), 2, "{sent:?}");
             assert_eq!(
                 sent[1],
@@ -3482,22 +3485,28 @@ fn check_unmanaged_after_pause(lifetime: u64, wait: u64, warn: bool) {
 
 #[test]
 fn unmanaged_expires_during_pause() {
-    check_unmanaged_after_pause(5, 10, false);
+    check_unmanaged_after_pause(5, 10, 0, false);
 }
 
 #[test]
 fn unmanaged_expires_at_end_of_pause() {
-    check_unmanaged_after_pause(10, 10, false);
+    check_unmanaged_after_pause(10, 10, 0, false);
 }
 
 #[test]
 fn unmanaged_survives_pause() {
-    check_unmanaged_after_pause(11, 10, true);
+    check_unmanaged_after_pause(11, 10, 0, true);
+}
+
+#[test]
+fn unmanaged_lifetime_includes_the_final_grant_exchange() {
+    check_unmanaged_after_pause(7, 5, 2, false);
+    check_unmanaged_after_pause(8, 5, 2, true);
 }
 
 #[test]
 fn unmanaged_survives_skipped_pause() {
-    check_unmanaged_after_pause(5, 11, true);
+    check_unmanaged_after_pause(5, 11, 0, true);
 }
 
 /// The AS commits a rotation, but the client cannot adopt the answer.
