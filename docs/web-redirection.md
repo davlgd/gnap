@@ -26,7 +26,7 @@ The [binary test](../crates/gnap-conformance/tests/cli.rs) checks the 36 identif
 | --- | --- | --- |
 | `start` | Requests redirect alone without extra fields and accepts a valid offer | Returns a usable redirect before releasing access or identity |
 | `finish` | Requests redirect finish and presents the reference once | Builds a callback for the requested URI |
-| `sha256` | Rejects a changed hash and a replay | Binds both nonces, the reference and the grant endpoint |
+| `sha256` | Rejects a changed hash, premature continuation and callback replay | Binds both nonces, the reference and the grant endpoint |
 | `httpsig` | Sends `httpsig` as a string and signs both POSTs with distinct nonces | Accepts both proofs and remembers their nonces |
 | `jwk` | Sends one public key with `alg` | Imports the presented key |
 | `ps256` | Signs with the corresponding RSA key | Verifies both signatures |
@@ -36,7 +36,9 @@ The [binary test](../crates/gnap-conformance/tests/cli.rs) checks the 36 identif
 
 The CLI judges the AS offer from the response and local grant state. The offer requires HTTP 200, JSON, `Cache-Control: no-store`, a finish nonce and the expected continuation URI and credential.
 
-The client passes `start` only after accepting a valid offer. An invalid offer leaves that client check inconclusive. A client that sends nothing after setup or rejects a valid offer fails it. The scenario waits until the first permitted continuation before returning the callback, so the redirect must still be usable then.
+The scenario accepts no extension fields in the `interact` response. The client passes `start` only after accepting a valid offer. An invalid offer leaves that client check inconclusive. A client that sends nothing after setup or rejects a valid offer fails it.
+
+The scenario waits until the first permitted continuation, so the redirect must still be usable then. At that time the client rejects an altered hash and refuses to continue without a valid callback. It accepts the genuine callback once and rejects a replay. Only then does it send the continuation.
 
 The CLI checks the presented key separately from the signatures. A valid signature on the first request alone cannot establish that the client signed both requests. The CLI verifies both requests independently with the same clock tolerance as the AS. This lets both select the same signature when several are present. It requires distinct, nonempty signature nonces where [§7.3.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1) recommends their use. If a client repeats a nonce without a valid alternative, the AS nonce check stays inconclusive.
 
