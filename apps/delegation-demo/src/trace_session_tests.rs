@@ -430,6 +430,8 @@ async fn unusable_post_reply_leaves_continuation_unconfirmed() {
     );
     assert_eq!(view["state"], "ready");
     assert_eq!(view["token_present"], false);
+    assert_eq!(view["continuation_open"], true);
+    assert_eq!(view["continuation_wait_seconds"], 0);
     assert_eq!(
         result["error"],
         "Grant continuation was not confirmed. The AS may have applied it. A transport error interrupted the exchange."
@@ -466,6 +468,8 @@ async fn unusable_grant_reply(action: &str, method: Method) -> Value {
     assert_eq!(view["state"], "approved");
     assert_eq!(view["rights"], approved["rights"]);
     assert_eq!(view["continuation_open"], true);
+    // No new offer was committed, so the elapsed wait stays elapsed.
+    assert_eq!(view["continuation_wait_seconds"], 0);
     result
 }
 
