@@ -47,4 +47,4 @@ The [assertion tests](../crates/gnap-subject/tests/id_token.rs) cover issuance, 
 
 The [lab tests](../apps/delegation-demo/src/identity/tests.rs) use an in-memory transport to check consent and refusal, closed continuation, wrong recipients and impersonated keys, disclosure, and expiry.
 
-The [Chromium test](../apps/delegation-demo/README.md#test-identity-in-chromium) drives the consent page over loopback HTTPS. It checks that approval releases the expected identity and that refusal releases neither identity nor access. Both tests use the lab's own client and authorization server. Neither runs against a hosted deployment.
+The [Chromium test](../apps/delegation-demo/README.md#test-identity-in-chromium) drives the consent page over loopback HTTPS. It checks that approval displays a verified identity and that refusal releases neither identity nor access. Both tests use the lab's own client and authorization server. Neither runs against a hosted deployment.
