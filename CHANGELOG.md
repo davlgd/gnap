@@ -32,6 +32,8 @@ Keep `key` out of client and resource server extension maps. The client also res
 
 Use `gnap_client::discover` for an unsigned OPTIONS request to a configured HTTPS grant endpoint. The client checks the exact endpoint and limits the JSON response to `discovery::MAX_DISCOVERY_BYTES`. Omit absent discovery capabilities. `AsDiscovery` rejects nulls in defined fields, repeated top-level fields and extensions that shadow reserved fields.
 
+Use `gnap_client::challenge::ResourceChallenge::parse` to validate a GNAP challenge against configured RS and AS URLs. The parser accepts one HTTP challenge up to `challenge::MAX_CHALLENGE_BYTES`. Review the requested rights before passing the challenge and grant request to `Session::start_from_challenge`. See the [resource-first journey](docs/support-matrix.md#starting-at-a-protected-resource).
+
 ## 0.1.1
 
 All twelve SDK crates retain Rust 1.95 as their minimum. The optional Biscuit profile has a breaking API change in 0.1.1.

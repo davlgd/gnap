@@ -125,6 +125,7 @@
 //! does not authorize a polling fallback. Local expiry neither revokes a remote
 //! grant nor discards its continuation; session cleanup remains application work.
 
+pub mod challenge;
 pub mod discovery;
 pub mod error;
 pub mod rotation;

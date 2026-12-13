@@ -409,10 +409,53 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// cannot be parsed, or when the AS answers something the RFC forbids in
     /// the state its answer implies.
     pub fn start(&mut self, request: &GrantRequest, now: u64) -> Result<Step, ClientError> {
-        self.transaction(|session| session.start_inner(request, now))
+        self.transaction(|session| session.start_inner(request, now, None))
     }
 
-    fn start_inner(&mut self, request: &GrantRequest, now: u64) -> Result<Step, ClientError> {
+    /// Starts a grant after an RS challenge (RFC 9635 §9.1).
+    ///
+    /// Inspect the challenge and approve the grant locally before this call.
+    /// Include its access reference unchanged exactly once in the requested
+    /// token's access list. A bare challenge uses the caller's configured
+    /// request. Only the initial POST carries a supplied, verified referrer.
+    /// Treat this header as a hint. It is not covered by the SDK signature.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Self::start`] does. Refuses a different grant endpoint or
+    /// a missing or repeated challenge reference before sending anything.
+    pub fn start_from_challenge(
+        &mut self,
+        challenge: &crate::challenge::ResourceChallenge,
+        request: &GrantRequest,
+        now: u64,
+    ) -> Result<Step, ClientError> {
+        if challenge.grant_endpoint() != self.endpoint {
+            return Err(ClientError::Usage(
+                "challenge belongs to a different grant endpoint".into(),
+            ));
+        }
+        if let Some(reference) = challenge.access() {
+            let count = request.access_token.iter()
+                .flat_map(|requested| &requested.tokens)
+                .flat_map(|token| &token.access)
+                .filter(|item| matches!(item, gnap_types::access::AccessItem::Reference(value) if value == reference))
+                .count();
+            if count != 1 {
+                return Err(ClientError::Usage(
+                    "include the challenge access reference exactly once".into(),
+                ));
+            }
+        }
+        self.transaction(|session| session.start_inner(request, now, challenge.referrer()))
+    }
+
+    fn start_inner(
+        &mut self,
+        request: &GrantRequest,
+        now: u64,
+        referrer: Option<&str>,
+    ) -> Result<Step, ClientError> {
         // A session drives one grant: starting another would replace the
         // local state of one the AS holds. An inconclusive start restores the
         // local state, so it can be tried again; the AS may still have
@@ -455,7 +498,10 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
 
         let body = serde_json::to_vec(request)
             .map_err(|e| ClientError::Usage(format!("serializing the request: {e}")))?;
-        let http = HttpRequest::new("POST", &self.endpoint);
+        let mut http = HttpRequest::new("POST", &self.endpoint);
+        if let Some(uri) = referrer {
+            http = http.header("Referer", uri);
+        }
         let http = match (proof, self.protocol.key.as_ref()) {
             (SessionProof::Httpsig, Some(key)) => {
                 crate::sign_request_with_key(http.json_body(body), &self.signer, key, None, now)?
