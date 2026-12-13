@@ -12,7 +12,7 @@ cargo run --locked -p gnap-conformance -- c1 --json
 
 Look for `command` set to `c1` and `target` set to `local-sdk-in-memory`. Each finding names a decision, a role and a check. For example, `c1-allow-client-id-token` checks the approved identity. Its denial counterpart checks that the client retains no assertion.
 
-For denial, the scenario expects HTTP 400 and a JSON object with only the `error` member carrying `user_denied`. The status and the single-member response are local requirements. [Section 5.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1) shows a refusal with a continuation. If the AS sends an approval instead, its decision fails and the client's identity checks for denial stay inconclusive.
+For denial, the scenario expects HTTP 400 and a JSON object with only the `error` member carrying `user_denied`. The status and the absence of `continue` are local requirements. [Section 3.6](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6) allows `continue` alongside `error` while the grant is pending and forbids other response fields. [Section 5.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1) shows a refusal with a continuation. If the AS sends an approval instead, its decision fails and the client's identity checks for denial stay inconclusive.
 
 A final response with duplicate JSON members fails the AS decision for either outcome. The CLI leaves identity checks for both roles inconclusive because the message is ambiguous.
 
@@ -34,9 +34,11 @@ The [binary test](../crates/gnap-conformance/tests/cli.rs) checks the 36 identif
 | `id-token` | Verifies the assertion with pinned trust | Issues the assertion for the expected audience and nonce only on approval |
 | `decision` | Retains a usable read token until expiry or recognizes refusal and keeps no usable access or continuation | Returns a time-limited read token or `user_denied` without a token |
 
-The CLI judges the AS offer from the response and local grant state. It records a client's refusal of a valid offer separately. The scenario waits until the first permitted continuation before returning the callback, so the redirect must still be usable then.
+The CLI judges the AS offer from the response and local grant state. The offer requires HTTP 200, JSON, `Cache-Control: no-store`, a finish nonce and the expected continuation URI and credential.
 
-The CLI verifies both requests independently with the same clock tolerance as the AS. This lets both select the same signature when several are present. It requires distinct, nonempty signature nonces where [§7.3.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1) recommends their use. If a client repeats a nonce without a valid alternative, the AS nonce check stays inconclusive.
+The client passes `start` only after accepting a valid offer. An invalid offer leaves that client check inconclusive. A client that sends nothing after setup or rejects a valid offer fails it. The scenario waits until the first permitted continuation before returning the callback, so the redirect must still be usable then.
+
+The CLI checks the presented key separately from the signatures. A valid signature on the first request alone cannot establish that the client signed both requests. The CLI verifies both requests independently with the same clock tolerance as the AS. This lets both select the same signature when several are present. It requires distinct, nonempty signature nonces where [§7.3.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1) recommends their use. If a client repeats a nonce without a valid alternative, the AS nonce check stays inconclusive.
 
 The CLI tests the local read token one second before expiry and at expiry without contacting a resource server. The lifetime comes from the test policy. Token key rotation requires a separate check. The CLI requires JSON, `Cache-Control: no-store` and no continuation on both final responses. It expects HTTP 200 without an error or further interaction on approval.
 
