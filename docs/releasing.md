@@ -10,9 +10,13 @@ Review the combined changes on `main` against the issues selected for the releas
 
 Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval of that revision and confirm who will push the release commit.
 
-Create the release commit directly on the approved `main` revision. If `main` advances before you can do so, repeat the combined review and obtain approval of the new revision. Before pushing, verify the release commit's parent. Never force a push past a concurrent change.
+Create the release commit directly on the approved `main` revision. If `main` advances before you can do so, repeat the combined review and obtain approval of the new revision.
 
-In the release commit, set the version in all twelve crate manifests and the internal dependency requirements in the root `Cargo.toml`. Refresh the SDK lockfile and those of all three applications. Complete the [changelog](../CHANGELOG.md) entry and update any examples that name the version being replaced. Include those edits in the release commit.
+In the release commit, set the version in all twelve crate manifests and the internal dependency requirements in the root `Cargo.toml`. Update only the SDK crate versions in the SDK lockfile and those of all three applications. Handle third-party dependency upgrades in a separate pull request before the release review. Complete the [changelog](../CHANGELOG.md) entry for the new version.
+
+Keep the [installation instructions](getting-started.md#add-the-libraries-to-your-application) and registry examples on the published version until all twelve new crates are available on crates.io.
+
+Before pushing, verify the release commit's parent and run the [local checks](../CONTRIBUTING.md#check-your-change). Run `mise run lint:commits` while the release commit is ahead of `origin/main` and confirm its subject appears in the output. CI checks commit subjects only on pull requests. Never force a push past a concurrent change.
 
 Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
