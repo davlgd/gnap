@@ -31,11 +31,13 @@ Time spent showing an interaction counts toward the next poll's delay. The CLI m
 
 With a management API and a usable signing key, the scenario tries to rotate the token's value and then revoke it. Only HTTP 204 confirms revocation. Without a management API, the scenario can't rotate or revoke the token. The report warns if the token may remain active.
 
-With `--rotate-key`, the scenario also tries to change the key before revocation if the AS announces support. Discovery accepts up to 32 KiB. Failed discovery leaves key rotation inconclusive. A valid document that omits support or declares it false skips the check.
+With `--rotate-key`, the scenario tries to change the token's key before revocation if the AS announces support and the client knows the presentation key. Discovery accepts up to 32 KiB. Failed discovery leaves key rotation inconclusive. A valid document that omits support or declares it false skips the check.
 
-With `--resource`, the scenario tries a GET after issuance, just before revocation and again after confirmed revocation. Each request uses a fresh proof. If the session can't establish a presentation key, the requested read stays inconclusive and the scenario sends no GET for that check.
+With `--resource`, the scenario tries a GET after issuance, just before revocation and again after confirmed revocation. Each request uses a fresh proof. A requested read stays inconclusive if the client has no presentation key for the token. In that case the scenario sends no GET.
 
-For a bearer token, the client can still use its own key for token management. If the AS supplies an explicit token key the session can't resolve, the scenario sends neither a rotation request nor a token DELETE. The token may remain active. The scenario still tries to revoke the grant if it has a usable continuation.
+For a bearer token, the client can use its own key to rotate the token's value and revoke it. A bearer token has no presentation key to change. Even if the AS announces key rotation, `--rotate-key` sends no key rotation request for that token and the check stays inconclusive.
+
+If the AS supplies an explicit token key the session can't resolve, the scenario sends neither a rotation request nor a token DELETE. The token may remain active. The scenario still tries to revoke the grant if it has a usable continuation.
 
 The checks use the HTTP status and discard the body. A refusal after revocation counts only if the resource accepted the same token and key just before revocation. A 2xx after confirmed revocation then fails the check even if it arrives late.
 
