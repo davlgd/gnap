@@ -401,6 +401,36 @@ fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
 }
 
 #[test]
+fn unreadable_denial_cannot_establish_identity_release() {
+    fn replace(r: &mut HttpResponse, body: &[u8]) {
+        if r.status == 400 {
+            r.status = 500;
+            r.body = body.to_vec();
+        }
+    }
+    let replies: &[fn(&mut HttpResponse)] = &[
+        |r| replace(r, b""),
+        |r| replace(r, b"unavailable"),
+        |r| replace(r, b"[]"),
+        |r| replace(r, br#"{"subject":null}"#),
+    ];
+    for &reply in replies {
+        let report = exercise(Observe { reply, ..UNCHANGED });
+        assert_eq!(outcome(&report, "c1-deny-as-decision"), Outcome::Failed);
+        for id in [
+            "c1-deny-as-opaque",
+            "c1-deny-as-id-token",
+            "c1-deny-client-opaque",
+            "c1-deny-client-id-token",
+            "c1-deny-client-decision",
+        ] {
+            assert_eq!(outcome(&report, id), Outcome::Inconclusive, "{id}");
+        }
+        assert_eq!(report.summary.failed, 1);
+    }
+}
+
+#[test]
 fn denial_retention_needs_a_refusal_on_the_wire() {
     let replies: &[fn(&mut HttpResponse)] = &[
         |r| {
@@ -412,12 +442,6 @@ fn denial_retention_needs_a_refusal_on_the_wire() {
                                "assertions":[{"format":"id_token","value":"unexpected"}]}
                 }))
                 .unwrap();
-            }
-        },
-        |r| {
-            if r.status == 400 {
-                r.status = 500;
-                r.body.clear();
             }
         },
         |r| {

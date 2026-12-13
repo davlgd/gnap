@@ -633,14 +633,14 @@ impl Case {
                     && session.continuation().is_none(),
             );
         }
-        let withheld = |field: &str| {
-            response.is_object()
-                && response
-                    .get("subject")
-                    .is_none_or(|subject| subject.is_object() && subject.get(field).is_none())
+        // A missing subject in an object shows withholding. An unreadable
+        // reply or subject cannot establish whether identity was released.
+        let withheld = |field: &str| match response.as_object()?.get("subject") {
+            None => Some(true),
+            Some(subject) => Some(!subject.as_object()?.contains_key(field)),
         };
-        self.as_subject = Some(withheld("sub_ids"));
-        self.as_assertion = Some(withheld("assertions"));
+        self.as_subject = withheld("sub_ids");
+        self.as_assertion = withheld("assertions");
         // Without an error on the wire there was no refusal to act on.
         // A refusal can still leak identity beside the error.
         if serde_json::from_value::<gnap_types::GnapError>(response["error"].clone()).is_err() {
