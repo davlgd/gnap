@@ -6,7 +6,13 @@ Install the command with `cargo install gnap-conformance`, or add the library wi
 
 ## Exercise Web redirection locally
 
-Run `gnap-conformance c1 --json` to check the client and authorization server in memory. Omit `--json` for text. The command accepts no endpoint or network options. Two sessions simulate approval and denial with a virtual clock and direct callbacks.
+The `c1` command checks the client and authorization server in memory. Version 0.2.2 and earlier lack this command. From the repository root, run
+
+```bash
+cargo run --locked -p gnap-conformance -- c1 --json
+```
+
+With a binary that includes the command, run `gnap-conformance c1 --json`. Omit `--json` for text. The command accepts no endpoint or network options. Two sessions simulate approval and denial with a virtual clock and direct callbacks.
 
 Each ID names the case (`allow` or `deny`), role (`client` or `as`) and check. Both roles report the eight [Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1) features and a decision. Missing observations stay inconclusive.
 
