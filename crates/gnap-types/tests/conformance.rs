@@ -991,3 +991,38 @@ fn repeated_flags_cannot_hide_in_request_extensions() {
         assert!(result.unwrap_err().to_string().contains("access_token"));
     }
 }
+
+#[test]
+fn proof_parameters_cannot_overwrite_an_earlier_declaration() {
+    use gnap_types::key::Proof;
+    for raw in [
+        r#"{"method":"jws","method":"httpsig"}"#,
+        r#"{"method":"httpsig","alg":"other","\u0061lg":"ed25519"}"#,
+        r#"{"method":"httpsig","content-digest-alg":"sha-512","content-digest-alg":"sha-256"}"#,
+    ] {
+        let refusal = serde_json::from_str::<Proof>(raw).unwrap_err();
+        assert!(
+            refusal.to_string().contains("duplicate method field"),
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
+fn constructed_parameters_cannot_shadow_the_proof_method() {
+    use gnap_types::key::Proof;
+    let mut proof: Proof = serde_json::from_str(
+        r#"{"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-256"}"#,
+    )
+    .unwrap();
+    assert!(serde_json::to_string(&proof).is_ok());
+    let Proof::Detailed { params, .. } = &mut proof else {
+        panic!("expected an object")
+    };
+    params.insert("method".to_owned(), "jws".into());
+    let refusal = serde_json::to_string(&proof).unwrap_err();
+    assert!(
+        refusal.to_string().contains("duplicate method field"),
+        "{refusal}"
+    );
+}

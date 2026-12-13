@@ -464,6 +464,32 @@ fn capability_permission_and_proof_parameters_have_distinct_refusals() {
 }
 
 #[test]
+fn rotation_cannot_add_explicit_httpsig_parameters() {
+    let server = server(true, true);
+    let tokens = grant(&server);
+    let before = snapshot(&server, &tokens[0]);
+    let management = tokens[0].manage.as_ref().unwrap();
+    let next = gnap_crypto::Ed25519Signer::generate("next").unwrap();
+    let rotate = |proof: Value| {
+        let body = json!({"key":{"jwk":next.public_jwk().unwrap(),"proof":proof}});
+        let http = sign_request(
+            HttpRequest::new("POST", &management.uri).json_body(serde_json::to_vec(&body).unwrap()),
+            old_key(),
+            Some(&management.access_token.value),
+            NOW + 1,
+        )
+        .unwrap();
+        server.handle(&add_new_proof(http, &next), NOW + 1)
+    };
+    let explicit = json!({"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-256"});
+    let response = rotate(explicit);
+    assert_eq!(error_code(&response), "invalid_rotation");
+    assert!(String::from_utf8_lossy(&response.body).contains("cannot change the proof"));
+    unchanged(&server, &tokens[0], &before);
+    assert_eq!(single(&rotate(json!("httpsig"))).access, tokens[0].access);
+}
+
+#[test]
 fn unusable_replacement_keys_are_refused_without_reflecting_submitted_values() {
     let mut cases = vec![
         (
@@ -743,4 +769,29 @@ fn both_proofs_need_nonempty_nonces_before_either_nonce_is_reserved() {
             single(&server.handle(&retry, NOW + 1));
         }
     }
+}
+
+#[test]
+fn rotation_rejects_duplicate_proof_fields_before_they_can_be_overwritten() {
+    let server = server(true, true);
+    let tokens = grant(&server);
+    let before = snapshot(&server, &tokens[0]);
+    let management = tokens[0].manage.as_ref().unwrap();
+    let jwk = Value::Object(new_key().public_jwk().unwrap());
+    let rotate = |proof: &str| {
+        let body = format!(r#"{{"key":{{"jwk":{jwk},"proof":{proof}}}}}"#);
+        let http = sign_request(
+            HttpRequest::new("POST", &management.uri).json_body(body.into_bytes()),
+            old_key(),
+            Some(&management.access_token.value),
+            NOW + 1,
+        )
+        .unwrap();
+        server.handle(&add_new_proof(http, new_key()), NOW + 1)
+    };
+    let response = rotate(r#"{"method":"jws","method":"httpsig"}"#);
+    assert_eq!(error_code(&response), "invalid_rotation");
+    assert!(String::from_utf8_lossy(&response.body).contains("requested key cannot be read"));
+    unchanged(&server, &tokens[0], &before);
+    assert_eq!(single(&rotate(r#""httpsig""#)).access, tokens[0].access);
 }

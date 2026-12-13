@@ -910,3 +910,69 @@ fn es256_and_ed25519_token_keys_authorize_their_own_requests_only() {
         }
     }
 }
+
+#[test]
+fn httpsig_parameters_bind_each_side_of_introspection_to_its_own_key() {
+    use gnap_crypto::{Ed25519Signer, Es256Signer};
+    let caller = Ed25519Signer::generate("client").unwrap();
+    let service = Es256Signer::generate("rs").unwrap();
+    let signed = sign_request(
+        HttpRequest::new("POST", RESOURCE).json_body(b"{}".to_vec()),
+        &caller,
+        Some(&TokenValue::new(VALUE).unwrap()),
+        1000,
+    )
+    .unwrap();
+    let trusted = TrustedAs::new(GRANT, INTROSPECT).unwrap();
+    let client_proof = json!({"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-256"});
+    let rs_proof =
+        json!({"method":"httpsig","alg":"ecdsa-p256-sha256","content-digest-alg":"sha-256"});
+    let empty = json!({"method":"httpsig"});
+    for (outgoing, incoming, calls, expected) in [
+        (&rs_proof, &client_proof, 2, Ok(())),
+        (
+            &rs_proof,
+            &rs_proof,
+            2,
+            Err(AuthorizationError::Unavailable),
+        ),
+        (&rs_proof, &empty, 2, Err(AuthorizationError::Unavailable)),
+        (
+            &client_proof,
+            &client_proof,
+            0,
+            Err(AuthorizationError::Unavailable),
+        ),
+        (
+            &empty,
+            &client_proof,
+            0,
+            Err(AuthorizationError::Unavailable),
+        ),
+    ] {
+        let identity = serde_json::from_value(
+            json!({"key":{"proof":outgoing,"jwk":service.public_jwk().unwrap()}}),
+        )
+        .unwrap();
+        let mut data = active();
+        data["key"] = json!({"proof":incoming,"jwk":caller.public_jwk().unwrap()});
+        let transport = Scripted {
+            introspection: response(&data),
+            ..Scripted::new()
+        };
+        let replay = Replay::default();
+        let result = Authorizer::new(
+            &trusted,
+            &identity,
+            &transport,
+            &service,
+            &replay,
+            &AudiencePolicy::IntrospectionContext,
+        )
+        .authorize(&signed, &[right()], &permit, || 1000)
+        .map(drop);
+        assert_eq!(result, expected);
+        assert_eq!(transport.calls.borrow().len(), calls);
+        assert_eq!(replay.0.borrow().len(), usize::from(expected.is_ok()));
+    }
+}

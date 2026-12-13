@@ -36,7 +36,7 @@ pub(crate) const REPLACEMENT_LABEL: &str = "replacement";
 /// public JWK of its own proof method and an algorithm that method takes,
 /// with the `kid` its new signer uses, and for `jws` and `jwsd` its
 /// algorithm too. A reference, another format, another proofing method,
-/// proofing parameters, a private member or a mismatched `kid` are refused
+/// changed proofing parameters, a private member or a mismatched `kid` are refused
 /// before anything leaves. These are the limits of this session, not rules
 /// GNAP places on every client.
 ///
@@ -47,6 +47,7 @@ pub(crate) fn presentable<'k>(
     key: &'k Key,
     replacement: &dyn Signer,
     proof: SessionProof,
+    grant_key: Option<&KeyObject>,
 ) -> Result<(&'k KeyObject, PublicKey), ClientError> {
     let usage = |m: &str| ClientError::Usage(format!("rotate_key: {m}"));
     let Some(object) = key.as_value() else {
@@ -56,22 +57,30 @@ pub(crate) fn presentable<'k>(
         ));
     };
     object.validate().map_err(|e| usage(&e.to_string()))?;
-    // The session established `httpsig` in its named form, with no proofing
-    // parameters at all. Any parameter, known or not, is a change this session
-    // cannot present as "the same"; none is ignored.
-    let parameterised = matches!(
-        &object.proof,
-        gnap_types::key::Proof::Detailed { params, .. } if !params.is_empty()
-    );
+    // Each accepted rotation preserves the grant's proof parameters. A key
+    // named by reference starts this session with the string form of httpsig.
+    let unchanged = match proof {
+        SessionProof::Httpsig => {
+            gnap_crypto::httpsig::supports_parameters(object, replacement.algorithm())
+                && grant_key.map_or_else(
+                    || matches!(object.proof, gnap_types::key::Proof::Named(_)),
+                    |original| original.proof == object.proof,
+                )
+        }
+        SessionProof::Jose(_) => !matches!(
+            &object.proof,
+            gnap_types::key::Proof::Detailed { params, .. } if !params.is_empty()
+        ),
+    };
     let method = match proof {
         SessionProof::Httpsig => KeyProofingMethod::Httpsig,
         SessionProof::Jose(JwsMethod::Jws) => KeyProofingMethod::Jws,
         SessionProof::Jose(JwsMethod::Jwsd) => KeyProofingMethod::Jwsd,
     };
-    if object.proof.method() != &method || parameterised {
+    if object.proof.method() != &method || !unchanged {
         return Err(usage(&format!(
             "the new key must use the {} proofing method with the same parameters as the \
-             current key, which has none; \"The proofing method and parameters for the new \
+             current key; \"The proofing method and parameters for the new \
              key MUST be the same as those established for the previous key\" \
              (RFC 9635 §6.1.1)",
             method.as_str()

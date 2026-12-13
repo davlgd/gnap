@@ -77,25 +77,29 @@ fn keys() -> Vec<KeyPair> {
     ]
 }
 
+fn server() -> Server {
+    AuthorizationServer::new(
+        Approve,
+        PresentedKey,
+        MemoryStorage::new(),
+        OsNonces,
+        Endpoints {
+            grant: GRANT.into(),
+            continuation: "https://as.example/continue".into(),
+            interaction: "https://as.example/interact".into(),
+            token_management: "https://as.example/manage".into(),
+        },
+    )
+    .with_key_rotation(true)
+}
+
 #[test]
 fn every_key_type_runs_a_grant_and_changes_to_every_other() {
     let keys = keys();
     let jwk = |signer: &KeyPair| signer.key_id().to_owned();
     for original in &keys {
         for replacement in keys.iter().filter(|key| jwk(key) != jwk(original)) {
-            let server = AuthorizationServer::new(
-                Approve,
-                PresentedKey,
-                MemoryStorage::new(),
-                OsNonces,
-                Endpoints {
-                    grant: GRANT.into(),
-                    continuation: "https://as.example/continue".into(),
-                    interaction: "https://as.example/interact".into(),
-                    token_management: "https://as.example/manage".into(),
-                },
-            )
-            .with_key_rotation(true);
+            let server = server();
             let wire = Direct {
                 server: &server,
                 now: Cell::new(NOW),
@@ -141,5 +145,159 @@ fn every_key_type_runs_a_grant_and_changes_to_every_other() {
             wire.now.set(poll + 4);
             client.revoke_token(None, poll + 4).unwrap();
         }
+    }
+}
+
+fn grant(signer: &dyn JwkSigner, proof: &serde_json::Value) -> GrantRequest {
+    serde_json::from_value(json!({
+        "client":{"key":{"proof":proof,"jwk":signer.public_jwk().unwrap()}},
+        "access_token":{"access":["read"]}
+    }))
+    .unwrap()
+}
+
+/// RFC 9635 §7.3.1 requires both algorithm names in the object form.
+/// Sign each invalid declaration directly to exercise the server separately.
+#[test]
+fn httpsig_parameters_are_checked_by_both_peers() {
+    let signer = Ed25519Signer::generate("client").unwrap();
+    let server = server();
+    let wire = Direct {
+        server: &server,
+        now: Cell::new(NOW),
+    };
+    for proof in [
+        json!({"method":"httpsig"}),
+        json!({"method":"httpsig","content-digest-alg":"sha-256"}),
+        json!({"method":"httpsig","alg":"ed25519"}),
+        json!({"method":"httpsig","alg":5,"content-digest-alg":"sha-256"}),
+        json!({"method":"httpsig","alg":"ed25519","content-digest-alg":null}),
+        json!({"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-512"}),
+        json!({"method":"httpsig","alg":"ecdsa-p256-sha256","content-digest-alg":"sha-256"}),
+        json!({"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-256","extra":true}),
+    ] {
+        let request = grant(&signer, &proof);
+        assert!(
+            matches!(
+                Session::new(&wire, &signer, GRANT).start(&request, NOW),
+                Err(gnap_client::ClientError::Usage(reason)) if reason.contains("httpsig parameters")
+            ),
+            "{proof}"
+        );
+        let raw = HttpRequest::new("POST", GRANT).json_body(serde_json::to_vec(&request).unwrap());
+        let http = gnap_client::sign_request(raw, &signer, None, NOW).unwrap();
+        let response = server.handle(&http, NOW);
+        assert_eq!(response.status, 400, "{proof}");
+        let result: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(result["error"]["code"], "invalid_client");
+        assert!(
+            result["error"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("httpsig parameters")
+        );
+        assert!(result.get("access_token").is_none());
+    }
+    assert!(server.storage().is_empty().unwrap());
+    assert_eq!(server.storage().remembered_nonces().unwrap(), 0);
+}
+
+#[test]
+fn explicit_httpsig_parameters_survive_key_rotation() {
+    let pairs: [(KeyPair, KeyPair, &str); 2] = [
+        (
+            Arc::new(Ed25519Signer::generate("a").unwrap()),
+            Arc::new(Ed25519Signer::generate("b").unwrap()),
+            "ed25519",
+        ),
+        (
+            Arc::new(Es256Signer::generate("a").unwrap()),
+            Arc::new(Es256Signer::generate("b").unwrap()),
+            "ecdsa-p256-sha256",
+        ),
+    ];
+    for (first, next, alg) in pairs {
+        let server = server();
+        let wire = Direct {
+            server: &server,
+            now: Cell::new(NOW),
+        };
+        let proof = json!({"method":"httpsig","alg":alg,"content-digest-alg":"sha-256"});
+        let request = grant(first.as_ref(), &proof);
+        let mut session = Session::new(&wire, first, GRANT);
+        assert!(matches!(
+            session.start(&request, NOW).unwrap(),
+            Step::Approved(_)
+        ));
+        let mut replacement = presented(next.as_ref());
+        let named = Key::ByValue(Box::new(replacement.clone()));
+        assert!(matches!(
+            session.rotate_key(None, next.clone(), &named, NOW),
+            Err(gnap_client::ClientError::Usage(reason)) if reason.contains("same parameters")
+        ));
+        replacement.proof = serde_json::from_value(proof).unwrap();
+        let key = Key::ByValue(Box::new(replacement));
+        let rotated = session.rotate_key(None, next, &key, NOW).unwrap();
+        assert_eq!(rotated.key, Some(key));
+        session.revoke_token(None, NOW).unwrap();
+    }
+}
+
+/// Sign the digest as sent, including when it only contains SHA-512. A
+/// valid signature and a correct digest still have to match the proof.
+#[test]
+fn httpsig_requires_the_declared_digest_before_reserving_the_nonce() {
+    use gnap_crypto::httpsig::{Component, Message, SignatureInput, Tag, sign};
+    use gnap_crypto::{DigestAlgorithm, content_digest};
+    let signer = Ed25519Signer::generate("client").unwrap();
+    for proof in [
+        json!("httpsig"),
+        json!({"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-256"}),
+    ] {
+        let server = server();
+        let body = serde_json::to_vec(&grant(&signer, &proof)).unwrap();
+        let sha512 = content_digest(&body, DigestAlgorithm::Sha512);
+        let sha256 = content_digest(&body, DigestAlgorithm::Sha256);
+        let with_digest = |digest: &str| {
+            let message = Message {
+                method: "POST",
+                target_uri: GRANT,
+                content_digest: Some(digest),
+                authorization: None,
+                other: Vec::new(),
+            };
+            let input = SignatureInput {
+                components: vec![
+                    Component::Method,
+                    Component::TargetUri,
+                    Component::ContentDigest,
+                ],
+                created: NOW,
+                keyid: "client".into(),
+                nonce: Some("digest-test".into()),
+                tag: Tag::Gnap,
+            };
+            let (params, signature) = sign(&message, &input, &signer, "client").unwrap();
+            HttpRequest::new("POST", GRANT)
+                .json_body(body.clone())
+                .header("Content-Digest", digest)
+                .header("Signature-Input", params)
+                .header("Signature", signature)
+        };
+        let response = server.handle(&with_digest(&sha512), NOW);
+        assert_eq!(response.status, 400);
+        let result: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(result["error"]["code"], "invalid_client");
+        assert!(
+            result["error"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("requires sha-256")
+        );
+        assert!(server.storage().is_empty().unwrap());
+        assert_eq!(server.storage().remembered_nonces().unwrap(), 0);
+        let response = server.handle(&with_digest(&format!("{sha512}, {sha256}")), NOW);
+        assert_eq!(response.status, 200);
+        assert_eq!(server.storage().remembered_nonces().unwrap(), 1);
     }
 }

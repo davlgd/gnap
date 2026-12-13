@@ -34,6 +34,38 @@ pub use parse::{
 };
 pub(crate) use parse::{SF_BASE64, dictionary_members, validate_parameters};
 
+/// Whether a key declares an HTTP signature proof this SDK can use with
+/// the signer's or verifier's JWA algorithm (RFC 9635 §7.3.1).
+///
+/// The string form derives its algorithm from the key. The object form must
+/// name the corresponding HTTP signature algorithm and SHA-256 digest.
+/// PS256 has no corresponding HTTP algorithm name, so use the string form.
+/// The caller still validates the key, its identity and the signature.
+#[must_use]
+pub fn supports_parameters(key: &gnap_types::key::KeyObject, algorithm: &str) -> bool {
+    if key.proof.method().as_str() != "httpsig" {
+        return false;
+    }
+    let gnap_types::key::Proof::Detailed { params, .. } = &key.proof else {
+        return true;
+    };
+    let http_algorithm = match algorithm {
+        "EdDSA" => "ed25519",
+        "ES256" => "ecdsa-p256-sha256",
+        _ => return false,
+    };
+    // Unknown parameters could change the binding, including on rotation.
+    params.len() == 2
+        && params.get("alg").is_some_and(|alg| alg == http_algorithm)
+        && params
+            .get("content-digest-alg")
+            .is_some_and(|alg| alg == "sha-256")
+        && key
+            .jwk
+            .as_ref()
+            .is_none_or(|_| key.jwk_algorithm() == Some(algorithm))
+}
+
 /// The application tag GNAP mandates for the `tag` parameter (§7.3.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tag {

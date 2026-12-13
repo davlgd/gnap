@@ -7,9 +7,10 @@
 
 use crate::storage::GrantSnapshot;
 use gnap_crypto::proof::Verifier;
-use gnap_registry::ErrorCode;
+use gnap_registry::{ErrorCode, KeyProofingMethod};
 use gnap_types::access::AccessItem;
 use gnap_types::client::Client;
+use gnap_types::key::KeyObject;
 use gnap_types::message::GrantRequest;
 use gnap_types::token::AccessToken;
 use gnap_types::user::SubjectResponse;
@@ -233,7 +234,7 @@ pub trait KeyResolver {
     ///
     /// `binding: None` selects the original client's key. An explicit binding
     /// selects the token's key instead, without changing client identity.
-    /// The default accepts, by value with a parameterless proof, the public
+    /// The default accepts, by value with supported proof parameters, the public
     /// JWKs that [`gnap_crypto::PublicKey::for_httpsig`] imports for `httpsig`
     /// and [`gnap_crypto::PublicKey::for_jws`] for `jws` and `jwsd`; whether
     /// the server accepts the JOSE proofs at all is its own setting. A client
@@ -255,16 +256,7 @@ pub trait KeyResolver {
         let key = binding
             .or_else(|| client.as_value().map(|value| &value.key))?
             .as_value()?;
-        key.validate().ok()?;
-        if !parameterless_proof(&key.proof) {
-            return None;
-        }
-        let jwk = key.jwk.as_ref()?;
-        let verifier = match key.proof.method().as_str() {
-            "httpsig" => gnap_crypto::PublicKey::for_httpsig(jwk).ok()?,
-            "jws" | "jwsd" => gnap_crypto::PublicKey::for_jws(jwk).ok()?,
-            _ => return None,
-        };
+        let verifier = client_key(key)?;
         Some(ResolvedTokenKey {
             key: key.clone(),
             verifier: Box::new(verifier),
@@ -281,6 +273,23 @@ pub struct ResolvedTokenKey {
     pub key: gnap_types::key::KeyObject,
     /// The cryptographic verifier for `key`.
     pub verifier: Box<dyn Verifier>,
+}
+
+/// A public key for token management or RS APIs: `httpsig`, `jws`,
+/// or `jwsd`, as a JWK with parameters the method supports.
+pub(crate) fn client_key(key: &KeyObject) -> Option<gnap_crypto::PublicKey> {
+    key.validate().ok()?;
+    let jwk = key.jwk.as_ref()?;
+    match key.proof.method() {
+        KeyProofingMethod::Httpsig => {
+            let verifier = gnap_crypto::PublicKey::for_httpsig(jwk).ok()?;
+            gnap_crypto::httpsig::supports_parameters(key, verifier.algorithm()).then_some(verifier)
+        }
+        KeyProofingMethod::Jws | KeyProofingMethod::Jwsd if parameterless_proof(&key.proof) => {
+            gnap_crypto::PublicKey::for_jws(jwk).ok()
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn parameterless_proof(proof: &gnap_types::key::Proof) -> bool {

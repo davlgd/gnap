@@ -214,15 +214,27 @@ fn requested_key(request: &HttpRequest, jose: Option<JwsMethod>) -> Result<Key, 
 
 /// The `key` member of a rotation's JSON content, with its public checks.
 fn key_in(content: &[u8], request: &HttpRequest) -> Result<Key, HttpResponse> {
-    let raw: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_slice(content).map_err(|_| {
-            error(
+    // Decode the original bytes so duplicate proof parameters survive
+    // until the proof visitor can reject them. Flatten requires an object.
+    #[derive(serde::Deserialize)]
+    struct Rotation {
+        key: Key,
+        #[serde(flatten)]
+        _extra: serde::de::IgnoredAny,
+    }
+    let Rotation { key, .. } = serde_json::from_slice(content).map_err(|_| {
+        // Preserve the distinct missing-key and malformed-key errors.
+        let Ok(fields) =
+            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(content)
+        else {
+            return error(
                 ErrorCode::InvalidRequest,
                 "key rotation requires a JSON object",
-            )
-        })?;
-    let value = raw.get("key").ok_or_else(|| {
-        if has_rotation_proof(request) {
+            );
+        };
+        if fields.contains_key("key") {
+            invalid_rotation("the requested key cannot be read")
+        } else if has_rotation_proof(request) {
             invalid_rotation("key rotation requires the new key in its JSON body")
         } else {
             error(
@@ -231,8 +243,6 @@ fn key_in(content: &[u8], request: &HttpRequest) -> Result<Key, HttpResponse> {
             )
         }
     })?;
-    let key: Key = serde_json::from_value(value.clone())
-        .map_err(|_| invalid_rotation("the requested key cannot be read"))?;
     if let Some(object) = key.as_value() {
         if !public_key(object) {
             return Err(invalid_rotation(
@@ -246,7 +256,9 @@ fn key_in(content: &[u8], request: &HttpRequest) -> Result<Key, HttpResponse> {
             .as_ref()
             .filter(|_| object.proof.method() == &KeyProofingMethod::Httpsig)
             .filter(|jwk| gnap_crypto::PublicKey::is_builtin_for_httpsig(jwk))
-            && gnap_crypto::PublicKey::for_httpsig(jwk).is_err()
+            && !gnap_crypto::PublicKey::for_httpsig(jwk).is_ok_and(|verifier| {
+                gnap_crypto::httpsig::supports_parameters(object, verifier.algorithm())
+            })
         {
             return Err(invalid_rotation(
                 "the requested public key cannot be used with httpsig",
@@ -271,11 +283,12 @@ pub(super) fn resolved_binding_matches(
 }
 
 fn valid_resolved_key(resolved: &ResolvedTokenKey, jose: bool) -> bool {
-    if !public_key(&resolved.key) || !parameterless_proof(&resolved.key.proof) {
+    if !public_key(&resolved.key) {
         return false;
     }
     if jose_method(Some(&resolved.key)).is_some() {
         return jose
+            && parameterless_proof(&resolved.key.proof)
             && jose_public(&resolved.key)
                 .is_some_and(|public| public.algorithm() == resolved.verifier.algorithm());
     }
@@ -298,7 +311,10 @@ fn same_proof(previous: &Proof, replacement: &Proof) -> bool {
     if previous.method() != replacement.method() {
         return false;
     }
-    if parameterless_proof(previous) && parameterless_proof(replacement) {
+    if previous.method() != &KeyProofingMethod::Httpsig
+        && parameterless_proof(previous)
+        && parameterless_proof(replacement)
+    {
         return true;
     }
     previous == replacement

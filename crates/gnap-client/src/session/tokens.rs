@@ -85,8 +85,8 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// under their public JWKs before anything leaves. `presented` must be a
     /// public JWK by value of the session's method and an algorithm it takes,
     /// whose `kid` is the one of `replacement`, and for `jws` and `jwsd` whose
-    /// `alg` is too; the new key may use another algorithm than the old one. A
-    /// reference, another format, another proofing method or any proofing
+    /// `alg` is too. An explicit `httpsig` algorithm stays fixed on rotation. A
+    /// reference, another format, another proofing method or a changed proofing
     /// parameter, a private or symmetric member, a certificate or a mismatched
     /// `kid` is refused before anything is sent; these are the limits of this
     /// session.
@@ -138,8 +138,12 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         presented: &Key,
         now: u64,
     ) -> Result<AccessToken, ClientError> {
-        let (object, verifier) =
-            rotation::presentable(presented, replacement.as_ref(), self.session_proof())?;
+        let (object, verifier) = rotation::presentable(
+            presented,
+            replacement.as_ref(),
+            self.session_proof(),
+            self.protocol.key.as_ref(),
+        )?;
         let (index, manage) = self.managed(label)?;
         let previous_value = self.held_value(index)?;
         let (proof, current) = self.presentation(index)?;

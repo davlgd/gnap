@@ -341,19 +341,28 @@ impl<'de> Deserialize<'de> for IntrospectionResponse {
             }
             fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
                 let mut object = Map::<String, Value>::new();
-                while let Some((name, value)) = map.next_entry::<String, Value>()? {
-                    if object.insert(name, value).is_some() {
+                // Decode the binding directly. A JSON Value would discard
+                // repeated method parameters before the key visitor sees them.
+                let mut binding = None;
+                while let Some(name) = map.next_key::<String>()? {
+                    if name == "key" {
+                        if binding.is_some() {
+                            return Err(de::Error::duplicate_field("key"));
+                        }
+                        binding = Some(map.next_value::<Option<Key>>()?);
+                    } else if object.insert(name, map.next_value()?).is_some() {
                         return Err(de::Error::custom("duplicate introspection response field"));
                     }
                 }
                 match object.remove("active") {
-                    Some(Value::Bool(false)) if object.is_empty() => {
+                    Some(Value::Bool(false)) if object.is_empty() && binding.is_none() => {
                         Ok(IntrospectionResponse::Inactive)
                     }
                     Some(Value::Bool(true)) => {
-                        let token: ActiveIntrospection =
+                        let mut token: ActiveIntrospection =
                             serde_json::from_value(Value::Object(object))
                                 .map_err(de::Error::custom)?;
+                        token.key = binding.flatten();
                         token.validate().map_err(de::Error::custom)?;
                         Ok(IntrospectionResponse::Active(token))
                     }

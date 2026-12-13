@@ -60,7 +60,7 @@ pub use trust::TrustedAs;
 
 use gnap_client::{HttpTransport, sign_request};
 use gnap_crypto::{
-    PublicKey,
+    PublicKey, Verifier as _,
     jws::{DETACHED_JWS_HEADER, JwsKey, JwsMethod, JwsReplayMemory, verify_jws_request},
     proof::Signer,
     verify::{Expectations, NonceMemory, SignedRequest, verify_request_with_policy},
@@ -204,6 +204,12 @@ impl<'a, T: HttpTransport + ?Sized> Authorizer<'a, T> {
             return Err(AuthorizationError::Denied);
         }
         let value = presented_token(request)?;
+        if let Some(key) = self.identity.as_value().and_then(|rs| rs.key.as_value())
+            && (key.validate().is_err()
+                || !gnap_crypto::httpsig::supports_parameters(key, self.signer.algorithm()))
+        {
+            return Err(AuthorizationError::Unavailable);
+        }
         let before = clock();
         let metadata: RsDiscovery =
             self.send(HttpRequest::new("GET", self.trusted.discovery_endpoint()))?;
@@ -247,7 +253,8 @@ impl<'a, T: HttpTransport + ?Sized> Authorizer<'a, T> {
             .and_then(gnap_types::key::Key::as_value)
             .ok_or(AuthorizationError::Unavailable)?;
         if key.validate().is_err()
-            || matches!(&key.proof, gnap_types::key::Proof::Detailed { params, .. } if !params.is_empty())
+            || (key.proof.method() != &KeyProofingMethod::Httpsig
+                && matches!(&key.proof, gnap_types::key::Proof::Detailed { params, .. } if !params.is_empty()))
         {
             return Err(AuthorizationError::Unavailable);
         }
@@ -264,6 +271,11 @@ impl<'a, T: HttpTransport + ?Sized> Authorizer<'a, T> {
             Proof::Jose(_) => return Err(AuthorizationError::Unavailable),
         }
         .map_err(|_| AuthorizationError::Unavailable)?;
+        if matches!(proof, Proof::Httpsig)
+            && !gnap_crypto::httpsig::supports_parameters(key, verifier.algorithm())
+        {
+            return Err(AuthorizationError::Unavailable);
+        }
         policy.validate(&info)?;
         if !required_access
             .iter()

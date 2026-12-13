@@ -193,22 +193,31 @@ fn members(header_value: &str) -> Result<Vec<(String, Vec<u8>)>, DigestError> {
 /// no algorithm this library supports, or when a supported digest does not
 /// match the content.
 pub fn verify_content_digest(content: &[u8], header_value: &str) -> Result<(), DigestError> {
-    let mut seen = false;
+    verified_algorithms(content, header_value).map(drop)
+}
+
+/// Return the algorithms actually verified, so a GNAP profile can require
+/// a particular one without parsing the dictionary a second time.
+pub(crate) fn verified_algorithms(
+    content: &[u8],
+    header_value: &str,
+) -> Result<Vec<DigestAlgorithm>, DigestError> {
+    let mut verified = Vec::new();
     for (algorithm, received) in members(header_value)? {
         let Some(algorithm) = DigestAlgorithm::from_name(&algorithm) else {
             continue; // unknown algorithm: skip it, another one may match
         };
-        seen = true;
         let expected = algorithm.digest(content);
         if !bool::from(received.ct_eq(&expected)) {
             return Err(DigestError::Mismatch {
                 algorithm: algorithm.name(),
             });
         }
+        verified.push(algorithm);
     }
-    if seen {
-        Ok(())
-    } else {
+    if verified.is_empty() {
         Err(DigestError::UnsupportedAlgorithm(header_value.to_owned()))
+    } else {
+        Ok(verified)
     }
 }

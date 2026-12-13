@@ -175,6 +175,9 @@ impl<T: Serialize> Serialize for MethodOrObject<T> {
             Self::Named(m) => m.serialize(s),
             Self::Detailed { method, params } => {
                 use serde::ser::SerializeMap;
+                if params.contains_key("method") {
+                    return Err(serde::ser::Error::custom("duplicate method field"));
+                }
                 let mut map = s.serialize_map(Some(params.len() + 1))?;
                 map.serialize_entry("method", method)?;
                 for (k, v) in params {
@@ -204,9 +207,15 @@ where
                 Ok(MethodOrObject::Named(T::from(v.to_owned())))
             }
 
-            fn visit_map<M: MapAccess<'de>>(self, m: M) -> Result<Self::Value, M::Error> {
-                let mut obj: serde_json::Map<String, serde_json::Value> =
-                    Deserialize::deserialize(de::value::MapAccessDeserializer::new(m))?;
+            fn visit_map<M: MapAccess<'de>>(self, mut m: M) -> Result<Self::Value, M::Error> {
+                // Reading directly into a map would silently keep the last
+                // declaration of a proof algorithm or other parameter.
+                let mut obj = serde_json::Map::new();
+                while let Some((name, value)) = m.next_entry()? {
+                    if obj.insert(name, value).is_some() {
+                        return Err(de::Error::custom("duplicate method field"));
+                    }
+                }
                 let method = obj
                     .remove("method")
                     .ok_or_else(|| de::Error::custom("the `method` field is required"))?;

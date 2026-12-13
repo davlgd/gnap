@@ -194,3 +194,18 @@ fn http_loopback_is_an_explicit_discovery_deviation() {
         assert!(discovery.discovery_url_for_local_development().is_err());
     }
 }
+
+#[test]
+fn introspection_preserves_duplicate_proof_fields_for_validation() {
+    let raw = r#"{"active":true,"access":[],"iss":"https://as.example/gnap","key":{"proof":{"method":"httpsig","alg":"other","alg":"ed25519","content-digest-alg":"sha-256"},"jwk":{"alg":"EdDSA","kid":"a"}}}"#;
+    let err = serde_json::from_str::<IntrospectionResponse>(raw).unwrap_err();
+    assert!(err.to_string().contains("duplicate method field"), "{err}");
+    let valid = raw.replace(r#""alg":"other","#, "");
+    assert!(serde_json::from_str::<IntrospectionResponse>(&valid).is_ok());
+    for bad in [
+        r#"{"active":false,"key":null}"#,
+        r#"{"active":true,"access":[],"iss":"https://as.example/gnap","key":null,"key":"k"}"#,
+    ] {
+        assert!(serde_json::from_str::<IntrospectionResponse>(bad).is_err());
+    }
+}
