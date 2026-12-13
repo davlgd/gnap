@@ -166,9 +166,9 @@ Run [the SDK adapter](../tools/sdk_evidence.py) from a checkout with committed S
 python3 -B tools/sdk_evidence.py
 ```
 
-Each case links an exact test name, role, profile, precondition and assertion to the relevant sentence and keyword occurrences. The adapter checks these links against the pinned RFC inventory. A test can exercise part of a sentence or a stricter SDK rule.
+Each case links an exact test name, role, profile, precondition and assertion to the relevant sentence and keyword occurrences. The adapter checks occurrence IDs and keywords against the pinned RFC inventory. Sentence labels and roles come from a manually reviewed table. The tool does not compare them with the RFC text. A test can exercise part of a sentence or a stricter SDK rule.
 
-The adapter copies the recorded sources into a fresh build directory. It records the Git revision, source hashes, local environment and Rust harness output. Verification rejects stale inputs, failures, skipped cases and unexpected test names. It checks consistency only. A receipt is unsigned and anyone with write access could fabricate one.
+The adapter compares each input file byte for byte with the recorded Git revision and copies the sources into a fresh build directory. Local edits hidden by Git index flags or line-ending conversions can prevent a run. It records the Git revision, source hashes, local environment and Rust harness output. Verification rejects stale inputs, failures, skipped cases and unexpected test names. It checks consistency only. A receipt is unsigned and anyone with write access could fabricate one.
 
 Keep previous files unchanged when you rerun a case. These local runs leave the discovery history and [published report](REPORT.md) unchanged. They establish neither interoperability nor completion of an RFC clause.
 

@@ -57,6 +57,8 @@ These tools need Python 3.11 or newer, and no third-party package.
 
 `conformance_ledger.py check` is offline and read-only: it verifies the vendored RFC sources, the evidence receipts, and the generated inventory. Its `run-tests` command tests the ledger tooling itself, not GNAP. Its `discovery-tests` command runs six independent assertions on a discovery response: against the bundled synthetic fixture by default, or against a reviewed capture, which gives a dated observation of one server, not a proof of conformance. The [ledger guide](../conformance/README.md) explains the inventory, the applicability decisions, and the receipts.
 
+For an optional local check outside CI, run `python3 -B tools/sdk_evidence.py` with committed sources. It builds and runs six Rust tests in isolation and prints the path of a new receipt. Pass that path to `python3 -B tools/sdk_evidence.py --verify` on the same revision. The [SDK receipt](../conformance/README.md#local-sdk-assertions) records a local observation and cannot support claims in `evidence.json`.
+
 ## Applications
 
 Each application is a separate workspace with its own lockfile and tested toolchain, documented in its guide. Biscuit files needs Rust 1.98 and Unix, because its key files rely on Unix permission modes.
