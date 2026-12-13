@@ -86,9 +86,15 @@ jobs:
         # docs.rs builds the gnap crate.
         run: cargo doc --workspace --no-deps --all-features
 
+      - name: Install Node.js for the independent C.1 test peer
+        uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          install_args: node
+
       - name: Run the examples
         # They are documentation as much as code, so they must keep working.
         run: |
+          cargo run -p gnap-client --example c1_peer --locked
           cargo run -p gnap-as --example flow
           cargo test -p gnap-as --example jwk_client --locked
           cargo run -p gnap-as --example jwk_client --locked
