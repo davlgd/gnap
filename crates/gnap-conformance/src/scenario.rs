@@ -930,7 +930,10 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         .session
         .continuation()
         .map(gnap_types::message::Continue::effective_wait);
-    if managed || continuation.is_some() {
+    // If even the full pause cannot satisfy the wait, only a managed
+    // token gives cleanup work to do. Its DELETE can take more time.
+    let remaining = continuation.map(|wait| wait.saturating_sub(run.seconds_since_receipt()));
+    if managed || remaining.is_some_and(|delay| delay <= CLEANUP_WAIT) {
         // Cleanup waits before its first request, for at most CLEANUP_WAIT,
         // so that the wait never spends its network budget: until a second
         // no earlier request was signed at, so that a retried revocation
@@ -939,13 +942,9 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         let fresh = now
             .max(run.last_revocation.get().unwrap_or(0))
             .saturating_add(1);
-        let ready = continuation.map_or(fresh, |wait| {
-            let elapsed = run.seconds_since_receipt();
-            // The session also enforces a wall-clock deadline from the request.
-            fresh
-                .max(now.saturating_add(wait.saturating_sub(elapsed)))
-                .max(run.requested_at.saturating_add(wait))
-        });
+        let ready = fresh
+            .max(now.saturating_add(remaining.unwrap_or(0)))
+            .max(continuation.map_or(now, |wait| run.requested_at.saturating_add(wait)));
         run.clock.pause(ready.min(now.saturating_add(CLEANUP_WAIT)));
     }
     // A retry signed at the second of the revocation it retries would repeat

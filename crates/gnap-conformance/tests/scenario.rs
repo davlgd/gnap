@@ -682,10 +682,7 @@ fn cleanup_reports_when_the_continuation_wait_outlasts_its_budget() {
             assert_eq!(report.exit_code(), 0);
         } else {
             assert!(grant_delete.is_none());
-            assert_eq!(
-                clock.now(),
-                1_700_000_000 + limit + u64::from(crosses_second)
-            );
+            assert_eq!(clock.now(), 1_700_000_000 + u64::from(crosses_second));
             assert_eq!(finding.outcome, Outcome::Inconclusive);
             assert!(
                 finding.detail.contains("no grant DELETE"),
