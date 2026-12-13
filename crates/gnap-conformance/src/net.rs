@@ -278,7 +278,9 @@ impl<D: Destinations> Bounded<D> {
 
     /// A transport for the command-line lifecycle, with [`Limits::scenario`].
     /// Admit OPTIONS only for discovery. Its response has the same 32 KiB
-    /// bound as [`Limits::DIAGNOSTIC`]. Other bodies keep their 8 KiB limit.
+    /// bound as [`Limits::DIAGNOSTIC`]. Admit GET only for resource checks.
+    /// Those responses keep the status and checked headers but return an
+    /// empty body, regardless of size. Other bodies keep their 8 KiB limit.
     /// The caller still supplies the exact destinations and opts into
     /// HTTP loopback explicitly with `local`.
     pub const fn for_scenario(
@@ -364,9 +366,19 @@ impl<D: Destinations> Bounded<D> {
             || headers
                 .iter()
                 .any(|(n, v)| n.len() > limits.header_name || v.len() > limits.header_value)
-            || response
-                .content_length()
-                .is_some_and(|n| n > limits.response_body as u64)
+        {
+            return Err(());
+        }
+        if self.scenario && request.method == "GET" {
+            return Ok(HttpResponse {
+                status,
+                headers,
+                body: Vec::new(),
+            });
+        }
+        if response
+            .content_length()
+            .is_some_and(|n| n > limits.response_body as u64)
         {
             return Err(());
         }
@@ -684,6 +696,28 @@ mod tests {
             exchange("POST", true, answer(8192)).unwrap().body.len(),
             8192
         );
+    }
+
+    #[test]
+    fn only_scenario_reads_drop_the_resource_body() {
+        for size in [10, 10_240] {
+            let resource = exchange("GET", true, answer(size)).unwrap();
+            assert_eq!(resource.status, 200);
+            assert_eq!(resource.body.len(), 0);
+        }
+        let refused = exchange("GET", true, format!(
+            "HTTP/1.1 401 Unauthorized\r\nTransfer-Encoding: chunked\r\n\r\n2800\r\n{}\r\n0\r\n\r\n",
+            "x".repeat(10_240)
+        )).unwrap();
+        assert_eq!(refused.status, 401);
+        assert_eq!(refused.body.len(), 0);
+        let long_header = format!(
+            "HTTP/1.1 200 OK\r\nX-Large: {}\r\nContent-Length: 0\r\n\r\n",
+            "x".repeat(4097)
+        );
+        assert!(exchange("GET", true, long_header).is_err());
+        assert_eq!(exchange("GET", false, answer(10)).unwrap().body.len(), 10);
+        assert!(exchange("GET", false, answer(10_240)).is_err());
     }
 
     /// A caller's wait can't overflow the scenario's budget.
