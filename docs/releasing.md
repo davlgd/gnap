@@ -79,7 +79,7 @@ To publish by hand or to recover, use an order in which each crate's dependencie
 4. `gnap-subject`
 5. `gnap-client`
 6. `gnap-as`, `gnap-rs`, and `gnap-biscuit`
-7. `gnap-conformance`, whose tests run against `gnap-as`
+7. `gnap-conformance`, whose tests run against `gnap-as` and `gnap-rs`
 8. `gnap`, which re-exports all the others
 
 Recompute this order when the dependencies change, and check that each dependency is visible on the registry before you publish a crate that needs it. After the release, verify the versions, the package contents, and the docs.rs builds, then update the installation instructions and the [changelog](../CHANGELOG.md), and publish the release notes and the tag.

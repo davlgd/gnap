@@ -86,7 +86,7 @@ This SDK rejects other parameter sets and preserves the declaration on rotation.
 | Changing and revoking an approved grant   | Conditional; [§§5.3–5.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.3)                         | Required                           | **Implemented and tested** for the replacement policy, in the [lifecycle tests](../crates/gnap-as/tests/ongoing.rs) and the [demo](../apps/delegation-demo/src/ongoing_tests.rs). Old tokens stay valid while an interaction is pending.                                                                      |
 | API-specific rights                       | [§8](https://www.rfc-editor.org/rfc/rfc9635.html#section-8) defines the form; meaning is the deployment's | Required for each example          | **Partial**: reference and structured rights are modeled and tested, and the demo enforces two synthetic read rights. Not a generic policy engine.                                                                                                                                                            |
 | Client instance identifiers               | Optional; [§3.5](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.5)                                 | Deferred until a registration case | **Missing**: no dynamic identifier issuance.                                                                                                                                                                                                                                                                  |
-| Client-facing discovery                   | [§9](https://www.rfc-editor.org/rfc/rfc9635.html#section-9)                                               | Required                           | **Implemented and tested** for the server response, in the [interop tests](../crates/gnap-as/tests/interop.rs). No client discovery helper or §9.1 flow starting at the resource server.                                                                                                                      |
+| Client-facing discovery                   | [§9](https://www.rfc-editor.org/rfc/rfc9635.html#section-9)                                               | Required                           | **Implemented and tested** for [server metadata](../crates/gnap-as/tests/interop.rs), [client OPTIONS](../crates/gnap-client/tests/discovery.rs) and [RS-first discovery](#starting-at-a-protected-resource) with pinned URLs.                                                                                |
 | Resource-server discovery                 | Optional; [RFC 9767 §3.1](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.1)                        | Required                           | **Implemented and tested** for opaque tokens, in the [server tests](../crates/gnap-as/tests/rs.rs) and [`gnap-rs`](../crates/gnap-rs). It advertises `httpsig` only.                                                                                                                                          |
 | Authenticated token introspection         | Optional; [RFC 9767 §§3.2–3.3](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.2)                   | Required                           | **Implemented and tested for opaque key-bound tokens**, documented in the [resource-server SDK](resource-server-sdk.md). No bearer tokens, Biscuit introspection, or separately deployed resource server.                                                                                                     |
 | Resource-set registration                 | Optional; [RFC 9767 §3.4](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.4)                        | Required                           | **Implemented and tested** for opaque tokens, in the [store](../crates/gnap-as/tests/resource_sets.rs) and [handler](../crates/gnap-as/tests/resource_registration.rs) tests. References aren't credentials. No update, deletion, expiry, or durable catalogue.                                               |
@@ -109,6 +109,26 @@ With an inline `httpsig` JWK, [the client](../crates/gnap-client/tests/flow.rs) 
 The [management tests](../crates/gnap-as/tests/multiple_tokens.rs) pair each sibling with its own management credential. After deletion the AS drops that binding. A second signed DELETE gets the same HTTP 400 `invalid_client` response as a crossed credential pair. This is the SDK's repeat-delete policy for [§6.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-6.2).
 
 The [introspection tests](../crates/gnap-as/tests/rs.rs) compare structured and opaque rights exactly, including case and Unicode spelling. The deployment policy decides which RS may see which rights for an ordinary opaque token.
+
+### Starting at a protected resource
+
+The [local journey](../crates/gnap-conformance/tests/rs_first.rs) uses two simulated HTTPS origins. The RS signs a resource set registration with its own key. The AS resolves the resulting reference during simulated consent and issues a finite-lived, key-bound token. The RS permits a read and refuses a write. A fresh proof with the revoked token fails on the next read.
+
+Configure the resource URI and trusted grant endpoint together. Authenticate TLS and disable redirects and ambient credentials. Enforce response limits while reading from the network. The SDK's 8,192-byte discovery body and challenge field limits apply after the transport returns.
+
+Parse the 401 response with `ResourceChallenge::parse`. The [parser](../crates/gnap-client/tests/challenge.rs) accepts one GNAP challenge in one `WWW-Authenticate` field, with any subset of `as_uri`, `referrer` and `access`. Unknown, empty or repeated parameters fail. A bare challenge uses the caller's configured destination and rights. A conflicting URI ends the exchange.
+
+Use quoted URIs and comma-separated parameters as in [HTTP authentication](https://www.rfc-editor.org/rfc/rfc9110.html#section-11.2). The SDK declines the semicolon syntax in the [§9.1 example](https://www.rfc-editor.org/rfc/rfc9635.html#section-9.1) because semicolons can occur inside URIs.
+
+```http
+WWW-Authenticate: GNAP as_uri="https://as.example/tx", access="read", referrer="https://rs.example/doc"
+```
+
+Call `discover` on the pinned endpoint. The [client](../crates/gnap-client/tests/discovery.rs) requires HTTP 200, one JSON media type and an identical endpoint. Advertised capabilities are advisory. Use only methods your application recognizes.
+
+Review the rights and the disclosure of the resource URI before starting a grant. A reference can cover more than the attempted operation. Include it unchanged once in the chosen token's access list. `Session::start_from_challenge` sends a verified `referrer` as `Referer` on the initial POST only. The SDK leaves that header unsigned. The AS must make its own authorization decision.
+
+The example maps a revoked token to a fresh bare challenge, insufficient write rights to HTTP 403 and an unavailable introspection service to HTTP 503. These mappings are application policy. The exchange uses this SDK for all roles.
 
 ## Diagnostics and deployment
 
