@@ -114,6 +114,9 @@ class SdkExportTests(unittest.TestCase):
                 result.returncode = 101
                 result.stdout = result.stdout.replace(" ... ok", " ... FAILED", 1)
                 result.stdout += "\nprivate panic\n"
+                if "key_types" in command:
+                    # The other selected test passed. Panic text can imitate its status.
+                    result.stdout += "test explicit_httpsig_parameters_survive_key_rotation ... FAILED\n"
             elif "--lib" in command:
                 result.returncode = 101
                 result.stdout = "running 1 test\ntest private-name ... FAILED\n"
@@ -123,7 +126,9 @@ class SdkExportTests(unittest.TestCase):
         self.command("--export", failure="Cargo failed")
         receipt, = (sdk.ROOT / "conformance/runs").glob("sdk-*.json")
         self.assertIn(str(receipt.relative_to(sdk.ROOT)), self.diagnostic)
-        self.assertIn("private panic", receipt.read_text(encoding="utf-8"))
+        raw = json.loads(receipt.read_text(encoding="utf-8"))["results"]["gnap-as/key_types"]["stdout"]
+        self.assertIn("test explicit_httpsig_parameters_survive_key_rotation ... ok\n", raw)
+        self.assertIn("private panic\ntest explicit_httpsig_parameters_survive_key_rotation ... FAILED\n", raw)
         self.assertNotIn(str(sdk.ROOT), self.diagnostic)
         self.assertNotIn("private", self.diagnostic)
         self.assertIn("gnap-as/interop: Cargo failed (FAILED repeated_flags_are_distinct_from_malformed_requests)",
