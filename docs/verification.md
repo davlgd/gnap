@@ -29,6 +29,17 @@ cargo doc --workspace --no-deps --all-features --locked
 
 The workspace turns on clippy's `pedantic` and `nursery` groups, and CI fails on any warning. The tests read the [protocol vectors](../vectors) and the [state-machine model](../vectors/state-machine.json): exploring a finite set of sequences checks the chosen model and inputs, not every possible history. CI also runs every example, because they document the libraries as much as they test them.
 
+Run the examples separately. The workspace test command compiles examples but skips their embedded tests, including the independent checks of the client and AS in `jwk_client`.
+
+```bash
+cargo run -p gnap-as --example flow --locked
+cargo test -p gnap-as --example jwk_client --locked
+cargo run -p gnap-as --example jwk_client --locked
+cargo run -p gnap-biscuit --example file_access --locked
+cargo run -p gnap-crypto --example sign --locked
+echo '{"client":"example-client"}' | cargo run -p gnap-types --example lint --locked -- request
+```
+
 ## Minimum supported Rust version
 
 ```bash
