@@ -429,14 +429,17 @@ fn a_refused_client_leaves_the_scenario_inconclusive() {
         &plan("httpsig", "ES256", false, false),
         false,
     );
+    let detail = report
+        .findings
+        .iter()
+        .find(|f| f.id == "grant-request")
+        .unwrap()
+        .detail;
     assert!(
-        report
-            .findings
-            .iter()
-            .any(|f| f.id == "grant-request" && f.detail.contains("a GNAP error")),
-        "{}",
-        report.text()
+        detail.contains("a GNAP error") && !detail.contains("continuation"),
+        "{detail}"
     );
+    assert!(report.text().contains("resource read not requested"));
     assert_eq!(
         outcome(&report, "grant-request"),
         Some(Outcome::Inconclusive)
