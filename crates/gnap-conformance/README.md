@@ -8,7 +8,9 @@ Install the command with `cargo install gnap-conformance`, or add the library wi
 
 Run `gnap-conformance c1 --json` to check the client and authorization server in memory. Omit `--json` for text. The command accepts no endpoint or network options. Two sessions simulate approval and denial with a virtual clock and direct callbacks.
 
-Each ID names the case (`allow` or `deny`), role (`client` or `as`) and check. Both roles report the eight [Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1) features and a decision. A denial passes when the server returns `user_denied`, the client recognizes it and neither access nor identity is released. Missing observations stay inconclusive.
+Each ID names the case (`allow` or `deny`), role (`client` or `as`) and check. Both roles report the eight [Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1) features and a decision. Missing observations stay inconclusive.
+
+For denial, this scenario requires HTTP 400 and a JSON object whose only member is `error` with the code `user_denied`. The status is a local expectation. The server must withhold access and identity. The client must recognize the refusal and retain no usable access token, continuation, identifier or assertion.
 
 The scenario checks the final response for JSON and `Cache-Control: no-store`. On approval, it checks that the client can use the read token just before its local lifetime ends and stops at expiry. It makes no resource request. An invalid client proof can leave the server's decision inconclusive.
 
