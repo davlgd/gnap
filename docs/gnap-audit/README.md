@@ -46,25 +46,25 @@ Filter by membership in the role column. Shared rows count once for each party. 
 | RS | 30 | 18 | Challenges, authorization, delegation |
 | Signer | 46 | 43 | Explicit algorithms, request binding |
 | Verifier | 21 | 21 | Component coverage, key and replay checks |
-| Proof method | 8 | 4 | Method definition and key rotation |
-| Registrant | 7 | 4 | Extension and registry rules |
+| Proof method | 7 | 3 | Method definition and key rotation |
+| Registrant | 8 | 5 | Extension and registry rules |
 | API designer | 2 | 0 | Resource names and references |
 
 ### Review findings by category
 
 | Assessment | 9635 | 9767 | What the review established |
 | --- | ---: | ---: | --- |
-| Trace | 332 | 42 | A relevant implementation path exists. Verify each condition and refusal. |
+| Trace | 333 | 43 | A relevant implementation path exists. Verify each condition and refusal. |
 | Limited | 75 | 12 | A selected profile or caller obligation limits the behavior. |
 | Integration | 62 | 1 | The application, policy, trust configuration or deployment owns the decision. |
 | Model | 36 | 6 | A message or registry can represent the option. Execution remains unqualified. |
-| Review | 21 | 6 | An interpretation, applicability decision or runtime check remains open. |
+| Review | 19 | 5 | An interpretation, applicability decision or runtime check remains open. |
 | Gap | 8 | 2 | The selected SDK or demo lacks this path. Some gaps depend on optional features. |
-| Specification | 8 | 0 | A method designer or registry author owns the rule. |
+| Specification | 9 | 0 | A method designer or registry author owns the rule. |
 
 The matrix retains the original role and condition analysis except where this review found a change. The 611 occurrence IDs and their keywords match the pinned inventory. The 163 distinct sentence IDs cited in Rust and JSON files under the crates' test directories point to 191 rows. The three unknown IDs from the earlier audit no longer appear in this search.
 
-Only 41 rows name a candidate case or a historical observation. A test name, a comment and a source path are leads for a reviewer. Read the assertion and its controls before crediting any behavior.
+Only 52 rows name a candidate case or a historical observation. A test name, a comment and a source path are leads for a reviewer. Read the assertion and its controls before crediting any behavior.
 
 The [published report](../../conformance/REPORT.md) links six assertions to two discovery blocks from one historical capture. The [local SDK adapter](../../conformance/README.md#local-sdk-assertions) maps six Rust cases to ten occurrences in five other blocks. Both sets concern RFC 9635. Neither establishes profile completion or independent interoperability.
 
@@ -116,7 +116,7 @@ Review deployment risks separately. Use [RFC 9635 §§11–12](https://www.rfc-e
 | 9635 §§11.1–11.10 | Who protects transport, key material, randomness and token binding? | KEY, PROOF, TOKEN |
 | §§11.11–11.20 | Can hints, logos, redirects or session mix-ups impersonate a party? | CLIENT, WEB, DISC |
 | §§11.21–11.30 | How do rotation, timeouts, storage and consent interact? | ROTATE, WAIT, IDENTITY |
-| §§11.31–11.38 | What happens after replay, response loss or a blocked callback? | LIFE, PUSH, RS |
+| §§11.31–11.38 | What happens after replay, AS mix-up, conflicting key formats, response loss or a blocked callback? | LIFE, PUSH, RS, KEY, DISC |
 | §12 | Which claims or shared references let parties correlate people? | IDENTITY, RIGHTS |
 | 9767 §§6.1–6.6 | Who validates the proof and owns stale validation results? | METADATA, RS |
 | §§6.7–6.12 | Who can see, reissue or register which resources and keys? | REGISTER, DERIVE |
