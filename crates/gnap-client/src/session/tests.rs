@@ -474,3 +474,126 @@ fn a_valid_revocation_error_updates_continuation_without_discarding_tokens() {
 }
 
 mod receipt;
+
+#[test]
+fn malformed_token_lists_never_leave_the_session() {
+    use gnap_types::token::Cardinality;
+    let key = signer();
+    let mut list = request().access_token.unwrap();
+    list.tokens[0].label = Some("docs".into());
+    list.tokens.push(list.tokens[0].clone());
+    let mut missing = list.clone();
+    missing.cardinality = Cardinality::Multiple;
+    missing.tokens[0].label = None;
+    let mut repeated = list.clone();
+    repeated.cardinality = Cardinality::Multiple;
+    let mut empty = repeated.clone();
+    empty.tokens.clear();
+
+    for (tokens, reason) in [
+        (list, "Single"),
+        (missing, "label"),
+        (repeated, "duplicate label"),
+        (empty, "empty"),
+    ] {
+        let transport = Script::new(vec![
+            Ok(response(200, APPROVED)),
+            Ok(response(200, APPROVED)),
+        ]);
+        let mut session = Session::new(&transport, &key, ENDPOINT);
+        let invalid = GrantRequest {
+            access_token: Some(tokens.clone()),
+            ..request()
+        };
+        let result = session.start(&invalid, 0);
+        assert!(
+            matches!(&result, Err(ClientError::Usage(msg)) if msg.contains(reason)),
+            "{result:?}"
+        );
+        assert!(transport.seen.borrow().is_empty());
+        session.start(&request(), 0).unwrap();
+        let before = session.protocol.clone();
+        let changes = ContinueRequest {
+            access_token: Some(tokens),
+            ..ContinueRequest::default()
+        };
+        let result = session.modify_grant(&changes, 5);
+        assert!(
+            matches!(&result, Err(ClientError::Usage(msg)) if msg.contains(reason)),
+            "{result:?}"
+        );
+        assert_eq!(transport.seen.borrow().len(), 1);
+        assert_eq!(session.protocol, before);
+    }
+}
+
+#[test]
+fn extensions_cannot_inject_typed_fields_into_a_modification() {
+    let key = signer();
+    let transport = Script::new(vec![
+        Ok(response(200, APPROVED)),
+        Ok(response(200, APPROVED)),
+    ]);
+    let mut session = Session::new(&transport, &key, ENDPOINT);
+    session.start(&request(), 0).unwrap();
+    let before = session.protocol.clone();
+    for field in [
+        "client",
+        "interact_ref",
+        "existing_access_token",
+        "subject",
+        "user",
+        "interact",
+        "access_token",
+    ] {
+        let mut changes = ContinueRequest::default();
+        changes.extra.insert(field.into(), "shadow".into());
+        let result = session.modify_grant(&changes, 5);
+        assert!(
+            matches!(&result, Err(ClientError::Usage(msg)) if msg.contains(field)),
+            "{field} {result:?}"
+        );
+        assert_eq!(transport.seen.borrow().len(), 1);
+        assert_eq!(session.protocol, before);
+    }
+    let mut changes = ContinueRequest::default();
+    changes.extra.insert("custom".into(), "kept".into());
+    session.modify_grant(&changes, 5).unwrap();
+    assert_eq!(
+        transport.seen.borrow()[1].body.as_deref(),
+        Some(br#"{"custom":"kept"}"#.as_slice())
+    );
+}
+
+#[test]
+fn null_fields_in_errors_do_not_end_a_grant() {
+    let key = signer();
+    for field in [
+        "access_token",
+        "subject",
+        "instance_id",
+        "interact",
+        "continue",
+    ] {
+        let body = format!(r#"{{"error":"request_denied","{field}":null}}"#);
+        let transport = Script::new(vec![
+            Ok(response(200, APPROVED)),
+            Ok(response(400, &body)),
+            Ok(response(400, r#"{"error":"request_denied"}"#)),
+        ]);
+        let mut session = Session::new(&transport, &key, ENDPOINT);
+        session.start(&request(), 0).unwrap();
+        let before = session.protocol.clone();
+        let result = session.continue_grant(5);
+        assert!(
+            matches!(&result, Err(ClientError::Protocol(msg)) if msg.contains("error")),
+            "{field} {result:?}"
+        );
+        assert_eq!(session.protocol, before);
+        assert!(matches!(
+            session.continue_grant(5),
+            Err(ClientError::Server(_))
+        ));
+        assert!(session.continuation().is_none());
+    }
+}

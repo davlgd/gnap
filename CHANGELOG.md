@@ -18,6 +18,10 @@ The GNAP request verifier now requires SHA-256 in any `Content-Digest` field. Th
 
 Use `Session::with_continuation_clock` to enforce the wait from receipt on POST, PATCH and DELETE. Supply a monotonic clock, for example `move || origin.elapsed()` with `origin` set to `std::time::Instant::now()`. Without this clock, continue to wait from receipt yourself. Existing calls still use `now` for signing, expiry and the original wait check.
 
+Omit `access_token` instead of sending an empty array. A single token structure must contain exactly one entry. Arrays require distinct labels, including on partial approvals. These checks also apply when you construct messages in Rust. Keep typed fields out of extension maps. Send `interact_ref` on continuation only and `existing_access_token` on initial derivation only.
+
+Omit `error` on success. A null value fails decoding. An error accompanied by unrelated fields, even null, no longer closes the client session.
+
 ## 0.1.1
 
 All twelve SDK crates retain Rust 1.95 as their minimum. The optional Biscuit profile has a breaking API change in 0.1.1.

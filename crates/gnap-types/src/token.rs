@@ -108,19 +108,47 @@ impl Serialize for TokenRequest {
     }
 }
 
+// The SDK uses the same nonempty, labelled arrays in both directions.
+// A partial approval with one token still has one labelled entry.
+fn check_labels<'a>(
+    labels: impl ExactSizeIterator<Item = Option<&'a str>>,
+    section: &str,
+) -> Result<(), String> {
+    if labels.len() == 0 {
+        return Err("access_token: omit the field instead of sending an empty array".into());
+    }
+    let mut seen = HashSet::new();
+    for (i, label) in labels.enumerate() {
+        let label = label.ok_or_else(|| {
+            format!(
+                "access_token[{i}]: `label` is required for multiple tokens (RFC 9635 {section})"
+            )
+        })?;
+        if !seen.insert(label) {
+            return Err(format!(
+                "access_token[{i}]: duplicate label `{label}` (RFC 9635 {section})"
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Serialize for AccessTokenRequest {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self.cardinality {
+        match (self.cardinality, self.tokens.as_slice()) {
+            (Cardinality::Single, [token]) => token.serialize(s),
+            (Cardinality::Single, _) => Err(serde::ser::Error::custom(
+                "access_token: Single cardinality requires exactly one token",
+            )),
             // An array stays an array, even with a single element.
-            Cardinality::Multiple => self.tokens.serialize(s),
-            Cardinality::Single => self.tokens.first().map_or_else(
-                || {
-                    Err(serde::ser::Error::custom(
-                        "access_token: Single cardinality with no token",
-                    ))
-                },
-                |t| t.serialize(s),
-            ),
+            (Cardinality::Multiple, tokens) => {
+                check_labels(
+                    tokens.iter().map(|t| t.label.as_deref()),
+                    "§2.1.2 -> invalid_request",
+                )
+                .map_err(serde::ser::Error::custom)?;
+                tokens.serialize(s)
+            }
         }
     }
 }
@@ -151,26 +179,11 @@ impl<'de> Deserialize<'de> for AccessTokenRequest {
                 let tokens: Vec<TokenRequest> =
                     Deserialize::deserialize(de::value::SeqAccessDeserializer::new(s))?;
 
-                // §2.1.2: every entry MUST carry a label, and labels MUST be
-                // unique within the request.
-                let mut seen = HashSet::new();
-                for (i, t) in tokens.iter().enumerate() {
-                    match &t.label {
-                        None => {
-                            return Err(de::Error::custom(format!(
-                                "access_token[{i}]: `label` is required for a multiple \
-                                 token request (RFC 9635 §2.1.2 -> invalid_request)"
-                            )));
-                        }
-                        Some(l) if !seen.insert(l.as_str()) => {
-                            return Err(de::Error::custom(format!(
-                                "access_token[{i}]: duplicate label `{l}`; labels MUST be \
-                                 unique (RFC 9635 §2.1.2 -> invalid_request)"
-                            )));
-                        }
-                        _ => {}
-                    }
-                }
+                check_labels(
+                    tokens.iter().map(|t| t.label.as_deref()),
+                    "§2.1.2 -> invalid_request",
+                )
+                .map_err(de::Error::custom)?;
                 Ok(AccessTokenRequest {
                     cardinality: Cardinality::Multiple,
                     tokens,
@@ -291,8 +304,27 @@ pub struct AccessToken {
     pub flags: Vec<AccessTokenFlag>,
 
     /// Extension fields, kept as they are.
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "token_extensions")]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn token_extensions<S: Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    crate::message::serialize_extensions(
+        extra,
+        serializer,
+        &[
+            "value",
+            "label",
+            "manage",
+            "access",
+            "expires_in",
+            "key",
+            "flags",
+        ],
+    )
 }
 
 /// Access to a token's management API (§3.2.1).
@@ -612,16 +644,17 @@ impl std::error::Error for CardinalityError {}
 
 impl Serialize for AccessTokenResponse {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self.cardinality {
-            Cardinality::Multiple => self.tokens.serialize(s),
-            Cardinality::Single => self.tokens.first().map_or_else(
-                || {
-                    Err(serde::ser::Error::custom(
-                        "access_token: Single cardinality with no token",
-                    ))
-                },
-                |t| t.serialize(s),
-            ),
+        match (self.cardinality, self.tokens.as_slice()) {
+            (Cardinality::Single, [token]) => token.serialize(s),
+            (Cardinality::Single, _) => Err(serde::ser::Error::custom(
+                "access_token: Single cardinality requires exactly one token",
+            )),
+            // An array stays an array, even with a single element.
+            (Cardinality::Multiple, tokens) => {
+                check_labels(tokens.iter().map(|t| t.label.as_deref()), "§3.2.2")
+                    .map_err(serde::ser::Error::custom)?;
+                tokens.serialize(s)
+            }
         }
     }
 }
@@ -649,24 +682,8 @@ impl<'de> Deserialize<'de> for AccessTokenResponse {
                 let tokens: Vec<AccessToken> =
                     Deserialize::deserialize(de::value::SeqAccessDeserializer::new(s))?;
 
-                // §3.2.2: every token carries a unique label, echoed from the request.
-                let mut seen = HashSet::new();
-                for (i, t) in tokens.iter().enumerate() {
-                    match &t.label {
-                        None => {
-                            return Err(de::Error::custom(format!(
-                                "access_token[{i}]: `label` is required for multiple \
-                                 tokens (RFC 9635 §3.2.2)"
-                            )));
-                        }
-                        Some(l) if !seen.insert(l.as_str()) => {
-                            return Err(de::Error::custom(format!(
-                                "access_token[{i}]: duplicate label `{l}` (RFC 9635 §3.2.2)"
-                            )));
-                        }
-                        _ => {}
-                    }
-                }
+                check_labels(tokens.iter().map(|t| t.label.as_deref()), "§3.2.2")
+                    .map_err(de::Error::custom)?;
                 Ok(AccessTokenResponse {
                     cardinality: Cardinality::Multiple,
                     tokens,
