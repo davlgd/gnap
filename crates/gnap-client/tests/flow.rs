@@ -1393,33 +1393,93 @@ fn client_extensions_cannot_replace_the_key_or_identity() {
     use gnap_types::client::Client;
     use serde_json::json;
     let sk = signer();
-    let mut message: GrantRequest = serde_json::from_value(json!({
-        "client":{"key":"reference","example":true},
+    let display = json!({"name":"Example", "uri":"https://client.example", "custom":true});
+    let identity = json!({"key":"reference","example":true,"display":display});
+    let message: GrantRequest = serde_json::from_value(json!({
+        "client":identity,
         "access_token":{"access":["read"]}
     }))
     .unwrap();
     let wire = FakeAs::with(vec![APPROVED]);
     let mut session = Session::new(&wire, &sk, ENDPOINT);
-    for field in ["key", "class_id", "display"] {
-        let Client::ByValue(client) = &mut message.client else {
+    for field in ["key", "class_id", "display", "name", "uri", "logo_uri"] {
+        let mut bad = message.clone();
+        let Client::ByValue(client) = &mut bad.client else {
             unreachable!()
         };
-        client
-            .extra
-            .insert(field.into(), json!({"proof":"httpsig","jwk":{"d":"dummy"}}));
-        let error = session.start(&message, 1000).unwrap_err();
+        match field {
+            "name" | "uri" | "logo_uri" => {
+                let display = client.display.as_mut().unwrap();
+                display.extra.insert(field.into(), json!("/logo.png"));
+                assert!(serde_json::to_value(&display).is_err(), "{field}");
+            }
+            _ => {
+                client
+                    .extra
+                    .insert(field.into(), json!({"proof":"httpsig","jwk":{"d":"dummy"}}));
+            }
+        }
+        let error = session.start(&bad, 1000).unwrap_err();
         assert!(
             matches!(&error, ClientError::Usage(msg) if msg.contains(&format!("{field} cannot be supplied through extensions"))),
             "{error}"
         );
         assert!(wire.seen.borrow().is_empty());
-        let Client::ByValue(client) = &mut message.client else {
-            unreachable!()
-        };
-        client.extra.remove(field);
     }
     session.start(&message, 1000).unwrap();
     let sent: serde_json::Value =
         serde_json::from_slice(wire.seen.borrow()[0].body.as_ref().unwrap()).unwrap();
-    assert_eq!(sent["client"], json!({"key":"reference","example":true}));
+    assert_eq!(sent["client"], identity);
+}
+
+#[test]
+fn a_challenge_referrer_reaches_the_grant_post_with_each_proof() {
+    use gnap_client::challenge::ResourceChallenge;
+    use gnap_crypto::Es256Signer;
+    use serde_json::json;
+
+    let resource = "https://rs.example/doc?part=1";
+    let response = HttpResponse {
+        status: 401,
+        headers: vec![(
+            "WWW-Authenticate".into(),
+            format!(r#"GNAP referrer="{resource}""#),
+        )],
+        body: vec![],
+    };
+    let challenge = ResourceChallenge::parse(&response, resource, ENDPOINT).unwrap();
+    let signer = Es256Signer::generate("client").unwrap();
+    let jwk = signer.public_jwk().unwrap();
+    for proof in ["jws", "jwsd", "httpsig", "reference"] {
+        let key = if proof == "reference" {
+            json!("client-key")
+        } else {
+            json!({"proof":proof, "jwk":jwk})
+        };
+        let request = serde_json::from_value(json!({
+            "client":{"key": key}, "access_token":{"access":["dolphin-metadata"]}
+        }))
+        .unwrap();
+        let wire = FakeAs::with(vec![APPROVED]);
+        let mut session = Session::new(&wire, &signer, ENDPOINT);
+        let step = session
+            .start_from_challenge(&challenge, &request, 1000)
+            .unwrap();
+        assert!(matches!(step, Step::Approved(_)));
+        let calls = wire.seen.borrow();
+        assert_eq!(calls.len(), 1);
+        let sent = &calls[0];
+        assert_eq!(sent.method, "POST");
+        assert_eq!(sent.url, ENDPOINT);
+        assert_eq!(
+            sent.header_values("referer").collect::<Vec<_>>(),
+            [resource],
+            "{proof}"
+        );
+        match proof {
+            "jws" => assert_eq!(sent.header_value("content-type"), Some("application/jose")),
+            "jwsd" => assert!(sent.header_value("detached-jws").is_some()),
+            _ => assert!(sent.header_value("signature").is_some()),
+        }
+    }
 }

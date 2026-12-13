@@ -53,8 +53,15 @@ pub struct ClientDisplay {
     pub logo_uri: Option<String>,
 
     /// Extension fields, kept as they are.
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "display_extensions")]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn display_extensions<S: serde::Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    crate::message::serialize_extensions(extra, serializer, &["name", "uri", "logo_uri"])
 }
 
 impl ClientDisplay {

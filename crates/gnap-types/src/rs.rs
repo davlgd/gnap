@@ -5,7 +5,7 @@
 
 use crate::access::AccessItem;
 use crate::key::Key;
-use crate::message::{DiscoveryError, validate_discovery_endpoint};
+use crate::message::{DiscoveryError, present, validate_discovery_endpoint};
 use crate::token::TokenValue;
 use gnap_registry::{AccessTokenFlag, KeyProofingMethod, RsErrorCode, TokenFormat};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -299,12 +299,6 @@ impl ActiveIntrospection {
         }
         Ok(())
     }
-}
-
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
 }
 
 /// A token introspection decision. Inactive responses cannot carry other fields.

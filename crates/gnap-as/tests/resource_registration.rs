@@ -90,9 +90,9 @@ impl Nonces for References {
         Ok(format!("reference{}", self.0.get()))
     }
 }
-#[derive(Default)]
 struct Ownership {
     calls: Cell<usize>,
+    introspection_available: Cell<bool>,
 }
 impl ResourceRegistrationPolicy for Ownership {
     fn authorize(&self, rs: &ResolvedResourceServer, access: &[AccessItem]) -> bool {
@@ -103,6 +103,7 @@ impl ResourceRegistrationPolicy for Ownership {
             _ => return false,
         };
         access.iter().all(|right| matches!(right, AccessItem::Reference(name) if allowed.contains(&name.as_str())))
+            && self.introspection_available.get()
     }
 }
 type Server = AuthorizationServer<DenyGrants, NoClients, MemoryStorage, References>;
@@ -131,7 +132,10 @@ impl Fixture {
             nonces: MemoryStorage::new(),
             store: MemoryResourceSetStore::new(ResourceSetLimits::default()),
             references: References::default(),
-            policy: Ownership::default(),
+            policy: Ownership {
+                calls: Cell::new(0),
+                introspection_available: Cell::new(true),
+            },
         }
     }
     fn api(&self) -> ResourceServerApi<'_, Keys, NoIntrospection, MemoryStorage> {
@@ -335,6 +339,77 @@ fn opaque_registration_refuses_every_explicit_format_list_and_unknown_fields() {
         );
     }
     assert_eq!(fixture.references.0.get(), 0);
+}
+
+#[test]
+fn opaque_registration_requires_available_introspection_before_allocating_a_reference() {
+    // The deployment attests to availability for this RS. The opaque profile
+    // needs it even when the RS omits the flag or sets it to false (§3.4).
+    for required in [Some(true), Some(false), None] {
+        let fixture = Fixture::new();
+        let api = fixture.api();
+        let mut body = json!({"resource_server":"a","access":["folder"]});
+        if let Some(flag) = required {
+            body["token_introspection_required"] = json!(flag);
+        }
+        fixture.policy.introspection_available.set(false);
+        let first = request(&body, rs_a());
+        error(api.handle(&first, 1000), "invalid_access");
+        assert_eq!(fixture.policy.calls.get(), 1);
+        assert_eq!(fixture.references.0.get(), 0);
+        assert_eq!(fixture.store.lookup("rsr_reference1").unwrap(), None);
+
+        // Authentication spent the nonce. Retry the same bytes with a fresh
+        // proof after this RS gains access to introspection.
+        fixture.policy.introspection_available.set(true);
+        error(api.handle(&first, 1000), "invalid_resource_server");
+        assert_eq!(fixture.policy.calls.get(), 1);
+        assert_eq!(fixture.references.0.get(), 0);
+        let retry = request(&body, rs_a());
+        assert_eq!(retry.body, first.body);
+        assert_ne!(
+            retry.header_value("Signature-Input"),
+            first.header_value("Signature-Input")
+        );
+        let registered = success(api.handle(&retry, 1000));
+        assert_eq!(fixture.policy.calls.get(), 2);
+        assert_eq!(fixture.references.0.get(), 1);
+        assert_eq!(registered.resource_reference, "rsr_reference1");
+        assert_eq!(
+            registered.introspection_endpoint.as_deref(),
+            Some(INTROSPECT)
+        );
+        let stored = fixture
+            .store
+            .lookup(&registered.resource_reference)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.owner, RsId("canonical-a".into()));
+        assert_eq!(stored.access, vec![AccessItem::Reference("folder".into())]);
+    }
+}
+
+#[test]
+fn requesting_introspection_cannot_override_unsupported_formats() {
+    let fixture = Fixture::new();
+    let api = fixture.api();
+    let mut body = json!({
+        "resource_server":"a", "access":["folder"],
+        "token_introspection_required":true,
+        "token_formats_supported":gnap_registry::TokenFormat::REGISTERED
+    });
+    error(api.handle(&request(&body, rs_a()), 1000), "invalid_request");
+    assert_eq!(fixture.policy.calls.get(), 0);
+    assert_eq!(fixture.references.0.get(), 0);
+    body.as_object_mut()
+        .unwrap()
+        .remove("token_formats_supported");
+    let registered = success(api.handle(&request(&body, rs_a()), 1000));
+    assert_eq!(registered.resource_reference, "rsr_reference1");
+    assert_eq!(
+        registered.introspection_endpoint.as_deref(),
+        Some(INTROSPECT)
+    );
 }
 
 #[test]

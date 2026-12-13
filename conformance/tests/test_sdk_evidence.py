@@ -84,7 +84,30 @@ class SdkEvidenceTests(unittest.TestCase):
                     git("update-index", f"--no-{flag}", name)
                     self.assertEqual(sdk.inputs(root), after)
 
+            # Ordinary Git reads see replacement bytes. The SDK adapter must
+            # compare against the original blob even if status hides the edit.
+            git("update-index", "--skip-worktree", name)
+            (root / name).write_bytes(b"replacement")
+            original = git("rev-parse", f"HEAD:{name}")
+            git("replace", original, git("hash-object", "-w", name))
+            self.assertEqual(git("cat-file", "blob", f"HEAD:{name}"), "replacement")
+            self.assertEqual(git("status", "--porcelain"), "")
+            with self.assertRaisesRegex(sdk.ledger.LedgerError, "Source differs from commit"):
+                sdk.inputs(root)
+            git("replace", "-d", original)
+            (root / name).write_bytes(changed)
+            git("update-index", "--no-skip-worktree", name)
+            self.assertEqual(sdk.inputs(root), after)
+
             (root / "crates/new.rs").write_text("untracked", encoding="utf-8")
+            with self.assertRaisesRegex(sdk.ledger.LedgerError, "Commit SDK"):
+                sdk.inputs(root)
+
+            # Replacing HEAD can hide a staged addition from ordinary status.
+            git("add", "--", "crates/new.rs")
+            head = git("rev-parse", "HEAD")
+            git("replace", head, git("commit-tree", git("write-tree"), "-m", "replacement"))
+            self.assertEqual(git("status", "--porcelain"), "")
             with self.assertRaisesRegex(sdk.ledger.LedgerError, "Commit SDK"):
                 sdk.inputs(root)
 

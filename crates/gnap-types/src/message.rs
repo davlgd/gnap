@@ -169,7 +169,7 @@ pub struct GrantResponse {
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
-        deserialize_with = "present_error"
+        deserialize_with = "present"
     )]
     pub error: Option<GnapError>,
 
@@ -178,10 +178,10 @@ pub struct GrantResponse {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
-fn present_error<'de, D: Deserializer<'de>>(
+pub(crate) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<GnapError>, D::Error> {
-    GnapError::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 /// What is needed to continue the request (§3.1).
@@ -349,32 +349,89 @@ pub struct AsDiscovery {
     pub grant_request_endpoint: String,
 
     /// The interaction start modes supported.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
     pub interaction_start_modes_supported: Option<Vec<gnap_registry::InteractionStartMode>>,
 
     /// The interaction finish methods supported.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
     pub interaction_finish_methods_supported: Option<Vec<gnap_registry::InteractionFinishMethod>>,
 
     /// The key proofing methods supported.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
     pub key_proofs_supported: Option<Vec<gnap_registry::KeyProofingMethod>>,
 
     /// The Subject Identifier formats supported.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
     pub sub_id_formats_supported: Option<Vec<String>>,
 
     /// The assertion formats supported.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
     pub assertion_formats_supported: Option<Vec<gnap_registry::AssertionFormat>>,
 
     /// Whether the AS supports rotating a token-bound key (§6.1.1).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
     pub key_rotation_supported: Option<bool>,
 
     /// Extension fields, kept as they are.
-    #[serde(flatten)]
+    #[serde(
+        flatten,
+        deserialize_with = "discovery_extensions",
+        serialize_with = "write_discovery_extensions"
+    )]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn write_discovery_extensions<S: serde::Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serialize_extensions(extra, serializer, gnap_registry::AS_DISCOVERY_FIELDS)
+}
+
+fn discovery_extensions<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<serde_json::Map<String, serde_json::Value>, D::Error> {
+    struct Extensions;
+    impl<'de> de::Visitor<'de> for Extensions {
+        type Value = serde_json::Map<String, serde_json::Value>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("distinct discovery fields")
+        }
+        fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut fields = serde_json::Map::new();
+            while let Some((name, value)) = map.next_entry()? {
+                if fields.insert(name, value).is_some() {
+                    return Err(de::Error::custom("duplicate discovery field"));
+                }
+            }
+            Ok(fields)
+        }
+    }
+    deserializer.deserialize_map(Extensions)
 }
 
 /// An unusable endpoint in AS discovery (RFC 9635 §9, RFC 9767 §3.1).
