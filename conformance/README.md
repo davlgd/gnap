@@ -176,7 +176,7 @@ Keep previous files unchanged when you rerun a case. These local runs leave the 
 
 The [claims job](../.github/workflows/ci.yml) runs the six cases in a fresh build. It checks the export and adds the JSON to the job summary only on success. Share the JSON with a link to the run and its attempt.
 
-Check out the recorded revision. GitHub tests a temporary merge commit on pull requests. A normal clone can lack that commit. Fetch it by its SHA with `git fetch origin <revision>` while GitHub still keeps it. For lasting evidence, prefer a run on `main`. Use a fresh file for each run.
+Check out the recorded revision. A clone can lack the temporary pull request merge commit. Run `git fetch origin <revision>` with its SHA while available. Prefer `main` for lasting evidence. Use a fresh file each time.
 
 ```bash
 result=$(mktemp)
