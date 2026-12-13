@@ -19,6 +19,14 @@ def result(names):
 
 
 class SdkEvidenceTests(unittest.TestCase):
+    def test_empty_verify_path_never_starts_a_run(self):
+        with mock.patch.object(sys, "argv", ["sdk_evidence.py", "--verify", ""]), \
+                mock.patch.object(sdk, "run") as run, mock.patch.object(sys, "stderr") as errors:
+            code = sdk.main()
+        run.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertIn("Paths must be nonempty", str(errors.write.call_args_list))
+
     def test_only_the_expected_tests_count(self):
         names = ["first", "second"]
         good = result(names)

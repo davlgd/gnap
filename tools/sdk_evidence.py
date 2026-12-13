@@ -181,7 +181,7 @@ def main():
     parser.add_argument("--verify", help="Check a local receipt without executing Rust tests")
     args = parser.parse_args()
     try:
-        if args.verify:
+        if args.verify is not None:
             path = ledger.local_path(ROOT, args.verify)
             require(path.is_relative_to(ROOT / "conformance/runs"), "Expected a local receipt")
             receipt = ledger.read_json(path)
