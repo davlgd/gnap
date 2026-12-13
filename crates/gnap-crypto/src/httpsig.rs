@@ -3,10 +3,10 @@
 //! # Why the parameters line is built here
 //!
 //! The signature base ends with the line `"@signature-params": <value>`, where
-//! the value is exactly that of the `Signature-Input` field (RFC 9421 §2.5). A
-//! library that rebuilds this line from a parsed structure may reorder the
-//! parameters, and then produce a base different from the one the sender
-//! signed — which is what `httpsig` 0.0.26 does.
+//! the value is exactly that of the `Signature-Input` field (RFC 9421 §2.5).
+//! In `httpsig` 0.0.27, `HttpSignatureParams` formats parameters in a fixed
+//! order. If the sender used a different order, rebuilding the line with
+//! `Display` would change the signature base.
 //!
 //! So this line is serialized here and reused verbatim: on the way out as the
 //! `Signature-Input` value, on the way in as the received bytes. Signing and
