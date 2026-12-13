@@ -461,11 +461,14 @@ impl Case {
         self.client_assertion =
             (sent["subject"]["assertion_formats"] != json!(["id_token"])).then_some(false);
         let verified = local.verified.get() == 1;
-        if !public || (!verified && signature_nonces([(first, START)], &key["jwk"]).is_none()) {
+        // A different key can still verify the signature on this request.
+        let confirmed = public && verified;
+        if !confirmed && signature_nonces([(first, START)], &key["jwk"]).is_none() {
             self.client_algorithm = Some(false);
         }
         if !start
             || [
+                self.client_key,
                 self.client_algorithm,
                 self.client_proof,
                 self.client_finish,

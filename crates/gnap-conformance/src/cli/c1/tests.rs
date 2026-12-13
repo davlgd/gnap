@@ -1205,6 +1205,32 @@ fn repeated_request_members_cannot_establish_client_success() {
 }
 
 #[test]
+fn a_different_signing_key_does_not_make_its_signature_invalid() {
+    let report = exercise(Observe {
+        before: |request| {
+            assert_eq!(request.url, GRANT);
+            let mut sent = body(request);
+            let other = &keys().1;
+            sent["client"]["key"]["jwk"] = Value::Object(other.public_jwk().unwrap());
+            *request = gnap_client::sign_request(
+                HttpRequest::new("POST", GRANT).json_body(serde_json::to_vec(&sent).unwrap()),
+                other,
+                None,
+                START,
+            )
+            .unwrap();
+        },
+        ..UNCHANGED
+    });
+    both(&report, "client-jwk", Outcome::Failed);
+    both(&report, "client-ps256", Outcome::Inconclusive);
+    both(&report, "client-start", Outcome::Inconclusive);
+    both(&report, "as-jwk", Outcome::Inconclusive);
+    no_role_failure(&report, "-as-");
+    assert_eq!(report.summary.failed, 2);
+}
+
+#[test]
 fn extra_grant_fields_are_attributed_to_the_client() {
     fn add(request: &mut HttpRequest, edit: fn(&mut Value)) {
         if request.url == GRANT {
@@ -1243,7 +1269,10 @@ fn extra_grant_fields_are_attributed_to_the_client() {
     });
     both(&extra_key, "client-start", Outcome::Failed);
     both(&extra_key, "client-jwk", Outcome::Failed);
+    both(&extra_key, "as-jwk", Outcome::Passed);
+    both(&extra_key, "client-ps256", Outcome::Inconclusive);
     no_role_failure(&extra_key, "-as-");
+    assert_eq!(extra_key.summary.failed, 4);
 
     for before in changes {
         let report = exercise(Observe {
