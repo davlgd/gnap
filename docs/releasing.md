@@ -8,11 +8,13 @@ Publishing is a separate decision of the maintainer. Don't upload a package, cre
 
 Review the combined changes on `main` against the issues selected for the release. Ask an independent reviewer to challenge interactions between changes, including failure paths outside the individual diffs. For each additional fix, follow the [reporting and review process](../CONTRIBUTING.md#open-a-pull-request) and the [merge rules](../CONTRIBUTING.md#review-and-merge).
 
-Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval before creating the release commit and confirm who will push it.
+Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval of that revision and confirm who will push the release commit.
 
-In the release commit, set the version in all twelve crate manifests and the internal dependency requirements in the root `Cargo.toml`. Refresh the SDK lockfile and those of all three applications. Complete the [changelog](../CHANGELOG.md) entry for that version and check the version examples in the guides.
+Create the release commit directly on the approved `main` revision. If `main` advances before you can do so, repeat the combined review and obtain approval of the new revision. Before pushing, verify the release commit's parent. Never force a push past a concurrent change.
 
-Review the release commit as a new revision. Wait for its CI and run the package checks below on that commit. If the revision changes before the first upload, repeat the review and checks. After the first upload, a source change requires a new version and a new release commit. The maintainer decides separately when to [publish](#publish).
+In the release commit, set the version in all twelve crate manifests and the internal dependency requirements in the root `Cargo.toml`. Refresh the SDK lockfile and those of all three applications. Complete the [changelog](../CHANGELOG.md) entry and update any examples that name the version being replaced. Include those edits in the release commit.
+
+Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
 ## Choose the toolchain
 
@@ -71,9 +73,9 @@ To print the commands without running even the Cargo dry run, use `mise run --dr
 
 ## Publish
 
-Only the maintainer publishes. Record the full commit identifier with the review results. Immediately before publishing, including on each retry, check that `git rev-parse HEAD` matches that identifier and `git status --porcelain` prints nothing. Stop on any difference and return to the [release review](#review-the-release).
+Only the maintainer publishes. Before any upload, confirm that the [release review](#review-the-release), CI, [package checks](#check-the-package-contents), [upload review](#review-before-an-upload) and [rehearsal](#rehearse-the-release) passed for the same release commit. Record its full identifier with the results.
 
-Once those checks pass, the maintainer runs the publication task from that checkout.
+Immediately before publishing, including on each retry, check that `git rev-parse HEAD` matches that identifier and `git status --porcelain` prints nothing. On any mismatch, stop and restore the reviewed checkout. Once all checks pass, the maintainer runs the following task for the initial publication.
 
 ```bash
 mise run publish
@@ -81,7 +83,9 @@ mise run publish
 
 The task asks for confirmation, with *no* as the default, then runs `cargo publish --workspace --registry crates-io --locked`. It publishes the SDK members at the versions of their manifests, without the applications or a tag, and no other task triggers it.
 
-Workspace publication isn't atomic. If an upload or an index wait fails, check which versions reached crates.io before you retry, rather than rerunning the whole workspace. Resume only from the same reviewed commit. If a fix requires a source change, stop and prepare a new version of the workspace. Otherwise, publish the remaining crates one at a time with `cargo publish -p <crate> --registry crates-io --locked`, once their dependencies are on the registry. Never use `--no-verify` to get past a failing check.
+Workspace publication isn't atomic. If an upload or index wait fails, check which versions reached crates.io before retrying. Resume only from the same reviewed commit. Publish only the missing crates with `cargo publish -p <crate> --registry crates-io --locked` once their dependencies are available. Never use `--no-verify` to get past a failing check.
+
+If the sources must change after any crate was uploaded, stop. Record the incomplete version and uploaded crates in the [changelog](../CHANGELOG.md) for the next revision. The maintainer decides whether to yank those versions. Leave the incomplete release untagged and start a new [release review](#review-the-release) for a new workspace version and release commit.
 
 To publish by hand or to recover, use an order in which each crate's dependencies, development ones included, come first:
 
