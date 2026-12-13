@@ -233,7 +233,8 @@ with mock.patch.object(wire.socket, "getaddrinfo", return_value=[(0, 0, 0, 0, ("
                     with self.assertRaises(wire.CaptureError) as raised:
                         wire._run_worker(command, timeout=worker_timeout)
                     self.assertLess(time.monotonic() - started, 5)
-                    self.assertIsInstance(raised.exception.__cause__, subprocess.TimeoutExpired)
+                    cause = raised.exception.__cause__
+                    self.assertIsInstance(cause, subprocess.TimeoutExpired, getattr(cause, "stderr", None))
                     self.assertTrue(marker.exists(), "child never reached the selected exchange")
                     with self.assertRaises(ProcessLookupError):
                         os.kill(int(marker.read_text()), 0)
