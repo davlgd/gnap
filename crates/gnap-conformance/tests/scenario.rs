@@ -4631,6 +4631,7 @@ fn no_pending_claim_without_a_continuation() {
 struct Rounded {
     ms: Cell<u64>,
     wall_offset: u64,
+    pauses: Cell<u64>,
     stop_ms: u64,
 }
 impl Clock for Rounded {
@@ -4648,6 +4649,7 @@ impl Clock for Rounded {
         false
     }
     fn pause(&self, at: u64) {
+        self.pauses.set(self.pauses.get() + 1);
         self.ms.set(
             self.ms
                 .get()
@@ -4661,6 +4663,7 @@ impl Clock for Rounded {
 fn check_rounded_cleanup(managed: bool, stop_ms: u64, lifetime: u64, live: bool) {
     let clock = Rounded {
         ms: Cell::new(900),
+        pauses: Cell::new(0),
         wall_offset: 0,
         stop_ms,
     };
@@ -4757,6 +4760,7 @@ fn rounded_cleanup_grant_zero() {
 fn check_rounded_grant(wait: u64, expected: Option<u64>) {
     let clock = Rounded {
         ms: Cell::new(900),
+        pauses: Cell::new(0),
         wall_offset: 0,
         stop_ms: u64::MAX,
     };
@@ -4818,8 +4822,9 @@ fn rounded_cleanup_corrects_a_short_pause_within_budget() {
 fn check_offset_pause(wait: u64, revoke: bool) {
     let clock = Rounded {
         ms: Cell::new(0),
+        pauses: Cell::new(0),
         wall_offset: 100,
-        stop_ms: 1100,
+        stop_ms: if revoke { 100 } else { 1100 },
     };
     let (report, sent) = run_on(
         &clock,
@@ -4846,7 +4851,12 @@ fn check_offset_pause(wait: u64, revoke: bool) {
         paused <= 1000 * scenario::CLEANUP_WAIT,
         "cleanup paused for {paused} ms"
     );
-    assert_eq!(paused, if revoke { 5800 } else { 9800 });
+    assert_eq!(
+        clock.pauses.get(),
+        if revoke { 2 } else { 1 },
+        "unexpected pause count"
+    );
+    assert_eq!(paused, if revoke { 6800 } else { 9800 });
     assert_eq!(sent.len(), 1 + usize::from(revoke), "{sent:?}");
     if revoke {
         assert_eq!(sent[1].0, "DELETE");
