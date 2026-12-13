@@ -24,7 +24,7 @@ The [binary test](../crates/gnap-conformance/tests/cli.rs) checks the 36 identif
 
 | Check | Client | AS |
 | --- | --- | --- |
-| `start` | Requests redirect alone without extra fields and accepts a valid offer | Returns a usable redirect before releasing access or identity |
+| `start` | Sends one grant request for redirect alone without extra fields and accepts a valid offer | Returns a usable redirect before releasing access or identity |
 | `finish` | Requests redirect finish and presents the reference once | Builds a callback for the requested URI |
 | `sha256` | Rejects a changed hash, premature continuation and callback replay | Binds both nonces, the reference and the grant endpoint |
 | `httpsig` | Sends `httpsig` as a string and signs both POSTs with distinct nonces | Accepts both proofs and remembers their nonces |
@@ -36,7 +36,7 @@ The [binary test](../crates/gnap-conformance/tests/cli.rs) checks the 36 identif
 
 The CLI judges the AS offer from the response and local grant state. The offer requires HTTP 200, JSON, `Cache-Control: no-store`, a finish nonce and the expected continuation URI and credential.
 
-The scenario accepts no extension fields in the `interact` response. The client passes `start` only after accepting a valid offer. An invalid offer leaves that client check inconclusive. A client that sends nothing after setup or rejects a valid offer fails it.
+The scenario accepts no extension fields in the `interact` response. The client passes `start` only after accepting a valid offer. An invalid offer leaves that client check inconclusive. A client that sends no request after setup, sends more than one or rejects a valid offer fails it.
 
 The scenario waits until the first permitted continuation, so the redirect must still be usable then. At that time the client rejects an altered hash and refuses to continue without a valid callback. It accepts the genuine callback once and rejects a replay. Only then does it send the continuation.
 
