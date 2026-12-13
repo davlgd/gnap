@@ -2634,3 +2634,57 @@ fn an_interrupt_during_the_pending_response_suppresses_the_prompt() {
     );
     assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
 }
+
+#[test]
+fn refusing_only_grant_deletion_still_allows_the_prompt_and_poll() {
+    const CONTINUE: &str = "https://as.example/continue";
+    struct NoGrantDelete<'a>(&'a Admitted);
+    impl Admission for NoGrantDelete<'_> {
+        fn admit(&self, method: &'static str, url: &str) -> bool {
+            (method != "DELETE" || url != CONTINUE) && self.0.admit_same_origin(method, url)
+        }
+        fn clean_up(&self) {}
+    }
+    let admitted = Admitted::new(GRANT, false).unwrap();
+    admitted.allow("POST", GRANT);
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let server = server(true, false);
+    let transport = InMemory {
+        server: &server,
+        clock: &clock,
+        admitted: &admitted,
+        sent: RefCell::new(Vec::new()),
+        resource: live_tokens,
+        tamper: &untouched,
+    };
+    let prompts = Cell::new(0);
+    let report = scenario::lifecycle(
+        &transport,
+        &NoGrantDelete(&admitted),
+        &clock,
+        &|message| {
+            prompts.set(prompts.get() + 1);
+            let handle = message.rsplit('/').next().unwrap();
+            server.complete_interaction(handle, clock.now()).unwrap();
+        },
+        &plan("httpsig", "EdDSA", false, false),
+        false,
+    );
+    assert_eq!(prompts.get(), 1, "expected a prompt");
+    let sent = transport.sent.into_inner();
+    let methods: Vec<_> = sent
+        .iter()
+        .filter(|(_, uri, _)| uri == CONTINUE)
+        .map(|(method, _, _)| method.as_str())
+        .collect();
+    assert_eq!(methods, ["POST"], "{sent:?}");
+    assert_eq!(outcome(&report, "token-issued"), Some(Outcome::Passed));
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    let grant = report
+        .findings
+        .iter()
+        .find(|f| f.id == "grant-revocation")
+        .unwrap();
+    assert_eq!(grant.outcome, Outcome::Inconclusive);
+    assert!(grant.detail.contains("no grant DELETE"), "{}", grant.detail);
+}
