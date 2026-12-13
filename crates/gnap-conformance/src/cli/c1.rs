@@ -60,6 +60,10 @@ struct Observe {
     nonces: fn(Option<usize>) -> Option<usize>,
     finish_nonce: fn() -> Result<String, ProofError>,
     trial_result: ObserveTrial,
+    #[cfg(test)]
+    recorded: fn(&mut Vec<(HttpRequest, HttpResponse)>),
+    #[cfg(test)]
+    continued: fn(Result<Step, ClientError>, &HttpResponse) -> Result<Step, ClientError>,
 }
 
 type ObserveTrial = fn(Trial, Result<(), ClientError>) -> Result<(), ClientError>;
@@ -82,6 +86,10 @@ const UNCHANGED: Observe = Observe {
     nonces: std::convert::identity,
     finish_nonce: fresh_nonce,
     trial_result: |_, result| result,
+    #[cfg(test)]
+    recorded: |_| {},
+    #[cfg(test)]
+    continued: |result, _| result,
 };
 
 fn run_cases(started: u64, keys: Option<&(Ps256Signer, Ps256Signer)>, observe: Observe) -> Report {
@@ -95,6 +103,7 @@ fn run_cases(started: u64, keys: Option<&(Ps256Signer, Ps256Signer)>, observe: O
     }
     let mut report = Report::new("c1", "local-sdk-in-memory", started, findings);
     report.scope = "Selected local SDK checks with simulated consent and a single public JWK. \
+        A failure concerns a scenario requirement, which can be stricter than GNAP. \
         No browser, network, independent peer or certification.";
     report
 }
@@ -148,9 +157,9 @@ checks! {
     as_assertion => "as-id-token", "Issue one valid ID Token for this subject, client and interaction.",
         "Withhold assertions on denial.";
     client_decision => "client-decision", "Accept one read token with a known signing key until its expiry.",
-        "Recognize user_denied and retain no access token." => TOKEN, DENIAL;
+        "Recognize user_denied and retain neither usable access nor a continuation." => TOKEN, DENIAL;
     as_decision => "as-decision", "Return HTTP 200 with a client-bound read token and the lifetime set by local policy.",
-        "Return HTTP 400 with user_denied and no access or identity." => TOKEN, DENIAL;
+        "Return HTTP 400 with only the user_denied error and no access or identity." => TOKEN, DENIAL;
 }
 
 /// Import only the key presented in the grant. Observe successful PS256
@@ -373,6 +382,12 @@ impl Case {
         let pending = session.start(&request, START);
         let sent = self.initial(&local, &jwk, &nonce)?;
         let (reply, result) = self.redirect(&local, &mut session, pending, &sent)?;
+        // A last-wins JSON map cannot establish what identity the AS sent.
+        // Apply the same recursive ambiguity check to both final outcomes.
+        let Some(response) = final_object(&reply.body) else {
+            self.as_decision = Some(false);
+            return None;
+        };
         let at = now.get();
         let trust = Trust {
             as_endpoint: GRANT,
@@ -384,6 +399,7 @@ impl Case {
         let outcome = Final {
             session: &session,
             reply: &reply,
+            response,
             result,
             owner: &owner,
             at,
@@ -501,13 +517,18 @@ impl Case {
         }
 
         self.client_hash = Some(false);
-        if !validates_once(session, &callback, &uri, at, local.observe)
-            || local.messages.borrow().len() != 1
-        {
+        if !validates_once(session, &callback, &uri, at, local.observe) {
+            return None;
+        }
+        #[cfg(test)]
+        (local.observe.recorded)(&mut local.messages.borrow_mut());
+        if local.messages.borrow().len() != 1 {
             return None;
         }
         self.client_hash = Some(true);
         let result = session.continue_grant(at);
+        #[cfg(test)]
+        (local.observe.recorded)(&mut local.messages.borrow_mut());
         let messages = local.messages.borrow();
         self.client_finish = Some(false);
         let [(first, _), (second, reply)] = messages.as_slice() else {
@@ -544,13 +565,17 @@ impl Case {
             if !nonce_defect {
                 let remembered =
                     (local.observe.nonces)(local.server.storage().remembered_nonces().ok());
-                self.as_proof = Some(verified && remembered == Some(2));
+                let accepted = verified && remembered == Some(2);
+                // A failed recheck can hide a missing or repeated client nonce.
+                self.as_proof = (accepted || distinct == Some(true)).then_some(accepted);
             }
             self.as_algorithm = Some(self.as_key == Some(true) && verified);
         }
         if !valid || !reference || nonce_defect {
             return None;
         }
+        #[cfg(test)]
+        let result = (local.observe.continued)(result, reply);
         Some((reply.clone(), result))
     }
 
@@ -558,11 +583,11 @@ impl Case {
         let Final {
             session,
             reply,
+            response,
             result,
             owner,
             at,
         } = outcome;
-        let response = serde_json::from_slice::<Value>(&reply.body).unwrap_or_default();
         let issued = serde_json::from_value::<AccessToken>(response["access_token"].clone()).ok();
         self.as_decision = Some(
             reply.status == 200
@@ -584,7 +609,7 @@ impl Case {
         let identity = assertion_subject(&response["subject"])
             .and_then(|s| trust.verify_subject(&s, GRANT, audience, nonce, *at).ok());
         self.as_assertion = Some(identity.as_ref().is_some_and(|id| id.subject() == *owner));
-        // Field checks cannot detect a malformed envelope, e.g. a duplicate field.
+        // Field checks cannot detect every malformed envelope.
         // Attribute a bad subject to its own check even if it prevents parsing.
         if self.as_decision == Some(true)
             && serde_json::from_slice::<GrantResponse>(&reply.body).is_err()
@@ -636,11 +661,11 @@ impl Case {
         let Final {
             session,
             reply,
+            response,
             result,
             at,
             ..
         } = outcome;
-        let response = serde_json::from_slice::<Value>(&reply.body).unwrap_or_default();
         self.as_decision = Some(
             reply.status == 400
                 && reply.has_json_content_type()
@@ -656,18 +681,14 @@ impl Case {
                     && session.continuation().is_none(),
             );
         }
-        // A generic JSON value would silently keep the last of two subjects.
-        // Inspect each field independently, even on an invalid denial.
-        if !response.is_object() {
-            return;
-        }
-        if let Ok(fields) = serde_json::from_slice::<Disclosure>(&reply.body) {
-            self.as_subject = Some(!fields.subject.contains_key("sub_ids"));
-            self.as_assertion = Some(!fields.subject.contains_key("assertions"));
-        }
-        // Only a readable error establishes a refusal. A refusal can still
-        // leak identity beside the error.
-        if serde_json::from_slice::<Refusal>(&reply.body).is_err() {
+        let withheld = |field: &str| match response.get("subject") {
+            None => Some(true),
+            Some(subject) => Some(!subject.as_object()?.contains_key(field)),
+        };
+        self.as_subject = withheld("sub_ids");
+        self.as_assertion = withheld("assertions");
+        // A readable refusal can still leak identity beside the error.
+        if serde_json::from_value::<gnap_types::GnapError>(response["error"].clone()).is_err() {
             return;
         }
         self.client_subject = Some(
@@ -683,16 +704,13 @@ impl Case {
     }
 }
 
-#[derive(serde::Deserialize)]
-struct Disclosure {
-    #[serde(default)]
-    subject: serde_json::Map<String, Value>,
-}
-
-#[derive(serde::Deserialize)]
-struct Refusal {
-    #[serde(rename = "error")]
-    _error: gnap_types::GnapError,
+fn final_object(bytes: &[u8]) -> Option<Value> {
+    let raw = std::str::from_utf8(bytes).ok()?;
+    if !crate::rs_import::unambiguous(raw) {
+        return None;
+    }
+    let response: Value = serde_json::from_str(raw).ok()?;
+    response.is_object().then_some(response)
 }
 
 // Only the report can recover a partial subject. The session still receives
@@ -715,6 +733,7 @@ type ClientSession<'a> = Session<&'a Local<'a>, &'a Ps256Signer>;
 struct Final<'a> {
     session: &'a ClientSession<'a>,
     reply: &'a HttpResponse,
+    response: Value,
     result: Result<Step, ClientError>,
     owner: &'a str,
     at: u64,
@@ -747,7 +766,9 @@ fn signature_nonces<const N: usize>(
             &key,
             &Expectations {
                 now,
-                max_clock_skew: 0,
+                // Match the AS so both checks select the same signature
+                // when several candidates carry different creation times.
+                max_clock_skew: gnap_as::MAX_CLOCK_SKEW,
                 key_id: key.expected_key_id(),
             },
             &|nonce: &str, _: u64| {
