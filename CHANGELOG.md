@@ -20,9 +20,11 @@ Use `Session::with_continuation_clock` to enforce the wait from receipt on POST,
 
 Omit `access_token` instead of sending an empty array. A single token structure must contain exactly one entry. Arrays require distinct labels, including on partial approvals. These checks also apply when you construct messages in Rust. Keep typed fields out of extension maps, including those on continuations and their bound tokens. For continuation and management tokens, serialization rejects `key` and `manage` extensions, the `bearer` flag and repeated flags. Send `interact_ref` on continuation only and `existing_access_token` on initial derivation only.
 
+The `message-shape` diagnostic reports empty token arrays as an SDK profile failure. The separate `token_exchange` import checks labels and applies no minimum array length.
+
 Omit `error` on success. A null value fails decoding. An error accompanied by unrelated fields, even null, no longer closes the client session.
 
-A terminal grant error without continuation now leaves the session in `Finalized`. If you implement a grant handler, call `Grant::finalize_on_error` to close negotiation while preserving issued tokens. A failed grant deletion leaves the token's rotated signer available. Only an empty HTTP 204 confirms revocation.
+A terminal grant error without continuation now leaves the session in `Finalized`. If you implement a grant handler, call `Grant::finalize_on_error` to close negotiation while preserving issued tokens. On an approved grant, `Session::modify_grant` now returns `ClientError::Protocol` instead of `Step::Recoverable` if the AS answers `too_fast` with a continuation. The session keeps the previous continuation, which the AS may already have replaced. A failed grant deletion leaves the token's rotated signer available. Only an empty HTTP 204 confirms revocation.
 
 ## 0.1.1
 
