@@ -467,46 +467,141 @@ fn the_scenario_stays_within_its_admissions() {
     assert!(reads.windows(2).all(|pair| pair[1] > pair[0]), "{reads:?}");
 }
 
-/// A continuation on another origin is outside the scenario's profile: it
-/// is reported, and nothing goes there.
+/// A refused management URI must not block an admitted grant DELETE.
+/// With both destinations refused there is nothing to wait for.
 #[test]
 fn another_origin_is_never_followed() {
-    let server = AuthorizationServer::new(
-        Approve {
-            interact: false,
-            deny: false,
-        },
-        PresentedKey,
-        MemoryStorage::new(),
-        OsNonces,
-        Endpoints {
-            grant: GRANT.into(),
-            continuation: "https://elsewhere.example/continue".into(),
-            interaction: "https://as.example/interact".into(),
-            token_management: "https://elsewhere.example/manage".into(),
-        },
-    )
-    .with_jose_proofs(true);
-    let (report, sent) = run(&server, &plan("httpsig", "ES256", false, false), &|_| {});
-    assert_eq!(
-        outcome(&report, "destination-profile"),
-        Some(Outcome::Inconclusive),
-        "{}",
-        report.text()
-    );
-    assert_eq!(
-        report
+    for (continuation, allowed) in [
+        ("https://elsewhere.example/continue", false),
+        ("https://as.example/continue", true),
+    ] {
+        let server = AuthorizationServer::new(
+            Approve {
+                interact: false,
+                deny: false,
+            },
+            PresentedKey,
+            MemoryStorage::new(),
+            OsNonces,
+            Endpoints {
+                grant: GRANT.into(),
+                continuation: continuation.into(),
+                interaction: "https://as.example/interact".into(),
+                token_management: "https://elsewhere.example/manage".into(),
+            },
+        )
+        .with_jose_proofs(true);
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let start = clock.now();
+        let (report, sent) = run_on(
+            &clock,
+            &server,
+            &plan("httpsig", "ES256", false, false),
+            &|_| {},
+            live_tokens,
+            &untouched,
+        );
+        assert_eq!(
+            outcome(&report, "destination-profile"),
+            Some(Outcome::Inconclusive),
+            "{}",
+            report.text()
+        );
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .filter(|f| f.id == "destination-profile")
+                .count(),
+            1
+        );
+        assert!(
+            sent.iter().all(|(_, url, _)| !url.contains("elsewhere")),
+            "{sent:?}"
+        );
+        assert_eq!(report.exit_code(), 2);
+        assert_eq!(
+            outcome(&report, "token-cleanup"),
+            Some(Outcome::Inconclusive)
+        );
+        let grant = report
             .findings
             .iter()
-            .filter(|f| f.id == "destination-profile")
-            .count(),
-        1
+            .find(|f| f.id == "grant-revocation")
+            .unwrap();
+        let deletes: Vec<_> = sent
+            .iter()
+            .filter(|(method, _, _)| method == "DELETE")
+            .collect();
+        if allowed {
+            assert_eq!(deletes.len(), 1);
+            assert_eq!(deletes[0].1, continuation);
+            assert_eq!(grant.outcome, Outcome::Passed);
+        } else {
+            assert_eq!(deletes.len(), 0, "{deletes:?}");
+            assert_eq!(clock.now(), start);
+            assert_eq!(grant.outcome, Outcome::Inconclusive);
+            assert!(grant.detail.contains("no grant DELETE"), "{}", grant.detail);
+            assert!(
+                grant.detail.contains("may remain active"),
+                "{}",
+                grant.detail
+            );
+        }
+    }
+}
+
+/// A poll can replace an admitted continuation with a refused one. Cleanup
+/// still waits one second for a fresh token proof and retries the token DELETE.
+#[test]
+fn a_refused_replacement_only_stops_grant_cleanup() {
+    let server = server(true, false);
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let refused = Cell::new(false);
+    let (report, sent) = run_on(
+        &clock,
+        &server,
+        &plan("httpsig", "EdDSA", false, false),
+        &|message| {
+            let handle = message.rsplit('/').next().unwrap();
+            server.complete_interaction(handle, clock.now()).unwrap();
+        },
+        live_tokens,
+        &|request, forward| {
+            if request.method == "POST" && request.url == "https://as.example/continue" {
+                let mut body: serde_json::Value = serde_json::from_slice(&forward().body).unwrap();
+                body["continue"]["uri"] = "https://elsewhere.example/continue".into();
+                return json_answer(200, &body);
+            }
+            if request.method == "DELETE"
+                && request.url.starts_with("https://as.example/manage/")
+                && !refused.replace(true)
+            {
+                return HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: vec![],
+                };
+            }
+            forward()
+        },
     );
-    assert!(
-        sent.iter().all(|(_, url, _)| !url.contains("elsewhere")),
-        "{sent:?}"
-    );
-    assert_eq!(report.exit_code(), 2);
+    let deletes: Vec<_> = sent
+        .iter()
+        .filter(|(method, _, _)| method == "DELETE")
+        .collect();
+    assert_eq!(deletes.len(), 2, "{sent:?}");
+    assert!(deletes[0].1.starts_with("https://as.example/manage/"));
+    assert_eq!(deletes[0].1, deletes[1].1);
+    assert_eq!(deletes[1].2, deletes[0].2 + 1);
+    assert_eq!(outcome(&report, "token-cleanup"), Some(Outcome::Passed));
+    let grant = report
+        .findings
+        .iter()
+        .find(|f| f.id == "grant-revocation")
+        .unwrap();
+    assert_eq!(grant.outcome, Outcome::Inconclusive);
+    assert!(grant.detail.contains("no grant DELETE"), "{}", grant.detail);
 }
 
 /// A resource the scenario was asked to read but couldn't reach decides
@@ -2118,4 +2213,58 @@ fn cleanup_waits_from_receipt_of_a_slow_grant_or_poll_response() {
         assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
         assert_eq!(report.exit_code(), 0, "{}", report.text());
     }
+}
+
+/// A policy may refuse rotations and still allow both DELETE requests.
+#[test]
+fn a_refused_post_never_prevents_an_admitted_delete() {
+    struct DeleteOnly<'a>(&'a Admitted);
+    impl Admission for DeleteOnly<'_> {
+        fn admit(&self, method: &'static str, url: &str) -> bool {
+            method == "DELETE" && self.0.admit_same_origin(method, url)
+        }
+        fn clean_up(&self) {}
+    }
+    let admitted = Admitted::new(GRANT, false).unwrap();
+    admitted.allow("POST", GRANT);
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let refused = Cell::new(false);
+    let transport = InMemory {
+        server: &server(false, false),
+        clock: &clock,
+        admitted: &admitted,
+        sent: RefCell::new(Vec::new()),
+        resource: live_tokens,
+        tamper: &|request, forward| {
+            if request.method == "DELETE"
+                && request.url.starts_with("https://as.example/manage/")
+                && !refused.replace(true)
+            {
+                return HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: vec![],
+                };
+            }
+            forward()
+        },
+    };
+    let report = scenario::lifecycle(
+        &transport,
+        &DeleteOnly(&admitted),
+        &clock,
+        &|_| {},
+        &plan("httpsig", "EdDSA", false, false),
+        false,
+    );
+    assert_eq!(
+        outcome(&report, "destination-profile"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(
+        outcome(&report, "token-rotation"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(outcome(&report, "token-cleanup"), Some(Outcome::Passed));
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
 }

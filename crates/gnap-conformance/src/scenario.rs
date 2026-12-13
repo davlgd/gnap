@@ -372,6 +372,9 @@ struct Run<'a, T: HttpTransport> {
     session: Session<&'a T, Key>,
     plan: &'a Plan,
     admission: &'a dyn Admission,
+    /// Cleanup uses the current destinations, which a poll or rotation can replace.
+    grant_delete_refused: bool,
+    token_delete_refused: bool,
     clock: &'a dyn Clock,
     findings: Vec<Finding>,
     /// The token the scenario presents, and the key that presents it.
@@ -469,31 +472,61 @@ impl<T: HttpTransport> Run<'_, T> {
 
     /// Admits the exact continuation and management URIs the session holds.
     fn admit_held(&mut self) {
-        let now = self.clock.now();
-        let mut uris = Vec::new();
-        if let Some(continuation) = self.session.continuation() {
-            uris.push(continuation.uri.clone());
+        let mut outside_profile = false;
+        let mut delete_refused = |uri: &str| {
+            let post = self.admission.admit("POST", uri);
+            let delete = self.admission.admit("DELETE", uri);
+            outside_profile |= !post || !delete;
+            !delete
+        };
+        self.grant_delete_refused = self
+            .session
+            .continuation()
+            .is_some_and(|offer| delete_refused(&offer.uri));
+        // The plan requests a single token.
+        self.token_delete_refused = self
+            .session
+            .usable_tokens(self.clock.now())
+            .and_then(|tokens| tokens.first()?.manage.as_ref())
+            .is_some_and(|manage| delete_refused(&manage.uri));
+        if outside_profile && self.findings.iter().all(|f| f.id != "destination-profile") {
+            self.push(
+                "destination-profile",
+                Outcome::Inconclusive,
+                CONTINUATION,
+                "The AS named a continuation or management URI outside this scenario's \
+                 profile: another origin, or a form the bounded transport refuses. This \
+                 is a limit of the command line, not a deviation from the RFC.",
+            );
         }
-        for token in self.session.usable_tokens(now).unwrap_or_default() {
-            if let Some(manage) = &token.manage {
-                uris.push(manage.uri.clone());
-            }
-        }
-        for uri in uris {
-            let admitted = ["POST", "DELETE"]
-                .into_iter()
-                .all(|method| self.admission.admit(method, &uri));
-            if !admitted && self.findings.iter().all(|f| f.id != "destination-profile") {
-                self.push(
-                    "destination-profile",
-                    Outcome::Inconclusive,
-                    CONTINUATION,
-                    "The AS named a continuation or management URI outside this scenario's \
-                     profile: another origin, or a form the bounded transport refuses. This \
-                     is a limit of the command line, not a deviation from the RFC.",
-                );
-            }
-        }
+    }
+
+    /// Revoke a token still held after the scenario's own attempt.
+    fn cleanup_token(&mut self) {
+        // A retry signed at the second of the revocation it retries would repeat
+        // its proof: when the wall clock went back too far to wait it out, the
+        // scenario doesn't send it.
+        let retry_at = self.clock.now();
+        let repeats = self.last_revocation.get().is_some_and(|at| retry_at <= at);
+        let (outcome, detail) = if self.token_delete_refused {
+            (
+                Outcome::Inconclusive,
+                "The management URI is outside the scenario's profile. The token may remain active.",
+            )
+        } else if repeats {
+            (
+                Outcome::Inconclusive,
+                "The wall clock went back past the previous token revocation attempt. The \
+                 scenario couldn't sign a fresh proof and the token may remain active.",
+            )
+        } else {
+            let revoked = self.session.revoke_token(None, retry_at);
+            (
+                judged(&revoked),
+                "Only an HTTP 204 confirms revocation of the remaining token during cleanup.",
+            )
+        };
+        self.push("token-cleanup", outcome, REVOCATION, detail);
     }
 
     /// Remembers the token the session holds, to present it and to check it
@@ -627,6 +660,8 @@ pub fn lifecycle<T: HttpTransport>(
         session: Session::new(transport, Arc::clone(&key), plan.endpoint.as_str()),
         plan,
         admission,
+        grant_delete_refused: false,
+        token_delete_refused: false,
         clock,
         findings: Vec::new(),
         token: None,
@@ -1003,11 +1038,14 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
     let continuation = run
         .session
         .continuation()
+        .filter(|_| !run.grant_delete_refused)
         .map(gnap_types::message::Continue::effective_wait);
     // If even the full pause cannot satisfy the wait, only a managed
     // token gives cleanup work to do. Its DELETE can take more time.
     let remaining = continuation.map(|wait| wait.saturating_sub(run.seconds_since_receipt()));
-    if managed || remaining.is_some_and(|delay| delay <= CLEANUP_WAIT) {
+    if (managed && !run.token_delete_refused)
+        || remaining.is_some_and(|delay| delay <= CLEANUP_WAIT)
+    {
         // Cleanup waits before its first request, for at most CLEANUP_WAIT,
         // so that the wait never spends its network budget: until a second
         // no earlier request was signed at, so that a retried revocation
@@ -1030,28 +1068,8 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
             run.clock.pause(run.clock.now().saturating_add(1));
         }
     }
-    // A retry signed at the second of the revocation it retries would repeat
-    // its proof: when the wall clock went back too far to wait it out, the
-    // scenario doesn't send it.
-    let retry_at = run.clock.now();
-    let repeats = run.last_revocation.get().is_some_and(|at| retry_at <= at);
-    if managed && repeats {
-        run.push(
-            "token-cleanup",
-            Outcome::Inconclusive,
-            REVOCATION,
-            "The scenario couldn't sign a new proof to revoke the token it still held, since the \
-             wall clock went back past its revocation: the token may remain live.",
-        );
-    } else if managed {
-        let revoked = run.session.revoke_token(None, retry_at);
-        run.push(
-            "token-cleanup",
-            judged(&revoked),
-            REVOCATION,
-            "The scenario revoked the token it still held through its management API with 204, \
-             within the budget reserved for cleanup.",
-        );
+    if managed {
+        run.cleanup_token();
     }
     if let Some(wait) = continuation {
         // Token cleanup may itself have taken the remainder of the wait.
@@ -1076,6 +1094,13 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
             (judged(&revoked), detail)
         };
         run.push("grant-revocation", outcome, GRANT_REVOCATION, detail);
+    } else if run.grant_delete_refused {
+        run.push(
+            "grant-revocation",
+            Outcome::Inconclusive,
+            GRANT_REVOCATION,
+            "The continuation URI is outside the scenario's profile. The scenario sent no grant DELETE. The grant may remain active at the AS.",
+        );
     } else if run.obtained {
         run.push(
             "grant-revocation",
