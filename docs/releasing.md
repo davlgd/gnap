@@ -16,7 +16,7 @@ In the release commit, set the version in all twelve crate manifests and the int
 
 Keep the [installation instructions](getting-started.md#add-the-libraries-to-your-application) and registry examples on the published version until all twelve new crates are available on crates.io.
 
-Before pushing, verify the release commit's parent. Run the [local checks](../CONTRIBUTING.md#check-your-change) and the [application checks](verification.md#applications). The latter use `--locked` in each application workspace, so a stale application lockfile fails the check.
+Before pushing, verify the release commit's parent. Run the [local checks](../CONTRIBUTING.md#check-your-change) and the [application checks](verification.md#applications). The latter use `--locked` in each application workspace, so a stale application lockfile fails the check. Verify each command's result, since a later success in the loop can hide an earlier failure.
 
 Run `mise run lint:commits` while the release commit is ahead of `origin/main` and confirm its subject appears in the output. CI checks commit subjects only on pull requests. Never force a push past a concurrent change.
 
@@ -24,7 +24,7 @@ Review the release commit as a new revision. Wait for its CI and complete all th
 
 ## Choose the toolchain
 
-Workspace publishing needs Cargo 1.90 or newer, so the declared minimum, Rust 1.95, can run every command of this guide. The packaging workflow is tested with Cargo 1.98, which remains the recommended version. The [mise tasks](../mise.toml) below use the Cargo on your `PATH`, without installing a toolchain. The asset check needs Python 3.11 or newer.
+The SDK declares Rust 1.95 as its minimum. Workspace publishing needs Cargo 1.90 or newer. Use Rust 1.98 on Unix for the full release checks, including the [Biscuit files application](verification.md#applications). Cargo 1.98 is the tested version for packaging. The [mise tasks](../mise.toml) below use the Cargo on your `PATH`, without installing a toolchain. The asset check needs Python 3.11 or newer.
 
 ## Check the package contents
 
