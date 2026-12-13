@@ -54,12 +54,12 @@ Filter by membership in the role column. Shared rows count once for each party. 
 
 | Assessment | 9635 | 9767 | What the review established |
 | --- | ---: | ---: | --- |
-| Trace | 332 | 43 | A relevant implementation path exists. Verify each condition and refusal. |
-| Limited | 76 | 12 | A selected profile or caller obligation limits the behavior. |
-| Integration | 62 | 1 | The application, policy, trust configuration or deployment owns the decision. |
+| Trace | 329 | 43 | A relevant implementation path exists. Verify each condition and refusal. |
+| Limited | 77 | 12 | A selected profile or caller obligation limits the behavior. |
+| Integration | 63 | 1 | The application, policy, trust configuration or deployment owns the decision. |
 | Model | 36 | 6 | A message or registry can represent the option. Execution remains unqualified. |
 | Review | 18 | 5 | An interpretation, applicability decision or runtime check remains open. |
-| Gap | 9 | 2 | The selected SDK or demo lacks this behavior. Some gaps depend on optional features. |
+| Gap | 10 | 2 | The selected SDK or demo lacks this behavior. Some gaps depend on optional features. |
 | Specification | 9 | 0 | A method designer or registry author owns the rule. |
 
 The matrix retains the original role and condition analysis except where this review found a change. The 611 occurrence IDs and their keywords match the pinned inventory. The 163 distinct sentence IDs cited in Rust and JSON files under the crates' test directories point to 191 rows. The three unknown IDs from the earlier audit no longer appear in this search.
@@ -96,9 +96,13 @@ For PARAM, the old probe obtained tokens with missing or inconsistent parameters
 
 For WAIT, the [client tests](../../crates/gnap-client/src/session/tests/receipt.rs) install a monotonic receipt clock. A delayed response starts a new wait on arrival. The tests count transport calls for early POST, PATCH and DELETE requests. Callers must supply the clock to get this check in the session.
 
+The AS has a separate [wait check](https://www.rfc-editor.org/rfc/rfc9635.html#section-5-14). In 0.2.2, an early authenticated poll returns `too_fast`. An early POST with a wrong reference on a pending grant instead returns [`invalid_interaction`](https://github.com/davlgd/gnap/issues/107). Check that same request at the deadline, when the reference error is appropriate.
+
+The AS uses the stable continuation URI set in [`Endpoints`](../../crates/gnap-as/src/server.rs). The integrator supplies an absolute URI. [§3.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.1) also permits a different URI per request, an option this AS doesn't use.
+
 For credential isolation, the [introspection test](../../crates/gnap-as/tests/rs.rs) reports a continuation token as inactive. The [RS test](../../crates/gnap-rs/tests/authorize.rs) separately denies access on an inactive response. An integrated request with the same credential remains a separate check.
 
-The [CLI scenario tests](../../crates/gnap-conformance/tests/scenario.rs) distinguish a safe presentation deadline from the longer interval during which cleanup can still matter. They exercise interruptions, delayed replies and whole-second clocks. The [CLI](../../crates/gnap-conformance/README.md) polls without a finish callback. This leaves C.1 open.
+The [CLI scenario tests](../../crates/gnap-conformance/tests/scenario.rs) distinguish a safe presentation deadline from the longer interval during which cleanup can still matter. They exercise interruptions, delayed replies and whole-second clocks. The [0.2.2 CLI](https://github.com/davlgd/gnap/tree/870c362e375d9b8a90961ff140730d1b68b37a29/crates/gnap-conformance) polls without a finish callback. This leaves C.1 open at that revision.
 
 ### Discovery and the first protected read
 

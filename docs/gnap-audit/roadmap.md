@@ -2,9 +2,11 @@
 
 The [audit](README.md) records the baseline. The [backlog](backlog.md) gives the checks for each work item. Treat the versions below as proposals.
 
-Keep FLAG, PARAM, WAIT, GRANT, LIFE, TOKEN, KEY, PROOF, ROTATE, RIGHTS and DISC as regression checks for every release.
+Run FLAG, PARAM, WAIT, GRANT, LIFE, TOKEN, KEY, PROOF, ROTATE, RIGHTS and DISC for every release. Two continuation checks described below fail at the 0.2.2 baseline.
 
 ## 0.3.0 · Web-Based Redirection
+
+Correct both AS responses before the release check. WAIT requires [`too_fast` during the announced wait](https://github.com/davlgd/gnap/issues/107), even with a wrong reference. LIFE requires [`too_many_attempts` after approval](https://github.com/davlgd/gnap/issues/105) when a client reuses a reference with the current credential after the wait.
 
 Publish a [C.1 checklist](README.md#appendix-c-checklist) by role. Record the client subset and the [single JWK interpretation](../support-matrix.md#public-keys-and-management-credentials) next to the results.
 

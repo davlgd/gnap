@@ -8,9 +8,16 @@ Use the `work` column in the [matrix](matrix.csv) to locate a rule, then inspect
 | --- | --- | --- |
 | FLAG | One flag per token | A duplicate within one token gives `invalid_flag` without issuance. |
 | PARAM | A supported explicit signature and digest pair | Missing fields and conflicts fail even on signed input. |
-| WAIT | A poll at the deadline succeeds | With a receipt clock, early POST, PATCH and DELETE send nothing. |
+| WAIT | Poll at the deadline. Sign each call and use the exact continuation URI with a fresh token bound to the client key. | With a receipt clock, early POST, PATCH and DELETE send nothing. Check the AS separately below. |
 
-Keep these [0.2.2 regressions](README.md#what-changed-since-011) separate from the historical probes. Check error codes structurally. A diagnostic substring cannot establish which error a peer received.
+Keep the [0.2.2 checks](README.md#what-changed-since-011) separate from the historical probes. Check error codes structurally. A diagnostic substring cannot establish which error a peer received.
+
+### WAIT on the authorization server
+
+- Check the continuation credential and proof. An unknown grant, a retired token or a token for another purpose must give `invalid_continuation`. Refuse a continuation token at the resource server.
+- Require `too_fast` on early authenticated calls even with a wrong reference. Repeat at the deadline to isolate the reference check. [The early case fails in 0.2.2](https://github.com/davlgd/gnap/issues/107).
+- While pending, withhold access and identity. Check that each new offer rotates the credential and retires its predecessor. Without a new offer, stop calling and verify that further attempts get `invalid_continuation`.
+- Send the callback reference once. Check polling and callback responses against the grant state. Distinguish the stable URI used here from the optional per-request URI.
 
 ## EVIDENCE · Connect assertions to roles and conditions
 
