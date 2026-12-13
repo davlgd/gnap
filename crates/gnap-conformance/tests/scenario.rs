@@ -2322,6 +2322,11 @@ fn a_refused_post_never_prevents_an_admitted_delete() {
         outcome(&report, "token-rotation"),
         Some(Outcome::Inconclusive)
     );
+    assert!(
+        !report
+            .text()
+            .contains("replacement token may remain active")
+    );
     assert_eq!(outcome(&report, "token-cleanup"), Some(Outcome::Passed));
     assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
 }
@@ -3389,4 +3394,105 @@ fn unmanaged_survives_pause() {
 #[test]
 fn unmanaged_survives_skipped_pause() {
     check_unmanaged_after_pause(5, 11, true);
+}
+
+/// The AS commits a rotation, but the client cannot adopt the answer.
+/// If the grant DELETE also fails, expiry of the old value proves nothing
+/// about the replacement. A definite refusal has no such ambiguity.
+#[test]
+fn an_uncertain_rotation_survives_expiry_of_the_old_token() {
+    for (key, committed, delayed) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (false, true, true),
+    ] {
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let server = server(false, false);
+        let value_rotated = Cell::new(false);
+        let replacement = RefCell::new(None);
+        let (report, sent) = run_on(
+            &clock,
+            &server,
+            &plan("httpsig", "EdDSA", false, key),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method == "OPTIONS" {
+                    return forward();
+                }
+                if request.method == "DELETE" {
+                    return json_answer(400, &serde_json::json!({"error":"invalid_client"}));
+                }
+                if request.url == GRANT || (key && !value_rotated.replace(true)) {
+                    let mut body: serde_json::Value =
+                        serde_json::from_slice(&forward().body).unwrap();
+                    body["access_token"]["expires_in"] = 10.into();
+                    if request.url == GRANT {
+                        body["continue"]["wait"] = 10.into();
+                    }
+                    return json_answer(200, &body);
+                }
+                assert!(request.url.contains("/manage/"));
+                if !committed {
+                    return json_answer(400, &serde_json::json!({"error":"invalid_rotation"}));
+                }
+                let response = forward();
+                assert_eq!(response.status, 200);
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                if delayed {
+                    clock.pause(clock.now() + 10);
+                }
+                replacement.replace(Some(
+                    body["access_token"]["value"].as_str().unwrap().to_string(),
+                ));
+                assert!(
+                    body["access_token"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("manage")
+                        .is_some()
+                );
+                json_answer(200, &body)
+            },
+        );
+        assert_eq!(clock.now(), 1_700_000_010 + u64::from(delayed));
+        assert_eq!(
+            sent.iter().filter(|(m, _, _)| m == "DELETE").count(),
+            if delayed { 2 } else { 3 }
+        );
+        assert_eq!(
+            outcome(&report, "grant-revocation"),
+            Some(Outcome::Inconclusive)
+        );
+        let step = if key {
+            "key-rotation"
+        } else {
+            "token-rotation"
+        };
+        let expected = if committed {
+            Outcome::Failed
+        } else {
+            Outcome::Inconclusive
+        };
+        assert_eq!(outcome(&report, step), Some(expected));
+        if let Some(value) = replacement.into_inner() {
+            assert!(
+                server
+                    .storage()
+                    .lookup(GrantSelector::AccessToken(&value))
+                    .unwrap()
+                    .is_some()
+            );
+            assert!(!report.text().contains(&value));
+        } else {
+            assert!(!committed);
+        }
+        let warning = report
+            .findings
+            .iter()
+            .any(|f| f.detail.contains("replacement") && f.detail.contains("may remain active"));
+        assert_eq!(warning, committed, "{}", report.text());
+    }
 }

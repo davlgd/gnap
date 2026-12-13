@@ -302,6 +302,8 @@ const fn judged(result: &Result<impl Sized, ClientError>) -> Outcome {
     }
 }
 
+const UNCERTAIN_ROTATION: &str = "The scenario couldn't confirm rotation. A replacement token may remain active even if the previous token expires. Check its status at the AS.";
+
 const MAX_LINK_BYTES: usize = 2048;
 
 /// An interaction link fit to show an operator: HTTPS, or HTTP loopback in
@@ -410,7 +412,7 @@ struct Run<'a, T: HttpTransport> {
     admission: &'a dyn Admission,
     /// A poll or rotation can replace the current destinations.
     continuation_refused: Refused,
-    token_delete_refused: bool,
+    management_refused: Refused,
     clock: &'a dyn Clock,
     findings: Vec<Finding>,
     /// The token the scenario presents, and the key that presents it.
@@ -530,11 +532,11 @@ impl<T: HttpTransport> Run<'_, T> {
             .and_then(|token| token.management.as_deref())
             .map(refusals)
             .unwrap_or_default();
-        self.token_delete_refused = management.delete;
         let outside_profile = self.continuation_refused.post
             || self.continuation_refused.delete
             || management.post
             || management.delete;
+        self.management_refused = management;
         if outside_profile && self.findings.iter().all(|f| f.id != "destination-profile") {
             self.push(
                 "destination-profile",
@@ -545,6 +547,16 @@ impl<T: HttpTransport> Run<'_, T> {
                  is a limit of the command line, not a deviation from the RFC.",
             );
         }
+    }
+
+    /// Only an explicit refusal settles the outcome of an admitted
+    /// rotation whose answer we could not otherwise validate.
+    const fn uncertain_rotation(&self, result: &Result<AccessToken, ClientError>) -> bool {
+        !self.management_refused.post
+            && matches!(
+                result,
+                Err(ClientError::Transport(_) | ClientError::Protocol(_) | ClientError::Parse(_))
+            )
     }
 
     /// Recheck the lifetime after cleanup has spent its actual wait.
@@ -577,11 +589,11 @@ impl<T: HttpTransport> Run<'_, T> {
             .as_ref()
             .is_some_and(|held| held.lifetime_elapsed(self.clock));
         let repeats = self.last_revocation.get().is_some_and(|at| retry_at <= at);
-        let (outcome, detail) = if self.token_delete_refused {
+        let (outcome, detail) = if self.management_refused.delete {
             (
                 Outcome::Inconclusive,
                 if expired {
-                    "The management URI is outside the scenario's profile. The token had already expired."
+                    "The management URI is outside the scenario's profile. The last token accepted by the client had already expired."
                 } else {
                     "The management URI is outside the scenario's profile. The token may remain active."
                 },
@@ -597,7 +609,7 @@ impl<T: HttpTransport> Run<'_, T> {
             let detail = if revoked.is_ok() {
                 "The AS confirmed token revocation with HTTP 204."
             } else if expired {
-                "The scenario couldn't confirm token revocation. The token had already expired."
+                "The scenario couldn't confirm token revocation. The last token accepted by the client had already expired."
             } else {
                 "The scenario couldn't confirm token revocation. The token may remain active."
             };
@@ -744,7 +756,7 @@ pub fn lifecycle<T: HttpTransport>(
         plan,
         admission,
         continuation_refused: Refused::default(),
-        token_delete_refused: false,
+        management_refused: Refused::default(),
         clock,
         findings: Vec::new(),
         token: None,
@@ -975,6 +987,8 @@ pub fn lifecycle<T: HttpTransport>(
         ROTATION,
         if rotated.is_ok() {
             "The AS rotated the token's value, with the same rights, through its management API."
+        } else if run.uncertain_rotation(&rotated) {
+            UNCERTAIN_ROTATION
         } else {
             "The scenario couldn't confirm token rotation through a management API."
         },
@@ -1027,6 +1041,8 @@ pub fn lifecycle<T: HttpTransport>(
                         KEY_ROTATION,
                         if adopted {
                             "The AS bound the token to a new key of the same method and algorithm, proven by both keys."
+                        } else if run.uncertain_rotation(&changed) {
+                            UNCERTAIN_ROTATION
                         } else {
                             "The scenario couldn't confirm key rotation through a management API."
                         },
@@ -1091,7 +1107,7 @@ pub fn lifecycle<T: HttpTransport>(
         match &revoked {
             Ok(()) => "The AS confirmed token revocation with HTTP 204.",
             Err(ClientError::Usage(_)) if run.token.as_ref().is_some_and(|held| held.lifetime_elapsed(clock)) => {
-                "The client couldn't use a token management API. The scenario sent no token DELETE. The token had already expired."
+                "The client couldn't use a token management API. The scenario sent no token DELETE. The last token accepted by the client had already expired."
             }
             Err(ClientError::Usage(_)) => {
                 "The client couldn't use a token management API. The scenario sent no token DELETE. The token may remain active."
@@ -1150,7 +1166,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
     // If even the full pause cannot satisfy the wait, only a managed
     // token gives cleanup work to do. Its DELETE can take more time.
     let remaining = continuation.map(|wait| wait.saturating_sub(run.seconds_since_receipt()));
-    if (managed && !run.token_delete_refused)
+    if (managed && !run.management_refused.delete)
         || remaining.is_some_and(|delay| delay <= CLEANUP_WAIT)
     {
         // Cleanup waits before its first request, for at most CLEANUP_WAIT,
