@@ -768,6 +768,11 @@ fn cleanup_reports_when_the_continuation_wait_outlasts_its_budget() {
             .find(|f| f.id == "grant-revocation")
             .unwrap();
         assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+        assert!(report.findings.iter().any(|f| {
+            f.id == "token-revocation"
+                && f.detail
+                    .contains("confirmed token revocation with HTTP 204")
+        }));
         let grant_delete = sent.iter().find(|(method, uri, _)| {
             method == "DELETE" && uri.starts_with("https://as.example/continue")
         });
@@ -2435,5 +2440,60 @@ fn a_refused_continuation_never_prompts_or_waits_for_a_poll() {
                 Some(Outcome::Inconclusive)
             );
         }
+    }
+}
+
+#[test]
+fn token_cleanup_reports_whether_revocation_was_confirmed() {
+    for (status, expected) in [
+        (500, Outcome::Failed),
+        (400, Outcome::Inconclusive),
+        (204, Outcome::Passed),
+    ] {
+        let attempts = Cell::new(0);
+        let (report, _) = run_with(
+            &server(false, false),
+            &plan("httpsig", "EdDSA", false, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method != "DELETE"
+                    || !request.url.starts_with("https://as.example/manage/")
+                {
+                    return forward();
+                }
+                attempts.set(attempts.get() + 1);
+                match (attempts.get(), status) {
+                    (2, 204) => forward(),
+                    (2, 400) => json_answer(400, &serde_json::json!({"error":"invalid_client"})),
+                    _ => HttpResponse {
+                        status: 500,
+                        headers: vec![],
+                        body: vec![],
+                    },
+                }
+            },
+        );
+        assert_eq!(attempts.get(), 2);
+        let finding = |id: &str| report.findings.iter().find(|f| f.id == id).unwrap();
+        let cleanup = finding("token-cleanup");
+        assert_eq!(cleanup.outcome, expected, "{}", report.text());
+        assert_eq!(
+            cleanup.detail.contains("may remain active"),
+            status != 204,
+            "{}",
+            cleanup.detail
+        );
+        assert_eq!(
+            cleanup
+                .detail
+                .contains("confirmed token revocation with HTTP 204"),
+            status == 204,
+            "{}",
+            cleanup.detail
+        );
+        let first = finding("token-revocation");
+        assert_eq!(first.outcome, Outcome::Failed);
+        assert!(!first.detail.contains("204"), "{}", first.detail);
     }
 }

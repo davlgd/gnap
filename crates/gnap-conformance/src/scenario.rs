@@ -534,10 +534,12 @@ impl<T: HttpTransport> Run<'_, T> {
             )
         } else {
             let revoked = self.session.revoke_token(None, retry_at);
-            (
-                judged(&revoked),
-                "Only an HTTP 204 confirms revocation of the remaining token during cleanup.",
-            )
+            let detail = if revoked.is_ok() {
+                "The AS confirmed token revocation with HTTP 204."
+            } else {
+                "The scenario couldn't confirm token revocation. The token may remain active."
+            };
+            (judged(&revoked), detail)
         };
         self.push("token-cleanup", outcome, REVOCATION, detail);
     }
@@ -1012,8 +1014,11 @@ pub fn lifecycle<T: HttpTransport>(
         "token-revocation",
         judged(&revoked),
         REVOCATION,
-        "The AS revoked the token through its management API with 204. A refusal leaves the \
-         check inconclusive.",
+        if revoked.is_ok() {
+            "The AS confirmed token revocation with HTTP 204."
+        } else {
+            "The first attempt didn't confirm token revocation."
+        },
     );
     if let (Ok(()), Some(held)) = (&revoked, last) {
         let read = run.present(transport, &held, clock.now());
