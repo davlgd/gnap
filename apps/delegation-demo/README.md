@@ -66,6 +66,22 @@ The AS generates a dedicated assertion key in memory, separate from every HTTP p
 
 Every visitor shares one client key and one fictional subject. Its random opaque identifier stays stable only for this process and changes after restart; the `iss_sub` and ID Token name that same fictional subject. This isn't a general pairwise account store. Assertions expire after five minutes. Their `auth_time` represents the simulated authentication event at sandbox consent, not authentication of a real visitor. There are no accounts, login, independent identity provider, complete OpenID Provider or identity renewal/revocation workflow. This exercises the signed subject-assertion profile, not JWT access tokens, complete C1/C2 coverage or independent-vendor interoperability. Assertion expiration is separate from the resource token's twenty-minute lifetime. An unavailable verified identity at expiration isn't an outage or session revocation: the resource token remains usable under its own checks.
 
+### Test identity in Chromium
+
+Run the [browser test](tests/browser/identity.mjs) from the repository root with Node.js 26, npm, OpenSSL 3 or later and Rust. The first run downloads Playwright Core and its matching Chromium headless shell.
+
+```bash
+cd apps/delegation-demo
+export PLAYWRIGHT_BROWSERS_PATH="$PWD/target/playwright"
+npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
+node tests/browser/node_modules/playwright-core/cli.js install chromium --only-shell
+cargo test --locked --features browser-tests -- identity::tests::browser::identity_redirect --exact
+```
+
+Look for one passing test. Two browser contexts start separate sessions. One approves the request and sees the verified fictional identity. The other denies it and receives neither identity nor access. The test checks the AS response for `user_denied`. It also alters a hash, crosses callbacks between sessions and replays each return before continuation.
+
+The [fixture](src/identity/tests/browser.rs) serves the page, worker and protocol routes on loopback with preloaded resource references. Node terminates TLS with a fresh in-memory key. Chromium accepts this key for the test and the worker trusts its certificate. The system trust store stays unchanged. Both roles use this SDK with one registered client key and one fictional owner.
+
 ## External workbench clients
 
 External clients are disabled by default. To enable the separate workbench lifecycle, set `GNAP_EXTERNAL_CLIENTS` to a JSON array of at most eight objects: each object contains a `jwk` public RSA PS256 key and an exact `callback` URI ending in `/lifecycle/callback`. An empty array also disables this flow. Invalid configuration prevents startup; diagnostics identify the entry index without printing its contents. Supply public keys only: private JWK fields are rejected.
@@ -126,7 +142,7 @@ Restart discards keys, grants and sets and reruns the bounded bootstrap. Old ref
 
 ## Security and lifecycle limits
 
-The client accepts interaction callbacks for at most five minutes from each interaction response, or less if the AS announces a shorter duration. This local policy is separate from the AS's ten-minute interaction lifetime and the browser's twenty-minute session. It doesn't discard an already validated reference, revoke a grant or add a polling fallback after a refused callback. Start a fresh request if the finish window has elapsed. The callback HTTP handler keeps its generic error response rather than reflecting untrusted callback data. The SDK distinguishes client timeout, AS expiry and a callback clock value preceding the interaction response. It doesn't detect every intervening clock change; clock reliability remains the caller's responsibility. The [consumer regression](src/finish_timeout_tests.rs) uses the worker's session constructor and a real HTTP grant response; it advances the explicit callback clock to test acceptance at 299 seconds and refusal at 300. It doesn't wait five real minutes or exercise a browser callback over HTTP.
+The client accepts interaction callbacks for at most five minutes from each interaction response, or less if the AS announces a shorter duration. This local policy is separate from the AS's ten-minute interaction lifetime and the browser's twenty-minute session. It doesn't discard an already validated reference, revoke a grant or add a polling fallback after a refused callback. Start a fresh request if the finish window has elapsed. The callback HTTP handler keeps its generic error response rather than reflecting untrusted callback data. The SDK distinguishes client timeout, AS expiry and a callback clock value preceding the interaction response. It doesn't detect every intervening clock change; clock reliability remains the caller's responsibility. The [deadline tests](src/finish_timeout_tests.rs) advance the callback clock and check both the SDK and the lab's `/callback` route. A valid callback succeeds at 299 seconds and fails at 300. Both route checks inspect the trace before continuation.
 
 One ephemeral 2048-bit RSA key represents the client application; browser sessions are isolated client references, not independent cryptographic client owners. Three further, distinct ephemeral RSA keys identify RS1, RS2 and the reports RS. RS1 also uses its own key as the client of the downstream grant and resource request; the reports RS never acts as a client. Restart invalidates all keys, grants and tokens. No token values appear in the browser or application logs.
 
