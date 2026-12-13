@@ -544,11 +544,17 @@ impl<T: HttpTransport> Run<'_, T> {
         // its proof: when the wall clock went back too far to wait it out, the
         // scenario doesn't send it.
         let retry_at = self.clock.now();
+        // The wait for the grant may have outlasted the token.
+        let expired = self.session.usable_tokens(retry_at).is_none();
         let repeats = self.last_revocation.get().is_some_and(|at| retry_at <= at);
         let (outcome, detail) = if self.token_delete_refused {
             (
                 Outcome::Inconclusive,
-                "The management URI is outside the scenario's profile. The token may remain active.",
+                if expired {
+                    "The management URI is outside the scenario's profile. The token had already expired."
+                } else {
+                    "The management URI is outside the scenario's profile. The token may remain active."
+                },
             )
         } else if repeats {
             (
@@ -560,6 +566,8 @@ impl<T: HttpTransport> Run<'_, T> {
             let revoked = self.session.revoke_token(None, retry_at);
             let detail = if revoked.is_ok() {
                 "The AS confirmed token revocation with HTTP 204."
+            } else if expired {
+                "The scenario couldn't confirm token revocation. The token had already expired."
             } else {
                 "The scenario couldn't confirm token revocation. The token may remain active."
             };

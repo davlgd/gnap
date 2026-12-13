@@ -2874,3 +2874,84 @@ fn a_slow_notice_leaves_no_time_for_a_polling_sleep() {
     );
     assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
 }
+
+/// A managed token may expire during the pause before cleanup. A 204
+/// remains conclusive, but a refusal cannot make an expired token live.
+#[test]
+fn cleanup_checks_lifetime_after_the_pause() {
+    for (lifetime, blocked, confirmed) in [
+        (10, false, false),
+        (11, false, false),
+        (10, true, false),
+        (11, true, false),
+        (10, false, true),
+    ] {
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let start = clock.now();
+        let (report, sent) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("httpsig", "EdDSA", false, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method == "DELETE" && request.url.contains("/manage/") {
+                    return if confirmed {
+                        forward()
+                    } else {
+                        json_answer(400, &serde_json::json!({"error":"invalid_client"}))
+                    };
+                }
+                let response = forward();
+                if request.url != GRANT || request.method != "POST" {
+                    return response;
+                }
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                body["access_token"]["expires_in"] = lifetime.into();
+                body["continue"]["wait"] = 10.into();
+                if blocked {
+                    body["access_token"]["manage"]["uri"] =
+                        "https://elsewhere.example/manage/blocked".into();
+                }
+                INTERRUPTED.with(|flag| flag.set(true));
+                json_answer(200, &body)
+            },
+        );
+        INTERRUPTED.with(|flag| flag.set(false));
+        let deletes: Vec<_> = sent
+            .iter()
+            .filter(|(method, uri, _)| method == "DELETE" && uri.contains("/manage/"))
+            .map(|(_, _, at)| *at)
+            .collect();
+        assert_eq!(deletes.len(), usize::from(!blocked), "{sent:?}");
+        assert_eq!(clock.now(), start + 10);
+        if !blocked {
+            assert_eq!(deletes[0], start + 10);
+        }
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "token-cleanup")
+            .unwrap();
+        assert_eq!(
+            finding.outcome,
+            if confirmed {
+                Outcome::Passed
+            } else {
+                Outcome::Inconclusive
+            }
+        );
+        assert_eq!(
+            finding.detail.contains("may remain active"),
+            !confirmed && lifetime > 10,
+            "{}",
+            finding.detail
+        );
+        assert_eq!(
+            finding.detail.contains("expired"),
+            !confirmed && lifetime == 10
+        );
+        assert_eq!(finding.detail.contains("HTTP 204"), confirmed);
+    }
+}
