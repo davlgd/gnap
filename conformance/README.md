@@ -174,9 +174,9 @@ Keep previous files unchanged when you rerun a case. These local runs leave the 
 
 ## SDK results in CI
 
-The [claims job](../.github/workflows/ci.yml) runs the six cases in a fresh build. It checks the export and adds the JSON to the job summary only on success. Share the JSON with a link to the run and its attempt. The private receipt and logs can contain local paths, environment details and raw output.
+The [claims job](../.github/workflows/ci.yml) runs the six cases in a fresh build. It checks the export and adds the JSON to the job summary only on success. Share the JSON with a link to the run and its attempt.
 
-Check out the recorded revision, which can be a merge commit on a pull request. Use a fresh file for each run.
+Check out the recorded revision. GitHub tests a temporary merge commit on pull requests. A normal clone can lack that commit. Fetch it by its SHA with `git fetch origin <revision>` while GitHub still keeps it. For lasting evidence, prefer a run on `main`. Use a fresh file for each run.
 
 ```bash
 result=$(mktemp)
@@ -184,9 +184,11 @@ python3 -B tools/sdk_evidence.py --export > "$result"
 python3 -B tools/sdk_evidence.py --verify-export < "$result"
 ```
 
-To check a CI result offline, copy the JSON from the summary into a file. Preserve the indentation and final newline. Pass `--github-run` with the run ID and attempt from GitHub, for example `--github-run 125/2`. Without it, `--verify-export` expects a local result.
+The export writes the private receipt path to standard error. On failure it names each failed target and any selected tests the harness marked `FAILED`. It suppresses Cargo diagnostics and keeps harness output private because they can contain sensitive data. CI discards the receipt with the runner. For details, rerun locally without `--export` and inspect the receipt.
 
-The `sdk-observations-v1` format records the origin, Git revision, reviewed cases and their outcomes. Its `sources_sha256` hashes the adapter's sorted JSON map of repository paths to SHA-256 digests, including the runner, lockfile and pinned RFC sources. The verifier regenerates the expected text from the checkout and rejects any difference. It doesn't execute Rust tests or authenticate the run. To replay, run `--export` again and compare the results, allowing for the different origin.
+To check a CI result offline, copy the JSON from the summary into a UTF-8 file. Preserve the indentation and LF line endings, including the final newline. Pass `--github-run` with the run ID and attempt from GitHub, for example `--github-run 125/2`. Without it, `--verify-export` expects a local result.
+
+The `sdk-observations-v1` format records the origin, Git revision, reviewed cases and their outcomes. Its `sources_sha256` hashes the adapter's sorted JSON map of repository paths to SHA-256 digests, including the runner, lockfile and pinned RFC sources. The verifier regenerates the expected bytes from the checkout and rejects any difference. It doesn't execute Rust tests or authenticate the run. To replay, run `--export` again and compare the results, allowing for the different origin.
 
 These observations belong outside `receipts/` and `evidence.json`. They leave the discovery report unchanged.
 
