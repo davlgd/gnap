@@ -901,8 +901,11 @@ pub fn lifecycle<T: HttpTransport>(
         "token-rotation",
         judged(&rotated),
         ROTATION,
-        "The AS rotated the token's value, with the same rights, through its management API. \
-         Without a management API, or after a refusal, the check is inconclusive.",
+        if rotated.is_ok() {
+            "The AS rotated the token's value, with the same rights, through its management API."
+        } else {
+            "The scenario couldn't confirm token rotation through a management API."
+        },
     );
     run.admit_held();
     // A failed rotation keeps the token and the lifetime it had.
@@ -1014,10 +1017,12 @@ pub fn lifecycle<T: HttpTransport>(
         "token-revocation",
         judged(&revoked),
         REVOCATION,
-        if revoked.is_ok() {
-            "The AS confirmed token revocation with HTTP 204."
-        } else {
-            "The first attempt didn't confirm token revocation."
+        match &revoked {
+            Ok(()) => "The AS confirmed token revocation with HTTP 204.",
+            Err(ClientError::Usage(_)) => {
+                "The client couldn't use a token management API. The scenario sent no token DELETE. The token may remain active."
+            }
+            Err(_) => "The scenario couldn't confirm token revocation at this step.",
         },
     );
     if let (Ok(()), Some(held)) = (&revoked, last) {

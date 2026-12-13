@@ -2497,3 +2497,58 @@ fn token_cleanup_reports_whether_revocation_was_confirmed() {
         assert!(!first.detail.contains("204"), "{}", first.detail);
     }
 }
+
+#[test]
+fn an_unmanaged_token_reports_that_no_revocation_was_sent() {
+    let (report, sent) = run_with(
+        &server(false, false),
+        &plan("jwsd", "EdDSA", false, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if request.method != "POST" || request.url != GRANT {
+                return response;
+            }
+            let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            assert!(
+                body["access_token"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("manage")
+                    .is_some()
+            );
+            json_answer(200, &body)
+        },
+    );
+    assert_eq!(outcome(&report, "token-issued"), Some(Outcome::Passed));
+    assert!(
+        sent.iter().all(|(_, uri, _)| !uri.contains("/manage")),
+        "{sent:?}"
+    );
+    let rotation = report
+        .findings
+        .iter()
+        .find(|f| f.id == "token-rotation")
+        .unwrap();
+    assert_eq!(rotation.outcome, Outcome::Inconclusive);
+    assert!(
+        !rotation.detail.contains("AS rotated"),
+        "{}",
+        rotation.detail
+    );
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.id == "token-revocation")
+        .unwrap();
+    assert_eq!(finding.outcome, Outcome::Inconclusive);
+    assert!(
+        finding.detail.contains("no token DELETE") && finding.detail.contains("may remain active"),
+        "{}",
+        finding.detail
+    );
+    assert_eq!(outcome(&report, "token-cleanup"), None);
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+    assert_eq!(report.exit_code(), 2);
+}
