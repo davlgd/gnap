@@ -201,22 +201,28 @@ fn extend_server_wait(app: &App) {
         .unwrap();
 }
 
-/// A refusal the grant survives, such as `too_fast`, reaches the browser as
-/// an error: the session isn't approved, and once the new wait has passed,
-/// the next continuation is.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_too_fast_continuation_is_an_error_not_an_approval() {
+async fn ready_session() -> (App, Router, String, String) {
     let (app, router, origin) = lab(SESSION_LIFETIME).await;
     let id = start(&router, &origin).await;
     let finish = dispatch(&app, id.clone(), "approve".into()).await.unwrap();
-    dispatch(
+    let ready = dispatch(
         &app,
         id.clone(),
         format!("callback:{}", finish["redirect"].as_str().unwrap()),
     )
     .await
     .unwrap();
+    assert_eq!(ready["state"], "ready");
+    assert_eq!(ready["continuation_open"], true);
+    (app, router, origin, id)
+}
 
+/// A refusal the grant survives, such as `too_fast`, reaches the browser as
+/// an error: the session isn't approved, and once the new wait has passed,
+/// the next continuation is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_too_fast_continuation_is_an_error_not_an_approval() {
+    let (app, router, origin, id) = ready_session().await;
     extend_server_wait(&app);
     let wait =
         |view: Value| Duration::from_secs(view["continuation_wait_seconds"].as_u64().unwrap());
@@ -230,11 +236,59 @@ async fn a_too_fast_continuation_is_an_error_not_an_approval() {
     let view = status(&router, &origin, Some(&id)).await;
     assert_eq!(view["state"], "ready", "{view}");
     assert_eq!(view["token_present"], false, "{view}");
+    assert_eq!(view["continuation_open"], true);
+    assert!(view["continuation_wait_seconds"].as_u64().unwrap() > 0);
 
     tokio::time::sleep(wait(view)).await;
     let (code, approved) = post(&router, &origin, &id, "continue").await;
     assert_eq!(code, StatusCode::OK, "{approved}");
     assert_eq!(approved["token_present"], true, "{approved}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn terminal_poll_refusal_closes_continuation() {
+    let (app, router, origin, id) = ready_session().await;
+    let grant = only_grant(&app);
+    app.storage.remove(grant.id, grant.revision).unwrap();
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+
+    let (code, refused) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{refused}");
+    let view = status(&router, &origin, Some(&id)).await;
+    let outcome = &view["trace"]["attempts"][1]["outcome"];
+    assert_eq!(outcome["body"]["error"], "invalid_continuation", "{view}");
+    assert_eq!(view["continuation_open"], false);
+    assert_eq!(view["continuation_wait_seconds"], 0);
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("invalid_continuation")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn terminal_modification_refusal_closes_continuation_but_keeps_rights() {
+    let (app, router, origin, id) = ready_session().await;
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, approved) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::OK, "{approved}");
+    assert_eq!(approved["state"], "approved");
+    assert_eq!(approved["continuation_open"], true);
+
+    // On an approved grant the AS returns too_fast without a new continuation.
+    extend_server_wait(&app);
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, refused) = post(&router, &origin, &id, "downscope").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{refused}");
+    let view = status(&router, &origin, Some(&id)).await;
+    let outcome = &view["trace"]["attempts"][2]["outcome"];
+    assert_eq!(outcome["body"]["error"], "too_fast", "{view}");
+    assert_eq!(view["continuation_open"], false);
+    assert_eq!(view["continuation_wait_seconds"], 0);
+    assert_eq!(view["rights"], approved["rights"]);
+    assert_eq!(view["token_present"], true);
+    assert!(refused["error"].as_str().unwrap().contains("too_fast"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
