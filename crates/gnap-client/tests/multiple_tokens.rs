@@ -115,7 +115,7 @@ fn labels(session: &Session<&FakeAs, &Ps256Signer>, now: u64) -> Vec<Option<Stri
         .collect()
 }
 
-/// GNAP-9635-§3.2.2-M01 — "The AS MAY refuse to issue one or more of the
+/// GNAP-9635-§3.2.2-Y02 — "The AS MAY refuse to issue one or more of the
 /// requested access tokens for any reason. In such cases, the refused token is
 /// omitted from the response, and all of the other issued access tokens are
 /// included in the response under their respective requested labels."
