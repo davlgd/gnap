@@ -117,3 +117,43 @@ fn supplied_security_headers_are_rejected_even_without_a_token() {
         }
     }
 }
+
+#[test]
+fn checked_signing_covers_authorization_and_reports_the_original_key_error() {
+    use gnap_client::sign_request_with_key;
+    use gnap_types::key::KeyObject;
+
+    let signer = signer();
+    let key: KeyObject = serde_json::from_value(serde_json::json!({
+        "proof":"httpsig", "jwk":signer.public_jwk().unwrap()
+    }))
+    .unwrap();
+    let token = TokenValue::new("example-token").unwrap();
+    let sign = |key: &KeyObject| {
+        sign_request_with_key(
+            HttpRequest::new("GET", URL),
+            &signer,
+            key,
+            Some(&token),
+            NOW,
+        )
+    };
+    let mut request = sign(&key).unwrap();
+    assert_eq!(
+        request.header_value("Authorization"),
+        Some("GNAP example-token")
+    );
+    assert!(verifies(&request, &RefCell::default()));
+    request
+        .headers
+        .iter_mut()
+        .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+        .unwrap()
+        .1 = "GNAP other".into();
+    assert!(!verifies(&request, &RefCell::default()));
+
+    let mut missing = key;
+    missing.jwk = None;
+    let cause = missing.validate().unwrap_err().to_string();
+    assert!(matches!(sign(&missing), Err(ClientError::Usage(reason)) if reason == cause));
+}

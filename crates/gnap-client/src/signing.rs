@@ -64,7 +64,8 @@ pub fn sign_request_with_key(
 ) -> Result<HttpRequest, ClientError> {
     use gnap_crypto::verify::{Expectations, verify_request};
     let usage = |reason: &str| ClientError::Usage(format!("key: {reason}"));
-    key.validate().map_err(|e| usage(&e.to_string()))?;
+    key.validate()
+        .map_err(|e| ClientError::Usage(e.to_string()))?;
     if !gnap_crypto::httpsig::supports_parameters(key, signer.algorithm()) {
         return Err(usage(
             "unsupported or inconsistent httpsig parameters (RFC 9635 §7.3.1)",
@@ -74,8 +75,7 @@ pub fn sign_request_with_key(
         .jwk
         .as_ref()
         .ok_or_else(|| usage("expected a public JWK"))?;
-    let public =
-        PublicKey::for_httpsig(jwk).map_err(|_| usage("unsupported or malformed public JWK"))?;
+    let public = PublicKey::for_httpsig(jwk).map_err(|e| ClientError::Usage(e.to_string()))?;
     if public.algorithm() != signer.algorithm() {
         return Err(usage("JWK algorithm differs from the signer's algorithm"));
     }
@@ -314,7 +314,7 @@ pub(crate) fn jose_request(
     request
 }
 
-/// The request as the JOSE verifiers read it.
+/// The request as the HTTP signature and JOSE verifiers read it.
 pub(crate) fn signed_view(request: &HttpRequest) -> SignedRequest<'_> {
     SignedRequest {
         method: &request.method,

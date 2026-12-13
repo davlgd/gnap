@@ -1151,12 +1151,26 @@ fn a_by_value_rs_proves_its_own_public_key_before_network_work() {
     use gnap_crypto::Ed25519Signer;
     let service = Ed25519Signer::generate("rs").unwrap();
     let other = Ed25519Signer::generate("rs").unwrap();
+    let jose = gnap_crypto::Rs256Signer::from_pkcs1_pem(
+        include_str!("fixtures/rfc9421-b12.pkcs1.pem"),
+        "rs",
+    )
+    .unwrap();
     let trusted = TrustedAs::new(GRANT, INTROSPECT).unwrap();
     let signed = request();
-    for (mut key, allowed) in [
-        (json!({"jwk":other.public_jwk().unwrap()}), false),
-        (json!({"cert":"-----BEGIN PRIVATE KEY-----"}), false),
-        (json!({"jwk":service.public_jwk().unwrap()}), true),
+    for (signer, mut key, allowed) in [
+        (
+            &jose as &dyn Signer,
+            json!({"jwk":jose.public_jwk().unwrap()}),
+            false,
+        ),
+        (&service, json!({"jwk":other.public_jwk().unwrap()}), false),
+        (
+            &service,
+            json!({"cert":"-----BEGIN PRIVATE KEY-----"}),
+            false,
+        ),
+        (&service, json!({"jwk":service.public_jwk().unwrap()}), true),
     ] {
         key["proof"] = json!("httpsig");
         let identity = serde_json::from_value(json!({"key":key})).unwrap();
@@ -1166,7 +1180,7 @@ fn a_by_value_rs_proves_its_own_public_key_before_network_work() {
             &trusted,
             &identity,
             &transport,
-            &service,
+            signer,
             &replay,
             &AudiencePolicy::IntrospectionContext,
         )

@@ -1335,6 +1335,8 @@ fn httpsig_checks_the_public_key_before_sending_a_grant() {
     let other_alg = Es256Signer::generate("same-id").unwrap();
     let mut renamed = real.clone();
     renamed.insert("kid".into(), json!("other-id"));
+    let mut encryption = real.clone();
+    encryption.insert("use".into(), json!("enc"));
     let make = |mut key: serde_json::Value| -> GrantRequest {
         key["proof"] = json!("httpsig");
         serde_json::from_value(json!({
@@ -1348,6 +1350,7 @@ fn httpsig_checks_the_public_key_before_sending_a_grant() {
             "proof doesn't verify",
         ),
         (json!({"jwk":other_alg.public_jwk().unwrap()}), "algorithm"),
+        (json!({"jwk":encryption}), "use must be sig"),
         (json!({"jwk":renamed}), "kid"),
         (json!({"cert":"-----BEGIN PRIVATE KEY-----"}), "public JWK"),
         (json!({"cert#S256":"opaque"}), "public JWK"),
@@ -1363,6 +1366,26 @@ fn httpsig_checks_the_public_key_before_sending_a_grant() {
         session.start(&make(json!({"jwk":real})), 1000).unwrap();
         assert_eq!(wire.seen.borrow().len(), 1);
     }
+}
+
+#[test]
+fn an_rs256_jwk_is_valid_for_jose_but_not_for_http_signatures() {
+    use gnap_crypto::{PublicKey, Rs256Signer};
+    let signer = Rs256Signer::from_pkcs1_pem(RSA_PKCS1, "same-id").unwrap();
+    let jwk = signer.public_jwk().unwrap();
+    assert!(PublicKey::for_jws(&jwk).is_ok());
+    let request = serde_json::from_value(serde_json::json!({
+        "client":{"key":{"proof":"httpsig","jwk":jwk}}, "access_token":{"access":["read"]}
+    }))
+    .unwrap();
+    let wire = FakeAs::with(vec![APPROVED]);
+    let mut session = Session::new(&wire, &signer, ENDPOINT);
+    let error = session.start(&request, 1000).unwrap_err();
+    assert!(
+        matches!(&error, ClientError::Usage(reason) if reason.contains("RS256 isn't accepted for httpsig")),
+        "{error}"
+    );
+    assert!(wire.seen.borrow().is_empty());
 }
 
 #[test]
