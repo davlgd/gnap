@@ -32,6 +32,7 @@ The workspace turns on clippy's `pedantic` and `nursery` groups, and CI fails on
 Run the examples separately. The workspace test command compiles examples but skips their embedded tests, including the independent checks of the client and AS in `jwk_client`.
 
 ```bash
+cargo run -p gnap-client --example c1_peer --locked
 cargo run -p gnap-as --example flow --locked
 cargo test -p gnap-as --example jwk_client --locked
 cargo run -p gnap-as --example jwk_client --locked
@@ -39,6 +40,16 @@ cargo run -p gnap-biscuit --example file_access --locked
 cargo run -p gnap-crypto --example sign --locked
 echo '{"client":"example-client"}' | cargo run -p gnap-types --example lint --locked -- request
 ```
+
+### Local Web redirection peer
+
+Use the Node.js version in [mise.toml](../mise.toml) for `c1_peer`. The [Rust client](../crates/gnap-client/examples/c1_peer.rs) exchanges messages over pipes with a [Node.js test AS](../crates/gnap-client/examples/c1_peer.mjs). Both processes generate temporary keys. The harness pins two issuer keys before the first request. The simulated owner chooses a response after the initial grant request.
+
+Node checks the two HTTP signatures over the actual request bodies and headers. It also checks altered bodies, signatures and continuation credentials. It computes the callback hash, the key thumbprint and the PS256 assertion independently. Rust checks the callback, a changed hash, replay, explicit refusal and the returned identity.
+
+Seven exchanges cover two synthetic owners, two clients and two issuers. They include signed assertions with a different audience or nonce. The client also checks the wrong issuer, the wrong key and both sides of expiry. The test compares the opaque identifier with the expected owner separately from the signed subject.
+
+This project maintains both sides. The peer accepts one signature serialization and uses the [local trust conventions](subject-assertions.md). This checks the Rust client against a separate implementation in one direction. It leaves the reverse direction, third-party peers, browser navigation and HTTPS untested by this example.
 
 ## Minimum supported Rust version
 
