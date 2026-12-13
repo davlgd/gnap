@@ -214,9 +214,12 @@ fn a_damaged_offer_is_an_as_failure_before_finish() {
             });
         },
         |r| {
-            change(r, |v| {
-                v["continue"]["uri"] = json!("https://as.example/other");
-            });
+            // A missed URI check can lead to an empty 404 from /other.
+            if r.status == 200 {
+                change(r, |v| {
+                    v["continue"]["uri"] = json!("https://as.example/other");
+                });
+            }
         },
         |r| {
             change(r, |v| {
