@@ -1254,6 +1254,7 @@ struct Jumping {
     millis: Cell<u64>,
     jumped: Cell<bool>,
     jump: i64,
+    timer_error: i64,
 }
 
 impl Jumping {
@@ -1264,6 +1265,7 @@ impl Jumping {
             millis: Cell::new(0),
             jumped: Cell::new(false),
             jump,
+            timer_error: 0,
         }
     }
 }
@@ -1273,6 +1275,12 @@ impl Clock for Jumping {
     }
     fn sleep_until(&self, at: u64) -> bool {
         self.pause(at);
+        true
+    }
+    fn sleep_for(&self, seconds: u64) -> bool {
+        self.pause(self.now() + seconds);
+        self.elapsed
+            .set(self.elapsed().saturating_add_signed(self.timer_error));
         true
     }
     fn interrupted(&self) -> bool {
@@ -1349,6 +1357,38 @@ fn polling_after_a_wall_clock_step_respects_both_limits() {
             assert_eq!(report.exit_code(), 2);
         }
         assert!(clock.elapsed() <= budget + scenario::CLEANUP_WAIT);
+    }
+}
+
+/// A wall-clock second alone cannot authorize an early or late poll.
+#[test]
+fn a_timer_outside_the_poll_window_never_sends_a_poll() {
+    for timer_error in [-1, 1] {
+        let clock = Jumping {
+            timer_error,
+            ..Jumping::by(0)
+        };
+        let mut plan = plan("httpsig", "EdDSA", false, false);
+        plan.wait = 5;
+        let (report, sent) = run_on(
+            &clock,
+            &server(true, false),
+            &plan,
+            &|_| {},
+            live_tokens,
+            &untouched,
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|(m, url, _)| m == "POST" && url.contains("/continue")),
+            "{sent:?}"
+        );
+        assert_eq!(
+            outcome(&report, "interaction-outcome"),
+            Some(Outcome::Inconclusive)
+        );
+        assert!(report.text().contains("outside the polling window"));
     }
 }
 

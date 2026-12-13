@@ -191,9 +191,7 @@ impl Default for Lifecycle {
     }
 }
 
-/// The scenario's clock: the system's, with waits the operator can cut.
-/// The system's clocks: the wall clock for the protocol's times, and a
-/// monotonic origin for the scenario's deadlines.
+/// Wall time for protocol timestamps and a monotonic origin for deadlines.
 struct SystemClock(
     std::sync::Arc<std::sync::atomic::AtomicBool>,
     std::time::Instant,
@@ -206,7 +204,11 @@ impl scenario::Clock for SystemClock {
             .map_or(0, |elapsed| elapsed.as_secs())
     }
     fn sleep_until(&self, at: u64) -> bool {
-        let until = self.deadline(at, scenario::MAX_WAIT);
+        self.sleep_for(at.saturating_sub(self.now()))
+    }
+    fn sleep_for(&self, seconds: u64) -> bool {
+        let delay = std::time::Duration::from_secs(seconds.min(scenario::MAX_WAIT));
+        let until = std::time::Instant::now() + delay;
         while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
             if left.is_zero() || self.interrupted() {
                 break;

@@ -166,6 +166,11 @@ pub trait Clock {
     fn now(&self) -> u64;
     /// Waits until `at`, and returns `false` if the operator interrupted.
     fn sleep_until(&self, at: u64) -> bool;
+    /// Waits for a polling delay in seconds. Return false on interruption.
+    /// Override this with a monotonic timer if the wall clock can change.
+    fn sleep_for(&self, seconds: u64) -> bool {
+        self.sleep_until(self.now().saturating_add(seconds))
+    }
     /// Whether the operator interrupted.
     fn interrupted(&self) -> bool;
     /// Waits until `at`, even after an interruption: cleanup needs it, and
@@ -416,19 +421,29 @@ impl<T: HttpTransport> Run<'_, T> {
             );
             return None;
         }
-        if !clock.sleep_until(clock.now().saturating_add(delay)) {
+        if !clock.sleep_for(delay) {
             return None;
         }
         let mut now = clock.now();
         let earliest = u128::from(self.requested_at) + u128::from(wait);
         let gap = earliest.saturating_sub(u128::from(now));
-        if gap > 0
-            && gap <= u128::from(POLL_CLOCK_TOLERANCE.min(deadline.saturating_sub(clock.elapsed())))
+        let allowance = POLL_CLOCK_TOLERANCE.min(deadline.saturating_sub(clock.elapsed()));
+        if let Ok(seconds) = u64::try_from(gap)
+            && (1..=allowance).contains(&seconds)
         {
-            if !clock.sleep_until(self.requested_at.saturating_add(wait)) {
+            if !clock.sleep_for(seconds) {
                 return None;
             }
             now = clock.now();
+        }
+        if clock.elapsed() > deadline || self.seconds_since_receipt() < wait {
+            self.push(
+                "interaction-outcome",
+                Outcome::Inconclusive,
+                CONTINUATION,
+                "The timer woke outside the polling window. The scenario sent no poll for this step.",
+            );
+            return None;
         }
         if u128::from(now) < earliest {
             self.push(
