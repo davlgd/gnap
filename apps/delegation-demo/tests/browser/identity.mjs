@@ -55,6 +55,8 @@ async function consent(browser, origin, choice) {
   await page.waitForURL(origin + '/interact/*');
   await state(page, 'pending');
   check(await page.locator('#identity-consent').isVisible(), 'identity disclosure prompt');
+  // Only the pending state can keep Continue disabled once the wait ends.
+  await page.locator('[data-action="revoke-grant"]:enabled').waitFor({ state: 'attached' });
   check(await button(page, 'continue').isDisabled(), 'no early continuation');
   const cookie = (await context.cookies()).find(c => c.name === 'gnap_demo');
   check(cookie?.httpOnly && cookie.secure && cookie.sameSite === 'Lax', 'session cookie');
@@ -87,7 +89,7 @@ async function consent(browser, origin, choice) {
 async function beforeContinuation(session, expected) {
   const view = await session.status();
   check(view.state === expected && view.identity_requested && view.identity.status === 'unavailable'
-    && !view.token_present && view.continuation_open, 'no early release');
+    && !view.token_present && view.continuation_open && view.continuation_wait_seconds === 0, 'no early release after wait');
   const [grant] = view.trace.attempts;
   check(view.trace.attempts.length === 1 && grant.request.route === 'grant'
     && has(grant.request.body, 'subject') && has(grant.outcome.body, 'interact')
