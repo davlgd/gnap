@@ -10,6 +10,8 @@ Review the combined changes on `main` against the issues selected for the releas
 
 Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval before creating the release commit and confirm who will push it.
 
+In the release commit, set the version in all twelve crate manifests and the internal dependency requirements in the root `Cargo.toml`. Refresh the SDK lockfile and those of all three applications. Complete the [changelog](../CHANGELOG.md) entry for that version and check the version examples in the guides.
+
 Review the release commit as a new revision. Wait for its CI and run the package checks below on that commit. If the revision changes before the first upload, repeat the review and checks. After the first upload, a source change requires a new version and a new release commit. The maintainer decides separately when to [publish](#publish).
 
 ## Choose the toolchain
@@ -69,7 +71,9 @@ To print the commands without running even the Cargo dry run, use `mise run --dr
 
 ## Publish
 
-The maintainer publishes, not the coding agents or CI. Once the checks above pass, the maintainer runs:
+Only the maintainer publishes. Record the full commit identifier with the review results. Immediately before publishing, including on each retry, check that `git rev-parse HEAD` matches that identifier and `git status --porcelain` prints nothing. Stop on any difference and return to the [release review](#review-the-release).
+
+Once those checks pass, the maintainer runs the publication task from that checkout.
 
 ```bash
 mise run publish
