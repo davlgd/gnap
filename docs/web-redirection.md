@@ -32,7 +32,7 @@ The [binary test](../crates/gnap-conformance/tests/cli.rs) checks the 36 identif
 
 The CLI judges the AS offer from the response and local grant state. It records a client's refusal of a valid offer separately. The scenario waits until the first permitted continuation before returning the callback, so the redirect must still be usable then.
 
-The CLI verifies the recorded requests separately from the AS. It requires a distinct, nonempty signature nonce on each accepted proof. This local check goes beyond the recommendation in [§7.3.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1). If a client repeats a nonce without a valid alternative, the AS nonce check stays inconclusive.
+The CLI verifies both requests independently. It requires distinct, nonempty signature nonces where [§7.3.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1) recommends their use. If a client repeats a nonce without a valid alternative, the AS nonce check stays inconclusive.
 
 The CLI tests the local read token one second before expiry and at expiry without contacting a resource server. The lifetime comes from the test policy. Token key rotation requires a separate check. The CLI requires JSON and `Cache-Control: no-store` on both final responses.
 
