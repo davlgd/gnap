@@ -33,6 +33,10 @@ With `--rotate-key`, the scenario also tries to change the key before revocation
 
 With `--resource`, the scenario tries a GET after issuance, just before revocation and again after confirmed revocation. Each request uses a fresh proof. The checks use the HTTP status and discard the body. A refusal after revocation counts only if the resource accepted the same token and key just before revocation.
 
+For resource reads, the client counts `expires_in` from the request that obtained the token. Both the request to the resource and its response must fit in that window. Cleanup counts the advertised lifetime from receipt, since a slow response can leave the token active after the client stops using it.
+
+If the AS may have rotated the token but the client couldn't confirm the result, check the replacement at the AS. The client can manage only the last token it accepted. That token's expiry tells you nothing about a replacement.
+
 Cleanup has its own budget. It tries to revoke any remaining managed token, then the grant if it still has a continuation. It waits up to ten seconds before its first request. If the continuation wait still hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active.
 
 If the AS creates a grant but its answer is lost or too large, the scenario receives no usable continuation. It can't revoke the grant, and the report omits `grant-revocation`. Check the grant at the AS. The first interrupt starts cleanup. A second interrupt quits.
