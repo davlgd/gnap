@@ -4066,7 +4066,14 @@ fn assert_grant_error(response: &HttpResponse, code: &gnap_registry::ErrorCode) 
     assert_eq!(response.status, 400, "{}", body_of(response));
     assert!(response.has_no_store());
     let body: gnap_types::message::GrantResponse = serde_json::from_slice(&response.body).unwrap();
-    assert_eq!(&body.error.unwrap().code, code);
+    let failure = body.error.unwrap();
+    assert_eq!(&failure.code, code);
+    if failure.code == gnap_registry::ErrorCode::InvalidFlag {
+        assert_eq!(
+            failure.description.as_deref(),
+            Some("a token request repeats a flag (RFC 9635 §2.1.1)")
+        );
+    }
     assert!(body.access_token.is_none());
 }
 

@@ -94,17 +94,13 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
         } else if let Ok(request) = serde_json::from_slice(content) {
             request
         } else {
-            let code = if modifying {
-                super::request_error_code(content)
+            let fallback = "invalid continuation request (RFC 9635 §5)";
+            let (code, reason) = if modifying {
+                super::request_error(content, fallback)
             } else {
-                ErrorCode::InvalidRequest
+                (ErrorCode::InvalidRequest, fallback)
             };
-            return self.recover(
-                record,
-                code,
-                "invalid continuation request (RFC 9635 §5)",
-                now,
-            );
+            return self.recover(record, code, reason, now);
         };
         // §5.3-Y05 — a modification may bring new interaction capabilities, and
         // §2.5.2 applies to them exactly as it does to the initial request.

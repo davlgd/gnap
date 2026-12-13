@@ -1110,9 +1110,11 @@ fn repeated_flags_in_a_downstream_request_have_their_own_error() {
     );
     assert_eq!(response.status, 400);
     let decoded: GrantResponse = serde_json::from_slice(&response.body).unwrap();
+    let failure = decoded.error.unwrap();
+    assert_eq!(failure.code, gnap_registry::ErrorCode::InvalidFlag);
     assert_eq!(
-        decoded.error.unwrap().code,
-        gnap_registry::ErrorCode::InvalidFlag
+        failure.description.as_deref(),
+        Some("a token request repeats a flag (RFC 9635 §2.1.1)")
     );
     assert!(decoded.access_token.is_none());
     assert!(!String::from_utf8_lossy(&response.body).contains(parent.value.as_str()));

@@ -631,13 +631,7 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
     }
 
     fn parse<D: serde::de::DeserializeOwned>(content: &[u8]) -> Result<D, HttpResponse> {
-        serde_json::from_slice(content).map_err(|e| {
-            let code = request_error_code(content);
-            if code == ErrorCode::InvalidFlag {
-                return error(code, "a token request repeats a flag (RFC 9635 §2.1.1)");
-            }
-            error(code, &e.to_string())
-        })
+        serde_json::from_slice(content).map_err(|e| grant_request_error(content, &e.to_string()))
     }
 }
 
@@ -699,11 +693,16 @@ fn credential_used(aggregate: &GrantAggregate, value: &str) -> bool {
             .any(|token| token.token.value.as_str() == value || token.management_token == value)
 }
 
+fn grant_request_error(content: &[u8], fallback: &str) -> HttpResponse {
+    let (code, reason) = request_error(content, fallback);
+    error(code, reason)
+}
+
 /// Only diagnose rejected requests. Serde erases the type of a custom error,
 /// and its text can contain attacker-controlled field names and values.
 /// Decode just the request token fields, preserving duplicate JSON members
 /// for Serde to reject instead of collapsing them into a JSON value.
-fn request_error_code(content: &[u8]) -> ErrorCode {
+fn request_error<'a>(content: &[u8], fallback: &'a str) -> (ErrorCode, &'a str) {
     use serde::Deserialize;
     use std::collections::HashSet;
 
@@ -732,7 +731,7 @@ fn request_error_code(content: &[u8]) -> ErrorCode {
     }
 
     let Ok(request) = serde_json::from_slice::<Request>(content) else {
-        return ErrorCode::InvalidRequest;
+        return (ErrorCode::InvalidRequest, fallback);
     };
     let tokens = match &request.access_token {
         Requested::Single(token) => std::slice::from_ref(token),
@@ -741,8 +740,11 @@ fn request_error_code(content: &[u8]) -> ErrorCode {
     for token in tokens {
         let mut seen = HashSet::new();
         if token.flags.iter().any(|flag| !seen.insert(flag)) {
-            return ErrorCode::InvalidFlag;
+            return (
+                ErrorCode::InvalidFlag,
+                "a token request repeats a flag (RFC 9635 §2.1.1)",
+            );
         }
     }
-    ErrorCode::InvalidRequest
+    (ErrorCode::InvalidRequest, fallback)
 }
