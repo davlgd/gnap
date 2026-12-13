@@ -253,17 +253,36 @@ fn check_binding(exchange: &Exchange, reference: &str, token: &gnap_types::token
     assert!(exchange.replay.borrow().is_empty());
 }
 
-fn journey(detailed: bool) {
-    let exchange = Exchange::new();
-    let reference = exchange.register();
+fn check_revocation(
+    exchange: &Exchange,
+    reference: &str,
+    detailed: bool,
+    read: &HttpRequest,
+    write: &HttpRequest,
+) {
+    // The example cannot distinguish revoked credentials from insufficient
+    // rights on writes. Both are Denied by the authorizer.
+    for (request, status, challenge) in [(read, 401, Some("GNAP")), (write, 403, None)] {
+        let before = exchange.calls.borrow().len();
+        let revoked = exchange.resource(request, reference, detailed);
+        assert_eq!(revoked.status, status);
+        assert_eq!(revoked.header_value("www-authenticate"), challenge);
+        assert_eq!(revoked.body, b"");
+        let calls = exchange.calls.borrow();
+        assert!(calls.len() > before);
+        assert_eq!(calls.last().unwrap().url, INTROSPECT);
+    }
+}
+
+fn discover_for_read(exchange: &Exchange, reference: &str, detailed: bool) -> ResourceChallenge {
     let resource = HttpRequest::new("GET", FILE);
-    let response = exchange.resource(&resource, &reference, detailed);
+    let response = exchange.resource(&resource, reference, detailed);
     assert_eq!(response.status, 401);
     assert_eq!(response.body, b"");
     let challenge = ResourceChallenge::parse(&response, FILE, GRANT).unwrap();
-    assert_eq!(challenge.access(), detailed.then_some(reference.as_str()));
+    assert_eq!(challenge.access(), detailed.then_some(reference));
     assert_eq!(challenge.referrer(), detailed.then_some(FILE));
-    let metadata = discover(&exchange, challenge.grant_endpoint()).unwrap();
+    let metadata = discover(exchange, challenge.grant_endpoint()).unwrap();
     assert!(
         metadata
             .key_proofs_supported
@@ -271,6 +290,13 @@ fn journey(detailed: bool) {
             .iter()
             .any(|proof| proof.as_str() == "httpsig")
     );
+    challenge
+}
+
+fn journey(detailed: bool) {
+    let exchange = Exchange::new();
+    let reference = exchange.register();
+    let challenge = discover_for_read(&exchange, &reference, detailed);
     let key = Ed25519Signer::generate("reader").unwrap();
     let message: GrantRequest = serde_json::from_value(json!({
         "client":{"key":{"proof":"httpsig","jwk":key.public_jwk().unwrap()}},
@@ -342,12 +368,14 @@ fn journey(detailed: bool) {
     exchange.now.set(1010);
     session.revoke_grant(1010).unwrap();
     assert!(session.usable_tokens(1010).is_none());
-    let revoked = exchange.resource(&signed("GET"), &reference, detailed);
-    assert_eq!(revoked.status, 401);
-    assert_eq!(revoked.header_value("www-authenticate"), Some("GNAP"));
-    assert_eq!(revoked.body, b"");
+    check_revocation(
+        &exchange,
+        &reference,
+        detailed,
+        &signed("GET"),
+        &signed("PUT"),
+    );
     let calls = exchange.calls.borrow();
-    assert_eq!(calls.last().unwrap().url, INTROSPECT);
     assert!(
         calls[3..]
             .iter()
@@ -432,8 +460,10 @@ fn challenge_binding_is_checked_before_the_grant_post() {
     assert_eq!(exchange.calls.borrow().len(), 2);
 }
 
+// The example route chooses which reference to offer. The SDK leaves
+// this policy to the resource server.
 #[test]
-fn a_read_reference_is_never_offered_for_a_write() {
+fn the_example_route_offers_no_read_reference_for_a_write() {
     let exchange = Exchange::new();
     let reference = exchange.register();
     let response = exchange.resource(&HttpRequest::new("PUT", FILE), &reference, true);
