@@ -14,7 +14,7 @@ The scenario checks the final response for JSON and `Cache-Control: no-store`. O
 
 The client sends `httpsig` without parameters and one public `jwk` with `alg` set to PS256. The SDK follows [§7.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.1) for the `jwks` wording in Appendix C. Both roles use redirect start and finish with SHA-256. The client tries an altered hash and a replay alongside the valid callback.
 
-The test pins the AS endpoint, issuer and a separate assertion key. It uses the client's key thumbprint as the ID Token audience and the finish nonce as the assertion nonce. These are local conventions. The client verifies the ID Token and checks the opaque identifier separately against the synthetic owner. Browser tests and independent exchanges run separately.
+The test pins the AS endpoint, issuer and a separate assertion key. It uses the client's key thumbprint as the ID Token audience and the finish nonce as the assertion nonce. These are local conventions. The client verifies the ID Token. The scenario compares the opaque identifier in the session with the synthetic owner. Browser tests and independent exchanges run separately.
 
 ## Check a server from the command line
 
@@ -69,7 +69,7 @@ The scenario contacts only the destinations you supply and the exact continuatio
 
 For network commands, use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. For local tests, `--allow-loopback-http` admits HTTP on `localhost`, `127.0.0.1` or `[::1]`.
 
-Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Use `--json` for the `gnap-conformance/1` schema. The lifecycle profile records the proof, algorithm, number of rights, wait and requested checks. It omits the rights themselves and the resource URI. A step the scenario never reaches appears as `skipped`.
+Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Use `--json` for the `gnap-conformance/1` schema. The lifecycle profile records the proof, algorithm, number of rights, wait and requested checks. It omits the rights themselves and the resource URI. A step that `lifecycle` never reaches appears as `skipped`. A step that `c1` never reaches appears as `inconclusive`.
 
 If a check fails, the command exits with 1. If none fails, it exits with 2 when any check is inconclusive or none passed. Otherwise it exits with 0. Usage and output errors also give 2. Passing selected checks doesn't establish conformance.
 
