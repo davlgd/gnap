@@ -162,6 +162,19 @@ fn only_lifecycle_accepts_scenario_options_even_with_default_values() {
         .map(|finding| finding["outcome"].as_str().unwrap())
         .collect();
     assert_eq!(rotation, ["inconclusive"]);
+    let grant = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == "grant-request")
+        .unwrap();
+    assert_eq!(grant["outcome"], "inconclusive");
+    assert!(
+        grant["detail"]
+            .as_str()
+            .unwrap()
+            .contains("couldn't complete the grant exchange")
+    );
     assert_eq!(output.status.code(), Some(2));
 }
 
@@ -443,4 +456,54 @@ fn answer_request(mut stream: TcpStream, expected: &str, status: &str, body: &st
         body.len()
     );
     request
+}
+
+#[test]
+fn the_profile_reports_requested_reads_even_when_the_grant_exchange_fails() {
+    for json in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let root = format!("http://{}", listener.local_addr().unwrap());
+        let binary = std::thread::spawn(move || {
+            let mut command = cli();
+            command.args([
+                "lifecycle",
+                &format!("{root}/as"),
+                "--allow-loopback-http",
+                "--access",
+                "read",
+                "--resource",
+                &format!("{root}/files"),
+            ]);
+            if json {
+                command.arg("--json");
+            }
+            command.output().unwrap()
+        });
+        let mut requests = 0;
+        let output = serve_while_running(&listener, binary, |stream| {
+            requests += 1;
+            let _ = answer_request(stream, "POST /as", "503 Service Unavailable", "");
+        });
+        assert_eq!(requests, 1);
+        assert_eq!(output.status.code(), Some(1));
+        if json {
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["profile"]["resource"], true);
+            let grant = &report["findings"][0];
+            assert_eq!(grant["id"], "grant-request");
+            assert_eq!(grant["outcome"], "failed");
+            assert!(
+                grant["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("rejected the grant response")
+            );
+        } else {
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(text.contains("resource read requested"), "{text}");
+            assert!(text.contains("SKIP  resource-access"));
+            assert!(text.contains("rejected the grant response"));
+        }
+    }
 }

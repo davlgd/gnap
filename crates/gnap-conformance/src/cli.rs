@@ -183,7 +183,11 @@ impl Report {
                 p.proof,
                 p.alg,
                 p.access,
-                if p.resource { "read" } else { "not read" },
+                if p.resource {
+                    "read requested"
+                } else {
+                    "read not requested"
+                },
                 if p.rotate_key { "asked" } else { "not asked" },
                 p.wait
             );

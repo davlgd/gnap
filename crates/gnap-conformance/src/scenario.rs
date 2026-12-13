@@ -900,19 +900,27 @@ pub fn lifecycle<T: HttpTransport>(
     run.receive_grant(&result, sent);
     // §3.6 — an error with a continuation lets the scenario poll, but the
     // request itself wasn't granted.
-    let answered = if matches!(result, Ok(Step::Recoverable(_))) {
-        Outcome::Inconclusive
-    } else {
-        judged(&result)
+    let (answered, detail) = match &result {
+        Ok(Step::Approved(_)) => (Outcome::Passed, "The AS approved the grant request."),
+        Ok(Step::Pending(_)) => (Outcome::Passed, "The AS returned a pending grant."),
+        Ok(Step::Recoverable(_)) => (
+            Outcome::Inconclusive,
+            "The AS returned a GNAP error with a continuation.",
+        ),
+        Err(ClientError::Server(_)) => (
+            Outcome::Inconclusive,
+            "The AS returned a GNAP error. Its policy may have declined the request.",
+        ),
+        Err(ClientError::Parse(_) | ClientError::Protocol(_)) => (
+            Outcome::Failed,
+            "The client rejected the grant response. Check the grant status at the AS.",
+        ),
+        Err(_) => (
+            Outcome::Inconclusive,
+            "The client couldn't complete the grant exchange. Check the grant status at the AS.",
+        ),
     };
-    run.push(
-        "grant-request",
-        answered,
-        GRANT,
-        "The AS answered the grant request with an approval or a pending grant the client \
-         accepts. A GNAP error, such as an unknown client, is the AS's policy and leaves the \
-         scenario inconclusive, even when it comes with a continuation the scenario polls.",
-    );
+    run.push("grant-request", answered, GRANT, detail);
     let mut issued = false;
     let mut notices = InteractionNotices::default();
     let mut pending = None;
@@ -1038,9 +1046,9 @@ pub fn lifecycle<T: HttpTransport>(
         } else {
             run.push(
                 "token-issued",
-                Outcome::NotApplicable,
+                Outcome::Inconclusive,
                 GRANT,
-                "The approved grant carries no access token the scenario can use.",
+                "The AS approved the grant without the requested access token. The scenario couldn't check the token lifecycle.",
             );
         }
         return finish(run, transport, started);

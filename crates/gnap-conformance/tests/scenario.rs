@@ -429,6 +429,14 @@ fn a_refused_client_leaves_the_scenario_inconclusive() {
         &plan("httpsig", "ES256", false, false),
         false,
     );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.id == "grant-request" && f.detail.contains("a GNAP error")),
+        "{}",
+        report.text()
+    );
     assert_eq!(
         outcome(&report, "grant-request"),
         Some(Outcome::Inconclusive)
@@ -1736,6 +1744,15 @@ fn a_recoverable_first_answer_is_inconclusive() {
         &|_| {},
         live_tokens,
         &too_fast_first,
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.id == "grant-request"
+                && f.detail.contains("a GNAP error with a continuation")),
+        "{}",
+        report.text()
     );
     assert_eq!(
         outcome(&report, "grant-request"),
@@ -4162,4 +4179,50 @@ fn a_whole_second_clock_cannot_shorten_a_poll_by_rounding() {
         "the clock must wait five full seconds"
     );
     assert_eq!(report.exit_code(), 0, "{}", report.text());
+}
+
+#[test]
+fn subject_alone_cannot_decide_the_requested_token_lifecycle() {
+    for pending in [false, true] {
+        let (report, sent) = run_with(
+            &server(pending, false),
+            &plan("httpsig", "EdDSA", true, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method == "POST"
+                    && request.url
+                        == if pending {
+                            "https://as.example/continue"
+                        } else {
+                            GRANT
+                        }
+                {
+                    return json_answer(
+                        200,
+                        &serde_json::json!({"subject": {"sub_ids": [{"format": "opaque", "id": "test-subject"}]}}),
+                    );
+                }
+                forward()
+            },
+        );
+        assert_eq!(sent.len(), if pending { 2 } else { 1 });
+        let grant = report
+            .findings
+            .iter()
+            .find(|f| f.id == "grant-request")
+            .unwrap();
+        assert_eq!(grant.outcome, Outcome::Passed);
+        assert_eq!(
+            outcome(&report, "token-issued"),
+            Some(Outcome::Inconclusive)
+        );
+        assert!(
+            grant
+                .detail
+                .contains(if pending { "pending" } else { "approved" })
+        );
+        assert_eq!(outcome(&report, "resource-access"), Some(Outcome::Skipped));
+        assert_eq!(report.exit_code(), 2);
+    }
 }
