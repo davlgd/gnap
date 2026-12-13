@@ -47,11 +47,17 @@ An inactive result can mean that the authorization server couldn't determine the
 
 ## Profile limits
 
-This profile accepts key-bound requests signed with `httpsig` without parameters, with a public PS256, ES256, or Ed25519 key, and a nonempty signature nonce. After `with_jose_proofs`, given a JOSE replay memory, it also accepts the `jws` and `jwsd` proofs, with a public RS256, ES256, or Ed25519 key. The proof method is the one of the introspected key, and a request carrying another method's envelope is refused. The introspection request names `httpsig` when the request carries an HTTP signature, and no method otherwise, since the RFC recommends it without requiring it. The SDK doesn't decode the opaque token: the introspection response must carry integer `iat` and `exp` claims, with `exp` after `iat`. Requiring both dates is a choice of this SDK, not of [RFC 9767](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3).
+For HTTP signatures, use the string `"httpsig"` with a public PS256, ES256 or Ed25519 key. Ed25519 and P-256 also accept the [matching proof object](support-matrix.md#proofs-keys-and-interaction). Sign requests with a nonempty nonce. Any `Content-Digest` must include SHA-256. A digest with SHA-512 alone leads to `Denied`.
+
+These rules apply to the introspected key and the RS identity. If the RS supplies its key by value, its proof parameters must match its signer. A mismatch returns `Unavailable` before the SDK contacts the AS.
+
+With `with_jose_proofs` and a JOSE replay memory, you can also use `jws` or `jwsd` with a public RS256, ES256 or Ed25519 key. The proof envelope must match the introspected key. The introspection request names `httpsig` for HTTP signatures and omits the method otherwise.
+
+The SDK treats the token as opaque. It requires integer `iat` and `exp` claims in the introspection response, with `exp` after `iat`. Requiring both dates is a choice of this SDK. See [RFC 9767 §3.3](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3) for the protocol requirements.
 
 Token dates get no grace period: `nbf` and `iat` are inclusive, `exp` is exclusive, and a clock that goes backwards refuses access. Three non-decreasing clock readings frame the network work and the proof verification, and the last one must still precede expiry. The proof verifier's 300-second clock-skew allowance doesn't extend a token's validity, and a failed final check can spend a valid proof.
 
-The SDK decodes `aud`, `nbf`, `sub`, and `instance_id` strictly: `nbf` is an inclusive integer, and a negative, fractional, or null value is refused. It refuses unknown claims, although RFC 9767 permits extensions, and doesn't support bearer tokens, referenced proof keys, the `mtls` proof method, or proof parameters. The `flags` list must be absent or empty: the SDK refuses every flag, registered ones such as `durable` included. It accepts an HTTP 200 JSON response of up to 8,192 bytes with a single `application/json` content type, matched case-insensitively and with parameters allowed, which isn't a complete MIME validation. A missing `key_proofs_supported` list is accepted; a list that's present must include `httpsig`.
+The SDK decodes `aud`, `nbf`, `sub`, and `instance_id` strictly: `nbf` is an inclusive integer, and a negative, fractional, or null value is refused. It refuses unknown claims, although RFC 9767 permits extensions, and doesn't support bearer tokens, referenced proof keys, the `mtls` proof method, or other proof parameter sets. The `flags` list must be absent or empty: the SDK refuses every flag, registered ones such as `durable` included. It accepts an HTTP 200 JSON response of up to 8,192 bytes with a single `application/json` content type, matched case-insensitively and with parameters allowed, which isn't a complete MIME validation. A missing `key_proofs_supported` list is accepted; a list that's present must include `httpsig`.
 
 ## Deployment responsibilities
 

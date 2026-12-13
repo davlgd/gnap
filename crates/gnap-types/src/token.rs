@@ -51,16 +51,12 @@ pub struct TokenRequest {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
-fn check_unique_flags<E: de::Error>(flags: &[AccessTokenFlag]) -> Result<(), E> {
-    let mut seen = HashSet::new();
-    for f in flags {
-        if !seen.insert(f.as_str()) {
-            return Err(E::custom(format!(
-                "access_token.flags: `{f}` appears more than once; \
-                 a flag MUST NOT be repeated \
-                 (RFC 9635 §2.1.1 -> invalid_flag)"
-            )));
-        }
+fn check_unique_flags(flags: &[AccessTokenFlag]) -> Result<(), String> {
+    if let Some(flag) = first_duplicate(flags) {
+        return Err(format!(
+            "access_token.flags: `{flag}` appears more than once; \
+             a flag MUST NOT be repeated (RFC 9635 §2.1.1 -> invalid_flag)"
+        ));
     }
     Ok(())
 }
@@ -78,7 +74,7 @@ impl<'de> Deserialize<'de> for TokenRequest {
             extra: serde_json::Map<String, serde_json::Value>,
         }
         let r = Raw::deserialize(d)?;
-        check_unique_flags(&r.flags)?;
+        check_unique_flags(&r.flags).map_err(de::Error::custom)?;
         Ok(Self {
             access: r.access,
             label: r.label,
@@ -91,6 +87,7 @@ impl<'de> Deserialize<'de> for TokenRequest {
 impl Serialize for TokenRequest {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
+        check_unique_flags(&self.flags).map_err(serde::ser::Error::custom)?;
         let mut m = s.serialize_map(None)?;
         m.serialize_entry("access", &self.access)?;
         if let Some(l) = &self.label {
@@ -541,7 +538,7 @@ impl AccessToken {
     }
 }
 
-/// The first flag that appears twice, if any (§3.2.1).
+/// The first flag that appears twice, if any (§2.1.1 and §3.2.1).
 fn first_duplicate(flags: &[AccessTokenFlag]) -> Option<String> {
     let mut seen = HashSet::new();
     flags

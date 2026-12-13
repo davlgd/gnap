@@ -4061,3 +4061,98 @@ fn a_private_key_sent_by_value_is_refused() {
     assert!(answer.contains("invalid_client"), "{answer}");
     assert!(answer.contains("private member"), "{answer}");
 }
+
+fn assert_grant_error(response: &HttpResponse, code: &gnap_registry::ErrorCode) {
+    assert_eq!(response.status, 400, "{}", body_of(response));
+    assert!(response.has_no_store());
+    let body: gnap_types::message::GrantResponse = serde_json::from_slice(&response.body).unwrap();
+    let failure = body.error.unwrap();
+    assert_eq!(&failure.code, code);
+    if failure.code == gnap_registry::ErrorCode::InvalidFlag {
+        assert_eq!(
+            failure.description.as_deref(),
+            Some("a token request repeats a flag (RFC 9635 §2.1.1)")
+        );
+    }
+    assert!(body.access_token.is_none());
+}
+
+/// GNAP-9635-§2.1.1-M07 applies per token. Check the wire code, not the
+/// diagnostic, which can contain the expected code even on a different error.
+#[test]
+fn repeated_flags_are_distinct_from_malformed_requests() {
+    use gnap_registry::ErrorCode::{InvalidFlag, InvalidRequest};
+    let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
+    for (tokens, code) in [
+        (
+            r#"{"access":["read"],"flags":["bearer","bearer"]}"#,
+            InvalidFlag,
+        ),
+        (
+            r#"[{"access":["a"],"label":"a"},{"access":["b"],"label":"b","flags":["x","y","\u0078"]}]"#,
+            InvalidFlag,
+        ),
+        (
+            r#"[{"access":["a"],"label":"a"},{"access":["b"],"label":"a"}]"#,
+            InvalidRequest,
+        ),
+        (r#"{"access":[],"flags":["x",17,"x"]}"#, InvalidRequest),
+        (
+            r#"{"access":[],"flags":[],"flags":["x","x"]}"#,
+            InvalidRequest,
+        ),
+        (
+            r#"{"access":false,"extension":{"flags":["x","x"]}}"#,
+            InvalidRequest,
+        ),
+        (
+            r#"{"access":false,"flags":["invalid_flag"]}"#,
+            InvalidRequest,
+        ),
+    ] {
+        let as_ = server();
+        let body = format!(r#"{{"client":"client-541-ab","access_token":{tokens}}}"#);
+        let response = as_.handle(&signed_grant(&signer, body.as_bytes(), 1000), 1000);
+        assert_grant_error(&response, &code);
+        assert!(as_.storage().is_empty().unwrap());
+    }
+
+    let mut body = serde_json::to_value(request()).unwrap();
+    body["access_token"] = serde_json::json!([
+        {"label":"a","access":["read"],"flags":["x"]},
+        {"label":"b","access":["read"],"flags":["x"]}
+    ]);
+    let control = signed_grant(&signer, &serde_json::to_vec(&body).unwrap(), 1000);
+    assert_eq!(server().handle(&control, 1000).status, 200);
+}
+
+#[test]
+fn repeated_flags_on_a_pending_patch_replace_the_continuation() {
+    use gnap_registry::ErrorCode::{InvalidFlag, InvalidRequest};
+    let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
+    for (method, code) in [("PATCH", InvalidFlag), ("POST", InvalidRequest)] {
+        let as_ = server();
+        let first = pending_grant(&as_, &signer);
+        let request = signed_continuation(
+            &signer,
+            method,
+            &first.uri,
+            first.access_token.value.as_str(),
+            Some(br#"{"access_token":{"access":["read"],"flags":["x","x"]}}"#.to_vec()),
+            1010,
+        );
+        let response = as_.handle(&request, 1010);
+        assert_grant_error(&response, &code);
+        let second = continuation_of(&response);
+        assert_ne!(first.access_token.value, second.access_token.value);
+        let poll = signed_continuation(
+            &signer,
+            "POST",
+            &second.uri,
+            second.access_token.value.as_str(),
+            None,
+            1020,
+        );
+        assert_eq!(as_.handle(&poll, 1020).status, 200);
+    }
+}

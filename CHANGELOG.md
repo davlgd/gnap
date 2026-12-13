@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+The AS returns `invalid_flag` for repeated flags on a token request. When constructing requests in Rust, use the typed `access_token` field. Serialization rejects duplicate flags and an `access_token` entry in request extensions.
+
+**Before upgrading from 0.1.1**, check the proof declarations on stored grants and tokens. The SDK now refuses unsupported `httpsig` objects, including `{"method":"httpsig"}`. Affected clients can no longer continue or revoke the grant, rotate the token or revoke it. Introspection reports affected tokens as inactive. Revoke them or let them expire before upgrading, then request fresh grants.
+
+Check registered resource server (RS) keys as well. If the RS sends its identity by value, update the registration and RS identity together before upgrading. They must match exactly. An unsupported declaration causes `invalid_resource_server` on introspection and resource set registration, and `request_denied` on downstream derivation. The RS authorizer reports `Unavailable` for an unsupported by-value identity before contacting the AS.
+
+Use the string `"httpsig"` for PS256. For Ed25519 or P-256 you can also use an object with `method`, `alg` and `content-digest-alg`. See the [supported pairs](docs/support-matrix.md#proofs-keys-and-interaction). Keep the same proof parameters on key rotation.
+
+The shared method object decoder rejects repeated field names, and a parameter cannot override `method`.
+
+The GNAP request verifier now requires SHA-256 in any `Content-Digest` field. The standalone `verify_content_digest` still accepts SHA-512 alone. When integrating your own resolver, check the declaration with `gnap_crypto::httpsig::supports_parameters` alongside your key checks.
+
 ## 0.1.1
 
 All twelve SDK crates retain Rust 1.95 as their minimum. The optional Biscuit profile has a breaking API change in 0.1.1.

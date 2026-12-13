@@ -227,8 +227,14 @@ fn rs256_key() -> &'static Rs256Signer {
     KEY.get_or_init(|| Rs256Signer::generate(2048, "replacement").unwrap())
 }
 
-/// Resolves a by-value key of either algorithm itself: the unknown one, and
-/// `RS256` with its own verifier.
+// This fixture pins a synthetic certificate name to a generated P-256 key.
+// No certificate parsing or trust-chain support is assumed.
+fn certificate_key() -> &'static gnap_crypto::Es256Signer {
+    static KEY: OnceLock<gnap_crypto::Es256Signer> = OnceLock::new();
+    KEY.get_or_init(|| gnap_crypto::Es256Signer::generate("cert-key").unwrap())
+}
+
+/// Resolves public keys without enforcing the server's proof parameter policy.
 struct CustomKeys;
 
 impl KeyResolver for CustomKeys {
@@ -244,6 +250,10 @@ impl KeyResolver for CustomKeys {
         let key = binding.and_then(Key::as_value);
         let jwk = key.and_then(|key| key.jwk.as_ref());
         let verifier: Box<dyn Verifier> = match jwk.and_then(|jwk| jwk.get("alg")?.as_str()) {
+            None if key.and_then(|key| key.cert.as_deref()) == Some("fixture-p256") => {
+                Box::new(certificate_key().verifier())
+            }
+            Some("PS256") => Box::new(Ps256Verifier::from_public_jwk(jwk?).ok()?),
             Some("X-CUSTOM") => Box::new(CustomAlgorithm(new_key().verifier())),
             Some("RS256") => Box::new(Rs256Verifier::from_public_jwk(jwk?).ok()?),
             _ => return Keys.resolve_token_key(client, binding),
@@ -297,6 +307,147 @@ fn a_custom_algorithm_by_value_is_left_to_the_configured_resolver() {
             "{alg}"
         );
     }
+}
+
+fn custom_server() -> Server<gnap_as::OpaqueTokenEncoder, CustomKeys> {
+    configured_server(
+        true,
+        Approve {
+            key_rotation: true,
+            value_rotation: true,
+        },
+        CustomKeys,
+    )
+}
+
+fn explicit_rotation(
+    old: &impl gnap_crypto::JwkSigner,
+    algorithm: &str,
+    mut key: Value,
+    next: &impl Signer,
+) -> HttpResponse {
+    let server = custom_server();
+    let proof = json!({"method":"httpsig","alg":algorithm,"content-digest-alg":"sha-256"});
+    let grant = json!({
+        "client": {"key": {"proof": proof, "jwk": old.public_jwk().unwrap()}},
+        "access_token": {"access": ["documents:read"]}
+    });
+    let request = sign_request(
+        HttpRequest::new("POST", GRANT).json_body(serde_json::to_vec(&grant).unwrap()),
+        old,
+        None,
+        NOW,
+    )
+    .unwrap();
+    let token = single(&server.handle(&request, NOW));
+    let before = snapshot(&server, &token);
+    let manage = token.manage.as_ref().unwrap();
+    key["proof"] = proof;
+    let body = json!({"key": key});
+    let previous = sign_request(
+        HttpRequest::new("POST", &manage.uri).json_body(serde_json::to_vec(&body).unwrap()),
+        old,
+        Some(&manage.access_token.value),
+        NOW + 1,
+    )
+    .unwrap();
+    let request = add_new_proof(previous, next);
+    let response = server.handle(&request, NOW + 1);
+    if response.status != 200 {
+        unchanged(&server, &token, &before);
+    }
+    response
+}
+
+#[test]
+fn a_custom_replacement_cannot_keep_an_incompatible_explicit_algorithm() {
+    let old = gnap_crypto::Ed25519Signer::generate("original").unwrap();
+    let mut jwk = new_key().public_jwk().unwrap();
+    jwk.insert("alg".into(), json!("X-CUSTOM"));
+    let response = explicit_rotation(&old, "ed25519", json!({"jwk": jwk}), new_key());
+    assert_eq!(error_code(&response), "invalid_rotation");
+    // This diagnostic is specific to the check before resolution.
+    assert!(String::from_utf8_lossy(&response.body).contains("cannot be used with httpsig"));
+    assert!(response.has_no_store());
+}
+
+#[test]
+fn a_certificate_replacement_must_match_the_explicit_algorithm_after_resolution() {
+    let cert = json!({"cert":"fixture-p256"});
+    let ec = gnap_crypto::Es256Signer::generate("original").unwrap();
+    let accepted = explicit_rotation(&ec, "ecdsa-p256-sha256", cert.clone(), certificate_key());
+    let bound = single(&accepted).key.unwrap();
+    assert_eq!(
+        bound.as_value().unwrap().cert.as_deref(),
+        Some("fixture-p256")
+    );
+
+    let ed = gnap_crypto::Ed25519Signer::generate("original").unwrap();
+    let refused = explicit_rotation(&ed, "ed25519", cert, certificate_key());
+    assert_eq!(error_code(&refused), "invalid_rotation");
+    assert!(refused.has_no_store());
+}
+
+// Simulate a binding persisted by 0.1.1. The resolver returns the stored
+// object unchanged and the very same verifier in both cases.
+fn check_stored_binding(method: &str, replacement: Option<&KeyObject>, expected: &str) {
+    for stale in [false, true] {
+        let server = custom_server();
+        let token = &grant(&server)[0];
+        let mut stored = snapshot(&server, token);
+        let mut binding = presented(old_key());
+        if stale {
+            binding.proof = serde_json::from_value(json!({"method":"httpsig"})).unwrap();
+        }
+        let record = stored.aggregate.tokens.get_mut(handle(token)).unwrap();
+        record.token.key = Some(Key::ByValue(Box::new(binding)));
+        let before = server
+            .storage()
+            .compare_exchange(stored.id, stored.revision, stored.aggregate)
+            .unwrap();
+        let manage = token.manage.as_ref().unwrap();
+        let request = replacement.map_or_else(
+            || {
+                sign_request(
+                    HttpRequest::new(method, &manage.uri),
+                    old_key(),
+                    Some(&manage.access_token.value),
+                    NOW + 1,
+                )
+                .unwrap()
+            },
+            |key| rotate_request(token, key, None),
+        );
+        let response = server.handle(&request, NOW + 1);
+        if stale {
+            assert_eq!(error_code(&response), expected);
+            assert!(response.has_no_store());
+            unchanged(&server, token, &before);
+        } else if method == "DELETE" {
+            assert_eq!(response.status, 204);
+        } else {
+            assert_ne!(single(&response).value, token.value);
+        }
+    }
+}
+
+#[test]
+fn a_stale_stored_proof_prevents_token_deletion() {
+    check_stored_binding("DELETE", None, "invalid_client");
+}
+
+#[test]
+fn a_stale_stored_proof_prevents_value_rotation() {
+    check_stored_binding("POST", None, "invalid_client");
+}
+
+#[test]
+fn a_stale_stored_proof_prevents_key_rotation() {
+    check_stored_binding(
+        "POST",
+        Some(&presented(new_key())),
+        "key_rotation_not_supported",
+    );
 }
 
 /// `EdDSA` with a curve other than Ed25519 reaches the resolver, while an

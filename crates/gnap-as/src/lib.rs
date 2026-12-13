@@ -97,13 +97,17 @@
 //! from the configured grant endpoint, advertises `httpsig`, and omits token
 //! formats: opaque references have no registered GNAP token-format name.
 //!
-//! RS authentication requires a public JWK that `httpsig` accepts (`PS256`,
-//! `ES256`, or `EdDSA`) and a nonce. Proof parameter
-//! objects with nonempty extensions are outside this profile. The introspected
-//! value is in the signed JSON body, never an Authorization header. RS-management
-//! access tokens, dynamic RS-key registration, derivation and structured-token
-//! introspection are not implemented. The builder is unavailable with a custom
-//! encoder, and records with native identifiers are also refused.
+//! RS authentication requires a nonce and a public JWK. Use the string
+//! `"httpsig"` for PS256, ES256 or Ed25519. An object needs `method` set to
+//! `httpsig`, `content-digest-alg` set to `sha-256` and an `alg` matching the
+//! key, either `ed25519` for Ed25519 or `ecdsa-p256-sha256` for P-256.
+//! Missing or additional parameters fail authentication.
+//!
+//! The introspected value is in the signed JSON body, never an Authorization
+//! header. This API excludes RS-management access tokens, dynamic RS-key
+//! registration and structured-token introspection. Downstream derivation
+//! uses a separate handler. The builder is unavailable with a custom encoder
+//! and refuses records with native identifiers.
 //!
 //! The policy establishes suitability for the authenticated RS and understands
 //! every requested minimum access description. It can disclose only an exact

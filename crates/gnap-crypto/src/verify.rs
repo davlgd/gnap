@@ -14,7 +14,7 @@
 //! be able to spend a nonce, or anyone could burn the one a legitimate client
 //! is about to use.
 
-use crate::digest::verify_content_digest;
+use crate::digest::{DigestAlgorithm, verified_algorithms};
 use crate::httpsig::{
     Component, LabelledSignature, Message, ReceivedParams, Tag, parse_covered_components,
     parse_signature_params, parse_signatures, signature_base,
@@ -153,6 +153,10 @@ impl fmt::Display for VerifyError {
 impl std::error::Error for VerifyError {}
 
 /// Verifies the signature on a GNAP request (§7.3.1).
+///
+/// The SDK requires SHA-256 in any `Content-Digest` field. Other supported
+/// digest entries must also match. Validate declared proof parameters with
+/// [`crate::httpsig::supports_parameters`] before verifying the signature.
 ///
 /// RFC 9635 §7.3.1-M21 — "The verifier MUST examine all included signatures
 /// until it finds (at least) one that is acceptable according to its policy
@@ -338,7 +342,13 @@ pub(crate) fn authenticate_signature(
     // Treat None like an empty body; otherwise stripping a signed body leaves
     // its digest unchecked and can change the operation the AS dispatches.
     if let Some(d) = digest {
-        verify_content_digest(request.body.unwrap_or_default(), d).map_err(|e| e.to_string())?;
+        let algorithms =
+            verified_algorithms(request.body.unwrap_or_default(), d).map_err(|e| e.to_string())?;
+        if !algorithms.contains(&DigestAlgorithm::Sha256) {
+            return Err(
+                "this httpsig profile requires sha-256 in Content-Digest (RFC 9635 §7.3.1)".into(),
+            );
+        }
     }
     if request.body.is_some_and(|b| !b.is_empty())
         && !components.contains(&Component::ContentDigest)

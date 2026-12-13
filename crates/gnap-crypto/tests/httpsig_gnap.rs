@@ -661,3 +661,56 @@ fn an_extra_covered_field_is_read_from_the_message() {
     verify(&received, &input.components, raw, &sig, &signer.verifier())
         .expect("an empty instance is still an instance");
 }
+
+/// Test declarations independently of key import and signature verification.
+#[test]
+fn explicit_parameters_match_the_jwk_and_the_verifier() {
+    use gnap_crypto::httpsig::supports_parameters;
+    use gnap_types::key::KeyObject;
+    use serde_json::json;
+
+    let declaration = |algorithm: &str, jwk| -> KeyObject {
+        serde_json::from_value(json!({
+            "proof":{"method":"httpsig","alg":algorithm,"content-digest-alg":"sha-256"},
+            "jwk": jwk,
+        }))
+        .unwrap()
+    };
+    let ed = json!({"kid":"k","kty":"OKP","alg":"EdDSA","crv":"Ed25519"});
+    assert!(supports_parameters(
+        &declaration("ed25519", ed.clone()),
+        "EdDSA"
+    ));
+    let mut wrong = ed.clone();
+    wrong["alg"] = json!("ES256");
+    assert!(!supports_parameters(
+        &declaration("ed25519", wrong),
+        "EdDSA"
+    ));
+    let rsa = json!({"kid":"k","kty":"RSA","alg":"PS256"});
+    assert!(!supports_parameters(
+        &declaration("rsa-pss-sha512", rsa),
+        "PS256"
+    ));
+    let ec = json!({"kid":"k","kty":"EC","alg":"ES256","crv":"P-256"});
+    assert!(supports_parameters(
+        &declaration("ecdsa-p256-sha256", ec.clone()),
+        "ES256"
+    ));
+    for (algorithm, http, mut key, curve, kind) in [
+        ("EdDSA", "ed25519", ed, "Ed448", "EC"),
+        ("ES256", "ecdsa-p256-sha256", ec, "P-384", "OKP"),
+    ] {
+        let mut other_kind = key.clone();
+        other_kind["kty"] = json!(kind);
+        key["crv"] = json!(curve);
+        assert!(
+            !supports_parameters(&declaration(http, key), algorithm),
+            "{curve}"
+        );
+        assert!(
+            !supports_parameters(&declaration(http, other_kind), algorithm),
+            "{kind}"
+        );
+    }
+}

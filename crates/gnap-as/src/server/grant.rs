@@ -383,6 +383,12 @@ pub(super) fn check_presented_key<'a>(
     if key.proof.method().as_str() != "httpsig" {
         return Err(unsupported_proof());
     }
+    if !gnap_crypto::httpsig::supports_parameters(key, verifier.algorithm()) {
+        return Err(error(
+            ErrorCode::InvalidClient,
+            "unsupported or inconsistent httpsig parameters (RFC 9635 §7.3.1)",
+        ));
+    }
     if let Some(declared) = key.jwk_algorithm() {
         // The JWS algorithm names are registered strings, so `ps256` is not
         // `PS256`; comparing loosely would accept a value the registry does

@@ -584,6 +584,36 @@ fn the_profile_boundaries_are_refused() {
     );
 }
 
+/// Flag errors are classified from the JSON payload even when the HTTP body
+/// is an attached JWS (§§2.1.1 and 7.3.4).
+#[test]
+fn an_attached_jws_preserves_the_repeated_flag_error() {
+    let signer = Ed25519Signer::generate("client").unwrap();
+    let server = server(true);
+    let send = |flags: &[&str]| {
+        let mut grant: Value = serde_json::from_slice(&grant_body(&signer, &json!("jws"))).unwrap();
+        grant["access_token"]["flags"] = json!(flags);
+        let body = serde_json::to_vec(&grant).unwrap();
+        let request = grant_call(&body).signed(JwsMethod::Jws, &signer);
+        assert_eq!(
+            request.header_value("Content-Type"),
+            Some("application/jose")
+        );
+        server.handle(&request, NOW)
+    };
+    let response = send(&["x", "x"]);
+    assert_eq!(response.status, 400);
+    assert!(response.has_no_store());
+    assert_eq!(error_code(&response), "invalid_flag");
+    let refusal: GrantResponse = serde_json::from_slice(&response.body).unwrap();
+    assert!(refusal.access_token.is_none());
+    assert!(refusal.r#continue.is_none());
+    assert!(server.storage().is_empty().unwrap());
+
+    assert!(granted(&send(&["x"])).access_token.is_some());
+    assert_eq!(server.storage().len().unwrap(), 1);
+}
+
 /// A detached proof binds the JSON content: content changed after signing is
 /// refused, and nothing is stored.
 #[test]

@@ -631,8 +631,7 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
     }
 
     fn parse<D: serde::de::DeserializeOwned>(content: &[u8]) -> Result<D, HttpResponse> {
-        serde_json::from_slice(content)
-            .map_err(|e| error(ErrorCode::InvalidRequest, &e.to_string()))
+        serde_json::from_slice(content).map_err(|e| grant_request_error(content, &e.to_string()))
     }
 }
 
@@ -692,4 +691,60 @@ fn credential_used(aggregate: &GrantAggregate, value: &str) -> bool {
             .tokens
             .values()
             .any(|token| token.token.value.as_str() == value || token.management_token == value)
+}
+
+fn grant_request_error(content: &[u8], fallback: &str) -> HttpResponse {
+    let (code, reason) = request_error(content, fallback);
+    error(code, reason)
+}
+
+/// Only diagnose rejected requests. Serde erases the type of a custom error,
+/// and its text can contain attacker-controlled field names and values.
+/// Decode just the request token fields, preserving duplicate JSON members
+/// for Serde to reject instead of collapsing them into a JSON value.
+fn request_error<'a>(content: &[u8], fallback: &'a str) -> (ErrorCode, &'a str) {
+    use serde::Deserialize;
+    use std::collections::HashSet;
+
+    #[derive(Deserialize)]
+    struct Request {
+        access_token: Requested,
+        #[serde(flatten)]
+        _other: serde::de::IgnoredAny,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Requested {
+        Single(Token),
+        Multiple(Vec<Token>),
+    }
+
+    #[derive(Deserialize)]
+    struct Token {
+        #[serde(rename = "access")]
+        _access: Vec<gnap_types::access::AccessItem>,
+        #[serde(default)]
+        flags: Vec<String>,
+        #[serde(flatten)]
+        _other: serde::de::IgnoredAny,
+    }
+
+    let Ok(request) = serde_json::from_slice::<Request>(content) else {
+        return (ErrorCode::InvalidRequest, fallback);
+    };
+    let tokens = match &request.access_token {
+        Requested::Single(token) => std::slice::from_ref(token),
+        Requested::Multiple(tokens) => tokens.as_slice(),
+    };
+    for token in tokens {
+        let mut seen = HashSet::new();
+        if token.flags.iter().any(|flag| !seen.insert(flag)) {
+            return (
+                ErrorCode::InvalidFlag,
+                "a token request repeats a flag (RFC 9635 §2.1.1)",
+            );
+        }
+    }
+    (ErrorCode::InvalidRequest, fallback)
 }

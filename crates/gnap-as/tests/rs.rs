@@ -832,16 +832,12 @@ fn discovery_inherits_only_the_explicit_loopback_development_option() {
     );
 }
 
-/// Resolves the registered resource server to the public key of `0`.
-struct KeyedRs(&'static dyn gnap_crypto::JwkSigner);
+struct KeyedRs(KeyObject);
 impl ResourceServerResolver for KeyedRs {
     fn resolve(&self, rs: &ResourceServer) -> Option<ResolvedResourceServer> {
         (rs.as_reference() == Some("files")).then(|| ResolvedResourceServer {
             id: RsId("files".into()),
-            key: serde_json::from_value(
-                json!({"proof":"httpsig", "jwk":self.0.public_jwk().unwrap()}),
-            )
-            .unwrap(),
+            key: self.0.clone(),
         })
     }
 }
@@ -866,7 +862,12 @@ fn es256_and_ed25519_resource_servers_introspect_with_their_own_key_only() {
         let value = grant["access_token"]["value"].as_str().unwrap();
         let policy = RsPolicy::new();
         let nonces = MemoryStorage::new();
-        let resolver = KeyedRs(registered);
+        let resolver = KeyedRs(
+            serde_json::from_value(
+                json!({"proof":"httpsig", "jwk":registered.public_jwk().unwrap()}),
+            )
+            .unwrap(),
+        );
         let api = server
             .resource_server_api(&resolver, &policy, &nonces, ENDPOINT)
             .unwrap();
@@ -879,4 +880,105 @@ fn es256_and_ed25519_resource_servers_introspect_with_their_own_key_only() {
             "invalid_resource_server",
         );
     }
+}
+
+fn introspect_with_parameters(
+    rs_alg: &str,
+    rs_digest: &str,
+    token_alg: &str,
+    token_digest: &str,
+) -> (HttpResponse, usize) {
+    let server = server();
+    let grant = issue(&server);
+    let value = grant["access_token"]["value"].as_str().unwrap();
+    let rs = gnap_crypto::Ed25519Signer::generate("files").unwrap();
+    let resolver = KeyedRs(
+        serde_json::from_value(json!({
+            "proof": {"method":"httpsig", "alg":rs_alg, "content-digest-alg":rs_digest},
+            "jwk": rs.public_jwk().unwrap()
+        }))
+        .unwrap(),
+    );
+    let holder = gnap_crypto::Es256Signer::generate("holder").unwrap();
+    let key: KeyObject = serde_json::from_value(json!({
+        "proof": {"method":"httpsig", "alg":token_alg, "content-digest-alg":token_digest},
+        "jwk": holder.public_jwk().unwrap()
+    }))
+    .unwrap();
+
+    // Keep the stored binding and the policy's disclosure identical. Otherwise
+    // the comparison alone would reject the key even with unchecked parameters.
+    let mut snapshot = server
+        .storage()
+        .lookup(GrantSelector::AccessToken(value))
+        .unwrap()
+        .unwrap();
+    let record = snapshot.aggregate.tokens.values_mut().next().unwrap();
+    record.token.key = Some(gnap_types::key::Key::ByValue(Box::new(key.clone())));
+    server
+        .storage()
+        .compare_exchange(snapshot.id, snapshot.revision, snapshot.aggregate)
+        .unwrap();
+    let mut policy = RsPolicy::new();
+    policy.decision = Some(IntrospectionDecision::Active {
+        access: vec![right("read")],
+        key: Some(key),
+    });
+    let nonces = MemoryStorage::new();
+    let api = server
+        .resource_server_api(&resolver, &policy, &nonces, ENDPOINT)
+        .unwrap();
+    let response = api.handle(&query(value, &rs, 1_005), 1_005);
+    (response, policy.calls.get())
+}
+
+#[test]
+fn introspection_accepts_matching_parameters_on_both_keys() {
+    let (response, calls) =
+        introspect_with_parameters("ed25519", "sha-256", "ecdsa-p256-sha256", "sha-256");
+    assert_eq!(response.status, 200);
+    let body: Value = serde_json::from_slice(&response.body).unwrap();
+    assert_eq!(body["active"], true);
+    assert_eq!(
+        body["key"]["proof"],
+        json!({
+            "method":"httpsig", "alg":"ecdsa-p256-sha256", "content-digest-alg":"sha-256"
+        })
+    );
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn introspection_rejects_a_mismatched_rs_algorithm() {
+    let (response, calls) = introspect_with_parameters(
+        "ecdsa-p256-sha256",
+        "sha-256",
+        "ecdsa-p256-sha256",
+        "sha-256",
+    );
+    rs_error(response, "invalid_resource_server");
+    assert_eq!(calls, 0);
+}
+
+#[test]
+fn introspection_rejects_an_unsupported_rs_digest() {
+    let (response, calls) =
+        introspect_with_parameters("ed25519", "sha-512", "ecdsa-p256-sha256", "sha-256");
+    rs_error(response, "invalid_resource_server");
+    assert_eq!(calls, 0);
+}
+
+#[test]
+fn introspection_hides_a_token_with_a_mismatched_algorithm() {
+    let (response, calls) = introspect_with_parameters("ed25519", "sha-256", "ed25519", "sha-256");
+    inactive(response);
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn introspection_hides_a_token_with_an_unsupported_digest() {
+    let (response, calls) =
+        introspect_with_parameters("ed25519", "sha-256", "ecdsa-p256-sha256", "sha-512");
+    inactive(response);
+    assert_eq!(calls, 1);
 }

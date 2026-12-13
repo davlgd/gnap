@@ -44,8 +44,22 @@ pub struct GrantRequest {
     pub interact: Option<InteractRequest>,
 
     /// Extension fields, kept as they are (Appendix D).
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "request_extensions")]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+// A manually assembled extension must not bypass TokenRequest's flag checks,
+// even when the typed field is absent.
+fn request_extensions<S: serde::Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if extra.contains_key("access_token") {
+        return Err(serde::ser::Error::custom(
+            "access_token must use the typed request field",
+        ));
+    }
+    extra.serialize(serializer)
 }
 
 fn existing_token<'de, D: Deserializer<'de>>(
@@ -209,7 +223,7 @@ pub struct ContinueRequest {
     pub user: Option<User>,
 
     /// Extension fields, kept as they are.
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "request_extensions")]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 

@@ -84,7 +84,14 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
             let Some(resolved) = self.keys.resolve_token_key(&record.client, Some(binding)) else {
                 return invalid_management_credentials();
             };
-            if !key_rotation::resolved_binding_matches(binding, &resolved, self.jose.is_some()) {
+            if key_rotation::unsupported_parameters(binding, &resolved) {
+                return invalid_management_credentials();
+            }
+            if !key_rotation::resolved_binding_matches(
+                Some(binding),
+                &resolved,
+                self.jose.is_some(),
+            ) {
                 return misconfigured("the token key resolver changed a stored binding");
             }
             Some(resolved)

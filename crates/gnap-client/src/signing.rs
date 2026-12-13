@@ -137,7 +137,14 @@ pub(crate) fn session_proof(
         return Ok((SessionProof::Httpsig, None));
     };
     let jose = match key.proof.method() {
-        KeyProofingMethod::Httpsig => return Ok((SessionProof::Httpsig, None)),
+        KeyProofingMethod::Httpsig => {
+            if !gnap_crypto::httpsig::supports_parameters(key, signer.algorithm()) {
+                return Err(ClientError::Usage(
+                    "client.key.proof: unsupported or inconsistent httpsig parameters (RFC 9635 §7.3.1)".into(),
+                ));
+            }
+            return Ok((SessionProof::Httpsig, None));
+        }
         KeyProofingMethod::Jws => JwsMethod::Jws,
         KeyProofingMethod::Jwsd => JwsMethod::Jwsd,
         other => {

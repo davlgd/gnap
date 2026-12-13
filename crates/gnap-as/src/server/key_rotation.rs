@@ -66,9 +66,10 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
             return unsupported();
         };
         let enabled = self.jose.is_some();
-        if !valid_resolved_key(&previous, enabled)
-            || stored.is_some_and(|key| !resolved_binding_matches(key, &previous, enabled))
-        {
+        if stored.is_some_and(|key| unsupported_parameters(key, &previous)) {
+            return unsupported();
+        }
+        if !resolved_binding_matches(stored, &previous, enabled) {
             return misconfigured(
                 "the token key resolver returned an inconsistent current binding",
             );
@@ -88,16 +89,14 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
         else {
             return unsupported();
         };
-        if !resolved_binding_matches(&presented, &replacement, enabled) {
+        if unsupported_parameters(&presented, &replacement) {
+            return invalid_rotation("the httpsig parameters do not match the replacement key");
+        }
+        if !resolved_binding_matches(Some(&presented), &replacement, enabled) {
             return misconfigured("the token key resolver changed the requested public binding");
         }
         if !same_proof(&previous.key.proof, &replacement.key.proof) {
             return invalid_rotation("key rotation cannot change the proof method or parameters");
-        }
-        if !valid_resolved_key(&replacement, enabled) {
-            return misconfigured(
-                "the token key resolver returned an unusable replacement binding",
-            );
         }
         let proven = jose.map_or_else(
             || {
@@ -214,15 +213,27 @@ fn requested_key(request: &HttpRequest, jose: Option<JwsMethod>) -> Result<Key, 
 
 /// The `key` member of a rotation's JSON content, with its public checks.
 fn key_in(content: &[u8], request: &HttpRequest) -> Result<Key, HttpResponse> {
-    let raw: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_slice(content).map_err(|_| {
-            error(
+    // Decode the original bytes so duplicate proof parameters survive
+    // until the proof visitor can reject them. Flatten requires an object.
+    #[derive(serde::Deserialize)]
+    struct Rotation {
+        key: Key,
+        #[serde(flatten)]
+        _extra: serde::de::IgnoredAny,
+    }
+    let Rotation { key, .. } = serde_json::from_slice(content).map_err(|_| {
+        // Preserve the distinct missing-key and malformed-key errors.
+        let Ok(fields) =
+            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(content)
+        else {
+            return error(
                 ErrorCode::InvalidRequest,
                 "key rotation requires a JSON object",
-            )
-        })?;
-    let value = raw.get("key").ok_or_else(|| {
-        if has_rotation_proof(request) {
+            );
+        };
+        if fields.contains_key("key") {
+            invalid_rotation("the requested key cannot be read")
+        } else if has_rotation_proof(request) {
             invalid_rotation("key rotation requires the new key in its JSON body")
         } else {
             error(
@@ -231,22 +242,23 @@ fn key_in(content: &[u8], request: &HttpRequest) -> Result<Key, HttpResponse> {
             )
         }
     })?;
-    let key: Key = serde_json::from_value(value.clone())
-        .map_err(|_| invalid_rotation("the requested key cannot be read"))?;
     if let Some(object) = key.as_value() {
         if !public_key(object) {
             return Err(invalid_rotation(
                 "the requested key must contain only public key material",
             ));
         }
-        // A built-in algorithm is checked here; any other public key is left to
-        // the configured resolver, by value as by reference.
+        // Check the declaration even if a deployment imports the key itself.
+        // A bad client declaration is not a failure of the resolver.
         if let Some(jwk) = object
             .jwk
             .as_ref()
             .filter(|_| object.proof.method() == &KeyProofingMethod::Httpsig)
-            .filter(|jwk| gnap_crypto::PublicKey::is_builtin_for_httpsig(jwk))
-            && gnap_crypto::PublicKey::for_httpsig(jwk).is_err()
+            && (!gnap_crypto::httpsig::supports_parameters(
+                object,
+                object.jwk_algorithm().unwrap_or_default(),
+            ) || (gnap_crypto::PublicKey::is_builtin_for_httpsig(jwk)
+                && gnap_crypto::PublicKey::for_httpsig(jwk).is_err()))
         {
             return Err(invalid_rotation(
                 "the requested public key cannot be used with httpsig",
@@ -258,24 +270,43 @@ fn key_in(content: &[u8], request: &HttpRequest) -> Result<Key, HttpResponse> {
     Ok(key)
 }
 
+/// A stored declaration can predate parameter validation. A certificate's
+/// algorithm is known only after resolution. In both cases the resolver
+/// must have preserved the original key to attribute a refusal to it.
+pub(super) fn unsupported_parameters(binding: &Key, resolved: &ResolvedTokenKey) -> bool {
+    binding.as_value().is_some_and(|key| {
+        key == &resolved.key
+            && key.proof.method() == &KeyProofingMethod::Httpsig
+            && !gnap_crypto::httpsig::supports_parameters(
+                key,
+                key.jwk_algorithm()
+                    .unwrap_or_else(|| resolved.verifier.algorithm()),
+            )
+    })
+}
+
 /// A resolver may expand a reference, but may not substitute a by-value key.
 ///
 /// `jose` says whether the server accepts the JOSE proofs, without which a
 /// `jws` or `jwsd` binding isn't one it can use.
 pub(super) fn resolved_binding_matches(
-    binding: &Key,
+    binding: Option<&Key>,
     resolved: &ResolvedTokenKey,
     jose: bool,
 ) -> bool {
-    binding.as_value().is_none_or(|key| key == &resolved.key) && valid_resolved_key(resolved, jose)
+    binding
+        .and_then(Key::as_value)
+        .is_none_or(|key| key == &resolved.key)
+        && valid_resolved_key(resolved, jose)
 }
 
 fn valid_resolved_key(resolved: &ResolvedTokenKey, jose: bool) -> bool {
-    if !public_key(&resolved.key) || !parameterless_proof(&resolved.key.proof) {
+    if !public_key(&resolved.key) {
         return false;
     }
     if jose_method(Some(&resolved.key)).is_some() {
         return jose
+            && parameterless_proof(&resolved.key.proof)
             && jose_public(&resolved.key)
                 .is_some_and(|public| public.algorithm() == resolved.verifier.algorithm());
     }
@@ -298,7 +329,10 @@ fn same_proof(previous: &Proof, replacement: &Proof) -> bool {
     if previous.method() != replacement.method() {
         return false;
     }
-    if parameterless_proof(previous) && parameterless_proof(replacement) {
+    if previous.method() != &KeyProofingMethod::Httpsig
+        && parameterless_proof(previous)
+        && parameterless_proof(replacement)
+    {
         return true;
     }
     previous == replacement

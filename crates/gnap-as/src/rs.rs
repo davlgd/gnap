@@ -6,6 +6,7 @@
 //! This module does not introspect Biscuit, derive tokens,
 //! issue RS management credentials, or implement trust-on-first-use.
 
+use crate::policy::client_key;
 use crate::{
     GrantSelector, MAX_CLOCK_SKEW, NonceStore, Nonces, ResourceSetError, ResourceSetStore, RsId,
     Storage, TokenRecord,
@@ -17,7 +18,6 @@ use gnap_types::{
     http::{HttpRequest, HttpResponse},
     key::{Key, KeyObject},
     message::DiscoveryError,
-    polymorphic::MethodOrObject,
     rs::{
         ActiveIntrospection, IntrospectionRequest, IntrospectionResponse,
         ResourceRegistrationRequest, ResourceRegistrationResponse, ResourceServer, RsDiscovery,
@@ -509,23 +509,6 @@ fn rs_verifier(key: &KeyObject) -> Option<gnap_crypto::PublicKey> {
     (key.proof.method() == &KeyProofingMethod::Httpsig)
         .then(|| client_key(key))
         .flatten()
-}
-
-/// The public key a client proves possession of to the RS: `httpsig`, `jws`,
-/// or `jwsd`, without parameters, as a JWK the method takes.
-fn client_key(key: &KeyObject) -> Option<gnap_crypto::PublicKey> {
-    key.validate().ok()?;
-    if matches!(&key.proof, MethodOrObject::Detailed { params, .. } if !params.is_empty()) {
-        return None;
-    }
-    let jwk = key.jwk.as_ref()?;
-    match key.proof.method() {
-        KeyProofingMethod::Httpsig => gnap_crypto::PublicKey::for_httpsig(jwk).ok(),
-        KeyProofingMethod::Jws | KeyProofingMethod::Jwsd => {
-            gnap_crypto::PublicKey::for_jws(jwk).ok()
-        }
-        _ => None,
-    }
 }
 
 fn binding_matches(
