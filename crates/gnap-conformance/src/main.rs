@@ -182,7 +182,7 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
         return print_report(&cli::c1(unix_time()), json);
     }
     let [command, endpoint] = positional.as_slice() else {
-        return Err("a command and a grant endpoint are required".into());
+        return Err("use c1 without an endpoint or supply one grant endpoint for discover, probe or lifecycle".into());
     };
     let (method, check): (&'static str, Command) = match command.as_str() {
         "lifecycle" => return lifecycle(endpoint, &options.unwrap_or_default(), local, json),
