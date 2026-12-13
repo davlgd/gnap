@@ -80,15 +80,23 @@ Name a branch after its type, such as `feat/ed25519-signatures` or `docs/contrib
 
 ## Open a pull request
 
-Describe the pull request briefly: its main lines, its reason, how you verified it, and the limits a reviewer needs to know. Don't list every changed file. A Copilot review runs when you open the pull request and after each push.
+Describe the change, why it matters, how you verified it, and what the evidence leaves open. Link the issues it fixes. Use the same review process for human and automated reviewers, whichever tool you use.
 
-Address each finding with a correction, or with reproducible evidence when you disagree. An approval doesn't cover what you push after it.
+For an audit, ask an independent reviewer to challenge each suspected defect. Reproduce it on a named revision and try a control where the behavior is correct. Check for an existing issue before filing a confirmed defect. Record the steps, the observed and expected outcomes, and the acceptance criteria before implementing the fix.
+
+Before opening the pull request, ask for an adversarial review of the patch and its tests. Have the reviewer look for a counterexample and check that the tests would catch it. Reconcile disagreements against the evidence and repeat the review after corrections.
 
 ## Review and merge
 
-Judge the work, not the author, with the same criteria for all. Show each change you ask for, and why.
+Judge the work with the same criteria for everyone. Show each change you ask for and explain why it matters.
 
-Maintainers merge a pull request once CI passes on its latest commit, with a regular merge commit. The [evidence ledger](conformance/README.md) records commit identifiers, and a squash or a rebase that drops one of them makes its receipts unverifiable, so never rebase a branch that carries receipts.
+Read every review, including summaries, suggestions, comments outside the diff and older threads. Address every relevant finding regardless of severity or the overall verdict. Fix confirmed defects and test the correction. If you disagree, give reproducible evidence and settle the point with the reviewer. An unresolved disagreement goes to the maintainer.
+
+After each push, verify the remote commit, reply with the evidence and request another review if one hasn't started. Resolve a thread only after settling its finding. An approval covers only the revision reviewed. Silence, a timeout and a passing check don't settle an outstanding finding.
+
+Before merging, verify that the latest commit has passing CI and a favorable review. Check that every finding has a recorded resolution and no thread remains open. If a reviewer raised a point without a thread, record the outcome in the pull request.
+
+Once these checks pass, maintainers merge with a regular merge commit. The [evidence ledger](conformance/README.md) records commit identifiers, and a squash or a rebase that drops one of them makes its receipts unverifiable, so never rebase a branch that carries receipts.
 
 ## Safety
 

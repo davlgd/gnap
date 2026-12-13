@@ -4,6 +4,12 @@ This guide releases a new version of the twelve SDK crates on crates.io. Users a
 
 Publishing is a separate decision of the maintainer. Don't upload a package, create a release tag, or change registry ownership while you check the packages. A published version is effectively permanent, as Cargo's [publishing guide](https://doc.rust-lang.org/cargo/reference/publishing.html) explains.
 
+## Review the release
+
+Review the combined changes on `main` against the issues selected for the release. Ask an independent reviewer to challenge interactions between changes, including failure paths outside the individual diffs. Follow the [review process](../CONTRIBUTING.md#open-a-pull-request) for any further fixes.
+
+Check that the release issues are closed, the merged revisions passed CI and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval before creating the release commit or tag. Confirm who will push the commit and tag. The maintainer decides separately when to publish.
+
 ## Choose the toolchain
 
 Workspace publishing needs Cargo 1.90 or newer, so the declared minimum, Rust 1.95, can run every command of this guide. The packaging workflow is tested with Cargo 1.98, which remains the recommended version. The [mise tasks](../mise.toml) below use the Cargo on your `PATH`, without installing a toolchain. The asset check needs Python 3.11 or newer.
