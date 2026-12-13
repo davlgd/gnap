@@ -504,6 +504,35 @@ fn corrupt_signature(req: &mut HttpRequest) {
 }
 
 #[test]
+fn callback_trials_send_nothing_and_continuation_is_sent_once() {
+    let early = exercise(Observe {
+        recorded: |messages| {
+            if messages.len() == 1 {
+                let (mut request, response) = messages[0].clone();
+                request.url = CONTINUATION.into();
+                messages.push((request, response));
+            }
+        },
+        ..UNCHANGED
+    });
+    both(&early, "client-sha256", Outcome::Failed);
+    both(&early, "client-finish", Outcome::Inconclusive);
+    no_role_failure(&early, "-as-");
+
+    let repeated = exercise(Observe {
+        recorded: |messages| {
+            if messages.len() == 2 {
+                messages.push(messages[1].clone());
+            }
+        },
+        ..UNCHANGED
+    });
+    both(&repeated, "client-sha256", Outcome::Passed);
+    both(&repeated, "client-finish", Outcome::Failed);
+    no_role_failure(&repeated, "-as-");
+}
+
+#[test]
 fn the_client_must_supply_distinct_signature_nonces() {
     fn signed(request: &mut HttpRequest, nonce: Option<&str>) {
         signed_at(request, nonce, 0);
@@ -946,10 +975,24 @@ fn a_denial_cannot_release_access_or_assertions_or_leave_continuation_open() {
                 });
             }
         },
+        |r| {
+            if r.status == 400 {
+                r.status = 403;
+            }
+        },
+        |r| {
+            if r.status == 400 {
+                change(r, |v| v["extra"] = json!("local"));
+            }
+        },
     ];
     for (index, &reply) in edits.iter().enumerate() {
         let report = exercise(Observe { reply, ..UNCHANGED });
-        assert_eq!(outcome(&report, "c1-deny-as-decision"), Outcome::Failed);
+        assert_eq!(
+            outcome(&report, "c1-deny-as-decision"),
+            Outcome::Failed,
+            "denial edit {index}"
+        );
         assert_eq!(
             outcome(&report, "c1-deny-client-decision"),
             Outcome::Inconclusive
@@ -1295,6 +1338,59 @@ fn the_approved_token_is_bound_and_expires() {
             outcome(&report, "c1-allow-client-decision"),
             Outcome::Failed
         );
+    }
+}
+
+#[test]
+fn the_client_cannot_retain_access_or_continuation_after_recognizing_denial() {
+    fn retain(r: &mut HttpResponse, body: &Value) {
+        if r.status == 400 {
+            r.status = 200;
+            r.body = serde_json::to_vec(body).unwrap();
+        }
+    }
+    let changes: [fn(&mut HttpResponse); 2] = [
+        |r| {
+            retain(
+                r,
+                &json!({"access_token":{"value":"kept","access":[RIGHT],"expires_in":30}}),
+            );
+        },
+        |r| {
+            retain(
+                r,
+                &json!({"continue":{"uri":CONTINUATION,"access_token":{"value":"next"}}}),
+            );
+        },
+    ];
+    for received in changes {
+        let report = exercise(Observe {
+            received,
+            continued: |result, wire| {
+                if wire.status != 400 {
+                    return result;
+                }
+                // Restore the refusal result only after the session accepted
+                // the substituted response and retained exactly one credential.
+                let step = result.unwrap();
+                let response = step.response();
+                assert_ne!(
+                    response.access_token.is_some(),
+                    response.r#continue.is_some()
+                );
+                Err(ClientError::Server(gnap_types::GnapError::new(
+                    ErrorCode::UserDenied,
+                )))
+            },
+            ..UNCHANGED
+        });
+        assert_eq!(outcome(&report, "c1-deny-as-decision"), Outcome::Passed);
+        assert_eq!(
+            outcome(&report, "c1-deny-client-decision"),
+            Outcome::Failed,
+            "retained credential"
+        );
+        assert_eq!(report.summary.failed, 1);
     }
 }
 

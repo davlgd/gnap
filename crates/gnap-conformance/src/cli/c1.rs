@@ -60,6 +60,10 @@ struct Observe {
     nonces: fn(Option<usize>) -> Option<usize>,
     finish_nonce: fn() -> Result<String, ProofError>,
     trial_result: ObserveTrial,
+    #[cfg(test)]
+    recorded: fn(&mut Vec<(HttpRequest, HttpResponse)>),
+    #[cfg(test)]
+    continued: fn(Result<Step, ClientError>, &HttpResponse) -> Result<Step, ClientError>,
 }
 
 type ObserveTrial = fn(Trial, Result<(), ClientError>) -> Result<(), ClientError>;
@@ -82,6 +86,10 @@ const UNCHANGED: Observe = Observe {
     nonces: std::convert::identity,
     finish_nonce: fresh_nonce,
     trial_result: |_, result| result,
+    #[cfg(test)]
+    recorded: |_| {},
+    #[cfg(test)]
+    continued: |result, _| result,
 };
 
 fn run_cases(started: u64, keys: Option<&(Ps256Signer, Ps256Signer)>, observe: Observe) -> Report {
@@ -509,13 +517,18 @@ impl Case {
         }
 
         self.client_hash = Some(false);
-        if !validates_once(session, &callback, &uri, at, local.observe)
-            || local.messages.borrow().len() != 1
-        {
+        if !validates_once(session, &callback, &uri, at, local.observe) {
+            return None;
+        }
+        #[cfg(test)]
+        (local.observe.recorded)(&mut local.messages.borrow_mut());
+        if local.messages.borrow().len() != 1 {
             return None;
         }
         self.client_hash = Some(true);
         let result = session.continue_grant(at);
+        #[cfg(test)]
+        (local.observe.recorded)(&mut local.messages.borrow_mut());
         let messages = local.messages.borrow();
         self.client_finish = Some(false);
         let [(first, _), (second, reply)] = messages.as_slice() else {
@@ -561,6 +574,8 @@ impl Case {
         if !valid || !reference || nonce_defect {
             return None;
         }
+        #[cfg(test)]
+        let result = (local.observe.continued)(result, reply);
         Some((reply.clone(), result))
     }
 
