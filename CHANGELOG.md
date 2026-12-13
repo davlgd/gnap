@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-`gnap-conformance lifecycle` now stops using a token for resource reads at the client's conservative deadline. A response that arrives too late to distinguish expiry from revocation leaves the check inconclusive. Cleanup allows for delayed delivery and checks the advertised lifetime again after waiting.
+`gnap-conformance lifecycle` now stops using a token for resource reads at the client's conservative deadline. A late refusal leaves the check inconclusive because expiry could explain it. After prior acceptance and confirmed revocation, even a late 2xx fails the check. Cleanup allows for delayed delivery and checks the advertised lifetime after its last exchange.
 
 If a rotation might have succeeded without a usable answer, the report warns about a possible replacement. Check its status at the authorization server even if the previous token has expired.
 
