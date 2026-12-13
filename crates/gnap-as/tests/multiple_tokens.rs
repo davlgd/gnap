@@ -609,8 +609,9 @@ fn check_management_pairs(method: &str) {
             assert_eq!(accepted.status, 204);
             assert_eq!(accepted.body, [] as [u8; 0]);
             assert_eq!(calls.get(), 2);
-            // §6.2 recommends success on replay. This store has retired
-            // the handle and its binding, so it cannot authenticate a repeat.
+            // The §6.2 recommendation concerns expiry or revocation by
+            // other means. After DELETE this store drops the binding, so
+            // it cannot authenticate a newly signed second DELETE.
             let repeat = manage(credential, 1_003);
             assert_eq!(repeat.status, 400);
             let body: Value = serde_json::from_slice(&repeat.body).unwrap();
