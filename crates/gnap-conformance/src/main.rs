@@ -32,6 +32,8 @@ Lifecycle options:
   --alg <algorithm>      PS256, ES256 or EdDSA for httpsig; RS256, ES256 or EdDSA for JOSE
                          (default ES256)
   --access <right>       a requested access entry, a string or a JSON object; repeat up to 8
+  --access=<right>       use this form for a right matching an option
+                         (for example, --access=--rotate-key)
   --resource <url>       a resource to read with the token, before and after revocation
   --rotate-key           also change the token's key, when the AS announces it
   --wait <seconds>       how long to wait for the interaction (default 120, at most 600)
@@ -88,6 +90,41 @@ fn print_report(report: &cli::Report, json: bool) -> Result<u8, String> {
     Ok(report.exit_code())
 }
 
+/// Use the same option names for parsing and for detecting missing values.
+/// Other strings starting with a dash can still be literal access references.
+enum Argument<'a> {
+    Proof,
+    Alg,
+    Access,
+    InlineAccess(&'a str),
+    Resource,
+    RotateKey,
+    Wait,
+    Help,
+    Version,
+    Json,
+    AllowLoopbackHttp,
+    Other,
+}
+
+fn classify(argument: &str) -> Argument<'_> {
+    match argument {
+        "--proof" => Argument::Proof,
+        "--alg" => Argument::Alg,
+        "--access" => Argument::Access,
+        "--resource" => Argument::Resource,
+        "--rotate-key" => Argument::RotateKey,
+        "--wait" => Argument::Wait,
+        "-h" | "--help" => Argument::Help,
+        "-V" | "--version" => Argument::Version,
+        "--json" => Argument::Json,
+        "--allow-loopback-http" => Argument::AllowLoopbackHttp,
+        _ => argument
+            .strip_prefix("--access=")
+            .map_or(Argument::Other, Argument::InlineAccess),
+    }
+}
+
 fn run(arguments: Vec<String>) -> Result<u8, String> {
     let mut json = false;
     let mut local = false;
@@ -98,36 +135,42 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
         let mut value = || {
             arguments
                 .next()
+                .filter(|next| matches!(classify(next), Argument::Other))
                 .ok_or_else(|| "an option needs a value".to_owned())
         };
-        match argument.as_str() {
-            "--proof" => options.get_or_insert_default().proof = value()?,
-            "--alg" => options.get_or_insert_default().alg = value()?,
-            "--access" => options.get_or_insert_default().access.push(value()?),
-            "--resource" => options.get_or_insert_default().resource = Some(value()?),
-            "--rotate-key" => options.get_or_insert_default().rotate_key = true,
-            "--wait" => {
+        match classify(&argument) {
+            Argument::Proof => options.get_or_insert_default().proof = value()?,
+            Argument::Alg => options.get_or_insert_default().alg = value()?,
+            Argument::Access => options.get_or_insert_default().access.push(value()?),
+            Argument::InlineAccess("") => return Err("an option needs a value".into()),
+            Argument::InlineAccess(right) => options
+                .get_or_insert_default()
+                .access
+                .push(right.to_owned()),
+            Argument::Resource => options.get_or_insert_default().resource = Some(value()?),
+            Argument::RotateKey => options.get_or_insert_default().rotate_key = true,
+            Argument::Wait => {
                 options.get_or_insert_default().wait = value()?
                     .parse()
                     .map_err(|_| "the wait is a number of seconds".to_owned())?;
             }
-            "-h" | "--help" => {
+            Argument::Help => {
                 output(format_args!("{USAGE}\n"))?;
                 return Ok(0);
             }
-            "-V" | "--version" => {
+            Argument::Version => {
                 output(format_args!(
                     "gnap-conformance {}\n",
                     env!("CARGO_PKG_VERSION")
                 ))?;
                 return Ok(0);
             }
-            "--json" => json = true,
-            "--allow-loopback-http" => local = true,
+            Argument::Json => json = true,
+            Argument::AllowLoopbackHttp => local = true,
             // Refusals never repeat their input, which may hold a secret or
             // terminal control characters.
-            flag if flag.starts_with('-') => return Err("unknown option".into()),
-            _ => positional.push(argument),
+            Argument::Other if argument.starts_with('-') => return Err("unknown option".into()),
+            Argument::Other => positional.push(argument),
         }
     }
     let [command, endpoint] = positional.as_slice() else {
