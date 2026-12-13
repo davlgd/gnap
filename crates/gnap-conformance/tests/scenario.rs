@@ -2582,7 +2582,10 @@ fn only_prompt_for_an_offer_that_fits_the_remaining_poll_window() {
         plan.wait = budget;
         let notices = RefCell::new(Vec::new());
         let index = Cell::new(0);
-        let (report, sent) = run_with(
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let start = clock.now();
+        let (report, sent) = run_on(
+            &clock,
             &server(true, false),
             &plan,
             &|message| notices.borrow_mut().push(message.to_owned()),
@@ -2615,9 +2618,20 @@ fn only_prompt_for_an_offer_that_fits_the_remaining_poll_window() {
             polls,
             "{sent:?}"
         );
-        assert_eq!(
-            outcome(&report, "interaction-outcome"),
-            Some(Outcome::Inconclusive)
+        assert!(
+            clock.now() - start <= budget + scenario::CLEANUP_WAIT,
+            "budget exceeded at {budget}"
+        );
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "interaction-outcome")
+            .unwrap();
+        assert_eq!(finding.outcome, Outcome::Inconclusive);
+        assert!(
+            finding.detail.contains("no poll") && finding.detail.contains("remaining time"),
+            "{}",
+            finding.detail
         );
     }
 }
@@ -2826,4 +2840,37 @@ fn an_unmanaged_token_warns_only_while_still_live_at_revocation() {
         assert_eq!(revocation.detail.contains("expired"), lifetime == 2);
         assert_eq!(outcome(&report, "token-cleanup"), None);
     }
+}
+
+#[test]
+fn a_slow_notice_leaves_no_time_for_a_polling_sleep() {
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let start = clock.now();
+    let mut plan = plan("httpsig", "EdDSA", false, false);
+    plan.wait = 5;
+    let (report, sent) = run_on(
+        &clock,
+        &server(true, false),
+        &plan,
+        &|_| clock.0.set(clock.now() + 6),
+        live_tokens,
+        &untouched,
+    );
+    // The operator took six seconds. Only the cleanup pause for a fresh
+    // proof can advance the clock after the callback returns.
+    assert_eq!(clock.now() - start, 7, "unexpected sleep after callback");
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(
+        sent[1],
+        (
+            "DELETE".into(),
+            "https://as.example/continue".into(),
+            start + 7
+        )
+    );
+    assert_eq!(
+        outcome(&report, "interaction-outcome"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
 }

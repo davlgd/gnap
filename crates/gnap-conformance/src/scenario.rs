@@ -434,7 +434,7 @@ impl<T: HttpTransport> Run<'_, T> {
                 "interaction-outcome",
                 Outcome::Inconclusive,
                 CONTINUATION,
-                "The interaction wasn't completed within the scenario's wait.",
+                "The delay before the next poll exceeded the remaining time. The scenario sent no poll for this offer.",
             );
             return None;
         }
