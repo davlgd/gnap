@@ -293,6 +293,8 @@ fn the_whole_lifecycle_passes_for_every_method() {
         for (id, detail) in [
             ("token-rotation", "AS rotated the token's value"),
             ("key-rotation", "AS bound the token"),
+            ("resource-access-before-revocation", "answered 2xx"),
+            ("revoked-token-refused", "resource refused"),
         ] {
             assert!(
                 report
@@ -633,6 +635,13 @@ fn an_unreachable_resource_is_inconclusive() {
         outcome(&report, "resource-access"),
         Some(Outcome::Inconclusive)
     );
+    for id in ["resource-access", "resource-access-before-revocation"] {
+        let detail = report.findings.iter().find(|f| f.id == id).unwrap().detail;
+        assert!(
+            detail.contains("exchange") && !detail.contains("window"),
+            "{detail}"
+        );
+    }
     assert_eq!(report.exit_code(), 2, "{}", report.text());
 }
 
@@ -1397,7 +1406,7 @@ impl Clock for Jumping {
         true
     }
     fn interrupted(&self) -> bool {
-        false
+        INTERRUPTED.with(Cell::get)
     }
     fn pause(&self, at: u64) {
         let step = at.saturating_sub(self.now.get());
@@ -2322,6 +2331,11 @@ fn a_refused_post_never_prevents_an_admitted_delete() {
         outcome(&report, "token-rotation"),
         Some(Outcome::Inconclusive)
     );
+    assert!(
+        !report
+            .text()
+            .contains("replacement token may remain active")
+    );
     assert_eq!(outcome(&report, "token-cleanup"), Some(Outcome::Passed));
     assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
 }
@@ -2545,10 +2559,9 @@ fn an_unmanaged_token_reports_that_no_revocation_was_sent() {
         .find(|f| f.id == "token-rotation")
         .unwrap();
     assert_eq!(rotation.outcome, Outcome::Inconclusive);
-    assert!(
-        !rotation.detail.contains("AS rotated"),
-        "{}",
-        rotation.detail
+    assert_eq!(
+        rotation.detail,
+        "The scenario couldn't confirm token rotation through a management API."
     );
     let key = report
         .findings
@@ -2556,7 +2569,10 @@ fn an_unmanaged_token_reports_that_no_revocation_was_sent() {
         .find(|f| f.id == "key-rotation")
         .unwrap();
     assert_eq!(key.outcome, Outcome::Inconclusive);
-    assert!(key.detail.contains("couldn't confirm"), "{}", key.detail);
+    assert_eq!(
+        key.detail,
+        "The scenario couldn't confirm key rotation through a management API."
+    );
     let finding = report
         .findings
         .iter()
@@ -2727,7 +2743,13 @@ fn refusing_only_grant_deletion_still_allows_the_prompt_and_poll() {
 /// the normal revocation step, even when the grant has no continuation.
 #[test]
 fn an_interrupted_run_warns_once_about_a_live_unmanaged_token() {
-    for (continuation, expired) in [(false, false), (true, false), (false, true)] {
+    // Even if transit exhausts the presentation budget, the token can still be live.
+    for (continuation, lifetime, warn) in [
+        (false, None, true),
+        (true, None, true),
+        (false, Some(0), false),
+        (false, Some(1), true),
+    ] {
         let clock = Virtual(Cell::new(1_700_000_000));
         let (report, sent) = run_on(
             &clock,
@@ -2751,8 +2773,8 @@ fn an_interrupted_run_warns_once_about_a_live_unmanaged_token() {
                 if !continuation {
                     body.as_object_mut().unwrap().remove("continue");
                 }
-                if expired {
-                    body["access_token"]["expires_in"] = 1.into();
+                if let Some(seconds) = lifetime {
+                    body["access_token"]["expires_in"] = seconds.into();
                     clock.0.set(clock.now() + 2);
                 }
                 INTERRUPTED.with(|flag| flag.set(true));
@@ -2783,8 +2805,8 @@ fn an_interrupted_run_warns_once_about_a_live_unmanaged_token() {
             .iter()
             .filter(|f| f.id == "token-cleanup")
             .collect();
-        assert_eq!(cleanup.len(), usize::from(!expired), "{}", report.text());
-        if !expired {
+        assert_eq!(cleanup.len(), usize::from(warn), "{}", report.text());
+        if warn {
             assert_eq!(cleanup[0].outcome, Outcome::Inconclusive);
             assert!(
                 cleanup[0].detail.contains("may remain active")
@@ -2797,8 +2819,8 @@ fn an_interrupted_run_warns_once_about_a_live_unmanaged_token() {
 /// The token is live on the first resource read. It can expire while
 /// waiting for the proof second of the read just before revocation.
 #[test]
-fn an_unmanaged_token_warns_only_while_still_live_at_revocation() {
-    for lifetime in [2, 3] {
+fn unmanaged_expiry_before_the_read_or_during_cleanup() {
+    for lifetime in [2, 3, 6] {
         let clock = Virtual(Cell::new(1_700_000_000));
         let (report, sent) = run_on(
             &clock,
@@ -2837,14 +2859,15 @@ fn an_unmanaged_token_warns_only_while_still_live_at_revocation() {
             .find(|f| f.id == "token-revocation")
             .unwrap();
         assert_eq!(revocation.outcome, Outcome::Inconclusive);
+        assert_eq!(clock.now(), 1_700_000_005);
         assert!(revocation.detail.contains("no token DELETE"));
         assert_eq!(
             revocation.detail.contains("may remain active"),
-            lifetime == 3,
+            lifetime > 5,
             "{}",
             revocation.detail
         );
-        assert_eq!(revocation.detail.contains("expired"), lifetime == 2);
+        assert_eq!(revocation.detail.contains("expired"), lifetime <= 5);
         assert_eq!(outcome(&report, "token-cleanup"), None);
     }
 }
@@ -2961,4 +2984,1033 @@ fn cleanup_checks_lifetime_after_the_pause() {
         );
         assert_eq!(finding.detail.contains("HTTP 204"), confirmed);
     }
+}
+
+/// A delayed response may not extend the session's conservative lifetime.
+/// Advance the clock only after the AS has created the access token.
+fn check_grant_lifetime(after_poll: bool, transit: u64) {
+    const START: u64 = 1_700_000_000;
+    const TTL: u64 = 4;
+    let clock = Virtual(Cell::new(START));
+    let server = server(after_poll, false);
+    let issued = Cell::new(None);
+    let (report, sent) = run_on(
+        &clock,
+        &server,
+        &plan("jwsd", "EdDSA", true, false),
+        &|message| {
+            let handle = message.rsplit('/').next().unwrap();
+            server.complete_interaction(handle, clock.now()).unwrap();
+        },
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if request.method != "POST"
+                || request.url
+                    != if after_poll {
+                        "https://as.example/continue"
+                    } else {
+                        GRANT
+                    }
+            {
+                return response;
+            }
+            assert_eq!(response.status, 200);
+            let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            assert!(
+                body["access_token"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("manage")
+                    .is_some()
+            );
+            body["access_token"]["expires_in"] = TTL.into();
+            assert_eq!(issued.replace(Some(clock.now())), None);
+            clock.pause(clock.now() + transit);
+            json_answer(200, &body)
+        },
+    );
+    let origin = issued.get().unwrap();
+    let deadline = origin + TTL;
+    let reads: Vec<_> = sent
+        .iter()
+        .filter(|(method, uri, _)| method == "GET" && uri == RESOURCE)
+        .map(|(_, _, at)| *at)
+        .collect();
+    let finding = |id: &str| report.findings.iter().find(|f| f.id == id).unwrap();
+    assert_eq!(finding("token-issued").outcome, Outcome::Passed);
+    assert_eq!(finding("resource-access").outcome, Outcome::Passed);
+    assert!(sent.iter().all(|(_, uri, _)| !uri.contains("/manage")));
+    assert_eq!(reads[0], origin + transit + 1);
+    // The continuation pause goes beyond the four seconds since receipt.
+    assert!(clock.now() >= origin + transit + TTL);
+    let detail = finding("token-revocation").detail;
+    assert!(
+        detail.contains("expired") && !detail.contains("may remain active"),
+        "{detail}"
+    );
+    if transit == 0 {
+        assert_eq!(reads, [origin + 1, origin + 2]);
+        assert_eq!(
+            finding("resource-access-before-revocation").outcome,
+            Outcome::Passed
+        );
+    } else {
+        assert_eq!(
+            reads,
+            [origin + transit + 1],
+            "the second GET reaches the session deadline at {deadline}"
+        );
+        let detail = finding("resource-access-before-revocation").detail;
+        assert!(
+            detail.contains("presentation window") && !detail.contains("answered 2xx"),
+            "{detail}"
+        );
+        assert_eq!(
+            finding("resource-access-before-revocation").outcome,
+            Outcome::Inconclusive
+        );
+    }
+}
+
+#[test]
+fn immediate_grant_lifetime_control() {
+    check_grant_lifetime(false, 0);
+    check_grant_lifetime(true, 0);
+}
+
+#[test]
+fn slow_grant_deadline() {
+    check_grant_lifetime(false, 2);
+}
+
+#[test]
+fn slow_poll_deadline() {
+    check_grant_lifetime(true, 2);
+}
+
+/// A response delayed during rotation cannot move the deadline at which
+/// expiration alone could explain a refusal after revocation.
+fn check_rotation_lifetime(key: bool, transit: u64) {
+    const TTL: u64 = 4;
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let rotations = Cell::new(0);
+    let issued = Cell::new(None);
+    let (report, sent) = run_on(
+        &clock,
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, key),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if request.method != "POST" || !request.url.contains("/manage/") {
+                return response;
+            }
+            rotations.set(rotations.get() + 1);
+            if rotations.get() != 1 + usize::from(key) {
+                return response;
+            }
+            assert_eq!(response.status, 200);
+            let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            assert!(body["access_token"]["manage"].is_object());
+            body["access_token"]["expires_in"] = TTL.into();
+            assert_eq!(issued.replace(Some(clock.now())), None);
+            clock.pause(clock.now() + transit);
+            json_answer(200, &body)
+        },
+    );
+    let origin = issued.get().unwrap();
+    let deadline = origin + TTL;
+    let reads: Vec<_> = sent
+        .iter()
+        .filter(|(method, uri, _)| method == "GET" && uri == RESOURCE)
+        .map(|(_, _, at)| *at)
+        .collect();
+    let revoked = outcome(&report, "revoked-token-refused");
+    assert_eq!(outcome(&report, "token-rotation"), Some(Outcome::Passed));
+    if key {
+        assert_eq!(outcome(&report, "key-rotation"), Some(Outcome::Passed));
+    }
+    assert_eq!(
+        outcome(&report, "resource-access-before-revocation"),
+        Some(Outcome::Passed)
+    );
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+    if transit == 0 {
+        assert_eq!(reads.len(), 3);
+        assert_eq!(revoked, Some(Outcome::Passed));
+        assert_eq!(report.exit_code(), 0);
+    } else {
+        assert!(
+            reads.iter().all(|at| *at < deadline),
+            "the post-revocation GET reaches the session deadline at {deadline}"
+        );
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "revoked-token-refused")
+            .unwrap();
+        assert!(
+            finding.detail.contains("presentation window")
+                && !finding.detail.contains("resource refused"),
+            "{}",
+            finding.detail
+        );
+        assert_eq!(revoked, Some(Outcome::Inconclusive));
+        assert_eq!(report.exit_code(), 2);
+    }
+}
+
+#[test]
+fn immediate_rotation_lifetime_control() {
+    check_rotation_lifetime(false, 0);
+    check_rotation_lifetime(true, 0);
+}
+
+#[test]
+fn slow_token_rotation_deadline() {
+    check_rotation_lifetime(false, 2);
+}
+
+#[test]
+fn slow_key_rotation_deadline() {
+    check_rotation_lifetime(true, 2);
+}
+
+/// Timing the outbound request alone is insufficient. A refusal at
+/// the deadline may also be explained by expiration.
+fn check_after_revocation(
+    status: u16,
+    reply_delay: u64,
+    expected: Outcome,
+    detail: &str,
+    exit: u8,
+) {
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let start = clock.now();
+    let observed = Cell::new(None);
+    let (report, sent) = run_on(
+        &clock,
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if request.method == "POST" && request.url.contains("/manage/") {
+                assert_eq!(clock.now(), start + 1);
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                body["access_token"]["expires_in"] = 4.into();
+                clock.pause(clock.now() + 1);
+                return json_answer(200, &body);
+            }
+            if request.method == "GET" && response.status == 401 {
+                clock.pause(clock.now() + reply_delay);
+                observed.set(Some(clock.now()));
+                return HttpResponse { status, ..response };
+            }
+            response
+        },
+    );
+    let reads: Vec<_> = sent
+        .iter()
+        .filter(|(method, uri, _)| method == "GET" && uri == RESOURCE)
+        .map(|(_, _, at)| at - start)
+        .collect();
+    assert_eq!(reads, [1, 3, 4]);
+    assert_eq!(observed.get(), Some(start + 4 + reply_delay));
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    assert_eq!(
+        outcome(&report, "resource-access-before-revocation"),
+        Some(Outcome::Passed)
+    );
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.id == "revoked-token-refused")
+        .unwrap();
+    assert_eq!(
+        finding.outcome, expected,
+        "status {status}, delay {reply_delay}"
+    );
+    assert!(finding.detail.contains(detail), "{}", finding.detail);
+    assert_eq!(report.exit_code(), exit);
+}
+
+#[test]
+fn refusal_before_expiry_control() {
+    for status in [401, 403] {
+        check_after_revocation(status, 0, Outcome::Passed, "resource refused", 0);
+    }
+}
+
+#[test]
+fn refusal_at_expiry_is_inconclusive() {
+    for status in [401, 403] {
+        check_after_revocation(status, 1, Outcome::Inconclusive, "presentation window", 2);
+    }
+}
+
+#[test]
+fn acceptance_after_confirmed_revocation_fails_even_on_a_late_reply() {
+    for delay in [0, 1, 2] {
+        for status in [200, 299] {
+            check_after_revocation(
+                status,
+                delay,
+                Outcome::Failed,
+                "2xx after confirmed revocation",
+                1,
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unrelated_status_after_revocation_is_inconclusive() {
+    check_after_revocation(
+        500,
+        0,
+        Outcome::Inconclusive,
+        "neither acceptance nor refusal",
+        2,
+    );
+}
+
+#[test]
+fn a_lost_resource_response_after_revocation_is_inconclusive() {
+    let (report, sent) = run_with(
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, false),
+        &|_| {},
+        |_, live| live.then_some(200),
+        &untouched,
+    );
+    assert_eq!(sent.iter().filter(|(_, u, _)| u == RESOURCE).count(), 3);
+    assert_eq!(
+        outcome(&report, "resource-access-before-revocation"),
+        Some(Outcome::Passed)
+    );
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.id == "revoked-token-refused")
+        .unwrap();
+    assert_eq!(finding.outcome, Outcome::Inconclusive);
+    assert!(finding.detail.contains("exchange"), "{}", finding.detail);
+    assert_eq!(report.exit_code(), 2);
+}
+
+/// Delayed delivery can exhaust the local cutoff before we can use
+/// the token. Its management API can still be needed for cleanup.
+#[test]
+fn a_delayed_grant_retains_its_cleanup_destination() {
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let (report, sent) = run_on(
+        &clock,
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if request.url != GRANT {
+                return response;
+            }
+            let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            body["access_token"]["expires_in"] = 4.into();
+            body.as_object_mut().unwrap().remove("continue");
+            clock.pause(clock.now() + 4);
+            json_answer(200, &body)
+        },
+    );
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[1].0, "DELETE");
+    assert!(sent[1].1.contains("/manage/"));
+    assert_eq!(sent[1].2, 1_700_000_005);
+    assert_eq!(
+        outcome(&report, "token-issued"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(outcome(&report, "token-cleanup"), Some(Outcome::Passed));
+    assert_eq!(report.exit_code(), 2);
+}
+
+/// A forward wall-clock jump must not suppress cleanup. A backward
+/// jump must not extend the window for presenting the token.
+#[test]
+fn a_clock_step_cannot_extend_reads_or_cancel_cleanup() {
+    for step in [-2, 20] {
+        let clock = Jumping::by(0);
+        let (report, sent) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("httpsig", "EdDSA", true, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method == "POST" && request.url.contains("/manage/") {
+                    return json_answer(400, &serde_json::json!({"error":"invalid_rotation"}));
+                }
+                let response = forward();
+                if request.url == GRANT {
+                    return with_lifetime(response, 4);
+                }
+                if request.url == RESOURCE {
+                    clock.now.set(clock.now().saturating_add_signed(step));
+                    if step > 0 {
+                        INTERRUPTED.with(|flag| flag.set(true));
+                    }
+                }
+                response
+            },
+        );
+        INTERRUPTED.with(|flag| flag.set(false));
+        let reads = sent.iter().filter(|(_, uri, _)| uri == RESOURCE).count();
+        assert_eq!(reads, 1, "{sent:?}");
+        if step > 0 {
+            assert_eq!(
+                outcome(&report, "resource-access"),
+                Some(Outcome::Inconclusive)
+            );
+            assert_eq!(outcome(&report, "token-cleanup"), Some(Outcome::Passed));
+        } else {
+            assert_eq!(
+                outcome(&report, "resource-access-before-revocation"),
+                Some(Outcome::Inconclusive)
+            );
+        }
+    }
+}
+
+/// The token is live on receipt. Its advertised lifetime can end
+/// before, exactly at, or after the cleanup pause for grant revocation.
+fn check_unmanaged_after_pause(lifetime: u64, wait: u64, delay: u64, warn: bool) {
+    for interrupted in [true, false] {
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let start = clock.now();
+        let (report, sent) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("jwsd", "EdDSA", false, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.method == "DELETE" {
+                    clock.pause(clock.now() + delay);
+                }
+                if request.method != "POST" || request.url != GRANT {
+                    return response;
+                }
+                assert_eq!(response.status, 200);
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                assert!(
+                    body["access_token"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("manage")
+                        .is_some()
+                );
+                body["access_token"]["expires_in"] = lifetime.into();
+                body["continue"]["wait"] = wait.into();
+                INTERRUPTED.with(|flag| flag.set(interrupted));
+                json_answer(200, &body)
+            },
+        );
+        INTERRUPTED.with(|flag| flag.set(false));
+        assert_eq!(
+            outcome(&report, "operator-interrupt"),
+            interrupted.then_some(Outcome::Inconclusive)
+        );
+        assert_eq!(outcome(&report, "token-issued"), Some(Outcome::Passed));
+        let revocation = report
+            .findings
+            .iter()
+            .find(|f| f.id == "token-revocation")
+            .unwrap();
+        if interrupted {
+            assert_eq!(revocation.outcome, Outcome::Skipped);
+        } else {
+            assert_eq!(revocation.outcome, Outcome::Inconclusive);
+            assert!(revocation.detail.contains("no token DELETE"));
+            assert_eq!(
+                revocation.detail.contains("may remain active"),
+                warn,
+                "lifetime {lifetime}, wait {wait}"
+            );
+            assert_eq!(revocation.detail.contains("expired"), !warn);
+        }
+        assert_eq!(report.exit_code(), 2);
+        assert_eq!(sent[0], ("POST".to_owned(), GRANT.to_owned(), start));
+        if wait <= scenario::CLEANUP_WAIT {
+            assert_eq!(clock.now(), start + wait + delay);
+            assert_eq!(sent.len(), 2, "{sent:?}");
+            assert_eq!(
+                sent[1],
+                (
+                    "DELETE".to_owned(),
+                    "https://as.example/continue".to_owned(),
+                    start + wait
+                )
+            );
+            assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        } else {
+            assert_eq!(clock.now(), start);
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            assert_eq!(
+                outcome(&report, "grant-revocation"),
+                Some(Outcome::Inconclusive)
+            );
+        }
+        let cleanup: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.id == "token-cleanup")
+            .collect();
+        assert_eq!(
+            cleanup.len(),
+            usize::from(warn && interrupted),
+            "lifetime {lifetime}, wait {wait}, sent {sent:?}: {}",
+            report.text()
+        );
+        if warn && interrupted {
+            assert_eq!(cleanup[0].outcome, Outcome::Inconclusive);
+            assert!(cleanup[0].detail.contains("may remain active"));
+            assert!(cleanup[0].detail.contains("no token DELETE"));
+        }
+    }
+}
+
+#[test]
+fn unmanaged_expires_during_pause() {
+    check_unmanaged_after_pause(5, 10, 0, false);
+}
+
+#[test]
+fn unmanaged_expires_at_end_of_pause() {
+    check_unmanaged_after_pause(10, 10, 0, false);
+}
+
+#[test]
+fn unmanaged_survives_pause() {
+    check_unmanaged_after_pause(11, 10, 0, true);
+}
+
+#[test]
+fn unmanaged_lifetime_includes_the_final_grant_exchange() {
+    check_unmanaged_after_pause(7, 5, 2, false);
+    check_unmanaged_after_pause(8, 5, 2, true);
+}
+
+#[test]
+fn unmanaged_survives_skipped_pause() {
+    check_unmanaged_after_pause(5, 11, 0, true);
+}
+
+/// The AS commits a rotation, but the client cannot adopt the answer.
+/// If the grant DELETE also fails, expiry of the old value proves nothing
+/// about the replacement. A definite refusal has no such ambiguity.
+#[test]
+fn an_uncertain_rotation_survives_expiry_of_the_old_token() {
+    for (key, committed, delayed) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (false, true, true),
+    ] {
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let server = server(false, false);
+        let value_rotated = Cell::new(false);
+        let replacement = RefCell::new(None);
+        let (report, sent) = run_on(
+            &clock,
+            &server,
+            &plan("httpsig", "EdDSA", false, key),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method == "OPTIONS" {
+                    return forward();
+                }
+                if request.method == "DELETE" {
+                    return json_answer(400, &serde_json::json!({"error":"invalid_client"}));
+                }
+                if request.url == GRANT || (key && !value_rotated.replace(true)) {
+                    let mut body: serde_json::Value =
+                        serde_json::from_slice(&forward().body).unwrap();
+                    body["access_token"]["expires_in"] = 10.into();
+                    if request.url == GRANT {
+                        body["continue"]["wait"] = 10.into();
+                    }
+                    return json_answer(200, &body);
+                }
+                assert!(request.url.contains("/manage/"));
+                if !committed {
+                    return json_answer(400, &serde_json::json!({"error":"invalid_rotation"}));
+                }
+                let response = forward();
+                assert_eq!(response.status, 200);
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                if delayed {
+                    clock.pause(clock.now() + 10);
+                }
+                replacement.replace(Some(
+                    body["access_token"]["value"].as_str().unwrap().to_string(),
+                ));
+                assert!(
+                    body["access_token"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("manage")
+                        .is_some()
+                );
+                json_answer(200, &body)
+            },
+        );
+        assert_eq!(clock.now(), 1_700_000_010 + u64::from(delayed));
+        assert_eq!(
+            sent.iter().filter(|(m, _, _)| m == "DELETE").count(),
+            if delayed { 2 } else { 3 }
+        );
+        assert_eq!(
+            outcome(&report, "grant-revocation"),
+            Some(Outcome::Inconclusive)
+        );
+        let step = if key {
+            "key-rotation"
+        } else {
+            "token-rotation"
+        };
+        let expected = if committed {
+            Outcome::Failed
+        } else {
+            Outcome::Inconclusive
+        };
+        assert_eq!(outcome(&report, step), Some(expected));
+        if let Some(value) = replacement.into_inner() {
+            assert!(
+                server
+                    .storage()
+                    .lookup(GrantSelector::AccessToken(&value))
+                    .unwrap()
+                    .is_some()
+            );
+            assert!(!report.text().contains(&value));
+        } else {
+            assert!(!committed);
+        }
+        let warning = report
+            .findings
+            .iter()
+            .any(|f| f.detail.contains("replacement") && f.detail.contains("may remain active"));
+        assert_eq!(warning, committed, "{}", report.text());
+    }
+}
+
+/// A clock rollback can prevent retries. A refused retry can itself
+/// consume the remaining lifetime. Check the warning at the decision.
+#[test]
+fn cleanup_uses_elapsed_lifetime_even_when_a_retry_is_impossible_or_slow() {
+    for rollback in [true, false] {
+        let elapsed = if rollback { 5 } else { 7 };
+        for ttl in [elapsed, elapsed + 1] {
+            let clock = Jumping::by(if rollback { -20 } else { 0 });
+            let attempts = Cell::new(0);
+            let (report, _) = run_on(
+                &clock,
+                &server(false, false),
+                &plan("httpsig", "EdDSA", false, false),
+                &|_| {},
+                live_tokens,
+                &|request, forward| {
+                    if request.url.contains("/manage/") {
+                        if request.method == "POST" {
+                            return with_lifetime(forward(), ttl);
+                        }
+                        attempts.set(attempts.get() + 1);
+                        if attempts.get() == 2 {
+                            clock.pause(clock.now() + 2);
+                        }
+                        return json_answer(400, &serde_json::json!({"error":"invalid_client"}));
+                    }
+                    forward()
+                },
+            );
+            assert_eq!(outcome(&report, "token-rotation"), Some(Outcome::Passed));
+            assert_eq!(attempts.get(), if rollback { 1 } else { 2 });
+            assert_eq!(clock.elapsed(), elapsed);
+            let cleanup = report
+                .findings
+                .iter()
+                .find(|f| f.id == "token-cleanup")
+                .unwrap();
+            assert_eq!(cleanup.outcome, Outcome::Inconclusive);
+            assert_eq!(
+                cleanup.detail.contains("expired"),
+                ttl == elapsed,
+                "{}",
+                cleanup.detail
+            );
+            assert_eq!(
+                cleanup.detail.contains("may remain active"),
+                ttl > elapsed,
+                "{}",
+                cleanup.detail
+            );
+        }
+    }
+}
+
+#[test]
+fn a_late_success_cannot_establish_acceptance_before_revocation() {
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let calls = Cell::new(0);
+    let (report, _) = run_on(
+        &clock,
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if request.method == "POST" && request.url.contains("/manage/") {
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                body["access_token"]["expires_in"] = 2.into();
+                return json_answer(200, &body);
+            }
+            if request.url == RESOURCE {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    assert_eq!(response.status, 200);
+                    clock.pause(clock.now() + 1);
+                }
+            }
+            response
+        },
+    );
+    assert_eq!(calls.get(), 2);
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    assert_eq!(
+        outcome(&report, "resource-access-before-revocation"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(
+        outcome(&report, "revoked-token-refused"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(report.exit_code(), 2);
+}
+
+#[test]
+fn the_final_grant_exchange_counts_toward_the_token_lifetime() {
+    for lifetime in [7, 8] {
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let (report, sent) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("httpsig", "EdDSA", false, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.url.contains("/manage/") {
+                    if request.method == "POST" {
+                        return with_lifetime(forward(), lifetime);
+                    }
+                    return json_answer(400, &serde_json::json!({"error":"invalid_client"}));
+                }
+                let response = forward();
+                if request.method == "DELETE" {
+                    assert_eq!(clock.now(), 1_700_000_005);
+                    clock.pause(clock.now() + 2);
+                }
+                response
+            },
+        );
+        assert_eq!(clock.now(), 1_700_000_007);
+        assert_eq!(sent.iter().filter(|(m, _, _)| m == "DELETE").count(), 3);
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        let cleanup = report
+            .findings
+            .iter()
+            .find(|f| f.id == "token-cleanup")
+            .unwrap();
+        assert_eq!(cleanup.outcome, Outcome::Inconclusive);
+        assert_eq!(
+            cleanup.detail.contains("expired"),
+            lifetime == 7,
+            "{}",
+            cleanup.detail
+        );
+        assert_eq!(cleanup.detail.contains("may remain active"), lifetime == 8);
+    }
+}
+
+/// Lose the reply only after the AS replaces the token. The last token
+/// the client accepted expires before the error reaches it.
+fn check_lost_rotation_reply(key: bool, truncated: bool) {
+    struct LostReply<'a> {
+        server: &'a Server,
+        clock: &'a Virtual,
+        admitted: &'a Admitted,
+        key: bool,
+        truncated: bool,
+        replacement: RefCell<Option<String>>,
+    }
+
+    impl HttpTransport for LostReply<'_> {
+        type Error = &'static str;
+
+        fn send(&self, request: HttpRequest) -> Result<HttpResponse, Self::Error> {
+            assert!(self.admitted.permits(&request.method, &request.url));
+            if request.method == "DELETE" {
+                return Ok(json_answer(
+                    400,
+                    &serde_json::json!({"error":"invalid_client"}),
+                ));
+            }
+            let mut response = self.server.handle(&request, self.clock.now());
+            assert_eq!(response.status, 200);
+            if request.method == "OPTIONS" {
+                return Ok(response);
+            }
+            assert_eq!(request.method, "POST");
+            if request.url == GRANT || (self.key && request.body.is_none()) {
+                return Ok(with_lifetime(response, 1));
+            }
+            assert!(request.url.contains("/manage/"));
+            assert_eq!(request.body.is_some(), self.key);
+            assert!(response.has_json_content_type());
+            let body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            let value = body["access_token"]["value"].as_str().unwrap();
+            assert!(self.replacement.replace(Some(value.to_owned())).is_none());
+            self.clock.pause(self.clock.now() + 1);
+            if self.truncated {
+                assert_eq!(response.body.pop(), Some(b'}'));
+                Ok(response)
+            } else {
+                Err("lost rotation reply")
+            }
+        }
+    }
+
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let admitted = Admitted::new(GRANT, false).unwrap();
+    admitted.allow("POST", GRANT);
+    admitted.allow("OPTIONS", GRANT);
+    let server = server(false, false);
+    let transport = LostReply {
+        server: &server,
+        clock: &clock,
+        admitted: &admitted,
+        key,
+        truncated,
+        replacement: RefCell::new(None),
+    };
+    let report = scenario::lifecycle(
+        &transport,
+        &Admit(&admitted),
+        &clock,
+        &|_| {},
+        &plan("httpsig", "EdDSA", false, key),
+        false,
+    );
+    let value = transport.replacement.into_inner().unwrap();
+    assert!(
+        server
+            .storage()
+            .lookup(GrantSelector::AccessToken(&value))
+            .unwrap()
+            .is_some()
+    );
+    assert!(!report.text().contains(&value));
+    let step = if key {
+        "key-rotation"
+    } else {
+        "token-rotation"
+    };
+    let finding = report.findings.iter().find(|f| f.id == step).unwrap();
+    assert_eq!(
+        finding.outcome,
+        if truncated {
+            Outcome::Failed
+        } else {
+            Outcome::Inconclusive
+        }
+    );
+    assert!(
+        finding.detail.contains("replacement") && finding.detail.contains("may remain active"),
+        "{}",
+        finding.detail
+    );
+}
+
+#[test]
+fn lost_value_rotation_reply() {
+    check_lost_rotation_reply(false, false);
+}
+
+#[test]
+fn lost_key_rotation_reply() {
+    check_lost_rotation_reply(true, false);
+}
+
+#[test]
+fn truncated_value_rotation_reply() {
+    check_lost_rotation_reply(false, true);
+}
+
+#[test]
+fn truncated_key_rotation_reply() {
+    check_lost_rotation_reply(true, true);
+}
+
+/// A wait arms a single clock change just after the pre-signing reading.
+/// No other operation advances monotonic time between that check and send.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadEvent {
+    Wait,
+    Signing,
+    Expiry,
+    Delete,
+}
+
+struct ReadClock {
+    time: Virtual,
+    event: ReadEvent,
+    armed: Cell<bool>,
+    interrupted: Cell<bool>,
+}
+
+impl Clock for ReadClock {
+    fn now(&self) -> u64 {
+        self.time.now()
+    }
+    fn elapsed(&self) -> u64 {
+        self.time.elapsed()
+    }
+    fn elapsed_duration(&self) -> std::time::Duration {
+        let before = self.elapsed();
+        if self.armed.replace(false) {
+            match self.event {
+                ReadEvent::Expiry => self.time.pause(before + 1),
+                ReadEvent::Signing => self.interrupted.set(true),
+                _ => {}
+            }
+        }
+        std::time::Duration::from_secs(before)
+    }
+    fn interrupted(&self) -> bool {
+        self.interrupted.get()
+    }
+    fn sleep_until(&self, at: u64) -> bool {
+        assert!(!self.interrupted(), "unexpected wait after interruption");
+        if self.event == ReadEvent::Wait {
+            self.interrupted.set(true);
+            return false;
+        }
+        self.time.pause(at);
+        self.armed.set(true);
+        true
+    }
+    fn pause(&self, at: u64) {
+        self.time.pause(at);
+    }
+}
+
+fn check_stopped_read(event: ReadEvent) {
+    let clock = ReadClock {
+        time: Virtual(Cell::new(1_700_000_000)),
+        event,
+        armed: Cell::new(false),
+        interrupted: Cell::new(false),
+    };
+    let (report, sent) = run_on(
+        &clock,
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if event == ReadEvent::Delete
+                && request.method == "DELETE"
+                && request.url.contains("/manage/")
+            {
+                assert_eq!(response.status, 204);
+                clock.interrupted.set(true);
+            }
+            if matches!(event, ReadEvent::Expiry | ReadEvent::Signing) && request.method == "POST" {
+                assert_eq!(response.status, 200);
+                return with_lifetime(response, 2);
+            }
+            response
+        },
+    );
+    let after = event == ReadEvent::Delete;
+    let reads = sent.iter().filter(|(m, _, _)| m == "GET").count();
+    assert_eq!(
+        reads,
+        if after { 2 } else { 0 },
+        "unexpected resource send {sent:?}"
+    );
+    let id = if after {
+        "revoked-token-refused"
+    } else {
+        "resource-access"
+    };
+    let finding = report.findings.iter().find(|f| f.id == id).unwrap();
+    assert_eq!(finding.outcome, Outcome::Inconclusive);
+    if event == ReadEvent::Expiry {
+        assert!(
+            finding.detail.contains("presentation window"),
+            "{}",
+            finding.detail
+        );
+        assert_eq!(outcome(&report, "operator-interrupt"), None);
+    } else {
+        assert!(
+            finding.detail.contains("operator interrupted")
+                && finding.detail.contains("before sending"),
+            "{}",
+            finding.detail
+        );
+        assert_eq!(
+            outcome(&report, "operator-interrupt"),
+            Some(Outcome::Inconclusive)
+        );
+    }
+    if after {
+        assert_eq!(
+            outcome(&report, "resource-access-before-revocation"),
+            Some(Outcome::Passed)
+        );
+        assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    }
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+    assert_eq!(report.exit_code(), 2);
+}
+
+#[test]
+fn an_interrupted_proof_wait_is_not_an_exchange_failure() {
+    check_stopped_read(ReadEvent::Wait);
+}
+
+#[test]
+fn an_interrupt_during_signing_prevents_the_get() {
+    check_stopped_read(ReadEvent::Signing);
+}
+
+#[test]
+fn an_interrupt_on_the_delete_answer_stops_the_last_read() {
+    check_stopped_read(ReadEvent::Delete);
+}
+
+#[test]
+fn expiry_during_signing_prevents_the_get() {
+    check_stopped_read(ReadEvent::Expiry);
 }
