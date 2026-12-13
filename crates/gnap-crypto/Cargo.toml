@@ -1,6 +1,6 @@
 [package]
 name = "gnap-crypto"
-version = "0.2.1"
+version = "0.2.2"
 description = "Key proofing and interaction hashing for GNAP (RFC 9635)"
 keywords = ["gnap", "rfc9635", "rfc9421", "http-signatures", "authorization"]
 categories = ["authentication", "cryptography"]
