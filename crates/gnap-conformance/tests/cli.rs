@@ -192,3 +192,17 @@ fn an_unwritable_diagnostic_does_not_mask_an_output_error() {
         assert_eq!(output.status.code(), Some(2), "{flag}");
     }
 }
+
+#[test]
+fn an_unknown_command_takes_precedence_over_a_lifecycle_option() {
+    let output = cli()
+        .args(["lifecyle", "https://as.example/gnap", "--access", "read"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.starts_with("gnap-conformance: unknown command\n"),
+        "{error}"
+    );
+}

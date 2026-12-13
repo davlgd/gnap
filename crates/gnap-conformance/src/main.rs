@@ -133,17 +133,15 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
     let [command, endpoint] = positional.as_slice() else {
         return Err("a command and a grant endpoint are required".into());
     };
-    if command == "lifecycle" {
-        return lifecycle(endpoint, &options.unwrap_or_default(), local, json);
-    }
-    if options.is_some() {
-        return Err("a scenario option requires lifecycle".into());
-    }
     let (method, check): (&'static str, Command) = match command.as_str() {
+        "lifecycle" => return lifecycle(endpoint, &options.unwrap_or_default(), local, json),
         "discover" => ("OPTIONS", |t, e, s| cli::discover(t, e, s)),
         "probe" => ("POST", |t, e, s| cli::probe(t, e, s)),
         _ => return Err("unknown command".into()),
     };
+    if options.is_some() {
+        return Err("a scenario option requires lifecycle".into());
+    }
     net::endpoint(endpoint, local)
         .map_err(|reason| format!("the endpoint is refused: {reason}"))?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
