@@ -34,6 +34,7 @@ fn change(reply: &mut HttpResponse, edit: impl FnOnce(&mut Value)) {
 #[test]
 fn unavailable_keys_cannot_produce_a_pass() {
     let report = run_cases(42, None, UNCHANGED);
+    assert!(report.scope.contains("stricter than GNAP"));
     assert_eq!(report.summary.inconclusive, 36);
     assert_eq!(report.exit_code(), 2);
 }
@@ -505,6 +506,9 @@ fn corrupt_signature(req: &mut HttpRequest) {
 #[test]
 fn the_client_must_supply_distinct_signature_nonces() {
     fn signed(request: &mut HttpRequest, nonce: Option<&str>) {
+        signed_at(request, nonce, 0);
+    }
+    fn signed_at(request: &mut HttpRequest, nonce: Option<&str>, skew: u64) {
         use gnap_crypto::{
             Signer,
             httpsig::{Component, Message, SignatureInput, Tag, sign},
@@ -518,7 +522,7 @@ fn the_client_must_supply_distinct_signature_nonces() {
         let authorization = request.header_value("Authorization");
         if request.url == CONTINUATION {
             components.push(Component::Authorization);
-            created += gnap_types::message::Continue::DEFAULT_WAIT;
+            created += gnap_types::message::Continue::DEFAULT_WAIT + skew;
         }
         let message = Message {
             method: &request.method,
@@ -540,6 +544,18 @@ fn the_client_must_supply_distinct_signature_nonces() {
         request.headers.push(("Signature-Input".into(), params));
         request.headers.push(("Signature".into(), proof));
     }
+    // A one-second skew is allowed by the AS but fails the strict recheck.
+    // Without a trustworthy count, a short nonce history cannot fault the AS.
+    let skewed = exercise(Observe {
+        before: |request| signed_at(request, Some("same-nonce"), 1),
+        ..UNCHANGED
+    });
+    both(&skewed, "client-ps256", Outcome::Failed);
+    both(&skewed, "client-httpsig", Outcome::Inconclusive);
+    both(&skewed, "as-ps256", Outcome::Passed);
+    both(&skewed, "as-httpsig", Outcome::Inconclusive);
+    no_role_failure(&skewed, "-as-");
+
     // A replayed candidate can precede the accepted proof on the same POST.
     let multiple = exercise(Observe {
         before: |request| {

@@ -95,6 +95,7 @@ fn run_cases(started: u64, keys: Option<&(Ps256Signer, Ps256Signer)>, observe: O
     }
     let mut report = Report::new("c1", "local-sdk-in-memory", started, findings);
     report.scope = "Selected local SDK checks with simulated consent and a single public JWK. \
+        A failure concerns a scenario requirement, which can be stricter than GNAP. \
         No browser, network, independent peer or certification.";
     report
 }
@@ -148,9 +149,9 @@ checks! {
     as_assertion => "as-id-token", "Issue one valid ID Token for this subject, client and interaction.",
         "Withhold assertions on denial.";
     client_decision => "client-decision", "Accept one read token with a known signing key until its expiry.",
-        "Recognize user_denied and retain no access token." => TOKEN, DENIAL;
+        "Recognize user_denied and retain neither usable access nor a continuation." => TOKEN, DENIAL;
     as_decision => "as-decision", "Return HTTP 200 with a client-bound read token and the lifetime set by local policy.",
-        "Return HTTP 400 with user_denied and no access or identity." => TOKEN, DENIAL;
+        "Return HTTP 400 with only the user_denied error and no access or identity." => TOKEN, DENIAL;
 }
 
 /// Import only the key presented in the grant. Observe successful PS256
@@ -551,7 +552,9 @@ impl Case {
             if !nonce_defect {
                 let remembered =
                     (local.observe.nonces)(local.server.storage().remembered_nonces().ok());
-                self.as_proof = Some(verified && remembered == Some(2));
+                let accepted = verified && remembered == Some(2);
+                // A failed recheck can hide a missing or repeated client nonce.
+                self.as_proof = (accepted || distinct == Some(true)).then_some(accepted);
             }
             self.as_algorithm = Some(self.as_key == Some(true) && verified);
         }
