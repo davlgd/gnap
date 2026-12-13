@@ -145,7 +145,8 @@ async function run(browser, origin) {
   check(hash?.length === sha256Chars && /^[A-Za-z0-9_-]+$/.test(hash), 'SHA-256 callback shape');
   altered.searchParams.set('hash', (hash[0] === 'A' ? 'B' : 'A') + hash.slice(1));
   await refused(allow, altered, 'altered hash');
-  await refused(deny, allow.callback, 'different session');
+  await refused(deny, allow.callback, 'approval callback in denying session');
+  await refused(allow, deny.callback, 'denial callback in approving session');
   for (const session of [allow, deny]) {
     await session.finish();
     await refused(session, session.callback, 'replayed callback', 'ready');

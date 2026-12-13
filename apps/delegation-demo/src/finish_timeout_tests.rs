@@ -1,5 +1,6 @@
-//! Real HTTP grant responses, with an explicit clock at callback acceptance.
-//! No five-minute sleep or simulated AS reply: only the callback clock advances.
+//! The route tests shift the client clock when start or PATCH opens the window
+//! and again at callback acceptance. They respect the AS's actual continuation
+//! waits without sleeping five minutes for the finish deadline.
 use super::*;
 use crate::trace_session_tests::{post, routes, start, status, timed_lab};
 use std::sync::atomic::{AtomicU64, Ordering};
