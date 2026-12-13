@@ -1758,7 +1758,10 @@ fn continuation_wait_precedes_content_checks_and_preserves_the_reference() {
             assert_eq!(saved.id, id);
             assert_eq!(saved.aggregate.record.grant.state(), State::Pending);
             assert!(saved.aggregate.tokens.is_empty());
-            assert_eq!(saved.aggregate.record.interact_ref.as_ref(), Some(&reference));
+            assert_eq!(
+                saved.aggregate.record.interact_ref.as_ref(),
+                Some(&reference)
+            );
         }
         now += cont.wait.unwrap();
         let valid = format!(r#"{{"interact_ref":"{reference}"}}"#);
