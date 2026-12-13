@@ -375,6 +375,118 @@ async fn terminal_modification_refusal_closes_continuation_but_keeps_rights() {
     assert!(refused["error"].as_str().unwrap().contains("too_fast"));
 }
 
+// Let the AS commit the change, then replace its successful reply on the wire.
+async fn replace_continuation_reply(
+    method: Method,
+) -> (App, Router, String, String, mpsc::Receiver<StatusCode>) {
+    let (sent, applied) = mpsc::channel();
+    let (app, router, origin, _) = served_lab(SESSION_LIFETIME, None, now, |router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: Request, next: Next| {
+                let replace = request.uri().path() == "/continue" && request.method() == method;
+                let poll = method == Method::POST;
+                let sent = sent.clone();
+                async move {
+                    let response = next.run(request).await;
+                    if !replace {
+                        return response;
+                    }
+                    sent.send(response.status()).unwrap();
+                    if poll {
+                        // One byte beyond the demo transport's 64 KiB response limit.
+                        vec![b'x'; 64 * 1024 + 1].into_response()
+                    } else if response.status() == StatusCode::NO_CONTENT {
+                        (
+                            [(axum::http::header::CONTENT_TYPE, "application/json")],
+                            "{",
+                        )
+                            .into_response()
+                    } else {
+                        StatusCode::NO_CONTENT.into_response()
+                    }
+                }
+            },
+        ))
+    })
+    .await;
+    let id = start(&router, &origin).await;
+    approve_and_callback(&app, &id).await;
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    (app, router, origin, id, applied)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unusable_post_reply_leaves_continuation_unconfirmed() {
+    let (app, router, origin, id, applied) = replace_continuation_reply(Method::POST).await;
+    let (code, result) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{result}");
+    assert_eq!(applied.try_recv().unwrap(), StatusCode::OK);
+    assert_eq!(only_grant(&app).aggregate.tokens.len(), 1);
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&view), ["grant", "continue"]);
+    assert_eq!(
+        view["trace"]["attempts"][1]["outcome"]["kind"],
+        "no_response"
+    );
+    assert_eq!(view["state"], "ready");
+    assert_eq!(view["token_present"], false);
+    assert_eq!(
+        result["error"],
+        "Grant continuation was not confirmed. The AS may have applied it. A transport error interrupted the exchange."
+    );
+}
+
+async fn unusable_grant_reply(action: &str, method: Method) -> Value {
+    let (app, router, origin, id, applied) = replace_continuation_reply(method).await;
+    let (code, approved) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::OK, "{approved}");
+    assert_eq!(approved["state"], "approved");
+    let before = only_grant(&app);
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, result) = post(&router, &origin, &id, action).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{result}");
+    let after = app.storage.lookup(GrantSelector::Id(before.id)).unwrap();
+    assert_eq!(before.aggregate.tokens.len(), 1);
+    if action == "revoke-grant" {
+        assert_eq!(applied.try_recv().unwrap(), StatusCode::NO_CONTENT);
+        // Lookup purges revoked grants from the demo store.
+        assert!(after.is_none());
+    } else {
+        assert_eq!(applied.try_recv().unwrap(), StatusCode::OK);
+        let after = after.unwrap();
+        assert_ne!(before.revision, after.revision);
+        assert_eq!(after.aggregate.tokens.len(), 1);
+        let original = &before.aggregate.tokens.values().next().unwrap().token;
+        let replacement = &after.aggregate.tokens.values().next().unwrap().token;
+        assert!(original.value != replacement.value);
+        assert_ne!(original.access, replacement.access);
+    }
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&view), ["grant", "continue", "continue"]);
+    assert_eq!(view["state"], "approved");
+    assert_eq!(view["rights"], approved["rights"]);
+    assert_eq!(view["continuation_open"], true);
+    result
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unusable_delete_reply_leaves_revocation_unconfirmed() {
+    let result = unusable_grant_reply("revoke-grant", Method::DELETE).await;
+    assert_eq!(
+        result["error"],
+        "Grant revocation was not confirmed. The AS may have applied it. The client could not parse the response."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unusable_patch_reply_leaves_modification_unconfirmed() {
+    let result = unusable_grant_reply("downscope", Method::PATCH).await;
+    assert_eq!(
+        result["error"],
+        "Grant modification was not confirmed. The AS may have applied it. The response did not meet protocol requirements."
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sdk_refuses_repeat_revocation_locally() {
     let (app, router, origin) = lab(SESSION_LIFETIME).await;

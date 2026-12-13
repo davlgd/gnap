@@ -771,6 +771,11 @@ enum ContinuationFailure {
 
 impl ContinuationFailure {
     fn grant_action(self, action: &str) -> String {
+        // Use fixed descriptions here. Transport and decoding diagnostics
+        // can contain private endpoints or text taken from the response.
+        let unconfirmed = |cause: &str| {
+            format!("Grant {action} was not confirmed. The AS may have applied it. {cause}")
+        };
         match self {
             Self::Waiting => WAIT_MESSAGE.to_owned(),
             Self::Client(ClientError::Server(error)) => {
@@ -779,7 +784,19 @@ impl ContinuationFailure {
             Self::Client(ClientError::Usage(reason)) => {
                 format!("Grant {action} refused locally. The client sent no request. {reason}")
             }
-            Self::Client(_) => format!("Grant {action} failed."),
+            Self::Client(ClientError::Signing(_)) => format!(
+                "Grant {action} failed locally. The client could not sign the request and sent nothing."
+            ),
+            Self::Client(ClientError::Transport(_)) => {
+                unconfirmed("A transport error interrupted the exchange.")
+            }
+            Self::Client(ClientError::Parse(_)) => {
+                unconfirmed("The client could not parse the response.")
+            }
+            Self::Client(ClientError::Protocol(_)) => {
+                unconfirmed("The response did not meet protocol requirements.")
+            }
+            Self::Client(_) => unconfirmed("The client could not verify the outcome."),
         }
     }
 }
@@ -1332,7 +1349,6 @@ fn run_worker(
                         .call_continuation(|client| client.continue_grant(now()))
                     {
                         Ok(step) => step,
-                        Err(ContinuationFailure::Waiting) => return Err(WAIT_MESSAGE.to_owned()),
                         Err(ContinuationFailure::Client(ClientError::Server(error)))
                             if error.code == gnap_registry::ErrorCode::UserDenied =>
                         {
@@ -1341,10 +1357,7 @@ fn run_worker(
                             session.events.push("AS refused the request and closed continuation. Any previously issued tokens keep their own lifecycle; refusal is not revocation.".into());
                             return Ok(browser_view(session, &origin));
                         }
-                        Err(error @ ContinuationFailure::Client(ClientError::Usage(_))) => {
-                            return Err(error.grant_action("continuation"));
-                        }
-                        Err(ContinuationFailure::Client(error)) => return Err(error.to_string()),
+                        Err(error) => return Err(error.grant_action("continuation")),
                     };
                     // §5-M11 — a refusal the grant survives, such as `too_fast`,
                     // comes with a new continuation and its own wait. Nothing
@@ -2364,10 +2377,21 @@ mod tests {
 
     #[test]
     fn transport_failure_does_not_claim_a_refusal_or_non_delivery() {
-        let failure = ContinuationFailure::Client(ClientError::Transport("timeout".into()));
+        let failure = ContinuationFailure::Client(ClientError::Transport("private URL".into()));
         assert_eq!(
             failure.grant_action("revocation"),
-            "Grant revocation failed."
+            "Grant revocation was not confirmed. The AS may have applied it. A transport error interrupted the exchange."
+        );
+    }
+
+    #[test]
+    fn signing_failure_precedes_delivery() {
+        let failure = ContinuationFailure::Client(ClientError::Signing(
+            gnap_crypto::ProofError::Signing("private detail".into()),
+        ));
+        assert_eq!(
+            failure.grant_action("modification"),
+            "Grant modification failed locally. The client could not sign the request and sent nothing."
         );
     }
 
