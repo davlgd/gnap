@@ -165,7 +165,7 @@ def verify(root, receipt):
             elif output == "" and result.get("exit"):
                 reason = "no test output, check the build and downloads"
             else:
-                reason = "rerun locally for details"
+                reason = "inspect the receipt, or rerun locally if CI discarded it"
             failures.append(f"{key}: {error} ({reason})")
     require(not failures, "\n".join(failures))
 
@@ -251,7 +251,8 @@ def main():
             expected = public_result(inputs(ROOT), origin(args.github_run))
             # Exact canonical comparison rejects duplicate keys, additions
             # and omissions without parsing or trusting any supplied field.
-            require(sys.stdin.buffer.read(len(expected) + 1) == expected, "SDK export differs from the expected result")
+            require(sys.stdin.buffer.read(len(expected) + 1) == expected,
+                    "SDK export differs from the expected result. Check the revision, --github-run and the final newline")
             print(f"Matched {len(CASES)} SDK cases. Execution was not authenticated or replayed.")
             return 0
         if args.verify is not None:

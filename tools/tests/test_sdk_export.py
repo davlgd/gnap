@@ -49,7 +49,8 @@ class SdkExportTests(unittest.TestCase):
         output = stdout.buffer.getvalue().decode("utf-8", errors="replace")
         self.diagnostic = stderr.getvalue()
         if failure is not None:
-            self.assertEqual(output, "")
+            if args:
+                self.assertEqual(output, "")
             self.assertEqual(code, 1)
             self.assertIn(failure, self.diagnostic)
         else:
@@ -80,6 +81,22 @@ class SdkExportTests(unittest.TestCase):
                 self.cargo.side_effect = None
                 self.cargo.return_value = mock.Mock(returncode=code, stdout=output)
                 self.command("--export", failure=error)
+
+    def test_local_failure_points_to_the_receipt_and_verifying_it_runs_no_tests(self):
+        self.cargo.side_effect = None
+        self.cargo.return_value = mock.Mock(returncode=0, stdout="running 0 tests\nprivate output\n")
+        message = ("Unexpected SDK test count or output format "
+                   "(inspect the receipt, or rerun locally if CI discarded it)")
+        output = self.command(failure=message)
+        receipt, = (sdk.ROOT / "conformance/runs").glob("sdk-*.json")
+        path = str(receipt.relative_to(sdk.ROOT))
+        self.assertEqual(output, path + "\n")
+        self.assertIn("private output", receipt.read_text(encoding="utf-8"))
+        self.assertNotIn("private output", self.diagnostic)
+        self.assertEqual(self.cargo.call_count, 5)
+        self.command("--verify", path, failure=message)
+        self.assertNotIn("private output", self.diagnostic)
+        self.assertEqual(self.cargo.call_count, 5)
 
     def test_export_flushes_each_target_before_cargo_starts(self):
         progress = []
@@ -135,7 +152,8 @@ class SdkExportTests(unittest.TestCase):
                       self.diagnostic)
         self.assertIn("gnap-as/key_types: Cargo failed (FAILED httpsig_parameters_are_checked_by_both_peers)",
                       self.diagnostic)
-        self.assertIn("gnap-client/lib: Cargo failed (rerun locally for details)", self.diagnostic)
+        self.assertIn("gnap-client/lib: Cargo failed (inspect the receipt, or rerun locally if CI discarded it)",
+                      self.diagnostic)
         self.assertNotIn("explicit_httpsig_parameters_survive_key_rotation", self.diagnostic)
         for call in self.cargo.call_args_list + self.versions.call_args_list:
             self.assertEqual(call.kwargs["stderr"], sdk.subprocess.DEVNULL)
@@ -157,6 +175,9 @@ class SdkExportTests(unittest.TestCase):
             {**doc, "environment": "untrusted"},
         ]:
             self.command("--verify-export", data=sdk.ledger.canonical(changed), failure="export differs")
+        self.command("--verify-export", data=data.removesuffix("\n"), failure="export differs")
+        self.assertEqual(self.diagnostic, "SDK evidence failed: SDK export differs from the expected result. "
+                         "Check the revision, --github-run and the final newline\n")
         self.command("--verify-export", data=data + " ", failure="export differs")
         self.command("--verify-export", data=data.replace("{", '{"cases": [],', 1), failure="export differs")
         with mock.patch.dict(self.snapshot, revision="b" * 40):
