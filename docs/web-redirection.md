@@ -1,6 +1,6 @@
 # Check Web-Based Redirection
 
-Use three checks for different parts of [RFC 9635 Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1). The CLI runs the SDK client and authorization server (AS). Chromium exercises the delegation lab. A Node.js test server computes the protocol messages independently for the Rust client. All three use synthetic consent and local resources.
+Use three checks for different parts of [RFC 9635 Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1). The CLI runs the SDK client and authorization server (AS). Chromium exercises the delegation lab. A Node.js test server computes the protocol messages independently for the Rust client. All three checks run locally with synthetic consent.
 
 ## Read the CLI report
 
