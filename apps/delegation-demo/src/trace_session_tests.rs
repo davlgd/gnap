@@ -308,6 +308,15 @@ async fn terminal_modification_refusal_closes_continuation_but_keeps_rights() {
     assert_eq!(approved["state"], "approved");
     assert_eq!(approved["continuation_open"], true);
 
+    // The approval replaces the first offer. The browser sees a new wait,
+    // and an immediate PATCH must stay local.
+    assert!(approved["continuation_wait_seconds"].as_u64().unwrap() > 0);
+    let (early, _) = post(&router, &origin, &id, "downscope").await;
+    assert_eq!(early, StatusCode::BAD_REQUEST);
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&view), ["grant", "continue"]);
+    assert_eq!(view["state"], "approved");
+
     // On an approved grant the AS returns too_fast without a new continuation.
     extend_server_wait(&app);
     tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
@@ -321,6 +330,49 @@ async fn terminal_modification_refusal_closes_continuation_but_keeps_rights() {
     assert_eq!(view["rights"], approved["rights"]);
     assert_eq!(view["token_present"], true);
     assert!(refused["error"].as_str().unwrap().contains("too_fast"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delayed_redirect_waits_from_receipt() {
+    check_delay("start").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delayed_code_waits_from_receipt() {
+    check_delay("start-code").await;
+}
+
+async fn check_delay(action: &str) {
+    // Simulate elapsed round-trip time without changing the AS clock.
+    let (_app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, || now() - 10).await;
+    let id = start_with(&router, &origin, action).await;
+    let view = status(&router, &origin, Some(&id)).await;
+    let wait = view["continuation_wait_seconds"].as_u64().unwrap();
+    assert!(wait > 0);
+    assert_eq!(routes(&view), ["grant"]);
+    if action == "start-code" {
+        let (code, refused) = post(&router, &origin, &id, "continue").await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("wait since receipt")
+        );
+        assert_eq!(
+            routes(&status(&router, &origin, Some(&id)).await),
+            ["grant"]
+        );
+    }
+    let (early, _) = post(&router, &origin, &id, "revoke-grant").await;
+    assert_eq!(early, StatusCode::BAD_REQUEST);
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&view), ["grant"], "early revocation reached the AS");
+    tokio::time::sleep(Duration::from_secs(wait)).await;
+    let (code, revoked) = post(&router, &origin, &id, "revoke-grant").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(revoked["state"], "grant_revoked");
+    assert_eq!(routes(&revoked), ["grant", "continue"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

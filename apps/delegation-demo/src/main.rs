@@ -722,10 +722,10 @@ enum WorkerCommand {
     Browser(Command),
     Push(push_finish::Incoming),
 }
-/// When the continuation a response offers may be called, counted from
-/// `received`: §3.1 makes an absent `wait` mean five seconds.
-fn continuation_deadline(offer: Option<&Continue>, received: u64) -> Option<u64> {
-    offer.map(|c| received.saturating_add(c.effective_wait()))
+/// Subtract whole elapsed seconds so a positive fraction always rounds up.
+/// The browser and the worker use the same receipt time for all three verbs.
+fn continuation_wait(offer: Option<&Continue>, elapsed: Duration) -> Option<u64> {
+    offer.map(|c| c.effective_wait().saturating_sub(elapsed.as_secs()))
 }
 
 type LabClient<'a> = Session<trace::Recording<&'a Network>, lab::LabSigner<'a>>;
@@ -753,8 +753,8 @@ struct BrowserSession<'a> {
     /// The token retired last, with the label it was managed under.
     retired: Option<multiple::Retired>,
     folder: Option<Value>,
-    /// Earliest retry time, or None when the AS closed continuation.
-    next_continuation: Option<u64>,
+    /// Monotonic receipt time of the last committed grant response.
+    continuation_received: Instant,
     requested_rights: Vec<AccessItem>,
     /// What the current request asks for, slot by slot, as consent shows it.
     requested: Vec<multiple::Slot>,
@@ -764,15 +764,27 @@ struct BrowserSession<'a> {
 }
 
 impl<'a> BrowserSession<'a> {
+    fn remaining_wait(&self) -> Option<u64> {
+        continuation_wait(
+            self.client.continuation(),
+            self.continuation_received.elapsed(),
+        )
+    }
+
     fn call_continuation<T>(
         &mut self,
         call: impl FnOnce(&mut LabClient<'a>) -> Result<T, ClientError>,
     ) -> Result<T, ClientError> {
+        if self.remaining_wait().is_some_and(|seconds| seconds > 0) {
+            return Err(ClientError::Usage(
+                "the continuation wait since receipt has not elapsed".into(),
+            ));
+        }
         let result = call(&mut self.client);
         // The SDK commits valid GNAP refusals as well as successes. Other
         // failures preserve the previous offer and must not restart its wait.
         if matches!(result, Ok(_) | Err(ClientError::Server(_))) {
-            self.next_continuation = continuation_deadline(self.client.continuation(), now());
+            self.continuation_received = Instant::now();
         }
         result
     }
@@ -944,8 +956,8 @@ fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
         "last_resource_status": session.last_resource_status,
         "user_code_uri": session.code,
         "interaction_uri": session.code.is_none().then(|| format!("{origin}/interact/{}", session.handle)),
-        "continuation_open": session.next_continuation.is_some(),
-        "continuation_wait_seconds": session.next_continuation.map_or(0, |at| at.saturating_sub(now())),
+        "continuation_open": session.client.continuation().is_some(),
+        "continuation_wait_seconds": session.remaining_wait().unwrap_or(0),
     })
 }
 
@@ -1152,6 +1164,7 @@ fn run_worker(
                 let step = client
                     .start(&grant, interaction_time())
                     .map_err(|e| e.to_string())?;
+                let continuation_received = Instant::now();
                 let interaction = step
                     .response()
                     .interact
@@ -1208,10 +1221,7 @@ fn run_worker(
                         requested: multiple::requested(mode, true),
                         last_resource_status: None,
                         mode,
-                        next_continuation: continuation_deadline(
-                            step.response().r#continue.as_ref(),
-                            now(),
-                        ),
+                        continuation_received,
                     },
                 );
             }
@@ -1327,7 +1337,7 @@ fn run_worker(
                 }
                 "downscope" | "expand" => {
                     if !matches!(session.state, "approved" | "revoked")
-                        || session.next_continuation.is_none()
+                        || session.client.continuation().is_none()
                     {
                         return Err("An open approved grant is required for this change".into());
                     }
@@ -2342,23 +2352,37 @@ mod tests {
 
     #[test]
     fn an_absent_continuation_wait_is_five_seconds() {
-        let deadline = |body: Value| {
+        let remaining = |body: Value, elapsed: Duration| {
             let response =
                 serde_json::from_value::<gnap_types::message::GrantResponse>(body).unwrap();
-            continuation_deadline(response.r#continue.as_ref(), 100)
+            continuation_wait(response.r#continue.as_ref(), elapsed)
         };
-        let offered = |wait: Value| {
+        let offered = |wait: Value, elapsed: Duration| {
             let mut continuation =
                 json!({"uri": "https://demo.example/continue", "access_token": {"value": "c"}});
             if !wait.is_null() {
                 continuation["wait"] = wait;
             }
-            deadline(json!({"continue": continuation}))
+            remaining(json!({"continue": continuation}), elapsed)
         };
-        assert_eq!(offered(Value::Null), Some(105));
-        assert_eq!(offered(json!(30)), Some(130));
-        assert_eq!(offered(json!(0)), Some(100));
-        assert_eq!(deadline(json!({})), None);
+        assert_eq!(offered(Value::Null, Duration::ZERO), Some(5));
+        assert_eq!(offered(json!(30), Duration::ZERO), Some(30));
+        assert_eq!(offered(json!(0), Duration::ZERO), Some(0));
+        assert_eq!(remaining(json!({}), Duration::ZERO), None);
+        let deadline = Duration::from_secs(5);
+        assert_eq!(
+            offered(Value::Null, deadline - Duration::from_nanos(1)),
+            Some(1)
+        );
+        assert_eq!(offered(Value::Null, deadline), Some(0));
+        assert_eq!(
+            offered(Value::Null, deadline + Duration::from_secs(1)),
+            Some(0)
+        );
+        assert_eq!(
+            offered(json!(u64::MAX), Duration::from_secs(1)),
+            Some(u64::MAX - 1)
+        );
     }
 
     #[test]
