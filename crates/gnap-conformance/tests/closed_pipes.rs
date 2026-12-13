@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_gnap-conformance");
 // No other child should be able to inherit the reader, even briefly.
+// The lock guards no data, so a panic should not invalidate the next test.
 static SPAWNS: Mutex<()> = Mutex::new(());
 
 fn closed_pipe() -> PipeWriter {
@@ -18,7 +19,9 @@ fn closed_pipe() -> PipeWriter {
 
 #[test]
 fn a_closed_report_pipe_exits_with_two_without_panicking() {
-    let _guard = SPAWNS.lock().unwrap();
+    let _guard = SPAWNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for command in ["discover", "probe", "lifecycle"] {
         for json in [true, false] {
             let mut process = Command::new(BINARY);
@@ -48,7 +51,9 @@ fn a_closed_report_pipe_exits_with_two_without_panicking() {
 
 #[test]
 fn an_unwritable_diagnostic_does_not_mask_an_output_error() {
-    let _guard = SPAWNS.lock().unwrap();
+    let _guard = SPAWNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for flag in ["--help", "--version"] {
         let writer = closed_pipe();
         let output = Command::new(BINARY)
