@@ -223,6 +223,9 @@ impl scenario::Clock for SystemClock {
     fn elapsed(&self) -> u64 {
         self.1.elapsed().as_secs()
     }
+    fn elapsed_duration(&self) -> std::time::Duration {
+        self.1.elapsed()
+    }
     fn pause(&self, at: u64) {
         let until = self.deadline(at, scenario::CLEANUP_WAIT);
         while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {

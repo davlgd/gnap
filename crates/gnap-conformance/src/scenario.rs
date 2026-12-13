@@ -20,6 +20,7 @@ use gnap_types::access::AccessItem;
 use gnap_types::token::TokenValue;
 use serde_json::json;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Most access entries a plan carries.
 pub const MAX_ACCESS: usize = 8;
@@ -171,6 +172,12 @@ pub trait Clock {
     /// Seconds elapsed since an origin of the clock's choosing, which a
     /// change of the wall clock doesn't move: deadlines use it.
     fn elapsed(&self) -> u64;
+    /// Monotonic time since the same origin as [`Self::elapsed`]. Override
+    /// this for clocks with subsecond precision so cleanup measures whole
+    /// seconds between readings, even across a second boundary.
+    fn elapsed_duration(&self) -> Duration {
+        Duration::from_secs(self.elapsed())
+    }
 }
 
 /// What the scenario may add to the requests its transport sends.
@@ -346,7 +353,7 @@ struct Run<'a, T: HttpTransport> {
     /// The token the scenario presents, and the key that presents it.
     token: Option<Held>,
     /// Monotonic time at receipt of the current continuation.
-    continued_at: u64,
+    continued_at: Duration,
     /// Whether the AS answered the grant request, so that it may hold state
     /// the scenario has to clean up.
     obtained: bool,
@@ -368,6 +375,13 @@ impl<T: HttpTransport> Run<'_, T> {
         detail: &'static str,
     ) {
         self.findings.push(finding(id, outcome, reference, detail));
+    }
+
+    fn seconds_since_receipt(&self) -> u64 {
+        self.clock
+            .elapsed_duration()
+            .saturating_sub(self.continued_at)
+            .as_secs()
     }
 
     /// Admits the exact continuation and management URIs the session holds.
@@ -513,7 +527,7 @@ pub fn lifecycle<T: HttpTransport>(
         clock,
         findings: Vec::new(),
         token: None,
-        continued_at: clock.elapsed(),
+        continued_at: clock.elapsed_duration(),
         obtained: false,
         current: Arc::clone(&key),
         last_read: std::cell::Cell::new(0),
@@ -554,7 +568,7 @@ pub fn lifecycle<T: HttpTransport>(
     }
     let issued_at = clock.now();
     let result = run.session.start(&request, issued_at);
-    run.continued_at = clock.elapsed();
+    run.continued_at = clock.elapsed_duration();
     run.obtained = result.is_ok();
     run.admit_held();
     let mut approved_at = clock.now();
@@ -620,7 +634,7 @@ pub fn lifecycle<T: HttpTransport>(
         }
         let polled = run.session.continue_grant(clock.now());
         if polled.is_ok() {
-            run.continued_at = clock.elapsed();
+            run.continued_at = clock.elapsed_duration();
         }
         run.admit_held();
         match polled {
@@ -898,7 +912,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
             .max(run.last_revocation.get().unwrap_or(0))
             .saturating_add(1);
         let ready = continuation.map_or(fresh, |wait| {
-            let elapsed = run.clock.elapsed().saturating_sub(run.continued_at);
+            let elapsed = run.seconds_since_receipt();
             fresh.max(now.saturating_add(wait.saturating_sub(elapsed)))
         });
         run.clock.pause(ready.min(now.saturating_add(CLEANUP_WAIT)));
@@ -928,7 +942,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
     }
     if let Some(wait) = continuation {
         // Token cleanup may itself have taken the remainder of the wait.
-        let (outcome, detail) = if run.clock.elapsed().saturating_sub(run.continued_at) < wait {
+        let (outcome, detail) = if run.seconds_since_receipt() < wait {
             (
                 Outcome::Inconclusive,
                 "The continuation wait exceeded the cleanup budget. The scenario sent no grant DELETE. The grant may remain active at the AS.",

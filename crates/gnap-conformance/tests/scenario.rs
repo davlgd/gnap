@@ -634,18 +634,28 @@ fn cleanup_revokes_a_token_the_scenario_still_holds() {
 #[test]
 fn cleanup_reports_when_the_continuation_wait_outlasts_its_budget() {
     let limit = scenario::CLEANUP_WAIT;
-    for (wait, resource, fits) in [
-        (limit, false, true),
-        (limit + 1, false, false),
-        (limit + 1, true, true),
+    for (wait, resource, crosses_second, fits) in [
+        (limit, false, false, true),
+        (limit + 1, false, false, false),
+        (limit + 1, true, false, true),
+        (limit + 1, false, true, false),
     ] {
-        let clock = Virtual(Cell::new(1_700_000_000));
+        let clock = Jumping::by(0);
+        if crosses_second {
+            clock.millis.set(900);
+        }
         let change_wait = |request: &HttpRequest, forward: &dyn Fn() -> HttpResponse| {
             let response = forward();
             if request.method == "POST" && request.url == GRANT {
                 let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
                 body["continue"]["wait"] = wait.into();
                 return json_answer(200, &body);
+            }
+            if crosses_second && request.method == "DELETE" && request.url.contains("/manage") {
+                // Receipt at 900 ms and cleanup at 1100 ms are only 200 ms apart.
+                clock.elapsed.set(1);
+                clock.millis.set(100);
+                clock.now.set(clock.now() + 1);
             }
             response
         };
@@ -672,7 +682,10 @@ fn cleanup_reports_when_the_continuation_wait_outlasts_its_budget() {
             assert_eq!(report.exit_code(), 0);
         } else {
             assert!(grant_delete.is_none());
-            assert_eq!(clock.now(), 1_700_000_000 + limit);
+            assert_eq!(
+                clock.now(),
+                1_700_000_000 + limit + u64::from(crosses_second)
+            );
             assert_eq!(finding.outcome, Outcome::Inconclusive);
             assert!(
                 finding.detail.contains("no grant DELETE"),
@@ -1148,6 +1161,7 @@ fn a_retried_revocation_is_signed_at_a_later_second() {
 struct Jumping {
     now: Cell<u64>,
     elapsed: Cell<u64>,
+    millis: Cell<u64>,
     jumped: Cell<bool>,
     jump: i64,
 }
@@ -1157,6 +1171,7 @@ impl Jumping {
         Self {
             now: Cell::new(1_700_000_000),
             elapsed: Cell::new(0),
+            millis: Cell::new(0),
             jumped: Cell::new(false),
             jump,
         }
@@ -1184,6 +1199,10 @@ impl Clock for Jumping {
     }
     fn elapsed(&self) -> u64 {
         self.elapsed.get()
+    }
+    fn elapsed_duration(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.elapsed())
+            + std::time::Duration::from_millis(self.millis.get())
     }
 }
 
