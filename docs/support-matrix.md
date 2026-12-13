@@ -8,7 +8,7 @@ The **RFC condition** column says when GNAP requires a capability. *C1/C2 requir
 
 The **project decision** column says what this project aims to support, which isn't the same as what GNAP requires. The **state** is *implemented and tested*, *partial*, *model only* when the data types exist without a working implementation, or *missing*. Only a test or a recorded execution supports a claim that a behavior works.
 
-Every exchange below runs between this project's own roles, so none of it establishes interoperability with an independent implementation. The [evidence ledger](../conformance/README.md) keeps the RFC's normative text block by block, and maps reviewed observations to those blocks.
+The project maintains both sides of the exchanges below. The [Node.js test server](verification.md#local-web-redirection-peer) implements one flow separately from the Rust SDK. Interoperability with third-party software remains open. The [evidence ledger](../conformance/README.md) keeps the RFC's normative text block by block, and maps reviewed observations to those blocks.
 
 ## Decisions
 
@@ -44,6 +44,8 @@ The authorization server and the resource server agree on a format. [RFC 9767 §
 A JWT carried as an access token isn't the `jws` or `jwsd` proof method, and an `id_token` assertion isn't a JWT access token: signature primitives implement neither format.
 
 ## Proofs, keys, and interaction
+
+The [Web-Based Redirection checklist](web-redirection.md#compare-the-roles) maps the eight C.1 features to the client and AS. The CLI runs both roles in memory. Separate checks cover browser consent and the Rust client with a local Node.js AS.
 
 The string `"httpsig"` derives the signature algorithm from the key and uses SHA-256 for content. For the [object form](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1), set `method` to `httpsig`, `content-digest-alg` to `sha-256` and `alg` to `ed25519` or `ecdsa-p256-sha256` for the matching key. Keep the JWK's own `alg` at `EdDSA` or `ES256`, respectively.
 
@@ -149,4 +151,4 @@ A denied write carrying an `Authorization` header gets HTTP 403 without a challe
 
 ## What this page doesn't establish
 
-These rows don't establish complete support for an RFC section, for either interoperability profile of Appendix C, or for production use. A test between this project's roles shows that they agree with each other, not that an independent implementation would. The [releasing guide](releasing.md) covers what a crate release needs, which is separate from expanding protocol support.
+These rows don't establish complete support for an RFC section, for either interoperability profile of Appendix C, or for production use. The [releasing guide](releasing.md) covers what a crate release needs, which is separate from expanding protocol support.
