@@ -96,7 +96,7 @@ For PARAM, the old probe obtained tokens with missing or inconsistent parameters
 
 For WAIT, the [client tests](../../crates/gnap-client/src/session/tests/receipt.rs) install a monotonic receipt clock. A delayed response starts a new wait on arrival. The tests count transport calls for early POST, PATCH and DELETE requests. Callers must supply the clock to get this check in the session.
 
-The AS has a separate [wait check](https://www.rfc-editor.org/rfc/rfc9635.html#section-5-14). In 0.2.2, an early authenticated poll returns `too_fast`. An early POST with a wrong reference on a pending grant instead returns [`invalid_interaction`](https://github.com/davlgd/gnap/issues/107). Check that same request at the deadline, when the reference error is appropriate.
+The AS has a separate [wait check](https://www.rfc-editor.org/rfc/rfc9635.html#section-5-14). In 0.2.2, an early authenticated poll returns `too_fast`. An early POST with a wrong reference on a pending grant instead returns [`invalid_interaction`](https://github.com/davlgd/gnap/issues/107). On a separate pending grant, sign a fresh request with a wrong reference at the deadline. The reference error is then appropriate.
 
 The AS uses the stable continuation URI set in [`Endpoints`](../../crates/gnap-as/src/server.rs). The integrator supplies an absolute URI. [§3.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.1) also permits a different URI per request, an option this AS doesn't use.
 

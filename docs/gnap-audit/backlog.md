@@ -15,7 +15,7 @@ Keep the [0.2.2 checks](README.md#what-changed-since-011) separate from the hist
 ### WAIT on the authorization server
 
 - Check the continuation credential and proof. An unknown grant, a retired token or a token for another purpose must give `invalid_continuation`. Refuse a continuation token at the resource server.
-- Require `too_fast` on early authenticated calls even with a wrong reference. Repeat at the deadline to isolate the reference check. [The early case fails in 0.2.2](https://github.com/davlgd/gnap/issues/107).
+- Require `too_fast` on early authenticated calls even with a wrong reference. Sign a fresh request with the replacement token at the new deadline to isolate the reference check. [The early case fails in 0.2.2](https://github.com/davlgd/gnap/issues/107).
 - While pending, withhold access and identity. Check that each new offer rotates the credential and retires its predecessor. Without a new offer, stop calling and verify that further attempts get `invalid_continuation`.
 - Send the callback reference once. Check polling and callback responses against the grant state. Distinguish the stable URI used here from the optional per-request URI.
 
