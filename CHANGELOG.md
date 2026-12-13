@@ -10,7 +10,9 @@
 
 The new `Clock::elapsed_duration` defaults to whole seconds from `elapsed`. If your clock has finer precision, override it with a monotonic duration from the same origin. Cleanup uses that precision to measure the wait from receipt of the continuation.
 
-Polling uses the new `Clock::sleep_for` method. Existing clocks inherit a default that calls `sleep_until`. If your wall clock can change, follow the CLI and override it with an interruptible monotonic timer. The CLI allows up to five extra seconds for a backward clock step within the requested wait.
+Polling uses the new `Clock::sleep_for` method. Existing clocks inherit a default that calls `sleep_until`. If your wall clock can change, follow the CLI and override it with an interruptible monotonic timer. Within the requested wait, the CLI allows up to five seconds to recover from a backward clock step.
+
+A timer that wakes on a whole Unix second can return a fraction of a second early. Polling and cleanup can wait another second if it fits their budget. For precise waits, provide a monotonic timer that waits the full duration. Polling tolerates up to 50 ms of scheduling delay at the end of the window.
 
 ## 0.2.0
 

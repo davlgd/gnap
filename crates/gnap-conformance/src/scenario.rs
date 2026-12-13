@@ -169,14 +169,15 @@ pub trait Clock {
     /// Waits until `at`, and returns `false` if the operator interrupted.
     fn sleep_until(&self, at: u64) -> bool;
     /// Waits for a polling delay in seconds. Return false on interruption.
-    /// Override this with a monotonic timer if the wall clock can change.
+    /// The default targets a whole Unix second, which can wake early.
+    /// Override this with an interruptible monotonic timer for full delays.
     fn sleep_for(&self, seconds: u64) -> bool {
         self.sleep_until(self.now().saturating_add(seconds))
     }
     /// Whether the operator interrupted.
     fn interrupted(&self) -> bool;
-    /// Waits until `at`, even after an interruption: cleanup needs it, and
-    /// its caller bounds it.
+    /// Waits until `at` even after an interruption. Cleanup can correct
+    /// an early wake on a second boundary only within its remaining budget.
     fn pause(&self, at: u64);
     /// Seconds elapsed since an origin of the clock's choosing, which a
     /// change of the wall clock doesn't move: deadlines use it.
