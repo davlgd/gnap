@@ -10,6 +10,8 @@
 
 The new `Clock::elapsed_duration` defaults to whole seconds from `elapsed`. If your clock has finer precision, override it with a monotonic duration from the same origin. Cleanup uses that precision to measure the wait from receipt of the continuation.
 
+Polling uses the new `Clock::sleep_for` method. Existing clocks inherit a default that calls `sleep_until`. If your wall clock can change, follow the CLI and override it with an interruptible monotonic timer. The CLI allows up to five extra seconds for a backward clock step within the requested wait.
+
 ## 0.2.0
 
 The AS returns `invalid_flag` for repeated flags on a token request. When constructing requests in Rust, use the typed `access_token` field. Serialization rejects duplicate flags and an `access_token` entry in request extensions.
