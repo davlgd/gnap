@@ -58,14 +58,17 @@ struct Observe {
     received: fn(&mut HttpResponse),
     callback: fn(String) -> String,
     nonces: fn(Option<usize>) -> Option<usize>,
-    rejection: ObserveRejection,
+    finish_nonce: fn() -> Result<String, ProofError>,
+    trial_result: ObserveTrial,
 }
 
-type ObserveRejection = fn(Trial, Result<(), ClientError>) -> Result<(), ClientError>;
+type ObserveTrial = fn(Trial, Result<(), ClientError>) -> Result<(), ClientError>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trial {
     Altered,
+    WithoutCallback,
+    Genuine,
     Replay,
 }
 
@@ -77,7 +80,8 @@ const UNCHANGED: Observe = Observe {
     received: |_| {},
     callback: std::convert::identity,
     nonces: std::convert::identity,
-    rejection: |_, result| result,
+    finish_nonce: fresh_nonce,
+    trial_result: |_, result| result,
 };
 
 fn run_cases(started: u64, keys: Option<&(Ps256Signer, Ps256Signer)>, observe: Observe) -> Report {
@@ -318,7 +322,7 @@ impl Case {
     ) -> Option<()> {
         let now = Cell::new(START);
         let owner = fresh_nonce().ok()?;
-        let nonce = fresh_nonce().ok()?;
+        let nonce = (observe.finish_nonce)().ok()?;
         let audience = signer.thumbprint();
         let verified = Rc::new(Cell::new(0));
         let consent = Consent {
@@ -765,12 +769,17 @@ fn validates_once(
     };
     altered.hash.replace_range(..1, first);
     matches!(
-        (observe.rejection)(Trial::Altered, session.accept_callback(&altered, at)),
+        (observe.trial_result)(Trial::Altered, session.accept_callback(&altered, at)),
         Err(ClientError::Interaction(_))
-    ) && matches!(session.continue_grant(at), Err(ClientError::Usage(_)))
-        && session.accept_redirect(uri, at).is_ok()
+    ) && matches!(
+        (observe.trial_result)(
+            Trial::WithoutCallback,
+            session.continue_grant(at).map(|_| ())
+        ),
+        Err(ClientError::Usage(_))
+    ) && (observe.trial_result)(Trial::Genuine, session.accept_redirect(uri, at)).is_ok()
         && matches!(
-            (observe.rejection)(Trial::Replay, session.accept_redirect(uri, at)),
+            (observe.trial_result)(Trial::Replay, session.accept_redirect(uri, at)),
             Err(ClientError::Interaction(_))
         )
 }

@@ -418,11 +418,27 @@ fn redirect_checks_use_the_sent_requests_and_returned_uri() {
 }
 
 #[test]
-fn each_negative_callback_trial_must_run_and_refuse() {
-    let trials: &[ObserveRejection] = &[
+fn each_callback_trial_must_produce_the_expected_result() {
+    let trials: &[ObserveTrial] = &[
         |trial, result| {
             if trial == Trial::Altered {
                 Ok(())
+            } else {
+                result
+            }
+        },
+        |trial, result| {
+            if trial == Trial::WithoutCallback {
+                assert!(matches!(result, Err(ClientError::Usage(_))));
+                Ok(())
+            } else {
+                result
+            }
+        },
+        |trial, result| {
+            if trial == Trial::Genuine {
+                result.unwrap();
+                Err(ClientError::Interaction("genuine callback refused".into()))
             } else {
                 result
             }
@@ -435,9 +451,9 @@ fn each_negative_callback_trial_must_run_and_refuse() {
             }
         },
     ];
-    for &rejection in trials {
+    for &trial_result in trials {
         let report = exercise(Observe {
-            rejection,
+            trial_result,
             ..UNCHANGED
         });
         both(&report, "client-sha256", Outcome::Failed);
@@ -1155,6 +1171,84 @@ fn the_approved_token_is_bound_and_expires() {
             Outcome::Failed
         );
     }
+}
+
+#[test]
+fn the_client_must_recognize_the_specific_refusal() {
+    let report = exercise(Observe {
+        received: |r| {
+            if r.status == 400 {
+                r.body = br#"{"error":"request_denied"}"#.to_vec();
+            }
+        },
+        ..UNCHANGED
+    });
+    assert_eq!(outcome(&report, "c1-deny-as-decision"), Outcome::Passed);
+    assert_eq!(outcome(&report, "c1-deny-client-decision"), Outcome::Failed);
+    assert_eq!(report.summary.failed, 1);
+}
+
+#[test]
+fn a_valid_assertion_for_another_owner_is_attributed_to_the_changed_side() {
+    const NONCE: &str = "local-test-finish-nonce";
+    fn replace(r: &mut HttpResponse) {
+        change(r, |v| {
+            if let Some(subject) = v.get_mut("subject") {
+                let at = START + gnap_types::message::Continue::DEFAULT_WAIT;
+                let audience = keys().0.thumbprint();
+                let assertion = gnap_subject::issue(
+                    &keys().1,
+                    &Issuance {
+                        issuer: ISSUER,
+                        subject: "another-owner",
+                        audience: &audience,
+                        nonce: NONCE,
+                        authenticated_at: at,
+                        issued_at: at,
+                        expires_at: at + LIFETIME,
+                    },
+                )
+                .unwrap();
+                subject["assertions"] = json!([assertion]);
+                let trust = Trust {
+                    as_endpoint: GRANT,
+                    issuer: ISSUER,
+                    key: &keys().1.verifier(),
+                    max_age: LIFETIME,
+                    clock_skew: 0,
+                };
+                let decoded = serde_json::from_value(subject.clone()).unwrap();
+                let verified = trust
+                    .verify_subject(&decoded, GRANT, &audience, NONCE, at)
+                    .unwrap();
+                assert_eq!(verified.subject(), "another-owner");
+            }
+        });
+    }
+    let base = Observe {
+        finish_nonce: || Ok(NONCE.to_owned()),
+        ..UNCHANGED
+    };
+    let server = exercise(Observe {
+        reply: replace,
+        ..base
+    });
+    assert_eq!(outcome(&server, "c1-allow-as-id-token"), Outcome::Failed);
+    assert_eq!(
+        outcome(&server, "c1-allow-client-id-token"),
+        Outcome::Inconclusive
+    );
+    assert_eq!(server.summary.failed, 1);
+    let client = exercise(Observe {
+        received: replace,
+        ..base
+    });
+    assert_eq!(outcome(&client, "c1-allow-as-id-token"), Outcome::Passed);
+    assert_eq!(
+        outcome(&client, "c1-allow-client-id-token"),
+        Outcome::Failed
+    );
+    assert_eq!(client.summary.failed, 1);
 }
 
 #[test]
