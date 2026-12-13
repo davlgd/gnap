@@ -4,9 +4,27 @@ This guide releases a new version of the twelve SDK crates on crates.io. Users a
 
 Publishing is a separate decision of the maintainer. Don't upload a package, create a release tag, or change registry ownership while you check the packages. A published version is effectively permanent, as Cargo's [publishing guide](https://doc.rust-lang.org/cargo/reference/publishing.html) explains.
 
+## Review the release
+
+Review the combined changes on `main` against the issues selected for the release. Ask an independent reviewer to challenge interactions between changes, including failure paths outside the individual diffs. For each additional fix, follow the [reporting and review process](../CONTRIBUTING.md#open-a-pull-request) and the [merge rules](../CONTRIBUTING.md#review-and-merge).
+
+Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval of that revision and confirm who will push the release commit.
+
+Create the release commit directly on the approved `main` revision. If `main` advances before you can do so, repeat the combined review and obtain approval of the new revision.
+
+In the release commit, set the version in all twelve crate manifests and the internal dependency requirements in the root `Cargo.toml`. Update only the SDK crate versions in the SDK lockfile and those of all three applications. Handle third-party dependency upgrades in a separate pull request before the release review. Complete the [changelog](../CHANGELOG.md) entry for the new version.
+
+Keep the [installation instructions](getting-started.md#add-the-libraries-to-your-application) and registry examples on the published version until all twelve new crates are available on crates.io.
+
+Before pushing, verify the release commit's parent. Run the [local checks](../CONTRIBUTING.md#check-your-change) and the [application checks](verification.md#applications). The latter use `--locked` in each application workspace, so a stale application lockfile fails the check. Verify each command's result, since a later success in the loop can hide an earlier failure.
+
+Run `mise run lint:commits` while the release commit is ahead of `origin/main` and confirm its subject appears in the output. CI checks commit subjects only on pull requests. Never force a push past a concurrent change.
+
+Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
+
 ## Choose the toolchain
 
-Workspace publishing needs Cargo 1.90 or newer, so the declared minimum, Rust 1.95, can run every command of this guide. The packaging workflow is tested with Cargo 1.98, which remains the recommended version. The [mise tasks](../mise.toml) below use the Cargo on your `PATH`, without installing a toolchain. The asset check needs Python 3.11 or newer.
+The SDK declares Rust 1.95 as its minimum. Workspace publishing needs Cargo 1.90 or newer. Use Rust 1.98 on Unix for the full release checks, including the [Biscuit files application](verification.md#applications). Cargo 1.98 is the tested version for packaging. The [mise tasks](../mise.toml) below use the Cargo on your `PATH`, without installing a toolchain. The asset check needs Python 3.11 or newer.
 
 ## Check the package contents
 
@@ -61,7 +79,13 @@ To print the commands without running even the Cargo dry run, use `mise run --dr
 
 ## Publish
 
-The maintainer publishes, not the coding agents or CI. Once the checks above pass, the maintainer runs:
+Only the maintainer publishes the crates. Coding agents and CI must never upload a crate, including on a retry.
+
+Before any upload, confirm that the [release review](#review-the-release), CI, [package checks](#check-the-package-contents), [upload review](#review-before-an-upload) and [rehearsal](#rehearse-the-release) passed for the same release commit. Record its full identifier with the results.
+
+Before the first upload and each retry, repeat the [dependency checks](verification.md#dependencies) with current advisory data. Verify the result for each of the four workspaces. Stop and review any new finding before uploading.
+
+Immediately before publishing, including on each retry, check that `git rev-parse HEAD` matches that identifier and `git status --porcelain` prints nothing. On any mismatch, stop and restore the reviewed checkout. Once all checks pass, the maintainer runs the following task for the initial publication.
 
 ```bash
 mise run publish
@@ -69,7 +93,9 @@ mise run publish
 
 The task asks for confirmation, with *no* as the default, then runs `cargo publish --workspace --registry crates-io --locked`. It publishes the SDK members at the versions of their manifests, without the applications or a tag, and no other task triggers it.
 
-Workspace publication isn't atomic. If an upload or an index wait fails, check which versions reached crates.io before you retry, rather than rerunning the whole workspace. Publish the remaining crates one at a time with `cargo publish -p <crate> --registry crates-io --locked`, once their dependencies are on the registry. Never use `--no-verify` to get past a failing check.
+Workspace publication isn't atomic. If an upload or index wait fails, check which versions reached crates.io before retrying. Resume only from the same reviewed commit. Publish only the missing crates with `cargo publish -p <crate> --registry crates-io --locked` once their dependencies are available. Never use `--no-verify` to get past a failing check.
+
+If the sources must change after any crate was uploaded, stop. Record the incomplete version and uploaded crates in the [changelog](../CHANGELOG.md) for the next revision. The maintainer decides whether to yank those versions. Leave the incomplete release untagged and start a new [release review](#review-the-release) for a new workspace version and release commit.
 
 To publish by hand or to recover, use an order in which each crate's dependencies, development ones included, come first:
 
@@ -82,4 +108,8 @@ To publish by hand or to recover, use an order in which each crate's dependencie
 7. `gnap-conformance`, whose tests run against `gnap-as` and `gnap-rs`
 8. `gnap`, which re-exports all the others
 
-Recompute this order when the dependencies change, and check that each dependency is visible on the registry before you publish a crate that needs it. After the release, verify the versions, the package contents, and the docs.rs builds, then update the installation instructions and the [changelog](../CHANGELOG.md), and publish the release notes and the tag.
+Recompute this order when the dependencies change, and check that each dependency is visible on the registry before you publish a crate that needs it.
+
+Once all twelve crates are published, verify their versions, package contents and docs.rs builds. With the maintainer's approval, tag the exact commit used for all uploads and confirm who will push the tag. Publish the release notes for that tag.
+
+After publication and tagging, update the [installation instructions](getting-started.md#add-the-libraries-to-your-application) and registry examples if their version requirements changed. Make those edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
