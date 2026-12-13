@@ -104,9 +104,10 @@ fn pair_checks(pair: &Map<String, Value>, checks: &mut Vec<Check>) {
             value.map(|_| tokens.is_some()),
             concat!(
                 "When present, access_token is an object or an array of objects. ",
-                "An absent field is not tested; an empty array supplies no token ",
-                "whose labels can be compared. Token values, rights and other ",
-                "fields are not validated here.",
+                "An absent field is not tested. An empty array supplies no token ",
+                "whose labels can be compared. This pair check does not apply the ",
+                "SDK profile's nonempty array rule or validate token values, rights ",
+                "or other fields.",
             ),
             reference,
         ));

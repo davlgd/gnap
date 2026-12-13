@@ -203,7 +203,7 @@ fn check(
     reference: &'static str,
 ) -> Check {
     let remediation = (outcome == Some(false)).then_some(match id {
-        "message-shape" => "Check required fields and JSON types for the selected message kind. A continuation must not repeat client. Token request arrays require labels. Consult the linked section; submitted values are deliberately not echoed.",
+        "message-shape" => "Check required fields and JSON types for the selected message kind. A continuation must not repeat client. Token arrays require labels. Omit access_token when there are no tokens. The SDK profile rejects empty arrays. The cited section does not explicitly forbid them. Submitted values are deliberately not echoed.",
         "key-presentation" => "Supply exactly one key format. A JWK must have string alg and kid, alg must not be none, and kty must not be oct when sent by value.",
         "display-uris" | "continuation-uri" => "Replace relative URIs with absolute URIs. Do not paste a production token or private URL into this public tool.",
         "interaction-finish" => "Check finish method, absolute callback URI without fragment, and a nonempty ASCII nonce without newline.",
@@ -249,7 +249,7 @@ fn parse_check<T: serde::de::DeserializeOwned>(
     // Error Display implementations can contain submitted secrets. Deliberately
     // return stable diagnostics, never the supplied field value or parser text.
     let parsed = serde_json::from_str(body);
-    checks.push(check("message-shape", Some(parsed.is_ok()), "Typed JSON shape only; extensions may be accepted. Does not validate protocol state or every normative requirement.", reference));
+    checks.push(check("message-shape", Some(parsed.is_ok()), "Typed JSON shape only. The SDK profile rejects empty access_token arrays. The cited section does not explicitly forbid them. Extensions may be accepted. This check does not validate protocol state or every normative requirement.", reference));
     parsed.ok()
 }
 
