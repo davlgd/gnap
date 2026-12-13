@@ -386,7 +386,7 @@ impl<T: HttpTransport> Run<'_, T> {
             let admitted = ["POST", "DELETE"]
                 .into_iter()
                 .all(|method| self.admission.admit(method, &uri));
-            if !admitted {
+            if !admitted && self.findings.iter().all(|f| f.id != "destination-profile") {
                 self.push(
                     "destination-profile",
                     Outcome::Inconclusive,
@@ -948,8 +948,8 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
             "grant-revocation",
             Outcome::NotApplicable,
             GRANT_REVOCATION,
-            "The AS gave no continuation API for the grant, which RFC 9635 allows, so the \
-             scenario had no grant to revoke.",
+            "The scenario held no continuation at cleanup. The AS may have omitted it or \
+             ended the negotiation.",
         );
     }
     Report::scenario(

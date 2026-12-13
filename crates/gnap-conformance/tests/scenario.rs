@@ -344,6 +344,17 @@ fn an_unanswered_or_denied_interaction_is_not_a_deviation() {
         "{}",
         report.text()
     );
+    let cleanup = report
+        .findings
+        .iter()
+        .find(|f| f.id == "grant-revocation")
+        .unwrap();
+    assert_eq!(cleanup.outcome, Outcome::NotApplicable);
+    assert!(
+        cleanup.detail.contains("no continuation at cleanup"),
+        "{}",
+        cleanup.detail
+    );
     assert_ne!(report.exit_code(), 1, "a denial is no deviation");
 }
 
@@ -482,6 +493,14 @@ fn another_origin_is_never_followed() {
         Some(Outcome::Inconclusive),
         "{}",
         report.text()
+    );
+    assert_eq!(
+        report
+            .findings
+            .iter()
+            .filter(|f| f.id == "destination-profile")
+            .count(),
+        1
     );
     assert!(
         sent.iter().all(|(_, url, _)| !url.contains("elsewhere")),
