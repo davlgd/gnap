@@ -209,6 +209,9 @@ impl scenario::Clock for SystemClock {
     fn sleep_for(&self, seconds: u64) -> bool {
         self.sleep_duration(std::time::Duration::from_secs(seconds))
     }
+    fn precise_poll_timing(&self) -> bool {
+        true
+    }
     fn sleep_duration(&self, delay: std::time::Duration) -> bool {
         let cap = std::time::Duration::from_secs(scenario::MAX_WAIT);
         let until = std::time::Instant::now() + delay.min(cap);
@@ -367,6 +370,7 @@ mod tests {
     #[test]
     fn the_timer_waits_for_a_fraction_of_a_second() {
         let clock = SystemClock(std::sync::Arc::default(), Instant::now());
+        assert!(clock.precise_poll_timing());
         let delay = Duration::from_millis(25);
         let before = Instant::now();
         assert!(clock.sleep_duration(delay));

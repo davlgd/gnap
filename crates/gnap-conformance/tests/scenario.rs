@@ -91,6 +91,10 @@ thread_local! {
 /// A clock the scenario moves forward by waiting.
 struct Virtual(Cell<u64>);
 impl Clock for Virtual {
+    // All operations on this clock advance by exact whole seconds.
+    fn precise_poll_timing(&self) -> bool {
+        true
+    }
     fn now(&self) -> u64 {
         self.0.get()
     }
@@ -3875,6 +3879,9 @@ fn truncated_key_rotation_reply() {
 /// called partway through a wall second. Advancing this clock never blocks.
 struct FractionClock(Cell<u64>);
 impl Clock for FractionClock {
+    fn precise_poll_timing(&self) -> bool {
+        true
+    }
     fn now(&self) -> u64 {
         1_700_000_000 + self.0.get() / 1000
     }
@@ -4100,4 +4107,59 @@ fn resource_reads_require_a_presentation_key_but_cleanup_is_independent() {
         assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
         assert_eq!(report.exit_code(), if requested { 2 } else { 0 });
     }
+}
+
+/// A legacy clock that rounds its readings down but waits full seconds.
+/// A 200 ms notice crossing a second boundary must never earn a full second.
+#[test]
+fn a_whole_second_clock_cannot_shorten_a_poll_by_rounding() {
+    struct Coarse(Cell<u64>);
+    impl Clock for Coarse {
+        fn now(&self) -> u64 {
+            1_700_000_000 + self.elapsed()
+        }
+        fn elapsed(&self) -> u64 {
+            self.0.get() / 1000
+        }
+        fn interrupted(&self) -> bool {
+            false
+        }
+        fn sleep_for(&self, seconds: u64) -> bool {
+            self.0.set(self.0.get() + 1000 * seconds);
+            true
+        }
+        fn sleep_until(&self, at: u64) -> bool {
+            self.sleep_for(at.saturating_sub(self.now()))
+        }
+        fn pause(&self, at: u64) {
+            self.sleep_until(at);
+        }
+    }
+    let clock = Coarse(Cell::new(900));
+    let server = server(true, false);
+    let at = Cell::new(None);
+    let (report, _) = run_on(
+        &clock,
+        &server,
+        &plan("httpsig", "EdDSA", false, false),
+        &|message| {
+            clock.0.set(1100);
+            server
+                .complete_interaction(message.rsplit('/').next().unwrap(), clock.now())
+                .unwrap();
+        },
+        live_tokens,
+        &|request, forward| {
+            if request.method == "POST" && request.url.contains("/continue") {
+                at.set(Some(clock.0.get()));
+            }
+            forward()
+        },
+    );
+    assert_eq!(
+        at.get(),
+        Some(6100),
+        "the clock must wait five full seconds"
+    );
+    assert_eq!(report.exit_code(), 0, "{}", report.text());
 }

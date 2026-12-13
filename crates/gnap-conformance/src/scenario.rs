@@ -174,6 +174,13 @@ pub trait Clock {
     fn sleep_for(&self, seconds: u64) -> bool {
         self.sleep_until(self.now().saturating_add(seconds))
     }
+    /// Whether [`Self::elapsed_duration`] measures time spent notifying the
+    /// operator precisely enough to subtract it from a polling delay. Leave
+    /// this false for clocks that truncate readings to whole seconds. A
+    /// partial second crossing a boundary could otherwise count as a full one.
+    fn precise_poll_timing(&self) -> bool {
+        false
+    }
     /// Waits for the remaining part of a polling delay. Returns false on
     /// interruption. The default rounds up to whole seconds and calls
     /// [`Self::sleep_for`]. Override it with a monotonic timer to fit a
@@ -193,8 +200,8 @@ pub trait Clock {
     /// change of the wall clock doesn't move: deadlines use it.
     fn elapsed(&self) -> u64;
     /// Monotonic time since the same origin as [`Self::elapsed`]. Override
-    /// this for clocks with subsecond precision so cleanup measures whole
-    /// seconds between readings, even across a second boundary.
+    /// this for clocks with subsecond precision so polling and cleanup
+    /// measure whole seconds between readings, even across a second boundary.
     fn elapsed_duration(&self) -> Duration {
         Duration::from_secs(self.elapsed())
     }
@@ -510,9 +517,12 @@ impl<T: HttpTransport> Run<'_, T> {
     /// Time spent showing the interaction also counts toward the AS's wait.
     fn poll_delay(&self, wait: u64, deadline: Duration) -> Option<Duration> {
         let now = self.clock.elapsed_duration();
-        let ready = self
-            .continued_at
-            .checked_add(Duration::from_secs(wait.max(1)))?;
+        let from = if self.clock.precise_poll_timing() {
+            self.continued_at
+        } else {
+            now
+        };
+        let ready = from.checked_add(Duration::from_secs(wait.max(1)))?;
         (now <= deadline && ready <= deadline).then(|| ready.saturating_sub(now))
     }
 
