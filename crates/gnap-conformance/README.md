@@ -25,7 +25,7 @@ gnap-conformance lifecycle https://as.example/gnap \
 
 Use these options only with `lifecycle`. Choose `httpsig` with PS256, ES256 or EdDSA, or `jws` or `jwsd` with RS256, ES256 or EdDSA. Pass `--access` up to eight times, with a string or a JSON object for each right.
 
-The scenario requests a token with a redirect start and no finish. While the grant is pending, it polls for up to `--wait` seconds (120 by default, at most 600). It never follows the interaction link. To appear on standard error, the link must pass the URL checks and contain only visible ASCII without spaces.
+The scenario requests a token with a redirect start and no finish. While the grant is pending, it polls for up to `--wait` seconds (120 by default, at most 600). It never follows the interaction link. It shows the link only if the profile allows the next poll and its delay fits in the remaining time. To appear on standard error, the link must pass the URL checks and contain only visible ASCII without spaces.
 
 The scenario rotates the token's value and then revokes it. With `--rotate-key`, it also tries to change the key before revocation if the AS announces support. Discovery accepts up to 32 KiB. Failed discovery leaves key rotation inconclusive. A valid document that omits support or declares it false skips the check.
 
