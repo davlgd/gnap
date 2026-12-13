@@ -145,11 +145,12 @@ macro_rules! checks {
 checks! {
     client_start => "client-start", "Send the intended redirect request without extra fields and accept a valid offer.";
     as_start => "as-start", "Return HTTP 200 with a JSON Content-Type and Cache-Control: no-store. \
-        Offer redirect alone, a finish nonce and the expected continuation URI and credential. \
+        Offer only redirect, with a finish nonce, no interaction extensions and the expected continuation URI and credential. \
         Keep the redirect usable at the first allowed continuation and withhold identity and access.";
     client_finish => "client-finish", "Request redirect finish and continue once with the returned reference.";
     as_finish => "as-finish", "Send the callback to the exact requested URI.";
-    client_hash => "client-sha256", "Reject an altered hash and accept the SHA-256 callback once.";
+    client_hash => "client-sha256", "Reject an altered hash, refuse to continue locally before a valid callback, \
+        accept the SHA-256 callback once and reject its replay. Send no request during these checks.";
     as_hash => "as-sha256", "Bind both nonces, the reference and the grant endpoint with SHA-256.";
     client_proof => "client-httpsig", "Send the string proof httpsig and sign both POSTs with distinct nonces.";
     as_proof => "as-httpsig", "Accept both HTTP proofs and remember their nonces.";
@@ -302,6 +303,7 @@ impl Local<'_> {
             && interact.app.is_none()
             && interact.user_code.is_none()
             && interact.user_code_uri.is_none()
+            && interact.extra.is_empty()
             && interact
                 .finish
                 .as_deref()
