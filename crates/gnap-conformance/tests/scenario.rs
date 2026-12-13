@@ -2268,3 +2268,68 @@ fn a_refused_post_never_prevents_an_admitted_delete() {
     assert_eq!(outcome(&report, "token-cleanup"), Some(Outcome::Passed));
     assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
 }
+
+/// A zero wait permits immediate continuation, but two otherwise identical
+/// polls still need distinct proof seconds when the wall clock steps back.
+#[test]
+fn zero_wait_polls_never_repeat_the_previous_proof() {
+    for (budget, expected) in [(3, 2), (2, 1)] {
+        let clock = Jumping::by(-1);
+        clock.jumped.set(true);
+        let mut plan = plan("jwsd", "EdDSA", false, false);
+        plan.wait = budget;
+        let pending = RefCell::new(None);
+        let headers = RefCell::new(Vec::new());
+        let (report, sent) = run_on(
+            &clock,
+            &server(true, false),
+            &plan,
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method != "POST" {
+                    return forward();
+                }
+                if request.url == GRANT {
+                    let mut body: serde_json::Value =
+                        serde_json::from_slice(&forward().body).unwrap();
+                    body["continue"]["wait"] = 0.into();
+                    pending.replace(Some(json_answer(200, &body)));
+                } else {
+                    assert_eq!(request.url, "https://as.example/continue");
+                    let (_, jws) = request
+                        .headers
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case("Detached-JWS"))
+                        .unwrap();
+                    headers
+                        .borrow_mut()
+                        .push(jws.split_once('.').unwrap().0.to_owned());
+                    // Step back during the sleep between the two polls.
+                    clock.jumped.set(false);
+                }
+                pending.borrow().clone().unwrap()
+            },
+        );
+        let polls: Vec<_> = sent
+            .iter()
+            .filter(|(method, uri, _)| method == "POST" && uri != GRANT)
+            .map(|(_, _, at)| *at)
+            .collect();
+        let headers = headers.into_inner();
+        assert!(
+            headers.windows(2).all(|pair| pair[0] != pair[1]),
+            "repeated JWS protected header at {polls:?}"
+        );
+        assert_eq!(headers.len(), expected, "{}", report.text());
+        if expected == 2 {
+            assert_eq!(polls, [1_700_000_001, 1_700_000_002]);
+        } else {
+            assert_eq!(polls, [1_700_000_001]);
+        }
+        assert_eq!(
+            outcome(&report, "interaction-outcome"),
+            Some(Outcome::Inconclusive)
+        );
+    }
+}

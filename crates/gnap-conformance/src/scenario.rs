@@ -431,7 +431,9 @@ impl<T: HttpTransport> Run<'_, T> {
             return None;
         }
         let mut now = clock.now();
-        let earliest = u128::from(self.requested_at) + u128::from(wait);
+        // Even with wait = 0, repeating the previous second can repeat
+        // a JOSE proof when the continuation URI and token are unchanged.
+        let earliest = u128::from(self.requested_at) + u128::from(delay);
         // An absolute-second timer can wake partway through the final
         // second of the relative wait. Cover that and any wall-clock gap
         // with one correction, only if it fits in the original window.
