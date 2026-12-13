@@ -395,6 +395,8 @@ impl InteractionNotices {
 enum Read {
     NotRequested,
     Unavailable,
+    Expired,
+    LateAcceptance,
     Status(u16),
 }
 
@@ -663,8 +665,11 @@ impl<T: HttpTransport> Run<'_, T> {
         let now = self.clock.now();
         // A wall clock set back would repeat a second the resource saw, and
         // the wait may outlast the token.
-        if now <= after || !held.presentable(self.clock) {
+        if now <= after {
             return Read::Unavailable;
+        }
+        if !held.presentable(self.clock) {
+            return Read::Expired;
         }
         self.last_read.set(now);
         let request = HttpRequest::new("GET", resource.as_str());
@@ -674,12 +679,20 @@ impl<T: HttpTransport> Run<'_, T> {
                 sign_jose_request(request, method, key.as_ref(), Some(token), now)
             }
         };
-        signed
-            .ok()
-            .filter(|_| held.presentable(self.clock))
-            .and_then(|signed| transport.send(signed).ok())
-            .filter(|_| held.presentable(self.clock))
-            .map_or(Read::Unavailable, |response| Read::Status(response.status))
+        let Ok(signed) = signed else {
+            return Read::Unavailable;
+        };
+        if !held.presentable(self.clock) {
+            return Read::Expired;
+        }
+        match transport.send(signed) {
+            Err(_) => Read::Unavailable,
+            Ok(response) if held.presentable(self.clock) => Read::Status(response.status),
+            // Expiration can account for a refusal, but it can't explain a
+            // successful read sent after the AS confirmed revocation.
+            Ok(response) if (200..=299).contains(&response.status) => Read::LateAcceptance,
+            Ok(_) => Read::Expired,
+        }
     }
 
     /// Reads the resource with `token` and `key`, expecting it accepted, and
@@ -697,6 +710,10 @@ impl<T: HttpTransport> Run<'_, T> {
                 "The resource didn't accept the token with a 2xx response.",
             ),
             Read::Unavailable => (
+                Outcome::Inconclusive,
+                "The scenario couldn't complete the resource exchange. Check the proof clock, signing and transport.",
+            ),
+            Read::Expired | Read::LateAcceptance => (
                 Outcome::Inconclusive,
                 "The scenario couldn't obtain a usable resource response within the token's presentation window.",
             ),
@@ -1136,7 +1153,7 @@ pub fn lifecycle<T: HttpTransport>(
                 Outcome::Passed,
                 "The resource refused the revoked token with 401 or 403 after accepting the same token and key.",
             ),
-            Read::Status(200..=299) => (
+            Read::Status(200..=299) | Read::LateAcceptance => (
                 Outcome::Failed,
                 "The resource returned 2xx after confirmed revocation.",
             ),
@@ -1145,6 +1162,10 @@ pub fn lifecycle<T: HttpTransport>(
                 "The resource status after revocation established neither acceptance nor refusal.",
             ),
             Read::Unavailable => (
+                Outcome::Inconclusive,
+                "The scenario couldn't complete the resource exchange after revocation. Check the proof clock, signing and transport.",
+            ),
+            Read::Expired => (
                 Outcome::Inconclusive,
                 "The scenario couldn't obtain a usable response after revocation within the token's presentation window.",
             ),

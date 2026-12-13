@@ -635,6 +635,13 @@ fn an_unreachable_resource_is_inconclusive() {
         outcome(&report, "resource-access"),
         Some(Outcome::Inconclusive)
     );
+    for id in ["resource-access", "resource-access-before-revocation"] {
+        let detail = report.findings.iter().find(|f| f.id == id).unwrap().detail;
+        assert!(
+            detail.contains("exchange") && !detail.contains("window"),
+            "{detail}"
+        );
+    }
     assert_eq!(report.exit_code(), 2, "{}", report.text());
 }
 
@@ -3174,7 +3181,13 @@ fn slow_key_rotation_deadline() {
 
 /// Timing the outbound request alone is insufficient. A refusal at
 /// the deadline may also be explained by expiration.
-fn check_late_refusal(reply_delay: u64) {
+fn check_after_revocation(
+    status: u16,
+    reply_delay: u64,
+    expected: Outcome,
+    detail: &str,
+    exit: u8,
+) {
     let clock = Virtual(Cell::new(1_700_000_000));
     let start = clock.now();
     let observed = Cell::new(None);
@@ -3196,6 +3209,7 @@ fn check_late_refusal(reply_delay: u64) {
             if request.method == "GET" && response.status == 401 {
                 clock.pause(clock.now() + reply_delay);
                 observed.set(Some(clock.now()));
+                return HttpResponse { status, ..response };
             }
             response
         },
@@ -3212,26 +3226,82 @@ fn check_late_refusal(reply_delay: u64) {
         outcome(&report, "resource-access-before-revocation"),
         Some(Outcome::Passed)
     );
-    let verdict = outcome(&report, "revoked-token-refused");
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.id == "revoked-token-refused")
+        .unwrap();
     assert_eq!(
-        verdict,
-        Some(if reply_delay == 0 {
-            Outcome::Passed
-        } else {
-            Outcome::Inconclusive
-        })
+        finding.outcome, expected,
+        "status {status}, delay {reply_delay}"
     );
-    assert_eq!(report.exit_code(), if reply_delay == 0 { 0 } else { 2 });
+    assert!(finding.detail.contains(detail), "{}", finding.detail);
+    assert_eq!(report.exit_code(), exit);
 }
 
 #[test]
 fn refusal_before_expiry_control() {
-    check_late_refusal(0);
+    for status in [401, 403] {
+        check_after_revocation(status, 0, Outcome::Passed, "resource refused", 0);
+    }
 }
 
 #[test]
 fn refusal_at_expiry_is_inconclusive() {
-    check_late_refusal(1);
+    for status in [401, 403] {
+        check_after_revocation(status, 1, Outcome::Inconclusive, "presentation window", 2);
+    }
+}
+
+#[test]
+fn acceptance_after_confirmed_revocation_fails_even_on_a_late_reply() {
+    for delay in [0, 1, 2] {
+        for status in [200, 299] {
+            check_after_revocation(
+                status,
+                delay,
+                Outcome::Failed,
+                "2xx after confirmed revocation",
+                1,
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unrelated_status_after_revocation_is_inconclusive() {
+    check_after_revocation(
+        500,
+        0,
+        Outcome::Inconclusive,
+        "neither acceptance nor refusal",
+        2,
+    );
+}
+
+#[test]
+fn a_lost_resource_response_after_revocation_is_inconclusive() {
+    let (report, sent) = run_with(
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, false),
+        &|_| {},
+        |_, live| live.then_some(200),
+        &untouched,
+    );
+    assert_eq!(sent.iter().filter(|(_, u, _)| u == RESOURCE).count(), 3);
+    assert_eq!(
+        outcome(&report, "resource-access-before-revocation"),
+        Some(Outcome::Passed)
+    );
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.id == "revoked-token-refused")
+        .unwrap();
+    assert_eq!(finding.outcome, Outcome::Inconclusive);
+    assert!(finding.detail.contains("exchange"), "{}", finding.detail);
+    assert_eq!(report.exit_code(), 2);
 }
 
 /// Delayed delivery can exhaust the local cutoff before we can use
@@ -3567,4 +3637,44 @@ fn cleanup_uses_elapsed_lifetime_even_when_a_retry_is_impossible_or_slow() {
             );
         }
     }
+}
+
+#[test]
+fn a_late_success_cannot_establish_acceptance_before_revocation() {
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let calls = Cell::new(0);
+    let (report, _) = run_on(
+        &clock,
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if request.method == "POST" && request.url.contains("/manage/") {
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                body["access_token"]["expires_in"] = 2.into();
+                return json_answer(200, &body);
+            }
+            if request.url == RESOURCE {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    assert_eq!(response.status, 200);
+                    clock.pause(clock.now() + 1);
+                }
+            }
+            response
+        },
+    );
+    assert_eq!(calls.get(), 2);
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    assert_eq!(
+        outcome(&report, "resource-access-before-revocation"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(
+        outcome(&report, "revoked-token-refused"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(report.exit_code(), 2);
 }
