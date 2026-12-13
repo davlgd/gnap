@@ -299,6 +299,49 @@ fn a_custom_algorithm_by_value_is_left_to_the_configured_resolver() {
     }
 }
 
+#[test]
+fn a_custom_replacement_cannot_keep_an_incompatible_explicit_algorithm() {
+    let server = configured_server(
+        true,
+        Approve {
+            key_rotation: true,
+            value_rotation: true,
+        },
+        CustomKeys,
+    );
+    let old = gnap_crypto::Ed25519Signer::generate("original").unwrap();
+    let proof = json!({"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-256"});
+    let grant = json!({
+        "client": {"key": {"proof": proof, "jwk": old.public_jwk().unwrap()}},
+        "access_token": {"access": ["documents:read"]}
+    });
+    let request = sign_request(
+        HttpRequest::new("POST", GRANT).json_body(serde_json::to_vec(&grant).unwrap()),
+        &old,
+        None,
+        NOW,
+    )
+    .unwrap();
+    let token = single(&server.handle(&request, NOW));
+    let before = snapshot(&server, &token);
+    let manage = token.manage.as_ref().unwrap();
+    let mut jwk = new_key().public_jwk().unwrap();
+    jwk.insert("alg".into(), json!("X-CUSTOM"));
+    let body = json!({"key": {"proof": proof, "jwk": jwk}});
+    let previous = sign_request(
+        HttpRequest::new("POST", &manage.uri).json_body(serde_json::to_vec(&body).unwrap()),
+        &old,
+        Some(&manage.access_token.value),
+        NOW + 1,
+    )
+    .unwrap();
+    let request = add_new_proof(previous, new_key());
+    let response = server.handle(&request, NOW + 1);
+    assert_eq!(error_code(&response), "invalid_rotation");
+    assert!(response.has_no_store());
+    unchanged(&server, &token, &before);
+}
+
 /// `EdDSA` with a curve other than Ed25519 reaches the resolver, while an
 /// Ed25519 candidate without a usable curve is refused before it.
 #[test]

@@ -349,6 +349,29 @@ fn keys_this_session_cannot_present_are_refused_before_anything_leaves() {
         assert_eq!(s.signer_for(None).unwrap().key_id(), "gnap-demo");
     }
 
+    // A client named by reference started with the string form of httpsig.
+    // Even a complete declaration matching the replacement would change it.
+    let ed = Arc::new(gnap_crypto::Ed25519Signer::generate("next").unwrap());
+    let key: Key = serde_json::from_value(json!({
+        "proof": {"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-256"},
+        "jwk": ed.public_jwk().unwrap()
+    }))
+    .unwrap();
+    assert!(gnap_crypto::httpsig::supports_parameters(
+        key.as_value().unwrap(),
+        ed.algorithm()
+    ));
+    let as_ = FakeAs::with(vec![&managed(false)]);
+    let mut s = Session::new(&as_, &sk, ENDPOINT);
+    s.start(&request(), 1_000).unwrap();
+    let result = s.rotate_key(None, ed, &key, 1_050);
+    assert_eq!(as_.sent(), 1, "the rotation left the client: {result:?}");
+    assert!(
+        matches!(&result, Err(ClientError::Usage(reason)) if reason.contains("same parameters")),
+        "{result:?}"
+    );
+    assert_eq!(s.signer_for(None).unwrap().key_id(), sk.key_id());
+
     // The same `kid` on another key: the JWK must verify the new signer.
     let impostor = Ps256Signer::generate(2048, "rotated-1").unwrap();
     assert_eq!(impostor.key_id(), new.key_id());

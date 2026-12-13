@@ -249,16 +249,17 @@ fn key_in(content: &[u8], request: &HttpRequest) -> Result<Key, HttpResponse> {
                 "the requested key must contain only public key material",
             ));
         }
-        // A built-in algorithm is checked here; any other public key is left to
-        // the configured resolver, by value as by reference.
+        // Check the declaration even if a deployment imports the key itself.
+        // A bad client declaration is not a failure of the resolver.
         if let Some(jwk) = object
             .jwk
             .as_ref()
             .filter(|_| object.proof.method() == &KeyProofingMethod::Httpsig)
-            .filter(|jwk| gnap_crypto::PublicKey::is_builtin_for_httpsig(jwk))
-            && !gnap_crypto::PublicKey::for_httpsig(jwk).is_ok_and(|verifier| {
-                gnap_crypto::httpsig::supports_parameters(object, verifier.algorithm())
-            })
+            && (!gnap_crypto::httpsig::supports_parameters(
+                object,
+                object.jwk_algorithm().unwrap_or_default(),
+            ) || (gnap_crypto::PublicKey::is_builtin_for_httpsig(jwk)
+                && gnap_crypto::PublicKey::for_httpsig(jwk).is_err()))
         {
             return Err(invalid_rotation(
                 "the requested public key cannot be used with httpsig",

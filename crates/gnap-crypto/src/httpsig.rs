@@ -49,9 +49,9 @@ pub fn supports_parameters(key: &gnap_types::key::KeyObject, algorithm: &str) ->
     let gnap_types::key::Proof::Detailed { params, .. } = &key.proof else {
         return true;
     };
-    let http_algorithm = match algorithm {
-        "EdDSA" => "ed25519",
-        "ES256" => "ecdsa-p256-sha256",
+    let (http_algorithm, kind, curve) = match algorithm {
+        "EdDSA" => ("ed25519", "OKP", "Ed25519"),
+        "ES256" => ("ecdsa-p256-sha256", "EC", "P-256"),
         _ => return false,
     };
     // Unknown parameters could change the binding, including on rotation.
@@ -60,10 +60,11 @@ pub fn supports_parameters(key: &gnap_types::key::KeyObject, algorithm: &str) ->
         && params
             .get("content-digest-alg")
             .is_some_and(|alg| alg == "sha-256")
-        && key
-            .jwk
-            .as_ref()
-            .is_none_or(|_| key.jwk_algorithm() == Some(algorithm))
+        && key.jwk.as_ref().is_none_or(|jwk| {
+            key.jwk_algorithm() == Some(algorithm)
+                && jwk.get("kty").is_some_and(|kty| kty == kind)
+                && jwk.get("crv").is_some_and(|crv| crv == curve)
+        })
 }
 
 /// The application tag GNAP mandates for the `tag` parameter (§7.3.1).
