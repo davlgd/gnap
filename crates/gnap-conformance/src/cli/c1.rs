@@ -442,7 +442,8 @@ impl Case {
         let start = first.url == GRANT
             && first.has_json_content_type()
             && sent["interact"]["start"] == json!(["redirect"])
-            && sent["access_token"]["access"] == json!([RIGHT]);
+            && sent["access_token"]["access"] == json!([RIGHT])
+            && !extra_fields(&sent, intended);
         let public =
             key["jwk"].as_object() == Some(jwk) && jwk.get("alg").is_some_and(|alg| alg == "PS256");
         self.client_start = Some(start);
@@ -474,12 +475,6 @@ impl Case {
         {
             self.as_key = verified.then_some(true);
             self.as_start = local.offer().is_some().then_some(true);
-            return None;
-        }
-        // Preserve the feature-specific results above. Extra fields, even
-        // inside a token request, can legitimately change the AS decision.
-        if sent != *intended {
-            self.client_start = Some(false);
             return None;
         }
         self.as_key = Some(verified);
@@ -723,6 +718,20 @@ impl Case {
                 .is_none_or(|s| s.subject.assertions.is_none()),
         );
     }
+}
+
+// Additional members can legitimately change the AS decision. Leave
+// substitutions to the feature that checks the value. The only arrays in
+// this request are lists of strings, compared in full by those checks.
+fn extra_fields(sent: &Value, intended: &Value) -> bool {
+    let (Some(actual), Some(expected)) = (sent.as_object(), intended.as_object()) else {
+        return false;
+    };
+    actual.iter().any(|(name, value)| {
+        expected
+            .get(name)
+            .is_none_or(|original| extra_fields(value, original))
+    })
 }
 
 fn message_object(bytes: &[u8]) -> Option<Value> {

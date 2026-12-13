@@ -1209,6 +1209,27 @@ fn extra_grant_fields_are_attributed_to_the_client() {
         |r| add(r, |v| v["existing_access_token"] = json!("other")),
         |r| add(r, |v| v["access_token"]["flags"] = json!(["extra"])),
     ];
+    let combined = exercise(Observe {
+        before: |r| {
+            add(r, |v| {
+                v["user"] = json!("some-reference");
+                v["subject"]["sub_id_formats"] = json!(["email"]);
+            });
+        },
+        ..UNCHANGED
+    });
+    both(&combined, "client-start", Outcome::Failed);
+    both(&combined, "client-opaque", Outcome::Failed);
+    no_role_failure(&combined, "-as-");
+
+    let extra_key = exercise(Observe {
+        before: |r| add(r, |v| v["client"]["key"]["jwk"]["extra"] = json!(true)),
+        ..UNCHANGED
+    });
+    both(&extra_key, "client-start", Outcome::Failed);
+    both(&extra_key, "client-jwk", Outcome::Failed);
+    no_role_failure(&extra_key, "-as-");
+
     for before in changes {
         let report = exercise(Observe {
             before,
@@ -1264,6 +1285,9 @@ fn the_grant_must_request_each_feature() {
     for &(id, sent) in edits {
         let report = exercise(Observe { sent, ..UNCHANGED });
         both(&report, id, Outcome::Failed);
+        if id != "client-start" {
+            both(&report, "client-start", Outcome::Passed);
+        }
         no_role_failure(&report, "-as-");
     }
 }
