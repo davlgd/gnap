@@ -28,7 +28,7 @@ A terminal grant error without continuation now leaves the session in `Finalized
 
 Use `gnap_client::sign_request_with_key` to verify a new HTTP signature against the supplied public JWK before sending it. For inline `httpsig` keys, `Session::start` and the RS `Authorizer` now require a matching public PS256, P-256 or Ed25519 JWK. Use a configured reference for externally resolved keys. Certificates and unsupported JWK formats fail locally.
 
-Keep `key` out of client and resource server extension maps. The client also reserves `class_id` and `display`. Use the typed fields instead.
+Keep `key` out of client and resource server extension maps. The client also reserves `class_id` and `display`. Within `display`, the names `name`, `uri` and `logo_uri` are reserved. Use the typed fields instead.
 
 ## 0.1.1
 
