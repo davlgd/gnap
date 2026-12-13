@@ -117,7 +117,7 @@ fn replacement_after_refusal_restarts_only_the_continuation_wait() {
     }
 }
 #[test]
-fn the_longest_wait_never_wraps_and_replacing_the_clock_restarts_the_wait() {
+fn the_longest_wait_never_wraps() {
     let key = signer();
     let transport = Script::new(vec![
         Ok(response(
@@ -132,8 +132,6 @@ fn the_longest_wait_never_wraps_and_replacing_the_clock_restarts_the_wait() {
         .with_continuation_clock(move || Duration::from_secs(clock.load(Ordering::Relaxed)));
     session.start(&request(), 0).unwrap();
     high.store(u64::MAX, Ordering::Relaxed);
-    refused(&session.revoke_grant(u64::MAX));
-    let mut session = session.with_continuation_clock(|| Duration::MAX);
     refused(&session.revoke_grant(u64::MAX));
     assert_eq!(transport.seen.borrow().len(), 1);
 }
@@ -154,5 +152,16 @@ fn a_new_clock_starts_a_full_wait_without_extending_an_issued_token() {
     assert!(session.usable_tokens(19).is_some());
     time.store(20, Ordering::Relaxed);
     assert!(session.usable_tokens(20).is_none());
-    session.revoke_grant(20).unwrap();
+    // The first wait has elapsed. Replacing the clock starts a full new wait.
+    let second = Arc::new(AtomicU64::new(50));
+    let clock = second.clone();
+    let mut session =
+        session.with_continuation_clock(move || Duration::from_secs(clock.load(Ordering::Relaxed)));
+    refused(&session.revoke_grant(20));
+    second.store(54, Ordering::Relaxed);
+    refused(&session.revoke_grant(24));
+    assert_eq!(transport.seen.borrow().len(), 1);
+    assert!(session.usable_tokens(24).is_none());
+    second.store(55, Ordering::Relaxed);
+    session.revoke_grant(25).unwrap();
 }
