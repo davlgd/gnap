@@ -12,7 +12,7 @@ Each ID names the case (`allow` or `deny`), role (`client` or `as`) and check. B
 
 The scenario checks the final response for JSON and `Cache-Control: no-store`. On approval, it checks that the client can use the read token just before its local lifetime ends and stops at expiry. It makes no resource request. An invalid client proof can leave the server's decision inconclusive.
 
-The client sends `httpsig` without parameters and one public `jwk` with `alg` set to PS256. The SDK follows [§7.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.1) for the `jwks` wording in Appendix C. Both roles use redirect start and finish with SHA-256. The client tries an altered hash and a replay alongside the valid callback.
+The client sends `httpsig` without parameters and one public `jwk` with `alg` set to PS256. The scenario requires distinct, nonempty signature nonces on the two requests. The SDK follows [§7.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.1) for the `jwks` wording in Appendix C. Both roles use redirect start and finish with SHA-256. The client tries an altered hash and a replay alongside the valid callback.
 
 The test pins the AS endpoint, issuer and a separate assertion key. It uses the client's key thumbprint as the ID Token audience and the finish nonce as the assertion nonce. These are local conventions. The client verifies the ID Token. The scenario compares the opaque identifier in the session with the synthetic owner. Browser tests and independent exchanges run separately.
 

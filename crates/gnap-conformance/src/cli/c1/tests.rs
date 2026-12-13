@@ -163,7 +163,7 @@ fn approval_needs_a_presentation_key_and_denial_distinguishes_identifiers_from_a
 #[test]
 fn a_refused_valid_offer_is_a_client_failure() {
     let report = exercise(Observe {
-        offer: |result| {
+        offer: |result, _| {
             assert!(matches!(result, Ok(Step::Pending(_))));
             Err(ClientError::Protocol("refused a valid offer".into()))
         },
@@ -174,6 +174,128 @@ fn a_refused_valid_offer_is_a_client_failure() {
     both(&report, "as-finish", Outcome::Inconclusive);
     assert_eq!(report.summary.failed, 2);
     assert_eq!(report.exit_code(), 1);
+}
+
+#[test]
+fn the_pending_step_and_stored_state_must_each_match_the_offer() {
+    fn early(r: &mut HttpResponse, field: &str, value: Value) {
+        change(r, |v| {
+            v.as_object_mut().unwrap().remove("interact");
+            v[field] = value;
+        });
+    }
+    fn check(observe: Observe) {
+        let report = exercise(observe);
+        both(&report, "as-start", Outcome::Passed);
+        both(&report, "client-start", Outcome::Failed);
+        both(&report, "as-finish", Outcome::Inconclusive);
+        assert_eq!(report.summary.failed, 2);
+    }
+    check(Observe {
+        offer: |result, _| {
+            let Ok(Step::Pending(mut response)) = result else {
+                panic!("expected a pending offer")
+            };
+            response.interact.as_mut().unwrap().finish = None;
+            Ok(Step::Pending(response))
+        },
+        ..UNCHANGED
+    });
+    // Restore only the returned step. The session keeps the altered reply.
+    check(Observe {
+        received: |r| change(r, |v| v["continue"]["wait"] = json!(17)),
+        offer: |result, original| {
+            let Ok(Step::Pending(changed)) = result else {
+                panic!("expected a pending offer")
+            };
+            assert_ne!(changed.r#continue, original.r#continue);
+            Ok(Step::Pending(Box::new(original.clone())))
+        },
+        ..UNCHANGED
+    });
+    let edits: [fn(&mut HttpResponse); 2] = [
+        |r| {
+            early(
+                r,
+                "subject",
+                json!({"sub_ids":[{"format":"opaque","id":"early"}]}),
+            );
+        },
+        |r| early(r, "access_token", json!({"value":"early","access":[RIGHT]})),
+    ];
+    for received in edits {
+        check(Observe {
+            received,
+            offer: |result, original| {
+                let Ok(Step::Approved(changed)) = result else {
+                    panic!("expected early approval")
+                };
+                assert_eq!(changed.r#continue, original.r#continue);
+                Ok(Step::Pending(Box::new(original.clone())))
+            },
+            ..UNCHANGED
+        });
+    }
+}
+
+#[test]
+fn the_stored_redirect_must_outlast_the_announced_wait() {
+    fn extend(r: &mut HttpResponse, before: u64) {
+        change(r, |v| {
+            if let Some(interact) = v.get_mut("interact") {
+                let actual = interact["expires_in"].as_u64().unwrap();
+                interact["expires_in"] = json!(actual + 1);
+                v["continue"]["wait"] = json!(actual - before);
+            }
+        });
+    }
+
+    let usable = exercise(Observe {
+        reply: |r| extend(r, 1),
+        ..UNCHANGED
+    });
+    both(&usable, "as-start", Outcome::Passed);
+    assert_eq!(usable.exit_code(), 0);
+
+    let expired = exercise(Observe {
+        reply: |r| extend(r, 0),
+        ..UNCHANGED
+    });
+    both(&expired, "as-start", Outcome::Failed);
+    both(&expired, "client-start", Outcome::Passed);
+    both(&expired, "as-finish", Outcome::Inconclusive);
+    assert_eq!(expired.summary.failed, 2);
+}
+
+#[test]
+fn the_offer_must_outlast_the_announced_wait() {
+    fn lifetime(r: &mut HttpResponse, margin: u64) {
+        change(r, |v| {
+            if let Some(continuation) = v.get("continue") {
+                let wait =
+                    serde_json::from_value::<gnap_types::message::Continue>(continuation.clone())
+                        .unwrap()
+                        .effective_wait();
+                assert!(wait > 0);
+                v["interact"]["expires_in"] = json!(wait + margin);
+            }
+        });
+    }
+    let usable = exercise(Observe {
+        reply: |r| lifetime(r, 1),
+        ..UNCHANGED
+    });
+    both(&usable, "as-start", Outcome::Passed);
+    assert_eq!(usable.exit_code(), 0);
+
+    let expired = exercise(Observe {
+        reply: |r| lifetime(r, 0),
+        ..UNCHANGED
+    });
+    both(&expired, "as-start", Outcome::Failed);
+    both(&expired, "client-start", Outcome::Passed);
+    both(&expired, "as-finish", Outcome::Inconclusive);
+    assert_eq!(expired.summary.failed, 2);
 }
 
 #[test]
@@ -198,11 +320,6 @@ fn a_damaged_offer_is_an_as_failure_before_finish() {
         |r| {
             change(r, |v| {
                 v["interact"]["finish"] = json!("");
-            });
-        },
-        |r| {
-            change(r, |v| {
-                v["interact"]["expires_in"] = json!(0);
             });
         },
         |r| {
@@ -236,6 +353,17 @@ fn a_damaged_offer_is_an_as_failure_before_finish() {
         |r| {
             change(r, |v| {
                 v["interact"]["app"] = json!("https://as.example/unrequested");
+            });
+        },
+        |r| {
+            change(r, |v| {
+                v["interact"]["user_code"] = json!("ABCD");
+            });
+        },
+        |r| {
+            change(r, |v| {
+                v["interact"]["user_code_uri"] =
+                    json!({"code":"ABCD","uri":"https://as.example/code"});
             });
         },
         |r| {
@@ -290,11 +418,27 @@ fn redirect_checks_use_the_sent_requests_and_returned_uri() {
 }
 
 #[test]
-fn each_negative_callback_trial_must_run_and_refuse() {
-    let trials: &[ObserveRejection] = &[
+fn each_callback_trial_must_produce_the_expected_result() {
+    let trials: &[ObserveTrial] = &[
         |trial, result| {
             if trial == Trial::Altered {
                 Ok(())
+            } else {
+                result
+            }
+        },
+        |trial, result| {
+            if trial == Trial::WithoutCallback {
+                assert!(matches!(result, Err(ClientError::Usage(_))));
+                Ok(())
+            } else {
+                result
+            }
+        },
+        |trial, result| {
+            if trial == Trial::Genuine {
+                result.unwrap();
+                Err(ClientError::Interaction("genuine callback refused".into()))
             } else {
                 result
             }
@@ -307,9 +451,9 @@ fn each_negative_callback_trial_must_run_and_refuse() {
             }
         },
     ];
-    for &rejection in trials {
+    for &trial_result in trials {
         let report = exercise(Observe {
-            rejection,
+            trial_result,
             ..UNCHANGED
         });
         both(&report, "client-sha256", Outcome::Failed);
@@ -335,6 +479,100 @@ fn corrupt_signature(req: &mut HttpRequest) {
 }
 
 #[test]
+fn the_client_must_supply_distinct_signature_nonces() {
+    fn signed(request: &mut HttpRequest, nonce: Option<&str>) {
+        use gnap_crypto::{
+            Signer,
+            httpsig::{Component, Message, SignatureInput, Tag, sign},
+        };
+        let mut components = vec![
+            Component::Method,
+            Component::TargetUri,
+            Component::ContentDigest,
+        ];
+        let mut created = START;
+        let authorization = request.header_value("Authorization");
+        if request.url == CONTINUATION {
+            components.push(Component::Authorization);
+            created += gnap_types::message::Continue::DEFAULT_WAIT;
+        }
+        let message = Message {
+            method: &request.method,
+            target_uri: &request.url,
+            content_digest: request.header_value("Content-Digest"),
+            authorization,
+            other: vec![],
+        };
+        let input = SignatureInput {
+            components,
+            created,
+            keyid: keys().0.key_id().to_owned(),
+            nonce: nonce.map(str::to_owned),
+            tag: Tag::Gnap,
+        };
+        let (params, proof) = sign(&message, &input, &keys().0, "sig").unwrap();
+        remove(&mut request.headers, "Signature-Input");
+        remove(&mut request.headers, "Signature");
+        request.headers.push(("Signature-Input".into(), params));
+        request.headers.push(("Signature".into(), proof));
+    }
+    // A replayed candidate can precede the accepted proof on the same POST.
+    let multiple = exercise(Observe {
+        before: |request| {
+            signed(request, Some("first"));
+            if request.url == CONTINUATION {
+                let mut next = request.clone();
+                signed(&mut next, Some("second"));
+                for field in ["Signature-Input", "Signature"] {
+                    let value = next
+                        .header_value(field)
+                        .unwrap()
+                        .replacen("sig=", "second=", 1);
+                    request.headers.push((field.to_owned(), value));
+                }
+            }
+        },
+        ..UNCHANGED
+    });
+    both(&multiple, "as-ps256", Outcome::Passed);
+    both(&multiple, "client-httpsig", Outcome::Passed);
+    both(&multiple, "as-httpsig", Outcome::Passed);
+    assert_eq!(multiple.exit_code(), 0);
+
+    let edits: [fn(&mut HttpRequest); 4] = [
+        |r| {
+            if r.url == CONTINUATION {
+                signed(r, None);
+            }
+        },
+        |r| signed(r, Some("same-nonce")),
+        |r| {
+            if r.url == CONTINUATION {
+                signed(r, Some(""));
+            }
+        },
+        |r| {
+            if r.url == GRANT {
+                signed(r, None);
+            }
+        },
+    ];
+    for before in edits {
+        let report = exercise(Observe {
+            before,
+            ..UNCHANGED
+        });
+        both(&report, "client-httpsig", Outcome::Failed);
+        both(&report, "client-ps256", Outcome::Passed);
+        both(&report, "as-httpsig", Outcome::Inconclusive);
+        both(&report, "as-ps256", Outcome::Passed);
+        both(&report, "as-decision", Outcome::Inconclusive);
+        no_role_failure(&report, "-as-");
+        assert_eq!(report.summary.failed, 2);
+    }
+}
+
+#[test]
 fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
     let sent = |sent| exercise(Observe { sent, ..UNCHANGED });
     let missing_header = sent(|req, _| {
@@ -354,7 +592,7 @@ fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
         }
     });
     both(&bad_signature, "client-ps256", Outcome::Failed);
-    both(&bad_signature, "client-httpsig", Outcome::Passed);
+    both(&bad_signature, "client-httpsig", Outcome::Inconclusive);
     both(&bad_signature, "as-ps256", Outcome::Passed);
     assert_eq!(bad_signature.summary.failed, 2);
 
@@ -401,6 +639,52 @@ fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
 }
 
 #[test]
+fn repeated_subjects_do_not_prove_withholding() {
+    let report = exercise(Observe {
+        reply: |r| {
+            if r.status == 400 {
+                r.body = br#"{"error":"user_denied","subject":{"sub_ids":[{"format":"opaque","id":"owner"}]},"subject":{}}"#.to_vec();
+            }
+        },
+        ..UNCHANGED
+    });
+    assert_eq!(outcome(&report, "c1-deny-as-decision"), Outcome::Failed);
+    for id in ["c1-deny-as-opaque", "c1-deny-as-id-token"] {
+        assert_eq!(outcome(&report, id), Outcome::Inconclusive, "{id}");
+    }
+}
+
+#[test]
+fn unreadable_denial_cannot_establish_identity_release() {
+    fn replace(r: &mut HttpResponse, body: &[u8]) {
+        if r.status == 400 {
+            r.status = 500;
+            r.body = body.to_vec();
+        }
+    }
+    let replies: &[fn(&mut HttpResponse)] = &[
+        |r| replace(r, b""),
+        |r| replace(r, b"unavailable"),
+        |r| replace(r, b"[]"),
+        |r| replace(r, br#"{"subject":null}"#),
+    ];
+    for &reply in replies {
+        let report = exercise(Observe { reply, ..UNCHANGED });
+        assert_eq!(outcome(&report, "c1-deny-as-decision"), Outcome::Failed);
+        for id in [
+            "c1-deny-as-opaque",
+            "c1-deny-as-id-token",
+            "c1-deny-client-opaque",
+            "c1-deny-client-id-token",
+            "c1-deny-client-decision",
+        ] {
+            assert_eq!(outcome(&report, id), Outcome::Inconclusive, "{id}");
+        }
+        assert_eq!(report.summary.failed, 1);
+    }
+}
+
+#[test]
 fn denial_retention_needs_a_refusal_on_the_wire() {
     let replies: &[fn(&mut HttpResponse)] = &[
         |r| {
@@ -412,12 +696,6 @@ fn denial_retention_needs_a_refusal_on_the_wire() {
                                "assertions":[{"format":"id_token","value":"unexpected"}]}
                 }))
                 .unwrap();
-            }
-        },
-        |r| {
-            if r.status == 400 {
-                r.status = 500;
-                r.body.clear();
             }
         },
         |r| {
@@ -697,12 +975,23 @@ fn bad_requests_delivered_to_the_server_do_not_fail_its_checks() {
     both(&bad_proof, "client-ps256", Outcome::Failed);
     both(&bad_proof, "client-httpsig", Outcome::Failed);
     both(&bad_proof, "client-finish", Outcome::Passed);
+    let invalid_input = run(|request| {
+        if request.url == CONTINUATION {
+            remove(&mut request.headers, "Signature-Input");
+            request
+                .headers
+                .push(("Signature-Input".into(), "unreadable".into()));
+        }
+    });
+    both(&invalid_input, "client-httpsig", Outcome::Inconclusive);
+    both(&invalid_input, "client-ps256", Outcome::Failed);
+    no_role_failure(&invalid_input, "-as-");
     let invalid_signature = run(|request| {
         if request.url == CONTINUATION {
             corrupt_signature(request);
         }
     });
-    both(&invalid_signature, "client-httpsig", Outcome::Passed);
+    both(&invalid_signature, "client-httpsig", Outcome::Inconclusive);
     both(&invalid_signature, "client-ps256", Outcome::Failed);
     let bad_type = run(|request| {
         if request.url == CONTINUATION {
@@ -801,6 +1090,9 @@ fn the_final_reply_needs_json_and_no_store_in_both_cases() {
     });
     assert_eq!(outcome(&repeated, "c1-deny-as-decision"), Outcome::Failed);
     no_role_failure(&repeated, "-client-");
+    for id in ["c1-deny-client-opaque", "c1-deny-client-id-token"] {
+        assert_eq!(outcome(&repeated, id), Outcome::Inconclusive, "{id}");
+    }
 
     // The same refusal of a correctly delivered response is a client defect.
     let report = exercise(Observe {
@@ -871,6 +1163,8 @@ fn the_approved_token_is_bound_and_expires() {
     }
     let edits: &[fn(&mut HttpResponse)] = &[
         |r| token(r, "expires_in", json!(0)),
+        |r| token(r, "expires_in", json!(LIFETIME - 1)),
+        |r| token(r, "expires_in", json!(LIFETIME + 1)),
         |r| token(r, "key", json!("other-key")),
         |r| token(r, "flags", json!(["bearer"])),
         |r| token(r, "flags", json!(["durable", "durable"])),
@@ -893,10 +1187,12 @@ fn the_approved_token_is_bound_and_expires() {
         no_role_failure(&report, "-client-");
     }
 
-    // A client accepting a different lifetime fails at one of the boundaries.
+    // Change only what the client receives, leaving the AS verdict intact.
     let shifted: &[fn(&mut HttpResponse)] = &[
         |r| token(r, "expires_in", json!(LIFETIME - 1)),
         |r| token(r, "expires_in", json!(LIFETIME + 1)),
+        |r| token(r, "value", json!("different")),
+        |r| token(r, "access", json!(["write"])),
     ];
     for &received in shifted {
         let report = exercise(Observe {
@@ -909,6 +1205,112 @@ fn the_approved_token_is_bound_and_expires() {
             Outcome::Failed
         );
     }
+}
+
+#[test]
+fn the_client_must_recognize_the_specific_refusal() {
+    let report = exercise(Observe {
+        received: |r| {
+            if r.status == 400 {
+                r.body = br#"{"error":"request_denied"}"#.to_vec();
+            }
+        },
+        ..UNCHANGED
+    });
+    assert_eq!(outcome(&report, "c1-deny-as-decision"), Outcome::Passed);
+    assert_eq!(outcome(&report, "c1-deny-client-decision"), Outcome::Failed);
+    assert_eq!(report.summary.failed, 1);
+}
+
+#[test]
+fn a_valid_assertion_for_another_owner_is_attributed_to_the_changed_side() {
+    const NONCE: &str = "local-test-finish-nonce";
+    fn replace(r: &mut HttpResponse) {
+        change(r, |v| {
+            if let Some(subject) = v.get_mut("subject") {
+                let at = START + gnap_types::message::Continue::DEFAULT_WAIT;
+                let audience = keys().0.thumbprint();
+                let assertion = gnap_subject::issue(
+                    &keys().1,
+                    &Issuance {
+                        issuer: ISSUER,
+                        subject: "another-owner",
+                        audience: &audience,
+                        nonce: NONCE,
+                        authenticated_at: at,
+                        issued_at: at,
+                        expires_at: at + LIFETIME,
+                    },
+                )
+                .unwrap();
+                subject["assertions"] = json!([assertion]);
+                let trust = Trust {
+                    as_endpoint: GRANT,
+                    issuer: ISSUER,
+                    key: &keys().1.verifier(),
+                    max_age: LIFETIME,
+                    clock_skew: 0,
+                };
+                let decoded = serde_json::from_value(subject.clone()).unwrap();
+                let verified = trust
+                    .verify_subject(&decoded, GRANT, &audience, NONCE, at)
+                    .unwrap();
+                assert_eq!(verified.subject(), "another-owner");
+            }
+        });
+    }
+    let base = Observe {
+        finish_nonce: || Ok(NONCE.to_owned()),
+        ..UNCHANGED
+    };
+    let server = exercise(Observe {
+        reply: replace,
+        ..base
+    });
+    assert_eq!(outcome(&server, "c1-allow-as-id-token"), Outcome::Failed);
+    assert_eq!(
+        outcome(&server, "c1-allow-client-id-token"),
+        Outcome::Inconclusive
+    );
+    assert_eq!(server.summary.failed, 1);
+    let client = exercise(Observe {
+        received: replace,
+        ..base
+    });
+    assert_eq!(outcome(&client, "c1-allow-as-id-token"), Outcome::Passed);
+    assert_eq!(
+        outcome(&client, "c1-allow-client-id-token"),
+        Outcome::Failed
+    );
+    assert_eq!(client.summary.failed, 1);
+}
+
+#[test]
+fn accepting_an_assertion_the_reply_cannot_verify_fails_both_roles() {
+    fn edit(r: &mut HttpResponse, repair: bool) {
+        change(r, |v| {
+            if let Some(subject) = v.get_mut("subject") {
+                let value = &mut subject["assertions"][0]["value"];
+                let jwt = value.as_str().unwrap();
+                *value = if repair {
+                    json!(jwt.strip_prefix('!').unwrap())
+                } else {
+                    json!(format!("!{jwt}"))
+                };
+            }
+        });
+    }
+    let report = exercise(Observe {
+        reply: |r| edit(r, false),
+        received: |r| edit(r, true),
+        ..UNCHANGED
+    });
+    assert_eq!(outcome(&report, "c1-allow-as-id-token"), Outcome::Failed);
+    assert_eq!(
+        outcome(&report, "c1-allow-client-id-token"),
+        Outcome::Failed
+    );
+    assert_eq!(report.summary.failed, 2);
 }
 
 #[test]

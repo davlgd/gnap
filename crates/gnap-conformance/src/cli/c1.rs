@@ -54,18 +54,21 @@ struct Observe {
     before: fn(&mut HttpRequest),
     sent: fn(&mut HttpRequest, &Cell<usize>),
     reply: fn(&mut HttpResponse),
-    offer: fn(Result<Step, ClientError>) -> Result<Step, ClientError>,
+    offer: fn(Result<Step, ClientError>, &GrantResponse) -> Result<Step, ClientError>,
     received: fn(&mut HttpResponse),
     callback: fn(String) -> String,
     nonces: fn(Option<usize>) -> Option<usize>,
-    rejection: ObserveRejection,
+    finish_nonce: fn() -> Result<String, ProofError>,
+    trial_result: ObserveTrial,
 }
 
-type ObserveRejection = fn(Trial, Result<(), ClientError>) -> Result<(), ClientError>;
+type ObserveTrial = fn(Trial, Result<(), ClientError>) -> Result<(), ClientError>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trial {
     Altered,
+    WithoutCallback,
+    Genuine,
     Replay,
 }
 
@@ -73,11 +76,12 @@ const UNCHANGED: Observe = Observe {
     before: |_| {},
     sent: |_, _| {},
     reply: |_| {},
-    offer: std::convert::identity,
+    offer: |result, _| result,
     received: |_| {},
     callback: std::convert::identity,
     nonces: std::convert::identity,
-    rejection: |_, result| result,
+    finish_nonce: fresh_nonce,
+    trial_result: |_, result| result,
 };
 
 fn run_cases(started: u64, keys: Option<&(Ps256Signer, Ps256Signer)>, observe: Observe) -> Report {
@@ -130,7 +134,7 @@ checks! {
     as_finish => "as-finish", "Send the callback to the exact requested URI.";
     client_hash => "client-sha256", "Reject an altered hash and accept the SHA-256 callback once.";
     as_hash => "as-sha256", "Bind both nonces, the reference and the grant endpoint with SHA-256.";
-    client_proof => "client-httpsig", "Send the string proof httpsig and signed POST requests.";
+    client_proof => "client-httpsig", "Send the string proof httpsig and sign both POSTs with distinct nonces.";
     as_proof => "as-httpsig", "Accept both HTTP proofs and remember their nonces.";
     client_key => "client-jwk", "Present the client's single public JWK with alg PS256.";
     as_key => "as-jwk", "Import the presented JWK as the client's PS256 key.";
@@ -272,6 +276,7 @@ impl Local<'_> {
             .lookup(GrantSelector::Interaction(handle))
             .ok()??;
         let record = snapshot.aggregate.record;
+        let at = START.checked_add(continuation.effective_wait())?;
         (offer.error.is_none()
             && offer.access_token.is_none()
             && offer.subject.is_none()
@@ -285,7 +290,7 @@ impl Local<'_> {
             && continuation.uri == CONTINUATION
             && record.continuation_token.as_deref()
                 == Some(continuation.access_token.value.as_str())
-            && START.checked_add(continuation.effective_wait()).is_some()
+            && record.interact_expires_at.is_none_or(|end| at < end)
             && interact
                 .expires_in
                 .is_none_or(|ttl| ttl > continuation.effective_wait()))
@@ -298,7 +303,13 @@ impl HttpTransport for Local<'_> {
 
     fn send(&self, mut request: HttpRequest) -> Result<HttpResponse, Self::Error> {
         (self.observe.before)(&mut request);
+        // Count requests with a verified signature. The AS can try more
+        // than one candidate on a single request before accepting a nonce.
+        let prior = self.verified.get();
         let mut response = self.server.handle(&request, self.now.get());
+        if self.verified.get() > prior {
+            self.verified.set(prior + 1);
+        }
         (self.observe.sent)(&mut request, &self.verified);
         (self.observe.reply)(&mut response);
         self.messages.borrow_mut().push((request, response.clone()));
@@ -317,7 +328,7 @@ impl Case {
     ) -> Option<()> {
         let now = Cell::new(START);
         let owner = fresh_nonce().ok()?;
-        let nonce = fresh_nonce().ok()?;
+        let nonce = (observe.finish_nonce)().ok()?;
         let audience = signer.thumbprint();
         let verified = Rc::new(Cell::new(0));
         let consent = Consent {
@@ -359,9 +370,9 @@ impl Case {
             }}
         }))
         .ok()?;
-        let pending = (observe.offer)(session.start(&request, START));
+        let pending = session.start(&request, START);
         let sent = self.initial(&local, &jwk, &nonce)?;
-        let (reply, result) = self.redirect(&local, &mut session, &pending, &sent)?;
+        let (reply, result) = self.redirect(&local, &mut session, pending, &sent)?;
         let at = now.get();
         let trust = Trust {
             as_endpoint: GRANT,
@@ -417,7 +428,7 @@ impl Case {
         self.client_assertion =
             (sent["subject"]["assertion_formats"] != json!(["id_token"])).then_some(false);
         let verified = local.verified.get() == 1;
-        if !public || (!verified && !valid_signatures([(first, START)], &key["jwk"])) {
+        if !public || (!verified && signature_nonces([(first, START)], &key["jwk"]).is_none()) {
             self.client_algorithm = Some(false);
         }
         if !start
@@ -443,7 +454,7 @@ impl Case {
         &mut self,
         local: &Local<'_>,
         session: &mut ClientSession<'_>,
-        pending: &Result<Step, ClientError>,
+        pending: Result<Step, ClientError>,
         sent: &Value,
     ) -> Option<(HttpResponse, Result<Step, ClientError>)> {
         self.as_start = Some(false);
@@ -451,7 +462,8 @@ impl Case {
         self.as_start = Some(true);
         // Judge the server from the wire, even if a client regression makes
         // the session reject or change a valid offer.
-        if !matches!(pending, Ok(Step::Pending(response)) if **response == offer)
+        let pending = (local.observe.offer)(pending, &offer);
+        if !matches!(pending, Ok(Step::Pending(response)) if *response == offer)
             || session.continuation() != offer.r#continue.as_ref()
             || session.subject().is_some()
             || session.usable_tokens(START).is_some()
@@ -509,23 +521,34 @@ impl Case {
                 .eq([authorization.as_str()]);
         let reference = body(second) == json!({"interact_ref": callback.interact_ref});
         self.client_finish = Some(continued && reference);
-        self.client_proof = Some(signed_post(second));
-        let signed = valid_signatures(
+        let nonces = signature_nonces(
             [(first, START), (second, at)],
             &sent["client"]["key"]["jwk"],
         );
+        let signed = nonces.is_some();
+        let distinct = nonces.map(|count| count == 2);
+        let nonce_defect = distinct == Some(false);
+        self.client_proof = if signed_post(second) {
+            distinct
+        } else {
+            Some(false)
+        };
         self.client_algorithm = Some(signed);
         // An invalid proof or credential can legitimately stop verification.
         // A signed but wrong reference still lets us observe the AS proofs.
         let verified = local.verified.get() == 2;
         let valid = continued && signed_post(second) && signed;
         if verified || valid {
-            let remembered =
-                (local.observe.nonces)(local.server.storage().remembered_nonces().ok());
-            self.as_proof = Some(verified && remembered == Some(2));
+            // The server cannot remember two distinct nonces unless the
+            // client supplied them. A replay can still verify cryptographically.
+            if !nonce_defect {
+                let remembered =
+                    (local.observe.nonces)(local.server.storage().remembered_nonces().ok());
+                self.as_proof = Some(verified && remembered == Some(2));
+            }
             self.as_algorithm = Some(self.as_key == Some(true) && verified);
         }
-        if !valid || !reference {
+        if !valid || !reference || nonce_defect {
             return None;
         }
         Some((reply.clone(), result))
@@ -633,17 +656,18 @@ impl Case {
                     && session.continuation().is_none(),
             );
         }
-        let withheld = |field: &str| {
-            response.is_object()
-                && response
-                    .get("subject")
-                    .is_none_or(|subject| subject.is_object() && subject.get(field).is_none())
-        };
-        self.as_subject = Some(withheld("sub_ids"));
-        self.as_assertion = Some(withheld("assertions"));
-        // Without an error on the wire there was no refusal to act on.
-        // A refusal can still leak identity beside the error.
-        if serde_json::from_value::<gnap_types::GnapError>(response["error"].clone()).is_err() {
+        // A generic JSON value would silently keep the last of two subjects.
+        // Inspect each field independently, even on an invalid denial.
+        if !response.is_object() {
+            return;
+        }
+        if let Ok(fields) = serde_json::from_slice::<Disclosure>(&reply.body) {
+            self.as_subject = Some(!fields.subject.contains_key("sub_ids"));
+            self.as_assertion = Some(!fields.subject.contains_key("assertions"));
+        }
+        // Only a readable error establishes a refusal. A refusal can still
+        // leak identity beside the error.
+        if serde_json::from_slice::<Refusal>(&reply.body).is_err() {
             return;
         }
         self.client_subject = Some(
@@ -657,6 +681,18 @@ impl Case {
                 .is_none_or(|s| s.subject.assertions.is_none()),
         );
     }
+}
+
+#[derive(serde::Deserialize)]
+struct Disclosure {
+    #[serde(default)]
+    subject: serde_json::Map<String, Value>,
+}
+
+#[derive(serde::Deserialize)]
+struct Refusal {
+    #[serde(rename = "error")]
+    _error: gnap_types::GnapError,
 }
 
 // Only the report can recover a partial subject. The session still receives
@@ -691,17 +727,17 @@ fn signed_post(request: &HttpRequest) -> bool {
 }
 
 // An AS verification counter alone cannot establish what the client sent.
-// Recheck the two recorded requests with a separate nonce history.
-fn valid_signatures<const N: usize>(requests: [(&HttpRequest, u64); N], jwk: &Value) -> bool {
-    let Some(key) = jwk
-        .as_object()
-        .and_then(|jwk| Ps256Verifier::from_public_jwk(jwk).ok())
-    else {
-        return false;
-    };
+// Recheck signatures individually for PS256. Count distinct authenticated
+// nonces separately for this scenario's stricter HTTP proof criterion.
+fn signature_nonces<const N: usize>(
+    requests: [(&HttpRequest, u64); N],
+    jwk: &Value,
+) -> Option<usize> {
+    let key = Ps256Verifier::from_public_jwk(jwk.as_object()?).ok()?;
     let seen = RefCell::new(HashSet::new());
-    requests.into_iter().all(|(req, now)| {
-        verify_request(
+    for (req, now) in requests {
+        let replay = Cell::new(false);
+        let result = verify_request(
             &SignedRequest {
                 method: &req.method,
                 target_uri: &req.url,
@@ -714,10 +750,21 @@ fn valid_signatures<const N: usize>(requests: [(&HttpRequest, u64); N], jwk: &Va
                 max_clock_skew: 0,
                 key_id: key.expected_key_id(),
             },
-            &|nonce: &str, _: u64| seen.borrow_mut().insert(nonce.to_owned()),
-        )
-        .is_ok()
-    })
+            &|nonce: &str, _: u64| {
+                // Only authenticated candidates reach nonce consumption.
+                // Let the verifier try another label after a replay.
+                let fresh = seen.borrow_mut().insert(nonce.to_owned());
+                replay.set(!fresh);
+                fresh
+            },
+        );
+        if result.is_err() && !replay.get() {
+            return None;
+        }
+    }
+    let mut seen = seen.into_inner();
+    seen.remove("");
+    Some(seen.len())
 }
 
 fn body(request: &HttpRequest) -> Value {
@@ -741,12 +788,17 @@ fn validates_once(
     };
     altered.hash.replace_range(..1, first);
     matches!(
-        (observe.rejection)(Trial::Altered, session.accept_callback(&altered, at)),
+        (observe.trial_result)(Trial::Altered, session.accept_callback(&altered, at)),
         Err(ClientError::Interaction(_))
-    ) && matches!(session.continue_grant(at), Err(ClientError::Usage(_)))
-        && session.accept_redirect(uri, at).is_ok()
+    ) && matches!(
+        (observe.trial_result)(
+            Trial::WithoutCallback,
+            session.continue_grant(at).map(|_| ())
+        ),
+        Err(ClientError::Usage(_))
+    ) && (observe.trial_result)(Trial::Genuine, session.accept_redirect(uri, at)).is_ok()
         && matches!(
-            (observe.rejection)(Trial::Replay, session.accept_redirect(uri, at)),
+            (observe.trial_result)(Trial::Replay, session.accept_redirect(uri, at)),
             Err(ClientError::Interaction(_))
         )
 }
