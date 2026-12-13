@@ -463,6 +463,77 @@ fn corrupt_signature(req: &mut HttpRequest) {
 }
 
 #[test]
+fn the_client_must_supply_distinct_signature_nonces() {
+    fn signed(request: &mut HttpRequest, nonce: Option<&str>) {
+        use gnap_crypto::{
+            Signer,
+            httpsig::{Component, Message, SignatureInput, Tag, sign},
+        };
+        let mut components = vec![
+            Component::Method,
+            Component::TargetUri,
+            Component::ContentDigest,
+        ];
+        let mut created = START;
+        let authorization = request.header_value("Authorization");
+        if request.url == CONTINUATION {
+            components.push(Component::Authorization);
+            created += gnap_types::message::Continue::DEFAULT_WAIT;
+        }
+        let message = Message {
+            method: &request.method,
+            target_uri: &request.url,
+            content_digest: request.header_value("Content-Digest"),
+            authorization,
+            other: vec![],
+        };
+        let input = SignatureInput {
+            components,
+            created,
+            keyid: keys().0.key_id().to_owned(),
+            nonce: nonce.map(str::to_owned),
+            tag: Tag::Gnap,
+        };
+        let (params, proof) = sign(&message, &input, &keys().0, "sig").unwrap();
+        remove(&mut request.headers, "Signature-Input");
+        remove(&mut request.headers, "Signature");
+        request.headers.push(("Signature-Input".into(), params));
+        request.headers.push(("Signature".into(), proof));
+    }
+    let edits: [fn(&mut HttpRequest); 4] = [
+        |r| {
+            if r.url == CONTINUATION {
+                signed(r, None);
+            }
+        },
+        |r| signed(r, Some("same-nonce")),
+        |r| {
+            if r.url == CONTINUATION {
+                signed(r, Some(""));
+            }
+        },
+        |r| {
+            if r.url == GRANT {
+                signed(r, None);
+            }
+        },
+    ];
+    for before in edits {
+        let report = exercise(Observe {
+            before,
+            ..UNCHANGED
+        });
+        both(&report, "client-httpsig", Outcome::Failed);
+        both(&report, "client-ps256", Outcome::Passed);
+        both(&report, "as-httpsig", Outcome::Inconclusive);
+        both(&report, "as-ps256", Outcome::Passed);
+        both(&report, "as-decision", Outcome::Inconclusive);
+        no_role_failure(&report, "-as-");
+        assert_eq!(report.summary.failed, 2);
+    }
+}
+
+#[test]
 fn proof_results_depend_on_the_actual_headers_key_and_verification_counts() {
     let sent = |sent| exercise(Observe { sent, ..UNCHANGED });
     let missing_header = sent(|req, _| {

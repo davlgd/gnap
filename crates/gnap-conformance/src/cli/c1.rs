@@ -130,7 +130,7 @@ checks! {
     as_finish => "as-finish", "Send the callback to the exact requested URI.";
     client_hash => "client-sha256", "Reject an altered hash and accept the SHA-256 callback once.";
     as_hash => "as-sha256", "Bind both nonces, the reference and the grant endpoint with SHA-256.";
-    client_proof => "client-httpsig", "Send the string proof httpsig and signed POST requests.";
+    client_proof => "client-httpsig", "Send the string proof httpsig and sign both POSTs with distinct nonces.";
     as_proof => "as-httpsig", "Accept both HTTP proofs and remember their nonces.";
     client_key => "client-jwk", "Present the client's single public JWK with alg PS256.";
     as_key => "as-jwk", "Import the presented JWK as the client's PS256 key.";
@@ -418,7 +418,7 @@ impl Case {
         self.client_assertion =
             (sent["subject"]["assertion_formats"] != json!(["id_token"])).then_some(false);
         let verified = local.verified.get() == 1;
-        if !public || (!verified && !valid_signatures([(first, START)], &key["jwk"])) {
+        if !public || (!verified && signature_nonces([(first, START)], &key["jwk"]).is_none()) {
             self.client_algorithm = Some(false);
         }
         if !start
@@ -511,23 +511,29 @@ impl Case {
                 .eq([authorization.as_str()]);
         let reference = body(second) == json!({"interact_ref": callback.interact_ref});
         self.client_finish = Some(continued && reference);
-        self.client_proof = Some(signed_post(second));
-        let signed = valid_signatures(
+        let nonces = signature_nonces(
             [(first, START), (second, at)],
             &sent["client"]["key"]["jwk"],
         );
+        let signed = nonces.is_some();
+        let nonce_defect = nonces.is_some_and(|count| count != 2);
+        self.client_proof = Some(signed_post(second) && !nonce_defect);
         self.client_algorithm = Some(signed);
         // An invalid proof or credential can legitimately stop verification.
         // A signed but wrong reference still lets us observe the AS proofs.
         let verified = local.verified.get() == 2;
         let valid = continued && signed_post(second) && signed;
         if verified || valid {
-            let remembered =
-                (local.observe.nonces)(local.server.storage().remembered_nonces().ok());
-            self.as_proof = Some(verified && remembered == Some(2));
+            // The server cannot remember two distinct nonces unless the
+            // client supplied them. A replay can still verify cryptographically.
+            if !nonce_defect {
+                let remembered =
+                    (local.observe.nonces)(local.server.storage().remembered_nonces().ok());
+                self.as_proof = Some(verified && remembered == Some(2));
+            }
             self.as_algorithm = Some(self.as_key == Some(true) && verified);
         }
-        if !valid || !reference {
+        if !valid || !reference || nonce_defect {
             return None;
         }
         Some((reply.clone(), result))
@@ -706,17 +712,16 @@ fn signed_post(request: &HttpRequest) -> bool {
 }
 
 // An AS verification counter alone cannot establish what the client sent.
-// Recheck the two recorded requests with a separate nonce history.
-fn valid_signatures<const N: usize>(requests: [(&HttpRequest, u64); N], jwk: &Value) -> bool {
-    let Some(key) = jwk
-        .as_object()
-        .and_then(|jwk| Ps256Verifier::from_public_jwk(jwk).ok())
-    else {
-        return false;
-    };
-    let seen = RefCell::new(HashSet::new());
-    requests.into_iter().all(|(req, now)| {
-        verify_request(
+// Recheck signatures individually for PS256. Count distinct authenticated
+// nonces separately for this scenario's stricter HTTP proof criterion.
+fn signature_nonces<const N: usize>(
+    requests: [(&HttpRequest, u64); N],
+    jwk: &Value,
+) -> Option<usize> {
+    let key = Ps256Verifier::from_public_jwk(jwk.as_object()?).ok()?;
+    let mut seen = HashSet::new();
+    for (req, now) in requests {
+        let accepted = verify_request(
             &SignedRequest {
                 method: &req.method,
                 target_uri: &req.url,
@@ -729,10 +734,14 @@ fn valid_signatures<const N: usize>(requests: [(&HttpRequest, u64); N], jwk: &Va
                 max_clock_skew: 0,
                 key_id: key.expected_key_id(),
             },
-            &|nonce: &str, _: u64| seen.borrow_mut().insert(nonce.to_owned()),
+            &|_: &str, _: u64| true,
         )
-        .is_ok()
-    })
+        .ok()?;
+        if let Some(nonce) = accepted.params.nonce.filter(|n| !n.is_empty()) {
+            seen.insert(nonce);
+        }
+    }
+    Some(seen.len())
 }
 
 fn body(request: &HttpRequest) -> Value {
