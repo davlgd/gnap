@@ -7,6 +7,7 @@
 
 use gnap_conformance::net::{self, Admitted, Bounded, Exact, Limits, Phased};
 use gnap_conformance::{cli, scenario};
+use std::io::{self, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -49,16 +50,40 @@ fn main() -> ExitCode {
         .map(|argument| argument.into_string().ok())
         .collect();
     let Some(arguments) = arguments else {
-        eprintln!("gnap-conformance: an argument isn't valid Unicode\n\n{USAGE}");
+        diagnostic(&format!("an argument isn't valid Unicode\n\n{USAGE}"));
         return ExitCode::from(2);
     };
     match run(arguments) {
         Ok(code) => ExitCode::from(code),
         Err(message) => {
-            eprintln!("gnap-conformance: {message}\n\n{USAGE}");
+            diagnostic(&format!("{message}\n\n{USAGE}"));
             ExitCode::from(2)
         }
     }
+}
+
+fn diagnostic(message: &str) {
+    // A closed diagnostic stream must not interrupt cleanup.
+    let _ = writeln!(io::stderr().lock(), "gnap-conformance: {message}");
+}
+
+fn output(args: std::fmt::Arguments<'_>) -> Result<(), String> {
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_fmt(args)
+        .and_then(|()| stdout.flush())
+        .map_err(|_| "could not write to standard output".to_owned())
+}
+
+fn print_report(report: &cli::Report, json: bool) -> Result<u8, String> {
+    if json {
+        let text = serde_json::to_string_pretty(report)
+            .map_err(|_| "the report could not be serialized".to_owned())?;
+        output(format_args!("{text}\n"))?;
+    } else {
+        output(format_args!("{}", report.text()))?;
+    }
+    Ok(report.exit_code())
 }
 
 fn run(arguments: Vec<String>) -> Result<u8, String> {
@@ -85,11 +110,14 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
                     .map_err(|_| "the wait is a number of seconds".to_owned())?;
             }
             "-h" | "--help" => {
-                println!("{USAGE}");
+                output(format_args!("{USAGE}\n"))?;
                 return Ok(0);
             }
             "-V" | "--version" => {
-                println!("gnap-conformance {}", env!("CARGO_PKG_VERSION"));
+                output(format_args!(
+                    "gnap-conformance {}\n",
+                    env!("CARGO_PKG_VERSION")
+                ))?;
                 return Ok(0);
             }
             "--json" => json = true,
@@ -137,14 +165,7 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
     // A resolution that outlived its deadline still holds a blocking thread:
     // leave it behind rather than wait for it.
     runtime.shutdown_background();
-    if json {
-        let text = serde_json::to_string_pretty(&report)
-            .map_err(|_| "the report could not be serialized".to_owned())?;
-        println!("{text}");
-    } else {
-        print!("{}", report.text());
-    }
-    Ok(report.exit_code())
+    print_report(&report, json)
 }
 
 /// The options of `lifecycle`, before validation.
@@ -276,7 +297,7 @@ fn lifecycle(endpoint: &str, options: &Lifecycle, local: bool, json: bool) -> Re
     runtime.spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            eprintln!("gnap-conformance: interrupted; cleaning up (interrupt again to quit)");
+            diagnostic("interrupted; cleaning up (interrupt again to quit)");
             if tokio::signal::ctrl_c().await.is_ok() {
                 std::process::exit(2);
             }
@@ -301,18 +322,10 @@ fn lifecycle(endpoint: &str, options: &Lifecycle, local: bool, json: bool) -> Re
         transport: &transport,
     };
     let clock = SystemClock(interrupted, std::time::Instant::now());
-    let notify = |message: &str| eprintln!("gnap-conformance: {message}");
-    let report = scenario::lifecycle(&transport, &admission, &clock, &notify, &plan, local);
+    let report = scenario::lifecycle(&transport, &admission, &clock, &diagnostic, &plan, local);
     // As for the other commands, a late resolution doesn't hold the process.
     runtime.shutdown_background();
-    if json {
-        let text = serde_json::to_string_pretty(&report)
-            .map_err(|_| "the report could not be serialized".to_owned())?;
-        println!("{text}");
-    } else {
-        print!("{}", report.text());
-    }
-    Ok(report.exit_code())
+    print_report(&report, json)
 }
 
 #[cfg(test)]

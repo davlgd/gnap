@@ -151,3 +151,44 @@ fn only_lifecycle_accepts_scenario_options_even_with_default_values() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["command"], "lifecycle");
 }
+
+#[test]
+fn a_closed_report_pipe_exits_with_two_without_panicking() {
+    for command in ["discover", "probe", "lifecycle"] {
+        for json in [true, false] {
+            let mut process = cli();
+            process.args([command, "http://127.0.0.1:0/gnap", "--allow-loopback-http"]);
+            if command == "lifecycle" {
+                process.args(["--access", "read"]);
+            }
+            if json {
+                process.arg("--json");
+            }
+            let (reader, writer) = std::io::pipe().unwrap();
+            drop(reader);
+            let output = process.stdout(writer).output().unwrap();
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{command}: {error}");
+            assert!(
+                error.contains("could not write to standard output"),
+                "{command}: {error}"
+            );
+            assert!(!error.contains("panicked"));
+        }
+    }
+}
+
+#[test]
+fn an_unwritable_diagnostic_does_not_mask_an_output_error() {
+    for flag in ["--help", "--version"] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = cli()
+            .arg(flag)
+            .stdout(writer.try_clone().unwrap())
+            .stderr(writer)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{flag}");
+    }
+}
