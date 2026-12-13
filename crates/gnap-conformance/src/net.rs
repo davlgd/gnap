@@ -603,33 +603,43 @@ mod tests {
                     .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
                     .unwrap();
             }
+            listener
         });
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
             .build()
             .unwrap();
-        let limits = Limits::scenario(Duration::from_secs(MAX_WAIT));
-        let transport = Bounded::with_limits(
-            Exact {
-                method: "POST",
-                url: url.clone(),
-            },
-            limits,
-            true,
-            runtime.handle().clone(),
-        );
+        let scenario = |wait| {
+            Bounded::for_scenario(
+                Exact {
+                    method: "POST",
+                    url: url.clone(),
+                },
+                wait,
+                true,
+                runtime.handle().clone(),
+            )
+        };
+        let transport = scenario(Duration::from_secs(MAX_WAIT));
         for call in 1..=MAX_WAIT + 8 {
             let response = transport.send(HttpRequest::new("POST", &url));
             assert_eq!(response.map(|r| r.status), Ok(204), "call {call}");
         }
-        server.join().unwrap();
-        assert_eq!(limits.calls, 608);
+        // A closed listener would also cause a transport error. Keep it
+        // open and make sure no connection reached its queue.
+        let listener = server.join().unwrap();
+        listener.set_nonblocking(true).unwrap();
         assert!(transport.send(HttpRequest::new("POST", &url)).is_err());
-        assert_eq!(*transport.calls.lock().unwrap(), limits.calls);
-        assert_eq!(Limits::scenario(Duration::ZERO).calls, 8);
-        assert_eq!(Limits::scenario(Duration::from_secs(120)).calls, 128);
-        assert_eq!(Limits::scenario(Duration::MAX).calls, limits.calls);
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(*transport.calls.lock().unwrap(), 608);
+        assert_eq!(transport.limits.calls, 608);
+        assert_eq!(scenario(Duration::ZERO).limits.calls, 8);
+        assert_eq!(scenario(Duration::from_secs(120)).limits.calls, 128);
+        assert_eq!(scenario(Duration::MAX).limits.calls, 608);
     }
 
     /// Return an answer over loopback. Keep the destination and request
