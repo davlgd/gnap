@@ -23,7 +23,7 @@ Record local runs, CI, hosted observations and independent exchanges separately.
 | Work | Depends on | Acceptance check |
 | --- | --- | --- |
 | **GRANT** | FLAG | Validate the JSON envelope, media type, `no-store`, labels, partial arrays and error shape. Refuse duplicate labels before issuance. |
-| **LIFE** | GRANT, WAIT | Exercise approval, replacement, denial and deletion. Check old rights while pending, terminal state and replay after revocation. |
+| **LIFE** | GRANT, WAIT | Exercise approval, replacement, denial and deletion. Check old rights while pending, terminal state and replay after revocation. After approval, replay a spent reference with the current continuation token once the wait ends. Check for [`too_many_attempts`](https://github.com/davlgd/gnap/issues/105) and finalization. |
 | **TOKEN** | GRANT | Rotate one sibling without changing rights or another token. Reject swapped management credentials. Record the §6.2 repeat-delete policy. |
 | **KEY** | PARAM | Check one public format, `kid`, `alg`, key identity and references. Reject secret material before transport. Apply the [single JWK decision](../support-matrix.md#public-keys-and-management-credentials). |
 | **PROOF** | KEY | Verify method, target, digest, token binding, timestamp, nonce and tag. With several signatures, require one candidate to satisfy every check. |

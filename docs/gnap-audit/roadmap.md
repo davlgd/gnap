@@ -2,7 +2,7 @@
 
 The [audit](README.md) records the baseline. The [backlog](backlog.md) gives the checks for each work item. Treat the versions below as proposals.
 
-Keep GRANT, LIFE, TOKEN, KEY, PROOF, ROTATE, RIGHTS and DISC as regression checks for every release.
+Keep FLAG, PARAM, WAIT, GRANT, LIFE, TOKEN, KEY, PROOF, ROTATE, RIGHTS and DISC as regression checks for every release.
 
 ## 0.3.0 · Web-Based Redirection
 

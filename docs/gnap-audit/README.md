@@ -54,23 +54,37 @@ Filter by membership in the role column. Shared rows count once for each party. 
 
 | Assessment | 9635 | 9767 | What the review established |
 | --- | ---: | ---: | --- |
-| Trace | 333 | 43 | A relevant implementation path exists. Verify each condition and refusal. |
+| Trace | 332 | 43 | A relevant implementation path exists. Verify each condition and refusal. |
 | Limited | 76 | 12 | A selected profile or caller obligation limits the behavior. |
 | Integration | 62 | 1 | The application, policy, trust configuration or deployment owns the decision. |
 | Model | 36 | 6 | A message or registry can represent the option. Execution remains unqualified. |
 | Review | 18 | 5 | An interpretation, applicability decision or runtime check remains open. |
-| Gap | 8 | 2 | The selected SDK or demo lacks this path. Some gaps depend on optional features. |
+| Gap | 9 | 2 | The selected SDK or demo lacks this behavior. Some gaps depend on optional features. |
 | Specification | 9 | 0 | A method designer or registry author owns the rule. |
 
 The matrix retains the original role and condition analysis except where this review found a change. The 611 occurrence IDs and their keywords match the pinned inventory. The 163 distinct sentence IDs cited in Rust and JSON files under the crates' test directories point to 191 rows. The three unknown IDs from the earlier audit no longer appear in this search.
 
 Only 54 rows name a candidate case or a historical observation. A test name, a comment and a source path are leads for a reviewer. Read the assertion and its controls before crediting any behavior.
 
+For example, the core tests mention [§5.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1-3). In 0.2.2, the [AS handler](https://github.com/davlgd/gnap/blob/870c362e375d9b8a90961ff140730d1b68b37a29/crates/gnap-as/src/server/continuation.rs#L147-L159) checks the reference first. After approval and the wait, a spent reference with the current continuation token closes the grant but returns [the wrong error](https://github.com/davlgd/gnap/issues/105).
+
 The [published report](../../conformance/REPORT.md) links six assertions to two discovery blocks from one historical capture. The [local SDK adapter](../../conformance/README.md#local-sdk-assertions) maps six Rust cases to ten occurrences in five other blocks. Both sets concern RFC 9635. Neither establishes profile completion or independent interoperability.
 
 ## What changed since 0.1.1
 
-The [historical probes](probes.patch) belong to [0.1.1](https://github.com/davlgd/gnap/tree/6e488cd18d22dd15547f6f7699c14802751dc49a) only. They exercised signed requests in memory. For 0.2.2, see below.
+The [historical probes](probes.patch) exercise signed requests in memory on [0.1.1](https://github.com/davlgd/gnap/tree/6e488cd18d22dd15547f6f7699c14802751dc49a) only. From the checkout containing this audit, create a temporary copy and run each probe separately.
+
+```bash
+probe=$(mktemp -d)
+git archive 6e488cd18d22dd15547f6f7699c14802751dc49a | tar -x -C "$probe"
+patch="$PWD/docs/gnap-audit/probes.patch"
+cd "$probe"
+git apply "$patch"
+cargo test -q --locked -p gnap-as --test key_types audit_httpsig_parameters -- --exact
+cargo test -q --locked -p gnap-as --test multiple_tokens audit_repeated_flag -- --exact
+```
+
+Expect one failing test per command. The [signature probe](runs/httpsig-0.1.1.txt) compares `issued` with six expected decisions. All six requests succeeded locally, including the last four that should fail. The [flag probe](runs/flags-0.1.1.txt) got `invalid_request` where it expected `invalid_flag`. A build failure or zero selected tests reproduces neither result.
 
 ### Repeated flags and signature parameters
 
@@ -117,7 +131,7 @@ Review deployment risks separately. Use [RFC 9635 §§11–12](https://www.rfc-e
 | --- | --- | --- |
 | 9635 §§11.1–11.10 | Who protects transport, key material, randomness and token binding? | KEY, PROOF, TOKEN |
 | §§11.11–11.20 | Can hints, logos, redirects or session mix-ups impersonate a party? | CLIENT, WEB, DISC |
-| §§11.21–11.30 | How do rotation, timeouts, storage and consent interact? | ROTATE, WAIT, IDENTITY |
+| §§11.21–11.30 | How do rotation, timeouts, storage and consent interact? Does each callback return to the session that started it? | ROTATE, WAIT, IDENTITY, WEB, PUSH |
 | §§11.31–11.38 | What happens after replay, AS mix-up, conflicting key formats, response loss or a blocked callback? | LIFE, PUSH, RS, KEY, DISC |
 | §12 | Which claims or shared references let parties correlate people? | IDENTITY, RIGHTS |
 | 9767 §§6.1–6.6 | Who validates the proof and owns stale validation results? | METADATA, RS |
