@@ -4,6 +4,8 @@ Applications reveal integration problems that isolated protocol tests miss: uncl
 
 ## Start with a user task
 
+If a defect might be exploitable, follow the [private reporting rule](../CONTRIBUTING.md#propose-a-change). Keep the report, evidence, review and fix private until the maintainer authorizes disclosure.
+
 Choose a concrete operation, then implement it without reaching into another role's private state. Record the revision, configuration, attempted code, expected result and observed behavior. A minimal failing example is more useful than a general request for a nicer API.
 
 The three consumers explore different boundaries:
@@ -19,12 +21,12 @@ These applications have separate Cargo workspaces and dependency locks. They con
 ## Turn friction into a reusable improvement
 
 1. Reproduce the problem through the application's public integration path
-2. Decide whether it's a protocol rule, an application policy, or a missing library primitive
+2. Distinguish a protocol rule from an application policy or a missing library primitive. Follow the [audit and review process](../CONTRIBUTING.md#open-a-pull-request) to confirm and record the finding before fixing it
 3. Add a focused regression test, make the correction, and update the guide
 4. Repeat the user task over the relevant transport, including a refused case
 5. Review the change, and record what you actually exercised
 
-The feedback reports of the applications record concrete API and documentation lessons: [delegation](../apps/delegation-demo/DEVELOPER_FEEDBACK.md), [Biscuit](../apps/biscuit-files/DEVELOPER_FEEDBACK.md) and [diagnostics](../apps/conformance-web/DEVELOPER_FEEDBACK.md). Keep reproducible findings public; personal task lists and draft reviews don't belong in those reports.
+The feedback reports of the applications record concrete API and documentation lessons: [delegation](../apps/delegation-demo/DEVELOPER_FEEDBACK.md), [Biscuit](../apps/biscuit-files/DEVELOPER_FEEDBACK.md) and [diagnostics](../apps/conformance-web/DEVELOPER_FEEDBACK.md). Include only reproducible findings safe to share publicly. Leave out personal task lists and draft reviews.
 
 ## Keep policy, proof and evidence separate
 

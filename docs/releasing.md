@@ -81,6 +81,8 @@ To print the commands without running even the Cargo dry run, use `mise run --dr
 
 Only the maintainer publishes. Before any upload, confirm that the [release review](#review-the-release), CI, [package checks](#check-the-package-contents), [upload review](#review-before-an-upload) and [rehearsal](#rehearse-the-release) passed for the same release commit. Record its full identifier with the results.
 
+On each day you plan to upload, including a retry, repeat the [dependency checks](verification.md#dependencies) with current advisory data. Verify the result for each of the four workspaces. Stop and review any new finding before uploading.
+
 Immediately before publishing, including on each retry, check that `git rev-parse HEAD` matches that identifier and `git status --porcelain` prints nothing. On any mismatch, stop and restore the reviewed checkout. Once all checks pass, the maintainer runs the following task for the initial publication.
 
 ```bash
