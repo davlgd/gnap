@@ -275,6 +275,44 @@ fn the_pending_step_and_stored_state_must_each_match_the_offer() {
 }
 
 #[test]
+fn the_announced_wait_must_reach_the_server_deadline() {
+    fn announce(reply: &mut HttpResponse, wait: Option<u64>) {
+        change(reply, |data| {
+            if data.get("interact").is_some() {
+                assert_eq!(data["continue"]["wait"], 5);
+                if let Some(seconds) = wait {
+                    data["continue"]["wait"] = json!(seconds);
+                } else {
+                    data["continue"].as_object_mut().unwrap().remove("wait");
+                }
+            }
+        });
+    }
+    let controls: [fn(&mut HttpResponse); 3] = [
+        |r| announce(r, Some(5)),
+        |r| announce(r, Some(6)),
+        |r| announce(r, None),
+    ];
+    for reply in controls {
+        let control = exercise(Observe { reply, ..UNCHANGED });
+        both(&control, "as-start", Outcome::Passed);
+        assert_eq!(control.exit_code(), 0);
+    }
+    let short = exercise(Observe {
+        reply: |r| announce(r, Some(4)),
+        ..UNCHANGED
+    });
+    both(&short, "as-start", Outcome::Failed);
+    both(&short, "client-start", Outcome::Inconclusive);
+    both(&short, "as-finish", Outcome::Inconclusive);
+    both(&short, "as-decision", Outcome::Inconclusive);
+    both(&short, "as-opaque", Outcome::Inconclusive);
+    both(&short, "as-id-token", Outcome::Inconclusive);
+    no_role_failure(&short, "-client-");
+    assert_eq!(short.summary.failed, 2);
+}
+
+#[test]
 fn the_stored_redirect_must_outlast_the_announced_wait() {
     fn extend(r: &mut HttpResponse, before: u64) {
         change(r, |v| {

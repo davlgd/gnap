@@ -150,7 +150,7 @@ checks! {
     client_start => "client-start", "Send the intended redirect request once without extra fields and accept a valid offer.";
     as_start => "as-start", "Return HTTP 200 with a JSON Content-Type and Cache-Control: no-store. \
         Offer only redirect, with a finish nonce, no interaction extensions and the expected continuation URI and credential. \
-        Keep the redirect usable at the first allowed continuation and withhold identity and access.";
+        Honor the announced wait, keep the redirect usable then and withhold identity and access.";
     client_finish => "client-finish", "Request redirect finish and continue once with the returned reference.";
     as_finish => "as-finish", "Send the callback to the exact requested URI.";
     client_hash => "client-sha256", "Reject an altered hash, refuse to continue locally before a valid callback, \
@@ -315,6 +315,7 @@ impl Local<'_> {
             && continuation.uri == CONTINUATION
             && record.continuation_token.as_deref()
                 == Some(continuation.access_token.value.as_str())
+            && record.grant.check_continuation(at).is_ok()
             && record.interact_expires_at.is_none_or(|end| at < end)
             && interact
                 .expires_in
