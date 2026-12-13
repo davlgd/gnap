@@ -682,21 +682,23 @@ impl<T: HttpTransport> Run<'_, T> {
     /// records the finding; returns whether it was accepted.
     fn witness(&mut self, transport: &T, id: &'static str, held: &Held) -> bool {
         let read = self.present(transport, held, self.clock.now());
-        let (outcome, accepted) = match read {
-            Read::NotRequested => (Outcome::Skipped, false),
-            Read::Status(status) if (200..300).contains(&status) => (Outcome::Passed, true),
-            Read::Unavailable | Read::Status(_) => (Outcome::Inconclusive, false),
+        let (outcome, detail) = match read {
+            Read::NotRequested => (Outcome::Skipped, "The plan didn't request a resource read."),
+            Read::Status(200..=299) => (
+                Outcome::Passed,
+                "The resource answered 2xx to the token, proven with its key.",
+            ),
+            Read::Status(_) => (
+                Outcome::Inconclusive,
+                "The resource didn't accept the token with a 2xx response.",
+            ),
+            Read::Unavailable => (
+                Outcome::Inconclusive,
+                "The scenario couldn't obtain a usable resource response within the token's presentation window.",
+            ),
         };
-        self.push(
-            id,
-            outcome,
-            PRESENTATION,
-            "The resource answered 2xx to the token, proven with its key. Another status may \
-             come from the resource's own rights, and a request that couldn't be signed or \
-             sent decides nothing: both leave the check inconclusive. Without --resource, it \
-             is skipped.",
-        );
-        accepted
+        self.push(id, outcome, PRESENTATION, detail);
+        outcome == Outcome::Passed
     }
 }
 
@@ -1120,22 +1122,30 @@ pub fn lifecycle<T: HttpTransport>(
     }
     if let (Ok(()), Some(held)) = (&revoked, last) {
         let read = run.present(transport, &held, clock.now());
-        let outcome = match read {
-            Read::NotRequested => Outcome::Skipped,
-            _ if !accepted => Outcome::Inconclusive,
-            Read::Status(401 | 403) => Outcome::Passed,
-            Read::Status(200..=299) => Outcome::Failed,
-            Read::Status(_) | Read::Unavailable => Outcome::Inconclusive,
+        let (outcome, detail) = match read {
+            Read::NotRequested => (Outcome::Skipped, "The plan didn't request a resource read."),
+            _ if !accepted => (
+                Outcome::Inconclusive,
+                "The scenario couldn't establish prior acceptance of the same token and key.",
+            ),
+            Read::Status(401 | 403) => (
+                Outcome::Passed,
+                "The resource refused the revoked token with 401 or 403 after accepting the same token and key.",
+            ),
+            Read::Status(200..=299) => (
+                Outcome::Failed,
+                "The resource returned 2xx after confirmed revocation.",
+            ),
+            Read::Status(_) => (
+                Outcome::Inconclusive,
+                "The resource status after revocation established neither acceptance nor refusal.",
+            ),
+            Read::Unavailable => (
+                Outcome::Inconclusive,
+                "The scenario couldn't obtain a usable response after revocation within the token's presentation window.",
+            ),
         };
-        run.push(
-            "revoked-token-refused",
-            outcome,
-            REVOCATION,
-            "The resource refused the revoked token with 401 or 403, to a fresh proof that was \
-             never presented before, after it accepted the same token and key. Without that \
-             acceptance, or with a token already past its lifetime, the check is inconclusive: \
-             something else could explain the refusal.",
-        );
+        run.push("revoked-token-refused", outcome, REVOCATION, detail);
     }
     finish(run, transport, started)
 }

@@ -293,6 +293,8 @@ fn the_whole_lifecycle_passes_for_every_method() {
         for (id, detail) in [
             ("token-rotation", "AS rotated the token's value"),
             ("key-rotation", "AS bound the token"),
+            ("resource-access-before-revocation", "answered 2xx"),
+            ("revoked-token-refused", "resource refused"),
         ] {
             assert!(
                 report
@@ -3052,6 +3054,11 @@ fn check_grant_lifetime(after_poll: bool, transit: u64) {
             [origin + transit + 1],
             "the second GET reaches the session deadline at {deadline}"
         );
+        let detail = finding("resource-access-before-revocation").detail;
+        assert!(
+            detail.contains("presentation window") && !detail.contains("answered 2xx"),
+            "{detail}"
+        );
         assert_eq!(
             finding("resource-access-before-revocation").outcome,
             Outcome::Inconclusive
@@ -3132,6 +3139,17 @@ fn check_rotation_lifetime(key: bool, transit: u64) {
         assert!(
             reads.iter().all(|at| *at < deadline),
             "the post-revocation GET reaches the session deadline at {deadline}"
+        );
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "revoked-token-refused")
+            .unwrap();
+        assert!(
+            finding.detail.contains("presentation window")
+                && !finding.detail.contains("resource refused"),
+            "{}",
+            finding.detail
         );
         assert_eq!(revoked, Some(Outcome::Inconclusive));
         assert_eq!(report.exit_code(), 2);
