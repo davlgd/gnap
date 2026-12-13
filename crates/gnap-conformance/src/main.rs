@@ -417,7 +417,12 @@ mod tests {
         let delay = Duration::from_millis(25);
         let before = Instant::now();
         assert!(clock.sleep_duration(delay));
-        assert!(before.elapsed() >= delay);
+        let waited = before.elapsed();
+        assert!(waited >= delay, "timer woke early after {waited:?}");
+        assert!(
+            waited < Duration::from_secs(1),
+            "timer rounded up to {waited:?}"
+        );
     }
 
     #[test]
