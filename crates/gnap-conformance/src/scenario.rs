@@ -17,7 +17,7 @@ use gnap_crypto::jws::JwsMethod;
 use gnap_crypto::{Ed25519Signer, Es256Signer, JwkSigner, Ps256Signer, Rs256Signer};
 use gnap_registry::ErrorCode;
 use gnap_types::access::AccessItem;
-use gnap_types::token::TokenValue;
+use gnap_types::token::{AccessToken, TokenValue};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
@@ -318,8 +318,37 @@ fn showable(link: &str, local: bool) -> bool {
     url.username().is_empty() && url.password().is_none() && (url.scheme() == "https" || loopback)
 }
 
-/// A token the scenario holds: its value, its key, and when it expires.
-type Held = (TokenValue, Key, Option<u64>);
+/// Session validity starts at the request. Cleanup must also account
+/// for the full advertised lifetime measured from response receipt.
+#[derive(Clone, Copy)]
+struct Lifetime {
+    session_deadline: u64,
+    sent: Duration,
+    received: Duration,
+    ttl: Duration,
+}
+
+#[derive(Clone)]
+struct Held {
+    value: TokenValue,
+    key: Key,
+    management: Option<String>,
+    lifetime: Option<Lifetime>,
+}
+
+impl Held {
+    fn presentable(&self, clock: &dyn Clock) -> bool {
+        self.lifetime.is_none_or(|life| {
+            clock.now() < life.session_deadline
+                && clock.elapsed_duration().saturating_sub(life.sent) < life.ttl
+        })
+    }
+
+    fn lifetime_elapsed(&self, clock: &dyn Clock) -> bool {
+        self.lifetime
+            .is_some_and(|life| clock.elapsed_duration().saturating_sub(life.received) >= life.ttl)
+    }
+}
 
 /// Keep the last link and the one warning independent across all polls.
 #[derive(Default)]
@@ -496,10 +525,10 @@ impl<T: HttpTransport> Run<'_, T> {
             .unwrap_or_default();
         // The plan requests a single token.
         let management = self
-            .session
-            .usable_tokens(self.clock.now())
-            .and_then(|tokens| tokens.first()?.manage.as_ref())
-            .map(|manage| refusals(&manage.uri))
+            .token
+            .as_ref()
+            .and_then(|token| token.management.as_deref())
+            .map(refusals)
             .unwrap_or_default();
         self.token_delete_refused = management.delete;
         let outside_profile = self.continuation_refused.post
@@ -520,11 +549,15 @@ impl<T: HttpTransport> Run<'_, T> {
 
     /// A successful revocation removes the token from the session. If the
     /// revocation step was skipped, cleanup must report an unmanaged token.
-    fn needs_token_cleanup(&mut self, now: u64) -> bool {
-        let Some(tokens) = self.session.usable_tokens(now) else {
+    fn needs_token_cleanup(&mut self) -> bool {
+        let Some(token) = self
+            .token
+            .as_ref()
+            .filter(|held| !held.lifetime_elapsed(self.clock))
+        else {
             return false;
         };
-        if tokens.first().is_some_and(|token| token.manage.is_some()) {
+        if token.management.is_some() {
             return true;
         }
         if self.last_revocation.get().is_none() {
@@ -545,7 +578,10 @@ impl<T: HttpTransport> Run<'_, T> {
         // scenario doesn't send it.
         let retry_at = self.clock.now();
         // The wait for the grant may have outlasted the token.
-        let expired = self.session.usable_tokens(retry_at).is_none();
+        let expired = self
+            .token
+            .as_ref()
+            .is_some_and(|held| held.lifetime_elapsed(self.clock));
         let repeats = self.last_revocation.get().is_some_and(|at| retry_at <= at);
         let (outcome, detail) = if self.token_delete_refused {
             (
@@ -576,30 +612,34 @@ impl<T: HttpTransport> Run<'_, T> {
         self.push("token-cleanup", outcome, REVOCATION, detail);
     }
 
-    /// Remembers the token the session holds, to present it and to check it
-    /// after revocation.
-    fn hold_token(&mut self, issued_at: u64) {
-        let now = self.clock.now();
-        self.token = self
-            .session
-            .usable_tokens(now)
-            .and_then(|tokens| {
-                tokens
-                    .first()
-                    .map(|token| (token.value.clone(), token.expires_in))
-            })
-            .map(|(value, expires_in)| {
-                (
-                    value,
-                    Arc::clone(&self.current),
-                    expires_in.map(|seconds| issued_at.saturating_add(seconds)),
-                )
-            });
+    /// Remember even a token received after the presentation cutoff.
+    /// Its management API can still be needed for cleanup.
+    fn hold_token(&mut self, token: &AccessToken, at: u64, sent: Duration) {
+        self.token = Some(Held {
+            value: token.value.clone(),
+            key: Arc::clone(&self.current),
+            management: token.manage.as_ref().map(|manage| manage.uri.clone()),
+            lifetime: token.expires_in.map(|seconds| Lifetime {
+                session_deadline: at.saturating_add(seconds),
+                sent,
+                received: self.clock.elapsed_duration(),
+                ttl: Duration::from_secs(seconds),
+            }),
+        });
     }
 
-    /// A resource request proven with `key`, once the clock moved past
-    /// `after`, so that the proof is fresh.
-    fn present(&self, transport: &T, (token, key, expires_at): &Held, after: u64) -> Read {
+    fn receive_grant(&mut self, step: &Result<Step, ClientError>, sent: Duration) {
+        if let Ok(Step::Approved(answer)) = step
+            && let Some(token) = answer.access_token.as_ref().and_then(|t| t.tokens.first())
+        {
+            self.hold_token(token, self.requested_at, sent);
+        }
+        self.admit_held();
+    }
+
+    /// Wait for a fresh proof second before reading the resource.
+    fn present(&self, transport: &T, held: &Held, after: u64) -> Read {
+        let (token, key) = (&held.value, &held.key);
         let Some(resource) = self.plan.resource.as_ref() else {
             return Read::NotRequested;
         };
@@ -613,7 +653,7 @@ impl<T: HttpTransport> Run<'_, T> {
         let now = self.clock.now();
         // A wall clock set back would repeat a second the resource saw, and
         // the wait may outlast the token.
-        if now <= after || expires_at.is_some_and(|at| now >= at) {
+        if now <= after || !held.presentable(self.clock) {
             return Read::Unavailable;
         }
         self.last_read.set(now);
@@ -626,7 +666,9 @@ impl<T: HttpTransport> Run<'_, T> {
         };
         signed
             .ok()
+            .filter(|_| held.presentable(self.clock))
             .and_then(|signed| transport.send(signed).ok())
+            .filter(|_| held.presentable(self.clock))
             .map_or(Read::Unavailable, |response| Read::Status(response.status))
     }
 
@@ -758,10 +800,11 @@ pub fn lifecycle<T: HttpTransport>(
         return finish(run, transport, started);
     }
     run.requested_at = clock.now();
+    let sent = clock.elapsed_duration();
     let result = run.session.start(&request, run.requested_at);
     run.continued_at = clock.elapsed_duration();
     run.obtained = result.is_ok();
-    run.admit_held();
+    run.receive_grant(&result, sent);
     // §3.6 — an error with a continuation lets the scenario poll, but the
     // request itself wasn't granted.
     let answered = if matches!(result, Ok(Step::Recoverable(_))) {
@@ -777,7 +820,6 @@ pub fn lifecycle<T: HttpTransport>(
          accepts. A GNAP error, such as an unknown client, is the AS's policy and leaves the \
          scenario inconclusive, even when it comes with a continuation the scenario polls.",
     );
-    let mut approved_at = clock.now();
     let mut issued = false;
     let mut notices = InteractionNotices::default();
     let mut pending = None;
@@ -833,17 +875,17 @@ pub fn lifecycle<T: HttpTransport>(
         let Some(requested_at) = run.poll_time(wait, deadline) else {
             return finish(run, transport, started);
         };
+        let sent = clock.elapsed_duration();
         let polled = run.session.continue_grant(requested_at);
         if polled.is_ok() {
             run.requested_at = requested_at;
             run.continued_at = clock.elapsed_duration();
         }
-        run.admit_held();
+        run.receive_grant(&polled, sent);
         match polled {
             Ok(Step::Approved(response)) => {
                 issued = response.access_token.is_some();
                 approved = true;
-                approved_at = clock.now();
             }
             Ok(Step::Pending(response)) => pending = Some(response),
             Ok(Step::Recoverable(_)) => {
@@ -892,15 +934,13 @@ pub fn lifecycle<T: HttpTransport>(
             }
         }
     }
-    run.hold_token(approved_at);
-    let Some(held) = run.token.clone() else {
+    let Some(held) = run.token.clone().filter(|token| token.presentable(clock)) else {
         if issued {
             run.push(
                 "token-issued",
                 Outcome::Inconclusive,
                 GRANT,
-                "The approved grant carries an access token that expired before the scenario \
-                 could use it.",
+                "The token reached the client's presentation deadline before the scenario could use it.",
             );
         } else {
             run.push(
@@ -929,7 +969,12 @@ pub fn lifecycle<T: HttpTransport>(
         return finish(run, transport, started);
     }
     // §6.1 — the token's value changes; the rights don't.
-    let rotated = run.session.rotate_token(None, clock.now());
+    let at = clock.now();
+    let sent = clock.elapsed_duration();
+    let rotated = run.session.rotate_token(None, at);
+    if let Ok(token) = &rotated {
+        run.hold_token(token, at, sent);
+    }
     run.push(
         "token-rotation",
         judged(&rotated),
@@ -941,10 +986,6 @@ pub fn lifecycle<T: HttpTransport>(
         },
     );
     run.admit_held();
-    // A failed rotation keeps the token and the lifetime it had.
-    if rotated.is_ok() {
-        run.hold_token(clock.now());
-    }
 
     if run.clock.interrupted() {
         return finish(run, transport, started);
@@ -968,6 +1009,8 @@ pub fn lifecycle<T: HttpTransport>(
                         "proof": method_name(plan.proof),
                         "jwk": replacement.public_jwk().unwrap_or_default()
                     }));
+                    let at = clock.now();
+                    let sent = clock.elapsed_duration();
                     let changed = presented.map_or_else(
                         |_| Err(ClientError::Usage("the new key".into())),
                         |presented| {
@@ -975,13 +1018,14 @@ pub fn lifecycle<T: HttpTransport>(
                                 None,
                                 Arc::clone(&replacement) as gnap_client::SharedSigner,
                                 &presented,
-                                clock.now(),
+                                at,
                             )
                         },
                     );
                     let adopted = changed.is_ok();
-                    if adopted {
+                    if let Ok(token) = &changed {
                         run.current = replacement;
+                        run.hold_token(token, at, sent);
                     }
                     run.push(
                         "key-rotation",
@@ -994,9 +1038,6 @@ pub fn lifecycle<T: HttpTransport>(
                         },
                     );
                     run.admit_held();
-                    if adopted {
-                        run.hold_token(clock.now());
-                    }
                 }
                 _ => {
                     run.push(
@@ -1024,7 +1065,7 @@ pub fn lifecycle<T: HttpTransport>(
     // §6.2 — the token is revoked, and the resource refuses it. The last
     // token, with the last key, has to be accepted first, or a refusal after
     // revocation could come from anything else.
-    let last = run.token.clone();
+    let last = run.token.clone().filter(|held| held.presentable(clock));
     if last.is_none() && plan.resource.is_some() {
         // As when a rotation returns a token already past its lifetime.
         run.push(
@@ -1055,7 +1096,7 @@ pub fn lifecycle<T: HttpTransport>(
         REVOCATION,
         match &revoked {
             Ok(()) => "The AS confirmed token revocation with HTTP 204.",
-            Err(ClientError::Usage(_)) if run.session.usable_tokens(revoking_at).is_none() => {
+            Err(ClientError::Usage(_)) if run.token.as_ref().is_some_and(|held| held.lifetime_elapsed(clock)) => {
                 "The client couldn't use a token management API. The scenario sent no token DELETE. The token had already expired."
             }
             Err(ClientError::Usage(_)) => {
@@ -1064,12 +1105,14 @@ pub fn lifecycle<T: HttpTransport>(
             Err(_) => "The scenario couldn't confirm token revocation at this step.",
         },
     );
+    if revoked.is_ok() {
+        run.token = None;
+    }
     if let (Ok(()), Some(held)) = (&revoked, last) {
         let read = run.present(transport, &held, clock.now());
-        let expired = held.2.is_some_and(|at| at <= clock.now());
         let outcome = match read {
             Read::NotRequested => Outcome::Skipped,
-            _ if !accepted || expired => Outcome::Inconclusive,
+            _ if !accepted => Outcome::Inconclusive,
             Read::Status(401 | 403) => Outcome::Passed,
             Read::Status(200..=299) => Outcome::Failed,
             Read::Status(_) | Read::Unavailable => Outcome::Inconclusive,
@@ -1101,7 +1144,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
     }
     skip_unreached(&mut run.findings);
     let now = run.clock.now();
-    let managed = run.needs_token_cleanup(now);
+    let managed = run.needs_token_cleanup();
     let continuation = run
         .session
         .continuation()
