@@ -1,0 +1,81 @@
+--- a/crates/gnap-as/tests/key_types.rs
++++ b/crates/gnap-as/tests/key_types.rs
+@@ -143,3 +143,48 @@
+         }
+     }
+ }
++
++#[test]
++fn audit_httpsig_parameters() {
++    let signer = Ed25519Signer::generate("audit-key").unwrap();
++    let mut issued = Vec::new();
++    for proof in [
++        json!("httpsig"),
++        json!({"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-256"}),
++        json!({"method":"httpsig","content-digest-alg":"sha-256"}),
++        json!({"method":"httpsig","alg":"ed25519"}),
++        json!({"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-512"}),
++        json!({"method":"httpsig","alg":"ecdsa-p256-sha256","content-digest-alg":"sha-256"}),
++    ] {
++        let server = AuthorizationServer::new(
++            Approve,
++            PresentedKey,
++            MemoryStorage::new(),
++            OsNonces,
++            Endpoints {
++                grant: GRANT.into(),
++                continuation: "https://as.example/continue".into(),
++                interaction: "https://as.example/interact".into(),
++                token_management: "https://as.example/manage".into(),
++            },
++        );
++        let body = json!({
++            "client":{"key":{"proof":proof,"jwk":signer.public_jwk().unwrap()}},
++            "access_token":{"access":["read"]}
++        });
++        let request = HttpRequest::new("POST", GRANT).json_body(serde_json::to_vec(&body).unwrap());
++        let signed = gnap_client::sign_request(request, &signer, None, NOW).unwrap();
++        assert!(
++            signed
++                .header_value("content-digest")
++                .unwrap()
++                .starts_with("sha-256=:")
++        );
++        let response = server.handle(&signed, NOW);
++        let result: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
++        let token = result["access_token"].is_object();
++        println!("proof={proof} status={} issued={token}", response.status);
++        issued.push(token);
++    }
++    assert_eq!(issued, [true, true, false, false, false, false]);
++}
+--- a/crates/gnap-as/tests/multiple_tokens.rs
++++ b/crates/gnap-as/tests/multiple_tokens.rs
+@@ -485,3 +485,27 @@
+         );
+     }
+ }
++
++#[test]
++fn audit_repeated_flag() {
++    for flags in [json!([]), json!(["bearer", "bearer"])] {
++        let (server, calls) = fixture(vec![approval(None, "read")], &[], vec![]);
++        let request =
++            json!({"client":"known-client","access_token":{"access":["read"],"flags":flags}});
++        let response = send(&server, "POST", ENDPOINT, Some(&request), None, 1000);
++        let body: Value = serde_json::from_slice(&response.body).unwrap();
++        println!(
++            "flags={flags} status={} error={} calls={}",
++            response.status,
++            body["error"],
++            calls.get()
++        );
++        if flags == json!([]) {
++            assert_eq!(response.status, 200);
++            assert!(body["access_token"].is_object());
++        } else {
++            assert_eq!(calls.get(), 0);
++            assert_eq!(body["error"]["code"], "invalid_flag");
++        }
++    }
++}
