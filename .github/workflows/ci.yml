@@ -133,6 +133,7 @@ jobs:
           python3 -B tools/conformance_ledger.py discovery-tests
       - name: Run and verify the SDK assertions
         shell: bash
+        timeout-minutes: 20
         run: |
           result=$(mktemp)
           python3 -B tools/sdk_evidence.py --export > "$result"

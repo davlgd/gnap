@@ -35,23 +35,26 @@ class SdkExportTests(unittest.TestCase):
         self.enterContext(mock.patch.object(sdk, "ROOT", root))
         self.enterContext(mock.patch.object(sdk, "inputs", return_value=self.snapshot))
         self.enterContext(mock.patch.object(sdk.ledger, "generate_inventory", return_value=inventory))
-        self.enterContext(mock.patch.object(sdk.subprocess, "check_output", return_value="private-version"))
+        self.versions = self.enterContext(mock.patch.object(sdk.subprocess, "check_output", return_value="private-version"))
         self.cargo = self.enterContext(mock.patch.object(sdk.subprocess, "run", side_effect=cargo))
         self.enterContext(mock.patch.dict(os.environ, {}, clear=True))
 
     def command(self, *args, data="", failure=None):
+        stdin = io.TextIOWrapper(io.BytesIO(data.encode("utf-8")), encoding="latin-1")
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="latin-1", write_through=True)
         with mock.patch.object(sys, "argv", ["sdk_evidence.py", *args]), \
-                mock.patch.object(sys, "stdin", io.StringIO(data)), \
-                mock.patch.object(sys, "stdout", new_callable=io.StringIO) as stdout, \
+                mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", stdout), \
                 mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr:
             code = sdk.main()
+        output = stdout.buffer.getvalue().decode("utf-8", errors="replace")
+        self.diagnostic = stderr.getvalue()
         if failure is not None:
-            self.assertEqual(stdout.getvalue(), "")
+            self.assertEqual(output, "")
             self.assertEqual(code, 1)
-            self.assertIn(failure, stderr.getvalue())
+            self.assertIn(failure, self.diagnostic)
         else:
-            self.assertEqual(code, 0, stderr.getvalue())
-        return stdout.getvalue()
+            self.assertEqual(code, 0, self.diagnostic)
+        return output
 
     def test_only_the_six_reviewed_cases_leave_the_private_receipt(self):
         data = self.command("--export")
@@ -77,6 +80,40 @@ class SdkExportTests(unittest.TestCase):
                 self.cargo.side_effect = None
                 self.cargo.return_value = mock.Mock(returncode=code, stdout=output)
                 self.command("--export", failure=error)
+
+    def test_export_reports_only_known_failures_and_the_private_receipt_path(self):
+        def fail(command, **kwargs):
+            result = cargo(command)
+            if "--test" in command and command[command.index("--test") + 1] in ("key_types", "interop"):
+                result.returncode = 101
+                result.stdout = result.stdout.replace(" ... ok", " ... FAILED", 1)
+                result.stdout += "\nprivate panic\n"
+            elif "--lib" in command:
+                result.returncode = 101
+                result.stdout = "running 1 test\ntest private-name ... FAILED\n"
+            return result
+
+        self.cargo.side_effect = fail
+        self.command("--export", failure="Cargo failed")
+        receipt, = (sdk.ROOT / "conformance/runs").glob("sdk-*.json")
+        self.assertIn(str(receipt.relative_to(sdk.ROOT)), self.diagnostic)
+        self.assertIn("private panic", receipt.read_text(encoding="utf-8"))
+        self.assertNotIn(str(sdk.ROOT), self.diagnostic)
+        self.assertNotIn("private", self.diagnostic)
+        self.assertIn("gnap-as/interop: Cargo failed (FAILED repeated_flags_are_distinct_from_malformed_requests)",
+                      self.diagnostic)
+        self.assertIn("gnap-as/key_types: Cargo failed (FAILED httpsig_parameters_are_checked_by_both_peers)",
+                      self.diagnostic)
+        self.assertIn("gnap-client/lib: Cargo failed (rerun locally for details)", self.diagnostic)
+        self.assertNotIn("explicit_httpsig_parameters_survive_key_rotation", self.diagnostic)
+        for call in self.cargo.call_args_list + self.versions.call_args_list:
+            self.assertEqual(call.kwargs["stderr"], sdk.subprocess.DEVNULL)
+
+    def test_utf8_export_is_byte_exact_even_with_latin1_streams(self):
+        data = self.command("--export")
+        self.assertIn("GNAP-9635-§", data)
+        self.command("--verify-export", data=data)
+        self.command("--verify-export", data=data.replace("\n", "\r\n"), failure="export differs")
 
     def test_rejects_stale_incomplete_or_altered_data(self):
         data = self.command("--export")
@@ -110,8 +147,29 @@ class SdkExportTests(unittest.TestCase):
         for wrong in ("125/1", "126/2"):
             self.command("--verify-export", "--github-run", wrong, data=data, failure="export differs")
         self.command("--export", "--github-run", "125/2", failure="requires --verify-export")
-        for field, value in [("GITHUB_RUN_ID", "untrusted"), ("GITHUB_RUN_ATTEMPT", "0")]:
-            with mock.patch.dict(os.environ, {field: value}):
-                self.command("--export", failure="Expected a GitHub run ID and attempt")
-        os.environ["GITHUB_SHA"] = "b" * 40
-        self.command("--export", failure="Expected the GitHub Actions checkout revision")
+
+    def test_invalid_ci_origin_stops_before_even_querying_cargo(self):
+        os.environ.update(GITHUB_ACTIONS="true", GITHUB_SHA=self.snapshot["revision"],
+                          GITHUB_RUN_ID="125", GITHUB_RUN_ATTEMPT="2")
+        for field, value, reason in [
+            ("GITHUB_RUN_ID", "untrusted", "Expected a GitHub run ID and attempt"),
+            ("GITHUB_RUN_ATTEMPT", "0", "Expected a GitHub run ID and attempt"),
+            ("GITHUB_SHA", "b" * 40, "Expected the GitHub Actions checkout revision"),
+            ("GITHUB_ACTIONS", "false", "Expected the GitHub Actions checkout revision"),
+        ]:
+            with self.subTest(field=field), mock.patch.dict(os.environ, {field: value}):
+                self.command("--export", failure=reason)
+                self.cargo.assert_not_called()
+                self.versions.assert_not_called()
+
+    def test_origin_is_checked_again_after_execution(self):
+        os.environ.update(GITHUB_ACTIONS="true", GITHUB_SHA=self.snapshot["revision"],
+                          GITHUB_RUN_ID="125", GITHUB_RUN_ATTEMPT="2")
+
+        def change_attempt(command, **kwargs):
+            os.environ["GITHUB_RUN_ATTEMPT"] = "3"
+            return cargo(command)
+
+        self.cargo.side_effect = change_attempt
+        self.command("--export", failure="SDK run origin changed during execution")
+        self.assertEqual(self.cargo.call_count, 5)
