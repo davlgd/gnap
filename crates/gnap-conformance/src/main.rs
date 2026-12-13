@@ -309,9 +309,9 @@ fn lifecycle(endpoint: &str, options: &Lifecycle, local: bool, json: bool) -> Re
         }
     });
     let transport = Phased::new(
-        Bounded::with_limits(
+        Bounded::for_scenario(
             Arc::clone(&admitted),
-            Limits::scenario(std::time::Duration::from_secs(plan.wait)),
+            std::time::Duration::from_secs(plan.wait),
             local,
             runtime.handle().clone(),
         ),

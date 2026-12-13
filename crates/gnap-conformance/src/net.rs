@@ -247,6 +247,7 @@ pub struct Bounded<D> {
     limits: Limits,
     runtime: tokio::runtime::Handle,
     local: bool,
+    scenario: bool,
     started: std::sync::OnceLock<Instant>,
     calls: Mutex<usize>,
     /// The response to the last request, for assertions only: it is cleared
@@ -267,11 +268,28 @@ impl<D: Destinations> Bounded<D> {
             target,
             limits,
             local,
+            scenario: false,
             runtime,
             started: std::sync::OnceLock::new(),
             calls: Mutex::new(0),
             observed: Mutex::new(Vec::new()),
         }
+    }
+
+    /// A transport for the command-line lifecycle, with [`Limits::scenario`].
+    /// Admit OPTIONS only for discovery. Its response has the same 32 KiB
+    /// bound as [`Limits::DIAGNOSTIC`]. Other bodies keep their 8 KiB limit.
+    /// The caller still supplies the exact destinations and opts into
+    /// HTTP loopback explicitly with `local`.
+    pub const fn for_scenario(
+        target: D,
+        wait: Duration,
+        local: bool,
+        runtime: tokio::runtime::Handle,
+    ) -> Self {
+        let mut transport = Self::with_limits(target, Limits::scenario(wait), local, runtime);
+        transport.scenario = true;
+        transport
     }
 
     /// The last response, which the transport keeps for assertions only.
@@ -284,7 +302,10 @@ impl<D: Destinations> Bounded<D> {
         reason = "`block_on` runs this future on the calling thread; it is never spawned"
     )]
     async fn request(&self, request: HttpRequest) -> Result<HttpResponse, ()> {
-        let limits = self.limits;
+        let mut limits = self.limits;
+        if self.scenario && request.method == "OPTIONS" {
+            limits.response_body = Limits::DIAGNOSTIC.response_body;
+        }
         let url = endpoint(&request.url, self.local).map_err(|_| ())?;
         let host = url.host_str().ok_or(())?;
         let port = url.port_or_known_default().ok_or(())?;
@@ -571,7 +592,8 @@ mod tests {
                     .unwrap();
             }
         });
-        let runtime = tokio::runtime::Builder::new_current_thread()
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
             .enable_all()
             .build()
             .unwrap();
@@ -596,6 +618,72 @@ mod tests {
         assert_eq!(Limits::scenario(Duration::ZERO).calls, 8);
         assert_eq!(Limits::scenario(Duration::from_secs(120)).calls, 128);
         assert_eq!(Limits::scenario(Duration::MAX).calls, limits.calls);
+    }
+
+    /// Return an answer over loopback. Keep the destination and request
+    /// identical when comparing a scenario with an ordinary transport.
+    fn exchange(
+        method: &'static str,
+        scenario: bool,
+        answer: String,
+    ) -> Result<HttpResponse, &'static str> {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            assert_eq!(
+                lines.next().unwrap().unwrap(),
+                format!("{method} /x HTTP/1.1")
+            );
+            for line in lines {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            // The transport can close after reading just the headers.
+            let _ = stream.write_all(answer.as_bytes());
+        });
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let target = Exact {
+            method,
+            url: url.clone(),
+        };
+        let handle = runtime.handle().clone();
+        let transport = if scenario {
+            Bounded::for_scenario(target, Duration::ZERO, true, handle)
+        } else {
+            Bounded::with_limits(target, Limits::LIFECYCLE, true, handle)
+        };
+        let response = transport.send(HttpRequest::new(method, &url));
+        server.join().unwrap();
+        response
+    }
+
+    fn answer(bytes: usize) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {bytes}\r\nConnection: close\r\n\r\n{}",
+            "x".repeat(bytes)
+        )
+    }
+
+    #[test]
+    fn only_scenario_discovery_gets_the_larger_body_limit() {
+        let discovered = exchange("OPTIONS", true, answer(32_768)).unwrap();
+        assert_eq!(discovered.body.len(), 32_768);
+        assert!(exchange("OPTIONS", true, answer(32_769)).is_err());
+        assert!(exchange("OPTIONS", false, answer(8193)).is_err());
+        assert!(exchange("POST", true, answer(8193)).is_err());
+        assert_eq!(
+            exchange("POST", true, answer(8192)).unwrap().body.len(),
+            8192
+        );
     }
 
     /// A caller's wait can't overflow the scenario's budget.

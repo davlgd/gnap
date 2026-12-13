@@ -489,6 +489,26 @@ impl<T: HttpTransport> Run<'_, T> {
     }
 }
 
+/// RFC 9635 §9. Omission means false only in a usable discovery document.
+fn rotation_support(transport: &impl HttpTransport, endpoint: &str, local: bool) -> Option<bool> {
+    let response = transport
+        .send(HttpRequest::new("OPTIONS", endpoint).header("Accept", "application/json"))
+        .ok()?;
+    if response.status != 200
+        || !response.has_json_content_type()
+        || response.body.len() > crate::net::Limits::DIAGNOSTIC.response_body
+    {
+        return None;
+    }
+    let metadata: gnap_types::message::AsDiscovery = serde_json::from_slice(&response.body).ok()?;
+    if local {
+        metadata.validate_for_local_development(endpoint).ok()?;
+    } else {
+        metadata.validate_for(endpoint).ok()?;
+    }
+    Some(metadata.key_rotation_supported.unwrap_or(false))
+}
+
 /// Runs the `lifecycle` scenario and reports what each step observed.
 ///
 /// `transport` enforces `admission`; `notify` shows the operator what it
@@ -537,15 +557,20 @@ pub fn lifecycle<T: HttpTransport>(
     if run.clock.interrupted() {
         return finish(run, transport, started);
     }
-    // §9 — a key change is tried only when the AS announces it, or when the
-    // operator asks for it regardless.
-    let announces_rotation = plan.rotate_key.then(|| {
-        transport
-            .send(HttpRequest::new("OPTIONS", plan.endpoint.as_str()))
-            .ok()
-            .and_then(|response| serde_json::from_slice::<serde_json::Value>(&response.body).ok())
-            .and_then(|document| document["key_rotation_supported"].as_bool())
-    });
+    let announces_rotation = if plan.rotate_key {
+        let support = rotation_support(transport, &plan.endpoint, local);
+        if support.is_none() {
+            run.push(
+                "key-rotation",
+                Outcome::Inconclusive,
+                KEY_ROTATION,
+                "Discovery failed or returned unusable metadata. The scenario couldn't determine key rotation support.",
+            );
+        }
+        support
+    } else {
+        None
+    };
 
     // §2 — the grant request, offering a redirect start and no finish.
     let jwk = key.public_jwk().unwrap_or_default();
@@ -749,16 +774,14 @@ pub fn lifecycle<T: HttpTransport>(
         return finish(run, transport, started);
     }
     // §6.1.1 — the token's key changes, when asked for.
-    if plan.rotate_key {
-        if announces_rotation.flatten() == Some(false) || announces_rotation.flatten().is_none() {
-            run.push(
-                "key-rotation",
-                Outcome::Skipped,
-                KEY_ROTATION,
-                "The AS doesn't announce key rotation in its discovery document, so the \
-                 scenario didn't try it.",
-            );
-        } else {
+    match announces_rotation {
+        Some(false) => run.push(
+            "key-rotation",
+            Outcome::Skipped,
+            KEY_ROTATION,
+            "The AS doesn't announce key rotation in its discovery document.",
+        ),
+        Some(true) => {
             match generate(plan.alg, &format!("{kid}-next")) {
                 Ok(replacement) => {
                     // Generating an RSA key takes long enough for an interrupt.
@@ -785,12 +808,12 @@ pub fn lifecycle<T: HttpTransport>(
                         run.current = replacement;
                     }
                     run.push(
-                "key-rotation",
-                judged(&changed),
-                KEY_ROTATION,
-                "The AS bound the token to a new key of the same method and algorithm, proven \
-                 by both keys. A refusal leaves the check inconclusive.",
-            );
+                        "key-rotation",
+                        judged(&changed),
+                        KEY_ROTATION,
+                        "The AS bound the token to a new key of the same method and algorithm, \
+                         proven by both keys. A refusal leaves the check inconclusive.",
+                    );
                     run.admit_held();
                     if adopted {
                         run.hold_token(clock.now());
@@ -802,18 +825,18 @@ pub fn lifecycle<T: HttpTransport>(
                         Outcome::Inconclusive,
                         KEY_ROTATION,
                         "The scenario couldn't generate the new key: the system's random source is \
-                 unavailable.",
+                         unavailable.",
                     );
                 }
             }
         }
-    } else {
-        run.push(
+        None if !plan.rotate_key => run.push(
             "key-rotation",
             Outcome::Skipped,
             KEY_ROTATION,
             "The plan didn't ask for a key change: pass --rotate-key to try it.",
-        );
+        ),
+        None => {} // Discovery already reported the inconclusive check.
     }
 
     if run.clock.interrupted() {

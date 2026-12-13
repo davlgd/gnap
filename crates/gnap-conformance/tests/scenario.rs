@@ -914,6 +914,99 @@ fn json_answer(status: u16, body: &serde_json::Value) -> HttpResponse {
     }
 }
 
+/// An unusable OPTIONS answer says nothing about key rotation. Only an
+/// explicit boolean or omission in valid metadata decides support.
+#[test]
+fn discovery_distinguishes_unavailable_rotation_from_absent_support() {
+    let absent = serde_json::json!({"grant_request_endpoint": GRANT});
+    let declared = |value| {
+        serde_json::json!({
+            "grant_request_endpoint": GRANT, "key_rotation_supported": value
+        })
+    };
+    let enabled = declared(serde_json::json!(true));
+    let mut wrong_media = json_answer(200, &enabled);
+    wrong_media.headers.clear();
+    let mut duplicate = json_answer(200, &enabled);
+    duplicate.body = br#"{"grant_request_endpoint":"https://as.example/gnap","key_rotation_supported":false,"key_rotation_supported":true}"#.to_vec();
+    let mut malformed = json_answer(200, &enabled);
+    malformed.body = b"{".to_vec();
+    let mut large = json_answer(200, &enabled);
+    large.body.resize(
+        gnap_conformance::net::Limits::DIAGNOSTIC.response_body,
+        b' ',
+    );
+    let mut oversized = large.clone();
+    oversized.body.push(b' ');
+    for (response, expected) in [
+        (json_answer(503, &absent), Outcome::Inconclusive),
+        (json_answer(503, &enabled), Outcome::Inconclusive),
+        (malformed, Outcome::Inconclusive),
+        (duplicate, Outcome::Inconclusive),
+        (wrong_media, Outcome::Inconclusive),
+        (oversized, Outcome::Inconclusive),
+        (
+            json_answer(200, &serde_json::json!({})),
+            Outcome::Inconclusive,
+        ),
+        (
+            json_answer(
+                200,
+                &serde_json::json!({"grant_request_endpoint":"https://as.example/other"}),
+            ),
+            Outcome::Inconclusive,
+        ),
+        (
+            json_answer(200, &declared(serde_json::Value::Null)),
+            Outcome::Inconclusive,
+        ),
+        (
+            json_answer(200, &declared(serde_json::json!("true"))),
+            Outcome::Inconclusive,
+        ),
+        (
+            json_answer(200, &declared(serde_json::json!(false))),
+            Outcome::Skipped,
+        ),
+        (json_answer(200, &absent), Outcome::Skipped),
+        (large, Outcome::Passed),
+    ] {
+        let (report, sent) = run_with(
+            &server(false, false),
+            &plan("httpsig", "EdDSA", false, true),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method == "OPTIONS" {
+                    response.clone()
+                } else {
+                    forward()
+                }
+            },
+        );
+        assert_eq!(
+            outcome(&report, "key-rotation"),
+            Some(expected),
+            "{}",
+            report.text()
+        );
+        let rotations = sent
+            .iter()
+            .filter(|(m, url, _)| m == "POST" && url.contains("/manage"))
+            .count();
+        assert_eq!(rotations, 1 + usize::from(expected == Outcome::Passed));
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        assert_eq!(
+            report.exit_code(),
+            if expected == Outcome::Inconclusive {
+                2
+            } else {
+                0
+            }
+        );
+    }
+}
+
 /// Rewrites the token lifetime the AS's first answer gives.
 fn with_lifetime(response: HttpResponse, seconds: u64) -> HttpResponse {
     let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
