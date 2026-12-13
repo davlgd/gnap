@@ -35,7 +35,7 @@ Record local runs, CI, hosted observations and independent exchanges separately.
 
 ### FIRST · Start with a protected resource
 
-The [local exchange](../../crates/gnap-conformance/tests/rs_first.rs) covers bare and detailed challenges. Reproduce these decisions across independent services for [RFC 9635 §9.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-9.1) and [RFC 9767 §3.4](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.4).
+The [local exchange](../../crates/gnap-conformance/tests/rs_first.rs) covers bare and detailed challenges. Repeat with independent peers for [RFC 9635 §9.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-9.1) and [RFC 9767 §3.4](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.4).
 
 1. Register a read right and recover its `resource_reference`.
 2. Read without a token and inspect the challenge.

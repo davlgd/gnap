@@ -39,7 +39,7 @@ Prioritize JOSE for the existing SDK. Select NATIVE or additional token and key 
 
 ## 1.0.0 · Stable APIs and reproducible claims
 
-Freeze the public API when the selected profiles have stable integration examples and migration guidance. Treat the following as proposed project release gates.
+Freeze the public API when the selected profiles have stable integration examples and migration guidance. Check these criteria first.
 
 - Every applicable obligation has a reviewed, reproducible result or a documented integration contract.
 - Every recommendation has an outcome or a reason for divergence.

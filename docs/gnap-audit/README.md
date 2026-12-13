@@ -14,7 +14,7 @@ The [pinned XML](../../conformance/NOTICE.md) supplies the normative text for [R
 | 9767 | 44 | 65 | 45 | 1 | 23 | 69 |
 | Total | 339 | 553 | 417 | 57 | 137 | 611 |
 
-The counts exclude 11 terminology markers per RFC. A single sentence can assign different duties to different parties. A single keyword can also govern a list, as in Appendix C. Use the profile checklist below to review those lists. Treat unmarked prose, examples and deployment guidance separately.
+The counts exclude 11 terminology markers per RFC. One sentence can assign duties to several parties. One keyword can govern a list. Use the checklist for Appendix C. Treat unmarked prose, examples and deployment guidance separately.
 
 ### How to read one row
 
@@ -70,25 +70,25 @@ The [published report](../../conformance/REPORT.md) links six assertions to two 
 
 ## What changed since 0.1.1
 
-The [historical probes](probes.patch) belong to [0.1.1](https://github.com/davlgd/gnap/tree/6e488cd18d22dd15547f6f7699c14802751dc49a) only. They exercised signed requests in memory. Use the following regression cases for the current audit.
+The [historical probes](probes.patch) belong to [0.1.1](https://github.com/davlgd/gnap/tree/6e488cd18d22dd15547f6f7699c14802751dc49a) only. They exercised signed requests in memory. Use these cases for 0.2.2.
 
 ### Repeated flags and signature parameters
 
 For FLAG, the old server replied with `invalid_request` for repeated flags. The [AS test](../../crates/gnap-as/tests/interop.rs) checks `invalid_flag` and empty storage, alongside malformed requests that still return `invalid_request`. The [serializer test](../../crates/gnap-types/tests/conformance.rs) constructs two flags with the same wire spelling and checks that serialization fails.
 
-For PARAM, the old probe obtained tokens with missing or inconsistent parameters. The [peer tests](../../crates/gnap-as/tests/key_types.rs) now exercise local refusal and the AS response to a signed invalid declaration. The [supported combinations](../support-matrix.md#proofs-keys-and-interaction) reflect receiver policy. The object form requires both parameters from the sender.
+For PARAM, the old probe obtained tokens with missing or inconsistent parameters. The [peer tests](../../crates/gnap-as/tests/key_types.rs) now exercise local refusal and the AS response to a signed invalid declaration. The [supported combinations](../support-matrix.md#proofs-keys-and-interaction) reflect receiver policy. Send both parameters in the object form.
 
 ### Continuation and cleanup
 
 For WAIT, the [client tests](../../crates/gnap-client/src/session/tests/receipt.rs) install a monotonic receipt clock. A delayed response starts a new wait on arrival. The tests count transport calls for early POST, PATCH and DELETE requests. Callers must supply the clock to get this check in the session.
 
-The [CLI scenario tests](../../crates/gnap-conformance/tests/scenario.rs) distinguish a safe presentation deadline from the longer interval during which cleanup can still matter. They exercise interruptions, delayed replies and whole-second clocks. The [CLI](../../crates/gnap-conformance/README.md) polls without a finish callback. It cannot establish the Web redirection finish.
+The [CLI scenario tests](../../crates/gnap-conformance/tests/scenario.rs) distinguish a safe presentation deadline from the longer interval during which cleanup can still matter. They exercise interruptions, delayed replies and whole-second clocks. The [CLI](../../crates/gnap-conformance/README.md) polls without a finish callback. This leaves C.1 open.
 
 ### Discovery and the first protected read
 
-The [client discovery tests](../../crates/gnap-client/tests/discovery.rs) check the configured endpoint and metadata. The [resource-first journey](../../crates/gnap-conformance/tests/rs_first.rs) uses a registration reference in a challenge and a grant. Its simulated resource allows a read, denies a write and refuses a read after revocation. A separate outage case returns 503.
+The [client discovery tests](../../crates/gnap-client/tests/discovery.rs) check the configured endpoint and metadata. The [resource-first journey](../../crates/gnap-conformance/tests/rs_first.rs) uses a registration reference in a challenge and a grant. It allows a read, denies a write and refuses reads after revocation. An outage gives 503.
 
-This journey uses the same SDK for all roles. The [profile notes](../support-matrix.md#starting-at-a-protected-resource) explain the trust configuration, exact URI comparison and limits of the example route.
+All roles use this SDK. The [profile notes](../support-matrix.md#starting-at-a-protected-resource) explain the trust configuration, exact URI comparison and limits of the example route.
 
 ## Appendix C checklist
 
@@ -109,7 +109,7 @@ The [identity profile](../subject-assertions.md) uses local conventions for audi
 
 ## Security and privacy review
 
-The BCP 14 inventory alone cannot tell you whether a deployment handles these risks. Use [RFC 9635 §§11–12](https://www.rfc-editor.org/rfc/rfc9635.html#section-11) and [RFC 9767 §§6–7](https://www.rfc-editor.org/rfc/rfc9767.html#section-6) alongside the matrix.
+Review deployment risks separately. Use [RFC 9635 §§11–12](https://www.rfc-editor.org/rfc/rfc9635.html#section-11) and [RFC 9767 §§6–7](https://www.rfc-editor.org/rfc/rfc9767.html#section-6) alongside the matrix.
 
 | Sections | Review question | Work |
 | --- | --- | --- |
