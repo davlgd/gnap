@@ -403,11 +403,54 @@ impl InteractionNotices {
     }
 }
 
+const UNMANAGED: &str = "The token has no management API. The scenario sent no token DELETE. The token may remain active.";
+
+enum TokenCleanup {
+    OutsideProfile,
+    RepeatedSecond,
+    Attempt(Outcome),
+}
+
+impl TokenCleanup {
+    const fn finding(self, expired: bool) -> Finding {
+        let outcome = match self {
+            Self::Attempt(outcome) => outcome,
+            _ => Outcome::Inconclusive,
+        };
+        let detail = match (self, expired) {
+            (Self::OutsideProfile, true) => {
+                "The management URI is outside the scenario's profile. The last token accepted by the client has expired."
+            }
+            (Self::OutsideProfile, false) => {
+                "The management URI is outside the scenario's profile. The token may remain active."
+            }
+            (Self::RepeatedSecond, true) => {
+                "The clock rollback prevented a fresh proof. The last token accepted by the client has expired."
+            }
+            (Self::RepeatedSecond, false) => {
+                "The clock rollback prevented a fresh proof. The token may remain active."
+            }
+            (Self::Attempt(Outcome::Passed), _) => {
+                "The AS confirmed token revocation with HTTP 204."
+            }
+            (Self::Attempt(_), true) => {
+                "The scenario couldn't confirm token revocation. The last token accepted by the client has expired."
+            }
+            (Self::Attempt(_), false) => {
+                "The scenario couldn't confirm token revocation. The token may remain active."
+            }
+        };
+        finding("token-cleanup", outcome, REVOCATION, detail)
+    }
+}
+
 /// What a resource read observed.
 enum Read {
     NotRequested,
     NoPresentationKey,
     Unavailable,
+    Expired,
+    LateAcceptance,
     Status(u16),
 }
 
@@ -580,67 +623,48 @@ impl<T: HttpTransport> Run<'_, T> {
             )
     }
 
-    /// Recheck the lifetime after cleanup has spent its actual wait.
-    /// The normal revocation step reports its own outcome if it ran.
-    fn report_unmanaged(&mut self) {
-        if self.last_revocation.get().is_none()
-            && self
-                .token
-                .as_ref()
-                .is_some_and(|held| held.management.is_none() && !held.lifetime_elapsed(self.clock))
-        {
-            self.push(
-                "token-cleanup",
-                Outcome::Inconclusive,
-                REVOCATION,
-                "The token has no management API. The scenario sent no token DELETE. The token may remain active.",
-            );
+    /// Revoke a token still held after the scenario's own attempt. Defer
+    /// the lifetime assessment until the grant exchange has also finished.
+    fn cleanup_token(&mut self) -> TokenCleanup {
+        let retry_at = self.clock.now();
+        if self.management_refused.delete {
+            TokenCleanup::OutsideProfile
+        } else if self.last_revocation.get().is_some_and(|at| retry_at <= at) {
+            // Reusing the previous proof second could repeat its replay identity.
+            TokenCleanup::RepeatedSecond
+        } else {
+            TokenCleanup::Attempt(judged(&self.session.revoke_token(None, retry_at)))
         }
     }
 
-    /// Revoke a token still held after the scenario's own attempt.
-    fn cleanup_token(&mut self) {
-        // A retry signed at the second of the revocation it retries would repeat
-        // its proof: when the wall clock went back too far to wait it out, the
-        // scenario doesn't send it.
-        let retry_at = self.clock.now();
-        // The wait for the grant may have outlasted the token.
-        let expired = || {
-            self.token
-                .as_ref()
-                .is_some_and(|held| held.lifetime_elapsed(self.clock))
-        };
-        let repeats = self.last_revocation.get().is_some_and(|at| retry_at <= at);
-        let (outcome, detail) = if self.management_refused.delete {
-            (
-                Outcome::Inconclusive,
-                if expired() {
-                    "The management URI is outside the scenario's profile. The last token accepted by the client had already expired."
-                } else {
-                    "The management URI is outside the scenario's profile. The token may remain active."
-                },
-            )
-        } else if repeats {
-            (
-                Outcome::Inconclusive,
-                if expired() {
-                    "The clock rollback prevented a fresh proof. The last token accepted by the client has expired."
-                } else {
-                    "The clock rollback prevented a fresh proof. The token may remain active."
-                },
-            )
-        } else {
-            let revoked = self.session.revoke_token(None, retry_at);
-            let detail = if revoked.is_ok() {
-                "The AS confirmed token revocation with HTTP 204."
-            } else if expired() {
-                "The scenario couldn't confirm token revocation. The last token accepted by the client had already expired."
-            } else {
-                "The scenario couldn't confirm token revocation. The token may remain active."
-            };
-            (judged(&revoked), detail)
-        };
-        self.push("token-cleanup", outcome, REVOCATION, detail);
+    fn report_token(&mut self, cleanup: Option<TokenCleanup>) {
+        let Some(held) = &self.token else { return };
+        let expired = held.lifetime_elapsed(self.clock);
+        if let Some(result) = cleanup {
+            self.findings.push(result.finding(expired));
+        } else if held.management.is_none() {
+            if self.last_revocation.get().is_some() {
+                // Keep one finding in its original place in the report.
+                if let Some(step) = self
+                    .findings
+                    .iter_mut()
+                    .find(|f| f.id == "token-revocation")
+                {
+                    step.detail = if expired {
+                        "The token has no management API. The scenario sent no token DELETE. The advertised lifetime has expired."
+                    } else {
+                        UNMANAGED
+                    };
+                }
+            } else if !expired {
+                self.push(
+                    "token-cleanup",
+                    Outcome::Inconclusive,
+                    REVOCATION,
+                    UNMANAGED,
+                );
+            }
+        }
     }
 
     /// Remember even a token received after the presentation cutoff.
@@ -694,8 +718,11 @@ impl<T: HttpTransport> Run<'_, T> {
         let now = self.clock.now();
         // A wall clock set back would repeat a second the resource saw, and
         // the wait may outlast the token.
-        if now <= after || !held.presentable(self.clock) {
+        if now <= after {
             return Read::Unavailable;
+        }
+        if !held.presentable(self.clock) {
+            return Read::Expired;
         }
         self.last_read.set(now);
         let request = HttpRequest::new("GET", resource.as_str());
@@ -705,12 +732,20 @@ impl<T: HttpTransport> Run<'_, T> {
                 sign_jose_request(request, method, key.as_ref(), Some(token), now)
             }
         };
-        signed
-            .ok()
-            .filter(|_| held.presentable(self.clock))
-            .and_then(|signed| transport.send(signed).ok())
-            .filter(|_| held.presentable(self.clock))
-            .map_or(Read::Unavailable, |response| Read::Status(response.status))
+        let Ok(signed) = signed else {
+            return Read::Unavailable;
+        };
+        if !held.presentable(self.clock) {
+            return Read::Expired;
+        }
+        match transport.send(signed) {
+            Err(_) => Read::Unavailable,
+            Ok(response) if held.presentable(self.clock) => Read::Status(response.status),
+            // Expiration can account for a refusal, but it can't explain a
+            // successful read sent after the AS confirmed revocation.
+            Ok(response) if (200..=299).contains(&response.status) => Read::LateAcceptance,
+            Ok(_) => Read::Expired,
+        }
     }
 
     /// Reads the resource with `token` and `key`, expecting it accepted, and
@@ -729,6 +764,10 @@ impl<T: HttpTransport> Run<'_, T> {
                 "The resource didn't accept the token with a 2xx response.",
             ),
             Read::Unavailable => (
+                Outcome::Inconclusive,
+                "The scenario couldn't complete the resource exchange. Check the proof clock, signing and transport.",
+            ),
+            Read::Expired | Read::LateAcceptance => (
                 Outcome::Inconclusive,
                 "The scenario couldn't obtain a usable resource response within the token's presentation window.",
             ),
@@ -1144,11 +1183,8 @@ pub fn lifecycle<T: HttpTransport>(
         REVOCATION,
         match &revoked {
             Ok(()) => "The AS confirmed token revocation with HTTP 204.",
-            Err(ClientError::Usage(_)) if run.token.as_ref().is_some_and(|held| held.lifetime_elapsed(clock)) => {
-                "The client couldn't use a token management API. The scenario sent no token DELETE. The last token accepted by the client had already expired."
-            }
             Err(ClientError::Usage(_)) => {
-                "The client couldn't use a token management API. The scenario sent no token DELETE. The token may remain active."
+                "The client couldn't use a token management API. The scenario sent no token DELETE."
             }
             Err(_) => "The scenario couldn't confirm token revocation at this step.",
         },
@@ -1169,7 +1205,7 @@ pub fn lifecycle<T: HttpTransport>(
                 Outcome::Passed,
                 "The resource refused the revoked token with 401 or 403 after accepting the same token and key.",
             ),
-            Read::Status(200..=299) => (
+            Read::Status(200..=299) | Read::LateAcceptance => (
                 Outcome::Failed,
                 "The resource returned 2xx after confirmed revocation.",
             ),
@@ -1178,6 +1214,10 @@ pub fn lifecycle<T: HttpTransport>(
                 "The resource status after revocation established neither acceptance nor refusal.",
             ),
             Read::Unavailable => (
+                Outcome::Inconclusive,
+                "The scenario couldn't complete the resource exchange after revocation. Check the proof clock, signing and transport.",
+            ),
+            Read::Expired => (
                 Outcome::Inconclusive,
                 "The scenario couldn't obtain a usable response after revocation within the token's presentation window.",
             ),
@@ -1238,9 +1278,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
             run.clock.pause(run.clock.now().saturating_add(1));
         }
     }
-    if managed {
-        run.cleanup_token();
-    }
+    let token_cleanup = managed.then(|| run.cleanup_token());
     if let Some(wait) = continuation {
         // Token cleanup may itself have taken the remainder of the wait.
         let revoke_at = run.clock.now();
@@ -1280,7 +1318,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
              ended the negotiation.",
         );
     }
-    run.report_unmanaged();
+    run.report_token(token_cleanup);
     Report::scenario(
         &run.plan.endpoint,
         started,
