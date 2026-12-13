@@ -610,6 +610,62 @@ fn cleanup_revokes_a_token_the_scenario_still_holds() {
     assert!(cleanup[0] > first, "{sent:?}");
 }
 
+/// Cleanup waits only for the remaining delay. A long wait never prevents
+/// token revocation or makes the report claim a grant DELETE was sent.
+#[test]
+fn cleanup_reports_when_the_continuation_wait_outlasts_its_budget() {
+    let limit = scenario::CLEANUP_WAIT;
+    for (wait, resource, fits) in [
+        (limit, false, true),
+        (limit + 1, false, false),
+        (limit + 1, true, true),
+    ] {
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let change_wait = |request: &HttpRequest, forward: &dyn Fn() -> HttpResponse| {
+            let response = forward();
+            if request.method == "POST" && request.url == GRANT {
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                body["continue"]["wait"] = wait.into();
+                return json_answer(200, &body);
+            }
+            response
+        };
+        let (report, sent) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("httpsig", "EdDSA", resource, false),
+            &|_| {},
+            live_tokens,
+            &change_wait,
+        );
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "grant-revocation")
+            .unwrap();
+        assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+        let grant_delete = sent.iter().find(|(method, uri, _)| {
+            method == "DELETE" && uri.starts_with("https://as.example/continue")
+        });
+        if fits {
+            assert_eq!(finding.outcome, Outcome::Passed, "{}", report.text());
+            assert_eq!(grant_delete.unwrap().2, 1_700_000_000 + wait);
+            assert_eq!(report.exit_code(), 0);
+        } else {
+            assert!(grant_delete.is_none());
+            assert_eq!(clock.now(), 1_700_000_000 + limit);
+            assert_eq!(finding.outcome, Outcome::Inconclusive);
+            assert!(
+                finding.detail.contains("no grant DELETE"),
+                "{}",
+                finding.detail
+            );
+            assert!(finding.detail.contains("wait"));
+            assert_eq!(report.exit_code(), 2);
+        }
+    }
+}
+
 /// Without a continuation API, which RFC 9635 allows, there is no grant to
 /// revoke: the scenario says so without failing or turning inconclusive.
 #[test]

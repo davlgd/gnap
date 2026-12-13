@@ -298,9 +298,7 @@ fn showable(link: &str, local: bool) -> bool {
         return false;
     };
     let loopback = local && url.scheme() == "http" && crate::net::loopback(&url);
-    url.username().is_empty()
-        && url.password().is_none()
-        && (url.scheme() == "https" || loopback)
+    url.username().is_empty() && url.password().is_none() && (url.scheme() == "https" || loopback)
 }
 
 /// A token the scenario holds: its value, its key, and when it expires.
@@ -347,7 +345,7 @@ struct Run<'a, T: HttpTransport> {
     findings: Vec<Finding>,
     /// The token the scenario presents, and the key that presents it.
     token: Option<Held>,
-    /// When the last continuation answer arrived, which its wait counts from.
+    /// Monotonic time at receipt of the current continuation.
     continued_at: u64,
     /// Whether the AS answered the grant request, so that it may hold state
     /// the scenario has to clean up.
@@ -515,7 +513,7 @@ pub fn lifecycle<T: HttpTransport>(
         clock,
         findings: Vec::new(),
         token: None,
-        continued_at: started,
+        continued_at: clock.elapsed(),
         obtained: false,
         current: Arc::clone(&key),
         last_read: std::cell::Cell::new(0),
@@ -556,7 +554,7 @@ pub fn lifecycle<T: HttpTransport>(
     }
     let issued_at = clock.now();
     let result = run.session.start(&request, issued_at);
-    run.continued_at = clock.now();
+    run.continued_at = clock.elapsed();
     run.obtained = result.is_ok();
     run.admit_held();
     let mut approved_at = clock.now();
@@ -621,7 +619,9 @@ pub fn lifecycle<T: HttpTransport>(
             return finish(run, transport, started);
         }
         let polled = run.session.continue_grant(clock.now());
-        run.continued_at = clock.now();
+        if polled.is_ok() {
+            run.continued_at = clock.elapsed();
+        }
         run.admit_held();
         match polled {
             Ok(Step::Approved(response)) => {
@@ -898,7 +898,8 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
             .max(run.last_revocation.get().unwrap_or(0))
             .saturating_add(1);
         let ready = continuation.map_or(fresh, |wait| {
-            fresh.max(run.continued_at.saturating_add(wait))
+            let elapsed = run.clock.elapsed().saturating_sub(run.continued_at);
+            fresh.max(now.saturating_add(wait.saturating_sub(elapsed)))
         });
         run.clock.pause(ready.min(now.saturating_add(CLEANUP_WAIT)));
     }
@@ -925,15 +926,23 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
              within the budget reserved for cleanup.",
         );
     }
-    if run.session.continuation().is_some() {
-        let revoked = run.session.revoke_grant(run.clock.now());
-        run.push(
-            "grant-revocation",
-            judged(&revoked),
-            GRANT_REVOCATION,
-            "The scenario revoked its grant through the continuation API with 204, within a \
-             budget reserved for cleanup. If an answer was lost, the grant may remain at the AS.",
-        );
+    if let Some(wait) = continuation {
+        // Token cleanup may itself have taken the remainder of the wait.
+        let (outcome, detail) = if run.clock.elapsed().saturating_sub(run.continued_at) < wait {
+            (
+                Outcome::Inconclusive,
+                "The continuation wait exceeded the cleanup budget. The scenario sent no grant DELETE. The grant may remain active at the AS.",
+            )
+        } else {
+            let revoked = run.session.revoke_grant(run.clock.now());
+            let detail = if revoked.is_ok() {
+                "The AS confirmed grant revocation with HTTP 204."
+            } else {
+                "The scenario couldn't confirm grant revocation. The grant may remain active at the AS."
+            };
+            (judged(&revoked), detail)
+        };
+        run.push("grant-revocation", outcome, GRANT_REVOCATION, detail);
     } else if run.obtained {
         run.push(
             "grant-revocation",
