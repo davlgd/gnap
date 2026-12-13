@@ -168,7 +168,7 @@ pub trait Clock {
     fn now(&self) -> u64;
     /// Waits until `at`, and returns `false` if the operator interrupted.
     fn sleep_until(&self, at: u64) -> bool;
-    /// Waits for a polling delay in seconds. Return false on interruption.
+    /// Waits for a polling or resource delay in seconds. Return false on interruption.
     /// The default targets a whole Unix second, which can wake early.
     /// Override this with an interruptible monotonic timer for full delays.
     fn sleep_for(&self, seconds: u64) -> bool {
@@ -673,9 +673,9 @@ impl<T: HttpTransport> Run<'_, T> {
         };
         let after = after.max(self.last_read.get());
         let fresh = after.saturating_add(1);
-        if fresh.saturating_sub(self.clock.now()) > FRESH_PROOF_WAIT
-            || !self.clock.sleep_until(fresh)
-        {
+        // A second wall-clock read inside an absolute wait could undo the cap.
+        let delay = fresh.saturating_sub(self.clock.now());
+        if delay > FRESH_PROOF_WAIT || !self.clock.sleep_for(delay) {
             return Read::Unavailable;
         }
         let now = self.clock.now();

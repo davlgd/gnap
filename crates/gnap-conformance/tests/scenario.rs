@@ -1370,6 +1370,8 @@ struct Jumping {
     jumped: Cell<bool>,
     jump: i64,
     timer_error: i64,
+    // A wall-clock change between checking a deadline and arming the timer.
+    before_timer: Cell<u64>,
 }
 
 impl Jumping {
@@ -1381,6 +1383,7 @@ impl Jumping {
             jumped: Cell::new(false),
             jump,
             timer_error: 0,
+            before_timer: Cell::new(0),
         }
     }
 }
@@ -1389,10 +1392,11 @@ impl Clock for Jumping {
         self.now.get()
     }
     fn sleep_until(&self, at: u64) -> bool {
-        self.pause(at);
-        true
+        self.now.set(self.now() - self.before_timer.replace(0));
+        self.sleep_for(at.saturating_sub(self.now()))
     }
     fn sleep_for(&self, seconds: u64) -> bool {
+        self.now.set(self.now() - self.before_timer.replace(0));
         self.pause(self.now() + seconds);
         self.elapsed
             .set(self.elapsed().saturating_add_signed(self.timer_error));
@@ -3682,4 +3686,64 @@ fn whole_second_clocks_round_a_partial_wait_up() {
     let clock = Virtual(Cell::new(0));
     assert!(clock.sleep_duration(std::time::Duration::from_millis(750)));
     assert_eq!(clock.now(), 1);
+}
+
+#[test]
+fn the_resource_wait_is_bounded_even_if_wall_time_changes_while_arming_it() {
+    for rollback in [0, 20] {
+        let clock = Jumping::by(0);
+        clock.before_timer.set(rollback);
+        let rotation = Cell::new(None);
+        let (report, _) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("httpsig", "EdDSA", true, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method == "POST" && request.url.contains("/manage/") {
+                    rotation.set(Some(clock.elapsed()));
+                }
+                forward()
+            },
+        );
+        assert_eq!(rotation.get(), Some(1), "rollback {rollback}");
+        let expected = if rollback == 0 {
+            Outcome::Passed
+        } else {
+            Outcome::Inconclusive
+        };
+        assert_eq!(outcome(&report, "resource-access"), Some(expected));
+        assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+        // A 20-second step also exceeds the separate grant cleanup budget.
+        assert_eq!(outcome(&report, "grant-revocation"), Some(expected));
+    }
+}
+
+#[test]
+fn a_resource_proof_can_wait_at_most_five_seconds_for_a_fresh_timestamp() {
+    for (rollback, expected) in [(4, Outcome::Passed), (5, Outcome::Inconclusive)] {
+        let clock = Jumping::by(0);
+        let first = Cell::new(true);
+        let (report, _) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("httpsig", "EdDSA", true, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.url == RESOURCE && first.replace(false) {
+                    clock.now.set(clock.now() - rollback);
+                }
+                response
+            },
+        );
+        assert_eq!(outcome(&report, "resource-access"), Some(Outcome::Passed));
+        assert_eq!(
+            outcome(&report, "resource-access-before-revocation"),
+            Some(expected),
+            "rollback {rollback}"
+        );
+    }
 }
