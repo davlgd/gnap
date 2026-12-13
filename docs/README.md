@@ -34,6 +34,8 @@ The root [README](../README.md#try-the-applications) links to the hosted instanc
 
 ## Support and evidence
 
+The [0.2.2 GNAP audit](gnap-audit/README.md) maps RFC requirements to roles, engineering tasks and proposed releases.
+
 The [support matrix](support-matrix.md) lists each capability with its state and limits. The [evidence ledger](../conformance/README.md) keeps the RFC source text and maps reviewed observations to it; its [report](../conformance/REPORT.md) is not a conformance score.
 
 ## Dated records

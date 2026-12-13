@@ -1,0 +1,23 @@
+
+running 1 test
+audit_repeated_flag --- FAILED
+
+failures:
+
+---- audit_repeated_flag stdout ----
+flags=[] status=200 error=null calls=1
+flags=["bearer","bearer"] status=400 error={"code":"invalid_request","description":"access_token.flags: `bearer` appears more than once; a flag MUST NOT be repeated (RFC 9635 §2.1.1 -> invalid_flag) at line 1 column 63"} calls=0
+
+thread 'audit_repeated_flag' (168868565) panicked at crates/gnap-as/tests/multiple_tokens.rs:508:13:
+assertion `left == right` failed
+  left: String("invalid_request")
+ right: "invalid_flag"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    audit_repeated_flag
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.17s
+
+error: test failed, to rerun pass `-p gnap-as --test multiple_tokens`
