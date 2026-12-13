@@ -94,6 +94,9 @@ class SdkExportTests(unittest.TestCase):
         self.assertIn("private output", receipt.read_text(encoding="utf-8"))
         self.assertNotIn("private output", self.diagnostic)
         self.assertEqual(self.cargo.call_count, 5)
+        self.assertEqual(self.versions.call_count, 2)
+        for call in self.cargo.call_args_list + self.versions.call_args_list:
+            self.assertIsNone(call.kwargs["stderr"])
         self.command("--verify", path, failure=message)
         self.assertNotIn("private output", self.diagnostic)
         self.assertEqual(self.cargo.call_count, 5)
