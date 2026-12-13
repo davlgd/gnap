@@ -6,6 +6,14 @@
 
 If a rotation might have succeeded without a usable answer, the report warns about a possible replacement. Check its status at the authorization server even if the previous token has expired.
 
+The CLI rejects missing or empty option values before connecting. Use `--access=--rotate-key` to request a right with the same spelling as an option. The terminal profile lists the checks requested. Grant details describe the actual response, and an approval without the requested token leaves the lifecycle inconclusive.
+
+Resource checks require a presentation key known to the session. A bearer token or an unresolved binding leaves requested reads inconclusive. The scenario still tries the management and cleanup operations available to it.
+
+The CLI counts time spent showing an interaction toward the next poll. Resource proof waits use a bounded relative delay. For custom clocks, the new `Clock::precise_poll_timing` defaults to false to preserve full waits with whole-second readings. The new `Clock::sleep_duration` rounds up and calls `sleep_for` by default.
+
+To credit elapsed time, provide precise monotonic `elapsed_duration` readings and return true from `precise_poll_timing`. Override `sleep_duration` for fractional delays and `sleep_for` for whole seconds with interruptible monotonic timers.
+
 ## 0.2.1
 
 `gnap-conformance` rejects lifecycle options on `discover` and `probe`. If it can't write the report, it exits with 2. An inconclusive check also gives 2 unless another check failed. Interaction links must use visible ASCII without spaces.
