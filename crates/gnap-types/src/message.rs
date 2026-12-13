@@ -44,20 +44,74 @@ pub struct GrantRequest {
     pub interact: Option<InteractRequest>,
 
     /// Extension fields, kept as they are (Appendix D).
-    #[serde(flatten, serialize_with = "request_extensions")]
+    #[serde(
+        flatten,
+        serialize_with = "request_extensions",
+        deserialize_with = "grant_extensions"
+    )]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
-// A manually assembled extension must not bypass TokenRequest's flag checks,
-// even when the typed field is absent.
+fn grant_extensions<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<serde_json::Map<String, serde_json::Value>, D::Error> {
+    let extra = serde_json::Map::deserialize(deserializer)?;
+    if extra.contains_key("interact_ref") {
+        return Err(de::Error::custom(
+            "interact_ref belongs on a continuation request",
+        ));
+    }
+    Ok(extra)
+}
+
+// Keep extensions separate from typed fields even when a caller leaves
+// a field unset. Only a continuation can carry an interaction reference.
 fn request_extensions<S: serde::Serializer>(
     extra: &serde_json::Map<String, serde_json::Value>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    if extra.contains_key("access_token") {
-        return Err(serde::ser::Error::custom(
-            "access_token must use the typed request field",
-        ));
+    serialize_extensions(
+        extra,
+        serializer,
+        &[
+            "access_token",
+            "client",
+            "subject",
+            "user",
+            "interact",
+            "existing_access_token",
+            "interact_ref",
+        ],
+    )
+}
+
+fn response_extensions<S: serde::Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serialize_extensions(
+        extra,
+        serializer,
+        &[
+            "continue",
+            "access_token",
+            "interact",
+            "subject",
+            "instance_id",
+            "error",
+        ],
+    )
+}
+
+pub(crate) fn serialize_extensions<S: serde::Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+    reserved: &[&str],
+) -> Result<S::Ok, S::Error> {
+    if let Some(name) = extra.keys().find(|name| reserved.contains(&name.as_str())) {
+        return Err(serde::ser::Error::custom(format!(
+            "{name} cannot be supplied through extensions",
+        )));
     }
     extra.serialize(serializer)
 }
@@ -112,12 +166,22 @@ pub struct GrantResponse {
     pub instance_id: Option<String>,
 
     /// The error, if any (§3.6).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present_error"
+    )]
     pub error: Option<GnapError>,
 
     /// Extension fields, kept as they are.
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "response_extensions")]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn present_error<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<GnapError>, D::Error> {
+    GnapError::deserialize(deserializer).map(Some)
 }
 
 /// What is needed to continue the request (§3.1).
@@ -137,8 +201,15 @@ pub struct Continue {
     pub wait: Option<u64>,
 
     /// Extension fields, kept as they are.
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "continuation_extensions")]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn continuation_extensions<S: serde::Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serialize_extensions(extra, serializer, &["uri", "access_token", "wait"])
 }
 
 impl Continue {
@@ -246,6 +317,11 @@ impl<'de> Deserialize<'de> for ContinueRequest {
         }
 
         let raw = Raw::deserialize(deserializer)?;
+        if raw.extra.contains_key("existing_access_token") {
+            return Err(de::Error::custom(
+                "existing_access_token belongs on the initial derivation request",
+            ));
+        }
         if raw.extra.contains_key("client") {
             return Err(de::Error::custom(
                 "a continuation request carries `client`; the client instance MUST NOT \

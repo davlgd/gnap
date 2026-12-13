@@ -1028,3 +1028,169 @@ fn constructed_parameters_cannot_shadow_the_proof_method() {
         "{refusal}"
     );
 }
+
+/// The grant profile only sends token arrays for one or more issued tokens (§3.2.2).
+#[test]
+fn response_lists_require_one_or_more_distinct_labels_in_both_directions() {
+    assert!(
+        serde_json::from_str::<AccessTokenResponse>("[]")
+            .unwrap_err()
+            .to_string()
+            .contains("empty")
+    );
+    let mut list: AccessTokenResponse =
+        serde_json::from_str(r#"[{"label":"one","value":"AAA"}]"#).unwrap();
+    let value = serde_json::to_value(&list).unwrap();
+    assert!(value.is_array());
+    assert_eq!(
+        serde_json::from_value::<AccessTokenResponse>(value).unwrap(),
+        list
+    );
+    let mut second = list.tokens[0].clone();
+    second.value = TokenValue::new("BBB").unwrap();
+    list.tokens.push(second);
+    assert!(
+        serde_json::to_value(&list)
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate label")
+    );
+    list.tokens[1].label = None;
+    assert!(
+        serde_json::to_value(&list)
+            .unwrap_err()
+            .to_string()
+            .contains("label")
+    );
+    list.tokens[1].label = Some("two".into());
+    assert!(serde_json::to_value(&list).is_ok());
+    list.cardinality = Cardinality::Single;
+    assert!(
+        serde_json::to_value(&list)
+            .unwrap_err()
+            .to_string()
+            .contains("Single")
+    );
+    list.cardinality = Cardinality::Multiple;
+    list.tokens.clear();
+    assert!(
+        serde_json::to_value(&list)
+            .unwrap_err()
+            .to_string()
+            .contains("empty")
+    );
+}
+
+/// An explicit null is neither of the error representations in §3.6.
+#[test]
+fn error_is_either_absent_or_a_gnap_error() {
+    assert!(serde_json::from_str::<GrantResponse>(r#"{"error":null}"#).is_err());
+    assert!(
+        serde_json::from_str::<GrantResponse>("{}")
+            .unwrap()
+            .error
+            .is_none()
+    );
+    assert!(
+        serde_json::from_str::<GrantResponse>(r#"{"error":"request_denied"}"#)
+            .unwrap()
+            .error
+            .is_some()
+    );
+}
+
+/// Only the typed fields can describe an issued token or a grant result (§3).
+#[test]
+fn response_extensions_preserve_custom_fields_without_overwriting_typed_values() {
+    let mut grant: GrantResponse = serde_json::from_str(r#"{"custom":"extension","access_token":[{"value":"AAA","label":"one"},{"value":"BBB","label":"two","custom":"kept"}]}"#).unwrap();
+    let value = serde_json::to_value(&grant).unwrap();
+    assert_eq!(value["custom"], "extension");
+    assert_eq!(value["access_token"][1]["custom"], "kept");
+    assert_eq!(
+        serde_json::from_slice::<GrantResponse>(&serde_json::to_vec(&grant).unwrap()).unwrap(),
+        grant
+    );
+    for field in [
+        "label",
+        "value",
+        "access",
+        "manage",
+        "key",
+        "expires_in",
+        "flags",
+    ] {
+        let mut tokens = grant.access_token.clone().unwrap();
+        tokens.tokens[1]
+            .extra
+            .insert(field.to_owned(), "one".into());
+        assert!(serde_json::to_value(&tokens).is_err(), "{field}");
+        assert!(serde_json::to_vec(&tokens).is_err(), "{field}");
+    }
+    grant.access_token = None;
+    for field in [
+        "access_token",
+        "continue",
+        "interact",
+        "subject",
+        "instance_id",
+        "error",
+    ] {
+        grant.extra.insert(field.to_owned(), serde_json::json!([]));
+        assert!(serde_json::to_value(&grant).is_err(), "{field}");
+        assert!(serde_json::to_vec(&grant).is_err(), "{field}");
+        grant.extra.remove(field);
+    }
+}
+
+/// Continuation and bound token extensions cannot replace protocol fields (§3.1).
+#[test]
+fn continuation_extensions_preserve_custom_fields_without_overwriting_typed_values() {
+    let value = serde_json::json!({
+        "uri": "https://as.example/continue",
+        "wait": 5,
+        "custom": "kept",
+        "access_token": {"value":"AAA", "custom":true}
+    });
+    let continuation: Continue = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&continuation).unwrap(), value);
+    assert_eq!(
+        serde_json::from_slice::<Continue>(&serde_json::to_vec(&continuation).unwrap()).unwrap(),
+        continuation
+    );
+    for field in ["uri", "access_token", "wait"] {
+        let mut bad = continuation.clone();
+        bad.extra.insert(field.to_owned(), 0.into());
+        assert!(serde_json::to_value(&bad).is_err(), "{field}");
+        assert!(serde_json::to_vec(&bad).is_err(), "{field}");
+    }
+    for field in ["value", "flags", "key", "manage"] {
+        let mut bad = continuation.clone();
+        bad.access_token.extra.insert(field.to_owned(), 0.into());
+        assert!(serde_json::to_value(&bad).is_err(), "{field}");
+        assert!(serde_json::to_vec(&bad).is_err(), "{field}");
+    }
+}
+
+/// Constructed continuation and management tokens obey §3.1 on the wire.
+#[test]
+fn bound_token_serialization_checks_the_wire_names_of_flags() {
+    use AccessTokenFlag::{Bearer, Durable, Unregistered};
+    use gnap_types::token::BoundToken;
+
+    let mut token: BoundToken = serde_json::from_str(r#"{"value":"ABC"}"#).unwrap();
+    for flags in [
+        vec![Bearer],
+        vec![Durable, Unregistered("bearer".into())],
+        vec![Durable, Durable],
+        vec![Durable, Unregistered("durable".into())],
+    ] {
+        token.flags = flags;
+        assert!(serde_json::to_value(&token).is_err(), "{:?}", token.flags);
+        assert!(serde_json::to_vec(&token).is_err(), "{:?}", token.flags);
+    }
+    token.flags = vec![Durable, Unregistered("custom".into())];
+    assert_eq!(
+        serde_json::from_slice::<BoundToken>(&serde_json::to_vec(&token).unwrap()).unwrap(),
+        token
+    );
+}

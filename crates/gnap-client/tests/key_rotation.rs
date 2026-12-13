@@ -826,3 +826,58 @@ fn unusable_answers_leave_the_token_and_its_key_alone() {
         1_120
     ));
 }
+
+#[test]
+fn an_unconfirmed_grant_deletion_keeps_the_rotated_signer() {
+    let sk = signer();
+    let new = Arc::new(replacement());
+    let key = presented(&new);
+    let response = rebound(REBOUND, Some(serde_json::to_value(&key).unwrap()), "R2");
+    let server = FakeAs::with(vec![&managed(true), &response, &managed(false), ""]);
+    let mut session = Session::new(&server, &sk, ENDPOINT);
+    session.start(&request(), 1000).unwrap();
+    session.rotate_key(None, new, &key, 1010).unwrap();
+    assert_eq!(session.signer_for(None).unwrap().key_id(), "rotated-1");
+    let before = session.continuation().cloned();
+    let result = session.revoke_grant(1020);
+    assert!(matches!(result, Err(ClientError::Protocol(reason)) if reason.contains("204")));
+    assert_eq!(server.seen.borrow()[2].method, "DELETE");
+    assert_eq!(session.continuation(), before.as_ref());
+    assert_eq!(
+        session.usable_tokens(1020).unwrap()[0].value.as_str(),
+        REBOUND
+    );
+    assert_eq!(session.signer_for(None).unwrap().key_id(), "rotated-1");
+    session.revoke_grant(1030).unwrap();
+    assert!(session.signer_for(None).is_err());
+}
+
+#[test]
+fn a_terminal_grant_error_keeps_the_rotated_signer() {
+    let sk = signer();
+    for method in ["POST", "PATCH", "DELETE"] {
+        let new = Arc::new(replacement());
+        let key = presented(&new);
+        let response = rebound(REBOUND, Some(serde_json::to_value(&key).unwrap()), "R2");
+        let server = FakeAs::with(vec![&managed(true), &response]);
+        server.push(400, vec![], r#"{"error":"request_denied"}"#);
+        let mut session = Session::new(&server, &sk, ENDPOINT);
+        session.start(&request(), 1000).unwrap();
+        session.rotate_key(None, new, &key, 1010).unwrap();
+        let result = match method {
+            "POST" => session.continue_grant(1020).map(drop),
+            "PATCH" => session
+                .modify_grant(&ContinueRequest::default(), 1020)
+                .map(drop),
+            _ => session.revoke_grant(1020),
+        };
+        assert!(matches!(result, Err(ClientError::Server(_))), "{method}");
+        assert_eq!(server.last().method, method);
+        assert!(session.continuation().is_none());
+        assert_eq!(
+            session.usable_tokens(1020).unwrap()[0].value.as_str(),
+            REBOUND
+        );
+        assert_eq!(session.signer_for(None).unwrap().key_id(), "rotated-1");
+    }
+}

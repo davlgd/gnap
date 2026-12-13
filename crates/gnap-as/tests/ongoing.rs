@@ -673,3 +673,126 @@ fn replacing_pending_interaction_invalidates_the_old_handle_and_callback() {
     assert!(!snapshot.aggregate.record.interaction_completed);
     assert!(snapshot.aggregate.record.interact_ref.is_none());
 }
+
+fn assert_closed(server: &Server, continuation: &TokenValue, id: GrantId, revoked: bool) {
+    let saved = || {
+        server
+            .storage()
+            .lookup(GrantSelector::Id(id))
+            .unwrap()
+            .unwrap()
+    };
+    let terminal = saved();
+    assert_eq!(terminal.aggregate.record.grant.state(), State::Finalized);
+    assert_eq!(terminal.aggregate.revoked, revoked);
+    assert!(terminal.aggregate.record.continuation_token.is_none());
+    assert!(terminal.aggregate.record.interact_handle.is_none());
+    for method in ["POST", "PATCH", "DELETE"] {
+        let body = (method == "PATCH").then(|| serde_json::to_vec(&patch()).unwrap());
+        let reply = call(server, method, CONTINUE, continuation, body, 1_020);
+        assert_eq!(reply.status, 400);
+        let response: GrantResponse = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(
+            response.error.unwrap().code,
+            gnap_registry::ErrorCode::InvalidContinuation
+        );
+        assert!(response.r#continue.is_none());
+        assert_eq!(saved().revision, terminal.revision);
+    }
+}
+
+#[test]
+fn too_fast_on_an_approved_grant_closes_only_continuation() {
+    for method in ["POST", "PATCH", "DELETE"] {
+        let (server, control) = server();
+        let key = signer();
+        let transport = Direct {
+            server: &server,
+            now: Cell::new(1_000),
+        };
+        let mut client = Session::new(&transport, &key, GRANT);
+        client.start(&request(), 1_000).unwrap();
+        let old = held(&client, 1_000);
+        let continuation = client.continuation().unwrap().access_token.value.clone();
+        let id = server
+            .storage()
+            .lookup(GrantSelector::AccessToken(old.value.as_str()))
+            .unwrap()
+            .unwrap()
+            .id;
+        transport.now.set(1_001);
+        let result = match method {
+            "POST" => client.continue_grant(1_005).map(drop),
+            "PATCH" => client.modify_grant(&patch(), 1_005).map(drop),
+            _ => client.revoke_grant(1_005),
+        };
+        assert!(
+            matches!(result, Err(ClientError::Server(e)) if e.code == gnap_registry::ErrorCode::TooFast)
+        );
+        assert_eq!(control.contexts.borrow().len(), 1);
+        assert!(client.continuation().is_none());
+        assert_eq!(client.state(), State::Finalized, "{method}");
+        assert_eq!(held(&client, 1_010), old);
+        assert_closed(&server, &continuation, id, false);
+        assert!(rs_accepts(&server, &old.value, "write", 1_020));
+    }
+}
+
+#[test]
+fn denial_after_a_callback_and_deletion_while_pending_have_distinct_token_outcomes() {
+    for revoke in [false, true] {
+        let (server, control) = server();
+        let key = signer();
+        let transport = Direct {
+            server: &server,
+            now: Cell::new(1_000),
+        };
+        let mut client = Session::new(&transport, &key, GRANT);
+        client.start(&request(), 1_000).unwrap();
+        let old = held(&client, 1_000);
+        control.choice.set(Choice::Interact);
+        transport.now.set(1_005);
+        let changes = ContinueRequest {
+            interact: request().interact,
+            ..patch()
+        };
+        let pending = client.modify_grant(&changes, 1_005).unwrap();
+        assert!(matches!(pending, Step::Pending(_)));
+        let id = control.contexts.borrow()[1].id.unwrap();
+        let continuation = client.continuation().unwrap().access_token.value.clone();
+        let redirect = pending
+            .response()
+            .interact
+            .as_ref()
+            .unwrap()
+            .redirect
+            .as_ref()
+            .unwrap();
+        let handle = redirect.rsplit('/').next().unwrap();
+        assert!(rs_accepts(&server, &old.value, "write", 1_005));
+        transport.now.set(1_010);
+        if revoke {
+            client.revoke_grant(1_010).unwrap();
+            assert!(client.usable_tokens(1_010).is_none());
+            management_refused(&server, &old, 1_011);
+        } else {
+            let Finish::Redirect { uri } = server.complete_interaction(handle, 1_006).unwrap()
+            else {
+                panic!("redirect expected")
+            };
+            let callback = InteractCallback::from_redirect(&uri).unwrap();
+            client.accept_callback(&callback, 1_006).unwrap();
+            control.choice.set(Choice::Deny);
+            assert!(
+                matches!(client.continue_grant(1_010), Err(ClientError::Server(e)) if e.code == gnap_registry::ErrorCode::RequestDenied)
+            );
+            assert_eq!(held(&client, 1_010), old);
+            assert!(client.accept_callback(&callback, 1_011).is_err());
+        }
+        assert_eq!(client.state(), State::Finalized);
+        assert!(client.continuation().is_none());
+        assert!(server.complete_interaction(handle, 1_011).is_err());
+        assert_closed(&server, &continuation, id, revoke);
+        assert_eq!(rs_accepts(&server, &old.value, "write", 1_020), !revoke);
+    }
+}

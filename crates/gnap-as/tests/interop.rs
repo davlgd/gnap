@@ -4073,6 +4073,9 @@ fn assert_grant_error(response: &HttpResponse, code: &gnap_registry::ErrorCode) 
             failure.description.as_deref(),
             Some("a token request repeats a flag (RFC 9635 §2.1.1)")
         );
+    } else if failure.code == gnap_registry::ErrorCode::InvalidRequest {
+        let description = failure.description.as_deref().unwrap();
+        assert!(!description.contains("invalid_flag"), "{description}");
     }
     assert!(body.access_token.is_none());
 }
@@ -4084,6 +4087,14 @@ fn repeated_flags_are_distinct_from_malformed_requests() {
     use gnap_registry::ErrorCode::{InvalidFlag, InvalidRequest};
     let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
     for (tokens, code) in [
+        (
+            r#"[{"access":["a"],"label":"a","flags":["x","x"]},{"access":false,"label":"b"}]"#,
+            InvalidFlag,
+        ),
+        (
+            r#"[{"access":false,"label":"b"},{"access":["a"],"label":"a","flags":["x","x"]}]"#,
+            InvalidFlag,
+        ),
         (
             r#"{"access":["read"],"flags":["bearer","bearer"]}"#,
             InvalidFlag,
@@ -4117,6 +4128,12 @@ fn repeated_flags_are_distinct_from_malformed_requests() {
         assert!(as_.storage().is_empty().unwrap());
     }
 
+    let as_ = server();
+    let truncated = br#"{"client":"client-541-ab","access_token":[{"access":["a"],"label":"a","flags":["x","x"]},"#;
+    let response = as_.handle(&signed_grant(&signer, truncated, 1000), 1000);
+    assert_grant_error(&response, &InvalidRequest);
+    assert!(as_.storage().is_empty().unwrap());
+
     let mut body = serde_json::to_value(request()).unwrap();
     body["access_token"] = serde_json::json!([
         {"label":"a","access":["read"],"flags":["x"]},
@@ -4130,7 +4147,16 @@ fn repeated_flags_are_distinct_from_malformed_requests() {
 fn repeated_flags_on_a_pending_patch_replace_the_continuation() {
     use gnap_registry::ErrorCode::{InvalidFlag, InvalidRequest};
     let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
-    for (method, code) in [("PATCH", InvalidFlag), ("POST", InvalidRequest)] {
+    let single = br#"{"access_token":{"access":["read"],"flags":["x","x"]}}"#;
+    let mixed = br#"{"access_token":[
+        {"label":"a","access":["read"],"flags":["x","x"]},
+        {"label":"b","access":false}
+    ]}"#;
+    for (method, body, code) in [
+        ("PATCH", single.as_slice(), InvalidFlag),
+        ("PATCH", mixed.as_slice(), InvalidFlag),
+        ("POST", single.as_slice(), InvalidRequest),
+    ] {
         let as_ = server();
         let first = pending_grant(&as_, &signer);
         let request = signed_continuation(
@@ -4138,7 +4164,7 @@ fn repeated_flags_on_a_pending_patch_replace_the_continuation() {
             method,
             &first.uri,
             first.access_token.value.as_str(),
-            Some(br#"{"access_token":{"access":["read"],"flags":["x","x"]}}"#.to_vec()),
+            Some(body.to_vec()),
             1010,
         );
         let response = as_.handle(&request, 1010);

@@ -4,6 +4,8 @@
 
 The AS returns `invalid_flag` for repeated flags on a token request. When constructing requests in Rust, use the typed `access_token` field. Serialization rejects duplicate flags and an `access_token` entry in request extensions.
 
+On an initial grant request, a derivation request or a PATCH modification, a malformed sibling no longer hides a repeated flag on another readable token. Other decoding failures return `invalid_request` with a generic description. Use the error code for program decisions.
+
 **Before upgrading from 0.1.1**, check the proof declarations on stored grants and tokens. The SDK now refuses unsupported `httpsig` objects, including `{"method":"httpsig"}`. Affected clients can no longer continue or revoke the grant, rotate the token or revoke it. Introspection reports affected tokens as inactive. Revoke them or let them expire before upgrading, then request fresh grants.
 
 Check registered resource server (RS) keys as well. If the RS sends its identity by value, update the registration and RS identity together before upgrading. They must match exactly. An unsupported declaration causes `invalid_resource_server` on introspection and resource set registration, and `request_denied` on downstream derivation. The RS authorizer reports `Unavailable` for an unsupported by-value identity before contacting the AS.
@@ -13,6 +15,16 @@ Use the string `"httpsig"` for PS256. For Ed25519 or P-256 you can also use an o
 The shared method object decoder rejects repeated field names, and a parameter cannot override `method`.
 
 The GNAP request verifier now requires SHA-256 in any `Content-Digest` field. The standalone `verify_content_digest` still accepts SHA-512 alone. When integrating your own resolver, check the declaration with `gnap_crypto::httpsig::supports_parameters` alongside your key checks.
+
+Use `Session::with_continuation_clock` to enforce the wait from receipt on POST, PATCH and DELETE. Supply a monotonic clock, for example `move || origin.elapsed()` with `origin` set to `std::time::Instant::now()`. Without this clock, continue to wait from receipt yourself. Existing calls still use `now` for signing, expiry and the original wait check.
+
+Omit `access_token` instead of sending an empty array. A single token structure must contain exactly one entry. Arrays require distinct labels, including on partial approvals. These checks also apply when you construct messages in Rust. Keep typed fields out of extension maps, including those on continuations and their bound tokens. For continuation and management tokens, serialization rejects `key` and `manage` extensions, the `bearer` flag and repeated flags. Send `interact_ref` on continuation only and `existing_access_token` on initial derivation only.
+
+The `message-shape` diagnostic reports empty token arrays as an SDK profile failure. The separate `token_exchange` import checks labels and applies no minimum array length.
+
+Omit `error` on success. A null value fails decoding. An error accompanied by unrelated fields, even null, no longer closes the client session.
+
+A terminal grant error without continuation now leaves the session in `Finalized`. If you implement a grant handler, call `Grant::finalize_on_error` to close negotiation while preserving issued tokens. On an approved grant, `Session::modify_grant` now returns `ClientError::Protocol` instead of `Step::Recoverable` if the AS answers `too_fast` with a continuation. The session keeps the previous continuation, which the AS may already have replaced. A failed grant deletion leaves the token's rotated signer available. Only an empty HTTP 204 confirms revocation.
 
 ## 0.1.1
 

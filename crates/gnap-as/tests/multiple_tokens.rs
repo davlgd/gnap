@@ -485,3 +485,77 @@ fn successful_reapproval_replaces_the_whole_lot_in_one_revision() {
         );
     }
 }
+
+#[test]
+fn invalid_grant_shapes_never_reach_issuance() {
+    let (server, calls) = fixture(both(), &[], vec![]);
+    let mut missing = request();
+    missing["access_token"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("label");
+    let mut repeated = request();
+    repeated["access_token"][1]["label"] = json!("documents");
+    let mut misplaced = request();
+    misplaced["interact_ref"] = json!("wrong-message");
+    for body in [
+        misplaced,
+        json!([request()]),
+        missing,
+        repeated,
+        json!({"client":"known-client","access_token":[]}),
+    ] {
+        let response = send(&server, "POST", ENDPOINT, Some(&body), None, 1000);
+        assert_eq!(response.status, 400, "{body}");
+        assert!(response.has_json_content_type());
+        assert!(response.has_no_store());
+        let error: Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(error.as_object().unwrap().len(), 1);
+        assert_eq!(error["error"]["code"], "invalid_request");
+        assert_eq!(calls.get(), 0);
+        assert!(server.storage().is_empty().unwrap());
+    }
+    let response = send(&server, "POST", ENDPOINT, Some(&request()), None, 1000);
+    assert_eq!(response.status, 200);
+    assert!(response.has_json_content_type());
+    assert!(response.has_no_store());
+    assert_eq!(calls.get(), 2);
+    assert!(!server.storage().is_empty().unwrap());
+}
+
+#[test]
+fn a_patch_cannot_supply_a_parent_token_through_extensions() {
+    for (field, allowed) in [("existing_access_token", false), ("custom", true)] {
+        let (server, calls) = fixture(both(), &[], vec![]);
+        let initial = grant(&server);
+        let offer = &initial["continue"];
+        let mut changes = json!({"access_token": request()["access_token"]});
+        changes[field] = json!("example");
+        let response = send(
+            &server,
+            "PATCH",
+            offer["uri"].as_str().unwrap(),
+            Some(&changes),
+            offer["access_token"]["value"].as_str(),
+            1005,
+        );
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let token = if allowed {
+            assert_eq!(response.status, 200);
+            assert_eq!(calls.get(), 4);
+            &body["access_token"][0]
+        } else {
+            assert_eq!(response.status, 400);
+            assert_eq!(body["error"]["code"], "invalid_request");
+            assert_eq!(calls.get(), 2);
+            &initial["access_token"][0]
+        };
+        let snapshot = server
+            .storage()
+            .lookup(GrantSelector::AccessToken(token["value"].as_str().unwrap()))
+            .unwrap()
+            .unwrap();
+        let saved = serde_json::to_value(snapshot.aggregate.record.request).unwrap();
+        assert_eq!(saved.get(field), allowed.then_some(&json!("example")));
+    }
+}

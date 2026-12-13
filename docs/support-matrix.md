@@ -92,6 +92,14 @@ This SDK rejects other parameter sets and preserves the declaration on rotation.
 | Resource-set registration                 | Optional; [RFC 9767 §3.4](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.4)                        | Required                           | **Implemented and tested** for opaque tokens, in the [store](../crates/gnap-as/tests/resource_sets.rs) and [handler](../crates/gnap-as/tests/resource_registration.rs) tests. References aren't credentials. No update, deletion, expiry, or durable catalogue.                                               |
 | Downstream token derivation               | Conditional; [RFC 9767 §4](https://www.rfc-editor.org/rfc/rfc9767.html#section-4)                         | Required                           | **Implemented and tested for one hop**, at most 60 seconds within the parent's lifetime, documented in [downstream delegation](downstream-delegation.md). No multi-hop or Biscuit derivation.                                                                                                                 |
 
+### Timing and terminal errors
+
+Enable `Session::with_continuation_clock` with a monotonic clock to measure the wait from response receipt. The [timing tests](../crates/gnap-client/src/session/tests/receipt.rs) exercise POST, PATCH and DELETE. Omitting `wait` means five seconds. An explicit zero permits immediate continuation. Installing a clock during a grant restarts the current wait. A backward jump in the caller's Unix time can prolong it.
+
+The [grant lifecycle tests](../crates/gnap-as/tests/ongoing.rs) distinguish a refusal from revocation. This SDK reads [§3.6](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6) together with [§5](https://www.rfc-editor.org/rfc/rfc9635.html#section-5). A pending grant can survive a refusal with a replacement continuation. A timing refusal precedes reevaluation. On an approved grant the AS returns `too_fast` alone and closes negotiation. Existing tokens keep their rights until replacement, revocation or expiry.
+
+The SDK rejects empty token arrays as a profile choice. The [issuance tests](../crates/gnap-as/tests/multiple_tokens.rs) cover signed malformed requests and partial approval with a single labelled array entry.
+
 ## Diagnostics and deployment
 
 | Capability                                                       | RFC condition                                                                       | Project decision                                  | State and evidence                                                                                                                                                                                                                |

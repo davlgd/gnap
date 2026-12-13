@@ -44,6 +44,7 @@ use gnap_types::user::SubjectResponse;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Where a grant stands after a round trip with the AS.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +80,7 @@ pub struct Session<T, S> {
     supported_modes: Option<Vec<String>>,
     /// Local finish-wait policy, independent of the AS's protocol state.
     finish_timeout: Option<NonZeroU64>,
+    continuation_clock: Option<Box<dyn Fn() -> Duration + Send + Sync>>,
     /// Signers of tokens whose key was rotated (§6.1.1), by token value.
     ///
     /// Kept outside [`SessionState`] so that an unusable response still rolls
@@ -147,6 +149,7 @@ pub type SharedSigner = Arc<dyn Signer + Send + Sync>;
 struct SessionState {
     grant: Grant,
     continuation: Option<Continue>,
+    continuation_received: Option<Duration>,
     client_nonce: Option<String>,
     as_nonce: Option<String>,
     /// The hash algorithm negotiated for the callback, already resolved.
@@ -224,6 +227,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             protocol: SessionState {
                 grant: Grant::new(),
                 continuation: None,
+                continuation_received: None,
                 client_nonce: None,
                 as_nonce: None,
                 hash_method: None,
@@ -240,8 +244,50 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             },
             supported_modes: None,
             finish_timeout: None,
+            continuation_clock: None,
             rotated: HashMap::new(),
         }
+    }
+
+    /// Enforce the continuation wait from receipt as well as from the
+    /// caller's explicit request time (§3.1). Supply a monotonic clock with
+    /// a fixed origin, for example `move || origin.elapsed()` with
+    /// `let origin = std::time::Instant::now();`.
+    ///
+    /// The clock measures elapsed time for POST, PATCH and DELETE only.
+    /// Signing, token expiry and interaction timeouts still use `now`.
+    /// If that Unix time moves backwards it can prolong the wait.
+    /// Installing or replacing the clock restarts any current wait in full.
+    /// Without this clock you must enforce the wait from receipt yourself.
+    #[must_use]
+    pub fn with_continuation_clock(
+        mut self,
+        clock: impl Fn() -> Duration + Send + Sync + 'static,
+    ) -> Self {
+        self.protocol.continuation_received = self.protocol.continuation.as_ref().map(|_| clock());
+        self.continuation_clock = Some(Box::new(clock));
+        self
+    }
+
+    fn continuation_attempt(&self, event: Event, now: u64) -> Result<Grant, ClientError> {
+        let mut attempt = self.protocol.grant.clone();
+        attempt
+            .apply(event, now)
+            .map_err(|e| ClientError::Usage(e.to_string()))?;
+        if let (Some(clock), Some(received), Some(offer)) = (
+            &self.continuation_clock,
+            self.protocol.continuation_received,
+            &self.protocol.continuation,
+        ) {
+            // Subtract before comparing. A wait of u64::MAX must not wrap
+            // and a clock reading before receipt gives no elapsed time.
+            if clock().saturating_sub(received) < Duration::from_secs(offer.effective_wait()) {
+                return Err(ClientError::Usage(
+                    "the continuation wait since receipt has not elapsed (RFC 9635 §3.1)".into(),
+                ));
+            }
+        }
+        Ok(attempt)
     }
 
     /// Bounds interaction-finish acceptance by a local duration in seconds.
@@ -419,7 +465,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             crate::signing::check_jose_proof(&http, method, presented, now)?;
         }
         let response = self.round_trip(http)?;
-        self.absorb(&response, now)
+        self.absorb(response::grant_response(&response)?, now)
     }
 
     /// Calls the continuation API (§5).
@@ -428,9 +474,8 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// otherwise. Nothing leaves before the `wait` period has passed since the
     /// `now` of the call that received the continuation.
     ///
-    /// That check is no substitute for waiting: §3.1 counts the wait from the
-    /// response's arrival, which can come later than that `now`. Wait
-    /// [`Continue::effective_wait`] seconds after the response arrives. An AS
+    /// Use [`Session::with_continuation_clock`] to enforce §3.1 locally
+    /// or wait [`Continue::effective_wait`] seconds after receipt yourself. An AS
     /// that still finds the call too early answers `too_fast`: with a new
     /// continuation, the answer returns as [`Step::Recoverable`].
     ///
@@ -480,10 +525,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         // gnap-core owns the wait period and the state guards. The transition
         // is decided on a copy. An inconclusive exchange must not strand the
         // local session mid-transition; the AS may still have committed it.
-        let mut attempt = self.protocol.grant.clone();
-        attempt
-            .apply(event.clone(), now)
-            .map_err(|e| ClientError::Usage(e.to_string()))?;
+        let attempt = self.continuation_attempt(event.clone(), now)?;
 
         let body = match &event {
             Event::ContinueWithInteractRef(r) => {
@@ -511,15 +553,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         let response = self.round_trip(http)?;
         let before = self.protocol.grant.clone();
         self.protocol.grant = attempt;
-        let step = match self.absorb(&response, now) {
-            Err(error @ ClientError::Server(_)) => {
-                // A terminal GNAP error removed continuation; this reference
-                // can no longer be submitted, whether or not the AS spent it.
-                self.protocol.validated_ref = None;
-                return Err(error);
-            }
-            result => result?,
-        };
+        let step = self.absorb(response::grant_response(&response)?, now)?;
 
         if matches!(step, Step::Recoverable(_)) {
             self.rewind(before, now);
@@ -584,10 +618,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
 
         // gnap-core owns the states a modification is allowed from (§5.3-M01),
         // and the transition is committed only once the AS has answered.
-        let mut attempt = self.protocol.grant.clone();
-        attempt
-            .apply(Event::Modify, now)
-            .map_err(|e| ClientError::Usage(e.to_string()))?;
+        let attempt = self.continuation_attempt(Event::Modify, now)?;
 
         let context_before = self.protocol.clone();
         if let Some(access) = &changes.access_token {
@@ -610,7 +641,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         let response = self.round_trip(http)?;
         let before = self.protocol.grant.clone();
         self.protocol.grant = attempt;
-        let step = match self.absorb(&response, now) {
+        let step = match self.absorb(response::grant_response(&response)?, now) {
             Err(ClientError::Server(error)) => {
                 // The error closes continuation, not acceptance of the fields
                 // proposed by this refused PATCH. Keep their previous context.
@@ -625,11 +656,27 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         };
 
         if matches!(step, Step::Recoverable(_)) {
+            // A timing refusal precedes re-evaluation. An approved grant
+            // cannot have become pending through that PATCH (§§3.6, 5).
+            if before.state() == State::Approved
+                && step
+                    .response()
+                    .error
+                    .as_ref()
+                    .is_some_and(|e| e.code == gnap_registry::ErrorCode::TooFast)
+            {
+                return Err(ClientError::Protocol(
+                    "too_fast cannot offer continuation on an approved grant (RFC 9635 §3.6)"
+                        .into(),
+                ));
+            }
             // A refused PATCH did not install the offered request context.
             let continuation = self.protocol.continuation.clone();
+            let received = self.protocol.continuation_received;
             let inferred_grant = self.protocol.grant.clone();
             self.protocol = context_before;
             self.protocol.continuation = continuation;
+            self.protocol.continuation_received = received;
             if before.state() == State::Pending {
                 self.rewind(before, now);
             } else {
@@ -659,10 +706,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         let continuation = self.protocol.continuation.clone().ok_or_else(|| {
             ClientError::Usage("the AS offered no continuation (RFC 9635 §5)".into())
         })?;
-        let mut revoked = self.protocol.grant.clone();
-        revoked
-            .apply(Event::Revoke, now)
-            .map_err(|e| ClientError::Usage(e.to_string()))?;
+        let mut revoked = self.continuation_attempt(Event::Revoke, now)?;
         let request = Self::signed_request(
             self.session_proof(),
             "DELETE",
@@ -674,8 +718,11 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         )?;
         let response = self.round_trip(request)?;
         if response.status != 204 {
-            let step = self.absorb(&response, now)?;
-            if let Step::Recoverable(response) = step
+            let message = response::grant_response(&response)?;
+            // Only a GNAP error can update a grant here. Absorbing a token
+            // lot would clear rotated signers before we reject the reply.
+            if message.error.is_some()
+                && let Step::Recoverable(response) = self.absorb(message, now)?
                 && let Some(error) = response.error
             {
                 return Err(ClientError::Server(error));
@@ -694,6 +741,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         self.rotated.clear();
         self.protocol.grant = revoked;
         self.protocol.continuation = None;
+        self.protocol.continuation_received = None;
         self.protocol.issued = None;
         self.protocol.subject = None;
         self.protocol.as_nonce = None;

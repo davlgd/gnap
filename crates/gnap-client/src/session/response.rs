@@ -75,11 +75,12 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         Ok(())
     }
 
-    /// Parses a response, checks what the client must check, and advances the
-    /// grant.
-    pub(super) fn absorb(&mut self, http: &HttpResponse, now: u64) -> Result<Step, ClientError> {
-        let response = grant_response(http)?;
-
+    /// Checks the response before advancing the grant.
+    pub(super) fn absorb(
+        &mut self,
+        response: GrantResponse,
+        now: u64,
+    ) -> Result<Step, ClientError> {
         self.check_tokens(&response)?;
         self.check_interaction(&response)?;
 
@@ -148,9 +149,17 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
                 .map_err(|e| ClientError::Protocol(e.to_string()))?;
             self.protocol.grant.offer_continuation(now, c.wait);
             self.protocol.continuation = Some(c.clone());
+            self.protocol.continuation_received =
+                self.continuation_clock.as_ref().map(|clock| clock());
         } else {
-            self.protocol.grant.withhold_continuation();
+            if response.error.is_some() {
+                self.protocol.grant.finalize_on_error();
+                self.protocol.validated_ref = None;
+            } else {
+                self.protocol.grant.withhold_continuation();
+            }
             self.protocol.continuation = None;
+            self.protocol.continuation_received = None;
         }
 
         if let Some(i) = &response.interact {
@@ -215,6 +224,20 @@ pub(super) fn grant_response(http: &HttpResponse) -> Result<GrantResponse, Clien
     let response: GrantResponse =
         serde_json::from_slice(&http.body).map_err(|e| ClientError::Parse(e.to_string()))?;
 
+    if response.error.is_some() {
+        // Option<T> loses the distinction between absent and explicit null.
+        // Check the wire keys before committing a refusal or a replacement offer.
+        let fields: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_slice(&http.body).map_err(|e| ClientError::Parse(e.to_string()))?;
+        if fields
+            .keys()
+            .any(|key| key != "error" && !(key == "continue" && response.r#continue.is_some()))
+        {
+            return Err(ClientError::Protocol(
+                "a grant error carries fields besides the error and an optional continuation (RFC 9635 §3.6)".into(),
+            ));
+        }
+    }
     if !(200..300).contains(&http.status) && response.error.is_none() {
         return Err(ClientError::Protocol(
             "a non-success HTTP response carries no GNAP error".into(),
@@ -223,25 +246,13 @@ pub(super) fn grant_response(http: &HttpResponse) -> Result<GrantResponse, Clien
     Ok(response)
 }
 
-/// A token management answer (§6): a grant response, and, when it carries a
-/// GNAP error, nothing else: §3.6 says "Other fields MUST NOT be included in
-/// the response", and a management error has no continuation to offer. The raw object is
-/// checked, since parsing drops a known field whose value is null.
+/// A management error (§6) cannot offer grant continuation (§3.6).
 pub(super) fn management_response(http: &HttpResponse) -> Result<GrantResponse, ClientError> {
     let response = grant_response(http)?;
-    if response.error.is_some() {
-        let only_error = serde_json::from_slice::<serde_json::Value>(&http.body)
-            .ok()
-            .and_then(|body| {
-                body.as_object()
-                    .map(|fields| fields.keys().all(|k| k == "error"))
-            })
-            .unwrap_or(false);
-        if !only_error {
-            return Err(ClientError::Protocol(
-                "a management error response carries fields besides `error` (RFC 9635 §3.6)".into(),
-            ));
-        }
+    if response.error.is_some() && response.r#continue.is_some() {
+        return Err(ClientError::Protocol(
+            "a management error response carries a continuation (RFC 9635 §3.6)".into(),
+        ));
     }
     Ok(response)
 }

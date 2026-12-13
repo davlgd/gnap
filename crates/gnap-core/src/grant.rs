@@ -189,6 +189,13 @@ impl Grant {
         self.continuation_offered = false;
     }
 
+    /// Close a grant after a terminal error with no further continuation
+    /// (§§1.5, 3.6 and 5). This ends negotiation without revoking tokens.
+    pub const fn finalize_on_error(&mut self) {
+        self.withhold_continuation();
+        self.state = State::Finalized;
+    }
+
     /// Applies an event, returning the new state or the error the AS must send.
     ///
     /// The guards run before the transition, in the order of the state machine

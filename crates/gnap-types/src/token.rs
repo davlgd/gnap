@@ -108,19 +108,47 @@ impl Serialize for TokenRequest {
     }
 }
 
+// The SDK uses the same nonempty, labelled arrays in both directions.
+// A partial approval with one token still has one labelled entry.
+fn check_labels<'a>(
+    labels: impl ExactSizeIterator<Item = Option<&'a str>>,
+    section: &str,
+) -> Result<(), String> {
+    if labels.len() == 0 {
+        return Err("access_token: omit the field instead of sending an empty array".into());
+    }
+    let mut seen = HashSet::new();
+    for (i, label) in labels.enumerate() {
+        let label = label.ok_or_else(|| {
+            format!(
+                "access_token[{i}]: `label` is required for multiple tokens (RFC 9635 {section})"
+            )
+        })?;
+        if !seen.insert(label) {
+            return Err(format!(
+                "access_token[{i}]: duplicate label `{label}` (RFC 9635 {section})"
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Serialize for AccessTokenRequest {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self.cardinality {
+        match (self.cardinality, self.tokens.as_slice()) {
+            (Cardinality::Single, [token]) => token.serialize(s),
+            (Cardinality::Single, _) => Err(serde::ser::Error::custom(
+                "access_token: Single cardinality requires exactly one token",
+            )),
             // An array stays an array, even with a single element.
-            Cardinality::Multiple => self.tokens.serialize(s),
-            Cardinality::Single => self.tokens.first().map_or_else(
-                || {
-                    Err(serde::ser::Error::custom(
-                        "access_token: Single cardinality with no token",
-                    ))
-                },
-                |t| t.serialize(s),
-            ),
+            (Cardinality::Multiple, tokens) => {
+                check_labels(
+                    tokens.iter().map(|t| t.label.as_deref()),
+                    "§2.1.2 -> invalid_request",
+                )
+                .map_err(serde::ser::Error::custom)?;
+                tokens.serialize(s)
+            }
         }
     }
 }
@@ -151,26 +179,11 @@ impl<'de> Deserialize<'de> for AccessTokenRequest {
                 let tokens: Vec<TokenRequest> =
                     Deserialize::deserialize(de::value::SeqAccessDeserializer::new(s))?;
 
-                // §2.1.2: every entry MUST carry a label, and labels MUST be
-                // unique within the request.
-                let mut seen = HashSet::new();
-                for (i, t) in tokens.iter().enumerate() {
-                    match &t.label {
-                        None => {
-                            return Err(de::Error::custom(format!(
-                                "access_token[{i}]: `label` is required for a multiple \
-                                 token request (RFC 9635 §2.1.2 -> invalid_request)"
-                            )));
-                        }
-                        Some(l) if !seen.insert(l.as_str()) => {
-                            return Err(de::Error::custom(format!(
-                                "access_token[{i}]: duplicate label `{l}`; labels MUST be \
-                                 unique (RFC 9635 §2.1.2 -> invalid_request)"
-                            )));
-                        }
-                        _ => {}
-                    }
-                }
+                check_labels(
+                    tokens.iter().map(|t| t.label.as_deref()),
+                    "§2.1.2 -> invalid_request",
+                )
+                .map_err(de::Error::custom)?;
                 Ok(AccessTokenRequest {
                     cardinality: Cardinality::Multiple,
                     tokens,
@@ -291,8 +304,27 @@ pub struct AccessToken {
     pub flags: Vec<AccessTokenFlag>,
 
     /// Extension fields, kept as they are.
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "token_extensions")]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn token_extensions<S: Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    crate::message::serialize_extensions(
+        extra,
+        serializer,
+        &[
+            "value",
+            "label",
+            "manage",
+            "access",
+            "expires_in",
+            "key",
+            "flags",
+        ],
+    )
 }
 
 /// Access to a token's management API (§3.2.1).
@@ -354,15 +386,13 @@ pub struct BoundToken {
     pub value: TokenValue,
 
     /// The token's flags, never including `bearer`.
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[serde(skip_serializing_if = "Vec::is_empty", serialize_with = "bound_flags")]
     pub flags: Vec<AccessTokenFlag>,
 
     /// Extension fields, kept as they are.
     ///
-    /// The fields §3.1 forbids never reach this map: they are refused while
-    /// deserializing, which is what makes the prohibition structural instead of
-    /// a rule every call site has to remember.
-    #[serde(flatten)]
+    /// Serialization and deserialization reject both `key` and `manage` (§3.1).
+    #[serde(flatten, serialize_with = "bound_token_extensions")]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -371,6 +401,36 @@ pub struct BoundToken {
 /// A `key` "MUST be omitted" and the token "MUST NOT have a manage field".
 /// Neither name can be reused as an extension: both are registered.
 const FORBIDDEN_ON_BOUND_TOKEN: [&str; 2] = ["key", "manage"];
+
+fn validate_bound_flags(flags: &[AccessTokenFlag]) -> Result<(), String> {
+    if flags.iter().any(|flag| flag.as_str() == "bearer") {
+        return Err(
+            "a continuation or management access token carries the `bearer` flag: it \
+             MUST be bound to the client instance's key and MUST NOT be a bearer token \
+             (RFC 9635 §3.1, §3.2.1)"
+                .to_owned(),
+        );
+    }
+    if let Some(duplicate) = first_duplicate(flags) {
+        return Err(format!(
+            "access token flag `{duplicate}` appears more than once (RFC 9635 §3.2.1)"
+        ));
+    }
+    Ok(())
+}
+
+fn bound_flags<S: Serializer>(flags: &[AccessTokenFlag], serializer: S) -> Result<S::Ok, S::Error> {
+    validate_bound_flags(flags).map_err(serde::ser::Error::custom)?;
+    flags.serialize(serializer)
+}
+
+fn bound_token_extensions<S: Serializer>(
+    extra: &serde_json::Map<String, serde_json::Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let [key, manage] = FORBIDDEN_ON_BOUND_TOKEN;
+    crate::message::serialize_extensions(extra, serializer, &["value", "flags", key, manage])
+}
 
 impl BoundToken {
     /// A bound token with no flags and no extension fields.
@@ -405,18 +465,7 @@ impl<'de> Deserialize<'de> for BoundToken {
                 )));
             }
         }
-        if raw.flags.contains(&AccessTokenFlag::Bearer) {
-            return Err(de::Error::custom(
-                "a continuation or management access token carries the `bearer` flag: it \
-                 MUST be bound to the client instance's key and MUST NOT be a bearer token \
-                 (RFC 9635 §3.1, §3.2.1)",
-            ));
-        }
-        if let Some(duplicate) = first_duplicate(&raw.flags) {
-            return Err(de::Error::custom(format!(
-                "access token flag `{duplicate}` appears more than once (RFC 9635 §3.2.1)"
-            )));
-        }
+        validate_bound_flags(&raw.flags).map_err(de::Error::custom)?;
         Ok(Self {
             value: raw.value,
             flags: raw.flags,
@@ -612,16 +661,17 @@ impl std::error::Error for CardinalityError {}
 
 impl Serialize for AccessTokenResponse {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self.cardinality {
-            Cardinality::Multiple => self.tokens.serialize(s),
-            Cardinality::Single => self.tokens.first().map_or_else(
-                || {
-                    Err(serde::ser::Error::custom(
-                        "access_token: Single cardinality with no token",
-                    ))
-                },
-                |t| t.serialize(s),
-            ),
+        match (self.cardinality, self.tokens.as_slice()) {
+            (Cardinality::Single, [token]) => token.serialize(s),
+            (Cardinality::Single, _) => Err(serde::ser::Error::custom(
+                "access_token: Single cardinality requires exactly one token",
+            )),
+            // An array stays an array, even with a single element.
+            (Cardinality::Multiple, tokens) => {
+                check_labels(tokens.iter().map(|t| t.label.as_deref()), "§3.2.2")
+                    .map_err(serde::ser::Error::custom)?;
+                tokens.serialize(s)
+            }
         }
     }
 }
@@ -649,24 +699,8 @@ impl<'de> Deserialize<'de> for AccessTokenResponse {
                 let tokens: Vec<AccessToken> =
                     Deserialize::deserialize(de::value::SeqAccessDeserializer::new(s))?;
 
-                // §3.2.2: every token carries a unique label, echoed from the request.
-                let mut seen = HashSet::new();
-                for (i, t) in tokens.iter().enumerate() {
-                    match &t.label {
-                        None => {
-                            return Err(de::Error::custom(format!(
-                                "access_token[{i}]: `label` is required for multiple \
-                                 tokens (RFC 9635 §3.2.2)"
-                            )));
-                        }
-                        Some(l) if !seen.insert(l.as_str()) => {
-                            return Err(de::Error::custom(format!(
-                                "access_token[{i}]: duplicate label `{l}` (RFC 9635 §3.2.2)"
-                            )));
-                        }
-                        _ => {}
-                    }
-                }
+                check_labels(tokens.iter().map(|t| t.label.as_deref()), "§3.2.2")
+                    .map_err(de::Error::custom)?;
                 Ok(AccessTokenResponse {
                     cardinality: Cardinality::Multiple,
                     tokens,
