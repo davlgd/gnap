@@ -2587,10 +2587,9 @@ fn an_unmanaged_token_reports_that_no_revocation_was_sent() {
         .find(|f| f.id == "token-rotation")
         .unwrap();
     assert_eq!(rotation.outcome, Outcome::Inconclusive);
-    assert!(
-        !rotation.detail.contains("AS rotated"),
-        "{}",
-        rotation.detail
+    assert_eq!(
+        rotation.detail,
+        "The scenario couldn't confirm token rotation through a management API."
     );
     let key = report
         .findings
@@ -2598,7 +2597,10 @@ fn an_unmanaged_token_reports_that_no_revocation_was_sent() {
         .find(|f| f.id == "key-rotation")
         .unwrap();
     assert_eq!(key.outcome, Outcome::Inconclusive);
-    assert!(key.detail.contains("couldn't confirm"), "{}", key.detail);
+    assert_eq!(
+        key.detail,
+        "The scenario couldn't confirm key rotation through a management API."
+    );
     let finding = report
         .findings
         .iter()
@@ -4228,4 +4230,150 @@ fn subject_alone_cannot_decide_the_requested_token_lifecycle() {
         assert_eq!(outcome(&report, "resource-access"), Some(Outcome::Skipped));
         assert_eq!(report.exit_code(), 2);
     }
+}
+
+/// A wait arms a single clock change just after the pre-signing reading.
+/// No other operation advances monotonic time between that check and send.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadEvent {
+    Wait,
+    Signing,
+    Expiry,
+    Delete,
+}
+
+struct ReadClock {
+    time: Virtual,
+    event: ReadEvent,
+    armed: Cell<bool>,
+    interrupted: Cell<bool>,
+}
+
+impl Clock for ReadClock {
+    fn now(&self) -> u64 {
+        self.time.now()
+    }
+    fn elapsed(&self) -> u64 {
+        self.time.elapsed()
+    }
+    fn elapsed_duration(&self) -> std::time::Duration {
+        let before = self.elapsed();
+        if self.armed.replace(false) {
+            match self.event {
+                ReadEvent::Expiry => self.time.pause(before + 1),
+                ReadEvent::Signing => self.interrupted.set(true),
+                _ => {}
+            }
+        }
+        std::time::Duration::from_secs(before)
+    }
+    fn interrupted(&self) -> bool {
+        self.interrupted.get()
+    }
+    fn sleep_until(&self, at: u64) -> bool {
+        assert!(!self.interrupted(), "unexpected wait after interruption");
+        if self.event == ReadEvent::Wait {
+            self.interrupted.set(true);
+            return false;
+        }
+        self.time.pause(at);
+        self.armed.set(true);
+        true
+    }
+    fn pause(&self, at: u64) {
+        self.time.pause(at);
+    }
+}
+
+fn check_stopped_read(event: ReadEvent) {
+    let clock = ReadClock {
+        time: Virtual(Cell::new(1_700_000_000)),
+        event,
+        armed: Cell::new(false),
+        interrupted: Cell::new(false),
+    };
+    let (report, sent) = run_on(
+        &clock,
+        &server(false, false),
+        &plan("httpsig", "EdDSA", true, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if event == ReadEvent::Delete
+                && request.method == "DELETE"
+                && request.url.contains("/manage/")
+            {
+                assert_eq!(response.status, 204);
+                clock.interrupted.set(true);
+            }
+            if matches!(event, ReadEvent::Expiry | ReadEvent::Signing) && request.method == "POST" {
+                assert_eq!(response.status, 200);
+                return with_lifetime(response, 2);
+            }
+            response
+        },
+    );
+    let after = event == ReadEvent::Delete;
+    let reads = sent.iter().filter(|(m, _, _)| m == "GET").count();
+    assert_eq!(
+        reads,
+        if after { 2 } else { 0 },
+        "unexpected resource send {sent:?}"
+    );
+    let id = if after {
+        "revoked-token-refused"
+    } else {
+        "resource-access"
+    };
+    let finding = report.findings.iter().find(|f| f.id == id).unwrap();
+    assert_eq!(finding.outcome, Outcome::Inconclusive);
+    if event == ReadEvent::Expiry {
+        assert!(
+            finding.detail.contains("presentation window"),
+            "{}",
+            finding.detail
+        );
+        assert_eq!(outcome(&report, "operator-interrupt"), None);
+    } else {
+        assert!(
+            finding.detail.contains("operator interrupted")
+                && finding.detail.contains("before sending"),
+            "{}",
+            finding.detail
+        );
+        assert_eq!(
+            outcome(&report, "operator-interrupt"),
+            Some(Outcome::Inconclusive)
+        );
+    }
+    if after {
+        assert_eq!(
+            outcome(&report, "resource-access-before-revocation"),
+            Some(Outcome::Passed)
+        );
+        assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+    }
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+    assert_eq!(report.exit_code(), 2);
+}
+
+#[test]
+fn an_interrupted_proof_wait_is_not_an_exchange_failure() {
+    check_stopped_read(ReadEvent::Wait);
+}
+
+#[test]
+fn an_interrupt_during_signing_prevents_the_get() {
+    check_stopped_read(ReadEvent::Signing);
+}
+
+#[test]
+fn an_interrupt_on_the_delete_answer_stops_the_last_read() {
+    check_stopped_read(ReadEvent::Delete);
+}
+
+#[test]
+fn expiry_during_signing_prevents_the_get() {
+    check_stopped_read(ReadEvent::Expiry);
 }

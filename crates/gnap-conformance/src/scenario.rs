@@ -451,10 +451,14 @@ impl TokenCleanup {
     }
 }
 
+const READ_INTERRUPTED: &str =
+    "The operator interrupted the scenario before sending this resource request.";
+
 /// What a resource read observed.
 enum Read {
     NotRequested,
     NoPresentationKey,
+    Interrupted,
     Unavailable,
     Expired,
     LateAcceptance,
@@ -720,10 +724,16 @@ impl<T: HttpTransport> Run<'_, T> {
         let token = &held.value;
         let after = after.max(self.last_read.get());
         let fresh = after.saturating_add(1);
+        if self.clock.interrupted() {
+            return Read::Interrupted;
+        }
         // A second wall-clock read inside an absolute wait could undo the cap.
         let delay = fresh.saturating_sub(self.clock.now());
-        if delay > FRESH_PROOF_WAIT || !self.clock.sleep_for(delay) {
+        if delay > FRESH_PROOF_WAIT {
             return Read::Unavailable;
+        }
+        if !self.clock.sleep_for(delay) {
+            return Read::Interrupted;
         }
         let now = self.clock.now();
         // A wall clock set back would repeat a second the resource saw, and
@@ -742,6 +752,9 @@ impl<T: HttpTransport> Run<'_, T> {
                 sign_jose_request(request, method, key.as_ref(), Some(token), now)
             }
         };
+        if self.clock.interrupted() {
+            return Read::Interrupted;
+        }
         let Ok(signed) = signed else {
             return Read::Unavailable;
         };
@@ -765,6 +778,7 @@ impl<T: HttpTransport> Run<'_, T> {
         let (outcome, detail) = match read {
             Read::NotRequested => (Outcome::Skipped, "The plan didn't request a resource read."),
             Read::NoPresentationKey => (Outcome::Inconclusive, NO_PRESENTATION_KEY),
+            Read::Interrupted => (Outcome::Inconclusive, READ_INTERRUPTED),
             Read::Status(200..=299) => (
                 Outcome::Passed,
                 "The resource answered 2xx to a request signed with the token's presentation key.",
@@ -1215,6 +1229,7 @@ pub fn lifecycle<T: HttpTransport>(
         let (outcome, detail) = match read {
             Read::NotRequested => (Outcome::Skipped, "The plan didn't request a resource read."),
             Read::NoPresentationKey => (Outcome::Inconclusive, NO_PRESENTATION_KEY),
+            Read::Interrupted => (Outcome::Inconclusive, READ_INTERRUPTED),
             _ if !accepted => (
                 Outcome::Inconclusive,
                 "The scenario couldn't establish prior acceptance of the same token and key.",
