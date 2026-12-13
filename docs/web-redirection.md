@@ -1,6 +1,6 @@
 # Check Web-Based Redirection
 
-Use three checks for different parts of [RFC 9635 Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1). The CLI runs both SDK roles. Chromium exercises the delegation lab. A Node.js test server computes the protocol messages independently for the Rust client. All three use synthetic consent and local resources.
+Use three checks for different parts of [RFC 9635 Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1). The CLI runs the SDK client and authorization server (AS). Chromium exercises the delegation lab. A Node.js test server computes the protocol messages independently for the Rust client. All three use synthetic consent and local resources.
 
 ## Read the CLI report
 
@@ -16,17 +16,17 @@ The [binary test](../crates/gnap-conformance/tests/cli.rs) checks the 36 identif
 
 ## Compare the roles
 
-[Appendix C](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C) requires every listed capability for an authorization server (AS) claiming this profile. A client can use a functional subset. The [local scenario](../crates/gnap-conformance/src/cli/c1.rs) requests all eight capabilities. It also checks the decision for each role against [§3.2.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2.1) on approval and [§3.6](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6) on denial.
+[Appendix C](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C) requires every listed capability for an AS claiming this profile. A client can use a functional subset. The [local scenario](../crates/gnap-conformance/src/cli/c1.rs) requests all eight capabilities. It also checks the decision for each role against [§3.2.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2.1) on approval and [§3.6](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6) on denial.
 
 | Check | Client | AS |
 | --- | --- | --- |
-| `start` | Offers only redirect and accepts a valid offer | Returns a usable redirect before releasing access or identity |
+| `start` | Requests only redirect and accepts a valid offer | Returns a usable redirect before releasing access or identity |
 | `finish` | Requests redirect finish and presents the reference once | Builds a callback for the requested URI |
 | `sha256` | Rejects a changed hash and a replay | Binds both nonces, the reference and the grant endpoint |
-| `httpsig` | Uses the string form and signs both POSTs | Accepts both proofs and remembers their nonces |
+| `httpsig` | Sends `httpsig` as a string and signs both POSTs | Accepts both proofs and remembers their nonces |
 | `jwk` | Sends one public key with `alg` | Imports the presented key |
 | `ps256` | Signs with the corresponding RSA key | Verifies both signatures |
-| `opaque` | Requests and retains the owner's opaque identifier from the AS on approval | Returns the requested identifier only on approval |
+| `opaque` | Requests an opaque identifier and retains it on approval | Returns the requested identifier only on approval |
 | `id-token` | Verifies the assertion with pinned trust | Issues the assertion for the expected audience and nonce only on approval |
 | `decision` | Retains a usable read token until expiry or recognizes refusal | Returns a time-limited read token or `user_denied` without a token |
 

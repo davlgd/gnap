@@ -8,7 +8,7 @@ The **RFC condition** column says when GNAP requires a capability. *C1/C2 requir
 
 The **project decision** column says what this project aims to support, which isn't the same as what GNAP requires. The **state** is *implemented and tested*, *partial*, *model only* when the data types exist without a working implementation, or *missing*. Only a test or a recorded execution supports a claim that a behavior works.
 
-Every exchange below runs between this project's own roles, so none of it establishes interoperability with an independent implementation. The [evidence ledger](../conformance/README.md) keeps the RFC's normative text block by block, and maps reviewed observations to those blocks.
+The project maintains both sides of the exchanges below. The [Node.js test server](verification.md#local-web-redirection-peer) implements one flow separately from the Rust SDK. Interoperability with third-party software remains open. The [evidence ledger](../conformance/README.md) keeps the RFC's normative text block by block, and maps reviewed observations to those blocks.
 
 ## Decisions
 
@@ -151,4 +151,4 @@ A denied write carrying an `Authorization` header gets HTTP 403 without a challe
 
 ## What this page doesn't establish
 
-These rows don't establish complete support for an RFC section, for either interoperability profile of Appendix C, or for production use. A test between this project's roles shows that they agree with each other, not that an independent implementation would. The [releasing guide](releasing.md) covers what a crate release needs, which is separate from expanding protocol support.
+These rows don't establish complete support for an RFC section, for either interoperability profile of Appendix C, or for production use. The [releasing guide](releasing.md) covers what a crate release needs, which is separate from expanding protocol support.
