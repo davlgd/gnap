@@ -12,6 +12,8 @@ This document explains how to propose, check, and submit a change to the GNAP li
 
 ## Propose a change
 
+If a defect might be exploitable, report it privately to the maintainer. Keep the report, evidence, review and fix private until the maintainer authorizes disclosure. If you lack a private channel, ask how to reach the maintainer without disclosing details.
+
 Describe the task you were attempting, what went wrong, and how to reproduce it. An integration report helps most with the revision you used, a minimal example, the expected and observed behavior, and enough context to tell a protocol rule from an application policy. Use synthetic data, and remove credentials before sharing.
 
 Keep each pull request focused on one change: the quality of a review drops as its size grows. Explain why the change is useful, add a regression test for each failure you fix, and update the guides and support claims it affects.
@@ -82,7 +84,7 @@ Name a branch after its type, such as `feat/ed25519-signatures` or `docs/contrib
 
 Describe the change, why it matters, how you verified it, and what the evidence leaves open. Link the issues it fixes. Use the same review process for human and automated reviewers, whichever tool you use.
 
-If a defect might be exploitable, keep the report, evidence, review and fix private until the maintainer authorizes disclosure. Report it privately to the maintainer. If you lack a private channel, ask how to reach the maintainer without disclosing any details. This exception applies throughout review and release.
+Follow the [private reporting rule](#propose-a-change) throughout review and release. It also covers review comments, test cases and links to evidence.
 
 For an audit, ask an independent reviewer to challenge each suspected defect. Reproduce it on a named revision and try a control where the behavior is correct. Check for an existing report before filing a confirmed defect. Record the steps, the observed and expected outcomes, and the acceptance criteria before implementing the fix. Use an issue for findings safe to share publicly.
 

@@ -10,7 +10,7 @@ Review the combined changes on `main` against the issues selected for the releas
 
 Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval before creating the release commit and confirm who will push it.
 
-Review the release commit as a new revision. Wait for its CI and run the package checks below on that commit. If the revision changes, repeat the review and checks. The maintainer decides separately when to publish. After [publication](#publish), tag the same commit with the maintainer's approval and confirm who will push the tag.
+Review the release commit as a new revision. Wait for its CI and run the package checks below on that commit. If the revision changes before the first upload, repeat the review and checks. After the first upload, a source change requires a new version and a new release commit. The maintainer decides separately when to [publish](#publish).
 
 ## Choose the toolchain
 
@@ -77,7 +77,7 @@ mise run publish
 
 The task asks for confirmation, with *no* as the default, then runs `cargo publish --workspace --registry crates-io --locked`. It publishes the SDK members at the versions of their manifests, without the applications or a tag, and no other task triggers it.
 
-Workspace publication isn't atomic. If an upload or an index wait fails, check which versions reached crates.io before you retry, rather than rerunning the whole workspace. Publish the remaining crates one at a time with `cargo publish -p <crate> --registry crates-io --locked`, once their dependencies are on the registry. Never use `--no-verify` to get past a failing check.
+Workspace publication isn't atomic. If an upload or an index wait fails, check which versions reached crates.io before you retry, rather than rerunning the whole workspace. Resume only from the same reviewed commit. If a fix requires a source change, stop and prepare a new version of the workspace. Otherwise, publish the remaining crates one at a time with `cargo publish -p <crate> --registry crates-io --locked`, once their dependencies are on the registry. Never use `--no-verify` to get past a failing check.
 
 To publish by hand or to recover, use an order in which each crate's dependencies, development ones included, come first:
 
@@ -90,4 +90,6 @@ To publish by hand or to recover, use an order in which each crate's dependencie
 7. `gnap-conformance`, whose tests run against `gnap-as` and `gnap-rs`
 8. `gnap`, which re-exports all the others
 
-Recompute this order when the dependencies change, and check that each dependency is visible on the registry before you publish a crate that needs it. After the release, verify the versions, the package contents, and the docs.rs builds, then update the installation instructions and the [changelog](../CHANGELOG.md), and publish the release notes and the tag.
+Recompute this order when the dependencies change, and check that each dependency is visible on the registry before you publish a crate that needs it.
+
+Once all twelve crates are published, verify their versions, package contents and docs.rs builds. With the maintainer's approval, tag the exact commit used for all uploads and confirm who will push the tag. Publish the release notes for that tag. Make any later edits to the installation instructions or [changelog](../CHANGELOG.md) in a separate commit.

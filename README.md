@@ -68,7 +68,7 @@ The [documentation index](docs/README.md) groups the guides by task: interaction
 
 ## Contribute
 
-[CONTRIBUTING.md](CONTRIBUTING.md) explains how to propose and check a change, the quality the code aims for, and the review process. Reproducible integration feedback is welcome.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to propose and check a change, the quality the code aims for, and the review process. For integration feedback, follow the [reporting instructions](CONTRIBUTING.md#propose-a-change). Report potentially exploitable defects privately.
 
 ## License
 
