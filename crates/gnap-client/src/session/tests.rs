@@ -472,3 +472,5 @@ fn a_valid_revocation_error_updates_continuation_without_discarding_tokens() {
         assert_eq!(session.continuation().is_some(), body.contains("too_fast"));
     }
 }
+
+mod receipt;

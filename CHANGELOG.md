@@ -16,6 +16,8 @@ The shared method object decoder rejects repeated field names, and a parameter c
 
 The GNAP request verifier now requires SHA-256 in any `Content-Digest` field. The standalone `verify_content_digest` still accepts SHA-512 alone. When integrating your own resolver, check the declaration with `gnap_crypto::httpsig::supports_parameters` alongside your key checks.
 
+Use `Session::with_continuation_clock` to enforce the wait from receipt on POST, PATCH and DELETE. Supply a monotonic clock, for example `move || origin.elapsed()` with `origin` set to `std::time::Instant::now()`. Without this clock, continue to wait from receipt yourself. Existing calls still use `now` for signing, expiry and the original wait check.
+
 ## 0.1.1
 
 All twelve SDK crates retain Rust 1.95 as their minimum. The optional Biscuit profile has a breaking API change in 0.1.1.

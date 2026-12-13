@@ -148,9 +148,12 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
                 .map_err(|e| ClientError::Protocol(e.to_string()))?;
             self.protocol.grant.offer_continuation(now, c.wait);
             self.protocol.continuation = Some(c.clone());
+            self.protocol.continuation_received =
+                self.continuation_clock.as_ref().map(|clock| clock());
         } else {
             self.protocol.grant.withhold_continuation();
             self.protocol.continuation = None;
+            self.protocol.continuation_received = None;
         }
 
         if let Some(i) = &response.interact {
