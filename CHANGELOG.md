@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+`gnap-conformance` rejects lifecycle options on `discover` and `probe`. If it can't write the report, it exits with 2. An inconclusive check also gives 2 unless another check failed. Interaction links must use visible ASCII without spaces.
+
+`lifecycle --rotate-key` reports failed discovery as inconclusive. The report counts a refused destination profile once and distinguishes an unavailable continuation from a grant deletion. If the continuation wait outlasts cleanup, the grant may remain active.
+
+`Limits::scenario` allows eight requests plus one per whole second of the requested wait, up to 608 requests. Use the new `Bounded::for_scenario` for the CLI's transport policy. It accepts up to 32 KiB for OPTIONS and discards GET response bodies after checking headers. Existing `Bounded::with_limits` callers keep their configured body limits.
+
+The new `Clock::elapsed_duration` defaults to whole seconds from `elapsed`. If your clock has finer precision, override it with a monotonic duration from the same origin. Cleanup uses that precision to measure the wait from receipt of the continuation.
+
+Polling uses the new `Clock::sleep_for` method. Existing clocks inherit a default that calls `sleep_until`. If your wall clock can change, follow the CLI and override it with an interruptible monotonic timer. Within the requested wait, the CLI allows up to five seconds to recover from a backward clock step.
+
+A timer that wakes on a whole Unix second can return a fraction of a second early. Polling and cleanup can wait another second if it fits their budget. For precise waits, provide a monotonic timer that waits the full duration. Polling tolerates up to 50 ms of scheduling delay at the end of the window.
+
 ## 0.2.0
 
 The AS returns `invalid_flag` for repeated flags on a token request. When constructing requests in Rust, use the typed `access_token` field. Serialization rejects duplicate flags and an `access_token` entry in request extensions.

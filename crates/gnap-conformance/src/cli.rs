@@ -389,6 +389,8 @@ mod tests {
             .find(|f| f.id == "key_proofs_supported")
             .unwrap();
         assert_eq!(proofs.outcome, Outcome::Inconclusive);
+        assert!(unknown.summary.passed > 0);
+        assert_eq!(unknown.summary.failed, 0);
         assert_eq!(unknown.exit_code(), 2, "{}", unknown.text());
         let both = discover(
             &json(

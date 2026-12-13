@@ -2,11 +2,13 @@
 //!
 //! Each command sends only the requests it names, to the endpoint it is
 //! given, through this crate's bounded transport. The report goes to
-//! standard output, as text or as JSON, and the exit code says whether the
-//! selected checks passed (0), one failed (1), or none could be decided (2).
+//! standard output, as text or as JSON. If a check fails, the command exits
+//! with 1. If none fails, it exits with 2 when any check is inconclusive or
+//! none passed. Otherwise it exits with 0. Usage and output errors also give 2.
 
 use gnap_conformance::net::{self, Admitted, Bounded, Exact, Limits, Phased};
 use gnap_conformance::{cli, scenario};
+use std::io::{self, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -35,8 +37,9 @@ Lifecycle options:
   --wait <seconds>       how long to wait for the interaction (default 120, at most 600)
 
 The endpoint is HTTPS on port 443 with a public DNS name, without credentials, query or
-fragment. Exit codes: 0 when every selected check that applied passed, 1 when one failed,
-2 for a usage error or when no check could be decided. Passing is not certification.";
+fragment. If a check fails, the command exits with 1. If none fails, it exits with 2
+when any check is inconclusive or none passed. Otherwise it exits with 0. Usage and
+output errors also give 2. Passing is not certification.";
 
 /// A command's checks, which send through the bounded transport.
 type Command = fn(&Bounded<Exact>, &str, u64) -> cli::Report;
@@ -49,23 +52,47 @@ fn main() -> ExitCode {
         .map(|argument| argument.into_string().ok())
         .collect();
     let Some(arguments) = arguments else {
-        eprintln!("gnap-conformance: an argument isn't valid Unicode\n\n{USAGE}");
+        diagnostic(&format!("an argument isn't valid Unicode\n\n{USAGE}"));
         return ExitCode::from(2);
     };
     match run(arguments) {
         Ok(code) => ExitCode::from(code),
         Err(message) => {
-            eprintln!("gnap-conformance: {message}\n\n{USAGE}");
+            diagnostic(&format!("{message}\n\n{USAGE}"));
             ExitCode::from(2)
         }
     }
+}
+
+fn diagnostic(message: &str) {
+    // A closed diagnostic stream must not interrupt cleanup.
+    let _ = writeln!(io::stderr().lock(), "gnap-conformance: {message}");
+}
+
+fn output(args: std::fmt::Arguments<'_>) -> Result<(), String> {
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_fmt(args)
+        .and_then(|()| stdout.flush())
+        .map_err(|_| "could not write to standard output".to_owned())
+}
+
+fn print_report(report: &cli::Report, json: bool) -> Result<u8, String> {
+    if json {
+        let text = serde_json::to_string_pretty(report)
+            .map_err(|_| "the report could not be serialized".to_owned())?;
+        output(format_args!("{text}\n"))?;
+    } else {
+        output(format_args!("{}", report.text()))?;
+    }
+    Ok(report.exit_code())
 }
 
 fn run(arguments: Vec<String>) -> Result<u8, String> {
     let mut json = false;
     let mut local = false;
     let mut positional = Vec::new();
-    let mut options = Lifecycle::default();
+    let mut options = None::<Lifecycle>;
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         let mut value = || {
@@ -74,22 +101,25 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
                 .ok_or_else(|| "an option needs a value".to_owned())
         };
         match argument.as_str() {
-            "--proof" => options.proof = value()?,
-            "--alg" => options.alg = value()?,
-            "--access" => options.access.push(value()?),
-            "--resource" => options.resource = Some(value()?),
-            "--rotate-key" => options.rotate_key = true,
+            "--proof" => options.get_or_insert_default().proof = value()?,
+            "--alg" => options.get_or_insert_default().alg = value()?,
+            "--access" => options.get_or_insert_default().access.push(value()?),
+            "--resource" => options.get_or_insert_default().resource = Some(value()?),
+            "--rotate-key" => options.get_or_insert_default().rotate_key = true,
             "--wait" => {
-                options.wait = value()?
+                options.get_or_insert_default().wait = value()?
                     .parse()
                     .map_err(|_| "the wait is a number of seconds".to_owned())?;
             }
             "-h" | "--help" => {
-                println!("{USAGE}");
+                output(format_args!("{USAGE}\n"))?;
                 return Ok(0);
             }
             "-V" | "--version" => {
-                println!("gnap-conformance {}", env!("CARGO_PKG_VERSION"));
+                output(format_args!(
+                    "gnap-conformance {}\n",
+                    env!("CARGO_PKG_VERSION")
+                ))?;
                 return Ok(0);
             }
             "--json" => json = true,
@@ -103,14 +133,15 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
     let [command, endpoint] = positional.as_slice() else {
         return Err("a command and a grant endpoint are required".into());
     };
-    if command == "lifecycle" {
-        return lifecycle(endpoint, &options, local, json);
-    }
     let (method, check): (&'static str, Command) = match command.as_str() {
+        "lifecycle" => return lifecycle(endpoint, &options.unwrap_or_default(), local, json),
         "discover" => ("OPTIONS", |t, e, s| cli::discover(t, e, s)),
         "probe" => ("POST", |t, e, s| cli::probe(t, e, s)),
         _ => return Err("unknown command".into()),
     };
+    if options.is_some() {
+        return Err("a scenario option requires lifecycle".into());
+    }
     net::endpoint(endpoint, local)
         .map_err(|reason| format!("the endpoint is refused: {reason}"))?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -134,14 +165,7 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
     // A resolution that outlived its deadline still holds a blocking thread:
     // leave it behind rather than wait for it.
     runtime.shutdown_background();
-    if json {
-        let text = serde_json::to_string_pretty(&report)
-            .map_err(|_| "the report could not be serialized".to_owned())?;
-        println!("{text}");
-    } else {
-        print!("{}", report.text());
-    }
-    Ok(report.exit_code())
+    print_report(&report, json)
 }
 
 /// The options of `lifecycle`, before validation.
@@ -167,9 +191,7 @@ impl Default for Lifecycle {
     }
 }
 
-/// The scenario's clock: the system's, with waits the operator can cut.
-/// The system's clocks: the wall clock for the protocol's times, and a
-/// monotonic origin for the scenario's deadlines.
+/// Wall time for protocol timestamps and a monotonic origin for deadlines.
 struct SystemClock(
     std::sync::Arc<std::sync::atomic::AtomicBool>,
     std::time::Instant,
@@ -182,7 +204,11 @@ impl scenario::Clock for SystemClock {
             .map_or(0, |elapsed| elapsed.as_secs())
     }
     fn sleep_until(&self, at: u64) -> bool {
-        let until = self.deadline(at, scenario::MAX_WAIT);
+        self.sleep_for(at.saturating_sub(self.now()))
+    }
+    fn sleep_for(&self, seconds: u64) -> bool {
+        let delay = std::time::Duration::from_secs(seconds.min(scenario::MAX_WAIT));
+        let until = std::time::Instant::now() + delay;
         while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
             if left.is_zero() || self.interrupted() {
                 break;
@@ -196,6 +222,9 @@ impl scenario::Clock for SystemClock {
     }
     fn elapsed(&self) -> u64 {
         self.1.elapsed().as_secs()
+    }
+    fn elapsed_duration(&self) -> std::time::Duration {
+        self.1.elapsed()
     }
     fn pause(&self, at: u64) {
         let until = self.deadline(at, scenario::CLEANUP_WAIT);
@@ -273,16 +302,16 @@ fn lifecycle(endpoint: &str, options: &Lifecycle, local: bool, json: bool) -> Re
     runtime.spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            eprintln!("gnap-conformance: interrupted; cleaning up (interrupt again to quit)");
+            diagnostic("interrupted; cleaning up (interrupt again to quit)");
             if tokio::signal::ctrl_c().await.is_ok() {
                 std::process::exit(2);
             }
         }
     });
     let transport = Phased::new(
-        Bounded::with_limits(
+        Bounded::for_scenario(
             Arc::clone(&admitted),
-            Limits::scenario(std::time::Duration::from_secs(plan.wait)),
+            std::time::Duration::from_secs(plan.wait),
             local,
             runtime.handle().clone(),
         ),
@@ -298,23 +327,16 @@ fn lifecycle(endpoint: &str, options: &Lifecycle, local: bool, json: bool) -> Re
         transport: &transport,
     };
     let clock = SystemClock(interrupted, std::time::Instant::now());
-    let notify = |message: &str| eprintln!("gnap-conformance: {message}");
-    let report = scenario::lifecycle(&transport, &admission, &clock, &notify, &plan, local);
+    let report = scenario::lifecycle(&transport, &admission, &clock, &diagnostic, &plan, local);
     // As for the other commands, a late resolution doesn't hold the process.
     runtime.shutdown_background();
-    if json {
-        let text = serde_json::to_string_pretty(&report)
-            .map_err(|_| "the report could not be serialized".to_owned())?;
-        println!("{text}");
-    } else {
-        print!("{}", report.text());
-    }
-    Ok(report.exit_code())
+    print_report(&report, json)
 }
 
 #[cfg(test)]
 mod tests {
     use super::SystemClock;
+    use gnap_conformance::scenario::Clock as _;
     use std::time::{Duration, Instant};
 
     /// A wait ends on a monotonic instant, within its cap, whatever second
@@ -328,5 +350,30 @@ mod tests {
         assert!(far <= Instant::now() + Duration::from_secs(5));
         assert!(far >= before + Duration::from_secs(4));
         assert!(clock.deadline(now.saturating_sub(100), 5) <= Instant::now());
+    }
+
+    #[test]
+    fn a_pending_interrupt_cancels_the_wait_immediately() {
+        let clock = SystemClock(std::sync::Arc::default(), Instant::now());
+        clock.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        let before = Instant::now();
+        assert!(!clock.sleep_for(5));
+        assert!(before.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_clock_keeps_subsecond_precision() {
+        let origin = Instant::now()
+            .checked_sub(Duration::from_millis(1500))
+            .unwrap();
+        let clock = SystemClock(std::sync::Arc::default(), origin);
+        let before = origin.elapsed();
+        let measured = clock.elapsed_duration();
+        let after = origin.elapsed();
+        assert!(
+            (before..=after).contains(&measured),
+            "{before:?}..={after:?}, got {measured:?}"
+        );
+        assert_ne!(measured.subsec_nanos(), 0);
     }
 }

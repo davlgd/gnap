@@ -344,6 +344,17 @@ fn an_unanswered_or_denied_interaction_is_not_a_deviation() {
         "{}",
         report.text()
     );
+    let cleanup = report
+        .findings
+        .iter()
+        .find(|f| f.id == "grant-revocation")
+        .unwrap();
+    assert_eq!(cleanup.outcome, Outcome::NotApplicable);
+    assert!(
+        cleanup.detail.contains("no continuation at cleanup"),
+        "{}",
+        cleanup.detail
+    );
     assert_ne!(report.exit_code(), 1, "a denial is no deviation");
 }
 
@@ -456,38 +467,141 @@ fn the_scenario_stays_within_its_admissions() {
     assert!(reads.windows(2).all(|pair| pair[1] > pair[0]), "{reads:?}");
 }
 
-/// A continuation on another origin is outside the scenario's profile: it
-/// is reported, and nothing goes there.
+/// A refused management URI must not block an admitted grant DELETE.
+/// With both destinations refused there is nothing to wait for.
 #[test]
 fn another_origin_is_never_followed() {
-    let server = AuthorizationServer::new(
-        Approve {
-            interact: false,
-            deny: false,
+    for (continuation, allowed) in [
+        ("https://elsewhere.example/continue", false),
+        ("https://as.example/continue", true),
+    ] {
+        let server = AuthorizationServer::new(
+            Approve {
+                interact: false,
+                deny: false,
+            },
+            PresentedKey,
+            MemoryStorage::new(),
+            OsNonces,
+            Endpoints {
+                grant: GRANT.into(),
+                continuation: continuation.into(),
+                interaction: "https://as.example/interact".into(),
+                token_management: "https://elsewhere.example/manage".into(),
+            },
+        )
+        .with_jose_proofs(true);
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let start = clock.now();
+        let (report, sent) = run_on(
+            &clock,
+            &server,
+            &plan("httpsig", "ES256", false, false),
+            &|_| {},
+            live_tokens,
+            &untouched,
+        );
+        assert_eq!(
+            outcome(&report, "destination-profile"),
+            Some(Outcome::Inconclusive),
+            "{}",
+            report.text()
+        );
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .filter(|f| f.id == "destination-profile")
+                .count(),
+            1
+        );
+        assert!(
+            sent.iter().all(|(_, url, _)| !url.contains("elsewhere")),
+            "{sent:?}"
+        );
+        assert_eq!(report.exit_code(), 2);
+        assert_eq!(
+            outcome(&report, "token-cleanup"),
+            Some(Outcome::Inconclusive)
+        );
+        let grant = report
+            .findings
+            .iter()
+            .find(|f| f.id == "grant-revocation")
+            .unwrap();
+        let deletes: Vec<_> = sent
+            .iter()
+            .filter(|(method, _, _)| method == "DELETE")
+            .collect();
+        if allowed {
+            assert_eq!(deletes.len(), 1);
+            assert_eq!(deletes[0].1, continuation);
+            assert_eq!(grant.outcome, Outcome::Passed);
+        } else {
+            assert_eq!(deletes.len(), 0, "{deletes:?}");
+            assert_eq!(clock.now(), start);
+            assert_eq!(grant.outcome, Outcome::Inconclusive);
+            assert!(grant.detail.contains("no grant DELETE"), "{}", grant.detail);
+            assert!(
+                grant.detail.contains("may remain active"),
+                "{}",
+                grant.detail
+            );
+        }
+    }
+}
+
+/// A poll can replace an admitted continuation with a refused one. Cleanup
+/// still waits one second for a fresh token proof and retries the token DELETE.
+#[test]
+fn a_refused_replacement_only_stops_grant_cleanup() {
+    let server = server(true, false);
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let refused = Cell::new(false);
+    let (report, sent) = run_on(
+        &clock,
+        &server,
+        &plan("httpsig", "EdDSA", false, false),
+        &|message| {
+            let handle = message.rsplit('/').next().unwrap();
+            server.complete_interaction(handle, clock.now()).unwrap();
         },
-        PresentedKey,
-        MemoryStorage::new(),
-        OsNonces,
-        Endpoints {
-            grant: GRANT.into(),
-            continuation: "https://elsewhere.example/continue".into(),
-            interaction: "https://as.example/interact".into(),
-            token_management: "https://elsewhere.example/manage".into(),
+        live_tokens,
+        &|request, forward| {
+            if request.method == "POST" && request.url == "https://as.example/continue" {
+                let mut body: serde_json::Value = serde_json::from_slice(&forward().body).unwrap();
+                body["continue"]["uri"] = "https://elsewhere.example/continue".into();
+                return json_answer(200, &body);
+            }
+            if request.method == "DELETE"
+                && request.url.starts_with("https://as.example/manage/")
+                && !refused.replace(true)
+            {
+                return HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: vec![],
+                };
+            }
+            forward()
         },
-    )
-    .with_jose_proofs(true);
-    let (report, sent) = run(&server, &plan("httpsig", "ES256", false, false), &|_| {});
-    assert_eq!(
-        outcome(&report, "destination-profile"),
-        Some(Outcome::Inconclusive),
-        "{}",
-        report.text()
     );
-    assert!(
-        sent.iter().all(|(_, url, _)| !url.contains("elsewhere")),
-        "{sent:?}"
-    );
-    assert_eq!(report.exit_code(), 2);
+    let deletes: Vec<_> = sent
+        .iter()
+        .filter(|(method, _, _)| method == "DELETE")
+        .collect();
+    assert_eq!(deletes.len(), 2, "{sent:?}");
+    assert!(deletes[0].1.starts_with("https://as.example/manage/"));
+    assert_eq!(deletes[0].1, deletes[1].1);
+    assert_eq!(deletes[1].2, deletes[0].2 + 1);
+    assert_eq!(outcome(&report, "token-cleanup"), Some(Outcome::Passed));
+    let grant = report
+        .findings
+        .iter()
+        .find(|f| f.id == "grant-revocation")
+        .unwrap();
+    assert_eq!(grant.outcome, Outcome::Inconclusive);
+    assert!(grant.detail.contains("no grant DELETE"), "{}", grant.detail);
 }
 
 /// A resource the scenario was asked to read but couldn't reach decides
@@ -608,6 +722,72 @@ fn cleanup_revokes_a_token_the_scenario_still_holds() {
     // one, so that it carries its own replay identity.
     let first = sent.iter().find(|(m, _, _)| m == "DELETE").unwrap().2;
     assert!(cleanup[0] > first, "{sent:?}");
+}
+
+/// Cleanup waits only for the remaining delay. A long wait never prevents
+/// token revocation or makes the report claim a grant DELETE was sent.
+#[test]
+fn cleanup_reports_when_the_continuation_wait_outlasts_its_budget() {
+    let limit = scenario::CLEANUP_WAIT;
+    for (wait, resource, crosses_second, fits) in [
+        (limit, false, false, true),
+        (limit + 1, false, false, false),
+        (limit + 1, true, false, true),
+        (limit + 1, false, true, false),
+    ] {
+        let clock = Jumping::by(0);
+        if crosses_second {
+            clock.millis.set(900);
+        }
+        let change_wait = |request: &HttpRequest, forward: &dyn Fn() -> HttpResponse| {
+            let response = forward();
+            if request.method == "POST" && request.url == GRANT {
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                body["continue"]["wait"] = wait.into();
+                return json_answer(200, &body);
+            }
+            if crosses_second && request.method == "DELETE" && request.url.contains("/manage") {
+                // Receipt at 900 ms and cleanup at 1100 ms are only 200 ms apart.
+                clock.elapsed.set(1);
+                clock.millis.set(100);
+                clock.now.set(clock.now() + 1);
+            }
+            response
+        };
+        let (report, sent) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("httpsig", "EdDSA", resource, false),
+            &|_| {},
+            live_tokens,
+            &change_wait,
+        );
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "grant-revocation")
+            .unwrap();
+        assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
+        let grant_delete = sent.iter().find(|(method, uri, _)| {
+            method == "DELETE" && uri.starts_with("https://as.example/continue")
+        });
+        if fits {
+            assert_eq!(finding.outcome, Outcome::Passed, "{}", report.text());
+            assert_eq!(grant_delete.unwrap().2, 1_700_000_000 + wait);
+            assert_eq!(report.exit_code(), 0);
+        } else {
+            assert!(grant_delete.is_none());
+            assert_eq!(clock.now(), 1_700_000_000 + u64::from(crosses_second));
+            assert_eq!(finding.outcome, Outcome::Inconclusive);
+            assert!(
+                finding.detail.contains("no grant DELETE"),
+                "{}",
+                finding.detail
+            );
+            assert!(finding.detail.contains("wait"));
+            assert_eq!(report.exit_code(), 2);
+        }
+    }
 }
 
 /// Without a continuation API, which RFC 9635 allows, there is no grant to
@@ -823,6 +1003,99 @@ fn json_answer(status: u16, body: &serde_json::Value) -> HttpResponse {
             ("Cache-Control".into(), "no-store".into()),
         ],
         body: serde_json::to_vec(body).unwrap(),
+    }
+}
+
+/// An unusable OPTIONS answer says nothing about key rotation. Only an
+/// explicit boolean or omission in valid metadata decides support.
+#[test]
+fn discovery_distinguishes_unavailable_rotation_from_absent_support() {
+    let absent = serde_json::json!({"grant_request_endpoint": GRANT});
+    let declared = |value| {
+        serde_json::json!({
+            "grant_request_endpoint": GRANT, "key_rotation_supported": value
+        })
+    };
+    let enabled = declared(serde_json::json!(true));
+    let mut wrong_media = json_answer(200, &enabled);
+    wrong_media.headers.clear();
+    let mut duplicate = json_answer(200, &enabled);
+    duplicate.body = br#"{"grant_request_endpoint":"https://as.example/gnap","key_rotation_supported":false,"key_rotation_supported":true}"#.to_vec();
+    let mut malformed = json_answer(200, &enabled);
+    malformed.body = b"{".to_vec();
+    let mut large = json_answer(200, &enabled);
+    large.body.resize(
+        gnap_conformance::net::Limits::DIAGNOSTIC.response_body,
+        b' ',
+    );
+    let mut oversized = large.clone();
+    oversized.body.push(b' ');
+    for (response, expected) in [
+        (json_answer(503, &absent), Outcome::Inconclusive),
+        (json_answer(503, &enabled), Outcome::Inconclusive),
+        (malformed, Outcome::Inconclusive),
+        (duplicate, Outcome::Inconclusive),
+        (wrong_media, Outcome::Inconclusive),
+        (oversized, Outcome::Inconclusive),
+        (
+            json_answer(200, &serde_json::json!({})),
+            Outcome::Inconclusive,
+        ),
+        (
+            json_answer(
+                200,
+                &serde_json::json!({"grant_request_endpoint":"https://as.example/other"}),
+            ),
+            Outcome::Inconclusive,
+        ),
+        (
+            json_answer(200, &declared(serde_json::Value::Null)),
+            Outcome::Inconclusive,
+        ),
+        (
+            json_answer(200, &declared(serde_json::json!("true"))),
+            Outcome::Inconclusive,
+        ),
+        (
+            json_answer(200, &declared(serde_json::json!(false))),
+            Outcome::Skipped,
+        ),
+        (json_answer(200, &absent), Outcome::Skipped),
+        (large, Outcome::Passed),
+    ] {
+        let (report, sent) = run_with(
+            &server(false, false),
+            &plan("httpsig", "EdDSA", false, true),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method == "OPTIONS" {
+                    response.clone()
+                } else {
+                    forward()
+                }
+            },
+        );
+        assert_eq!(
+            outcome(&report, "key-rotation"),
+            Some(expected),
+            "{}",
+            report.text()
+        );
+        let rotations = sent
+            .iter()
+            .filter(|(m, url, _)| m == "POST" && url.contains("/manage"))
+            .count();
+        assert_eq!(rotations, 1 + usize::from(expected == Outcome::Passed));
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        assert_eq!(
+            report.exit_code(),
+            if expected == Outcome::Inconclusive {
+                2
+            } else {
+                0
+            }
+        );
     }
 }
 
@@ -1073,8 +1346,10 @@ fn a_retried_revocation_is_signed_at_a_later_second() {
 struct Jumping {
     now: Cell<u64>,
     elapsed: Cell<u64>,
+    millis: Cell<u64>,
     jumped: Cell<bool>,
     jump: i64,
+    timer_error: i64,
 }
 
 impl Jumping {
@@ -1082,8 +1357,10 @@ impl Jumping {
         Self {
             now: Cell::new(1_700_000_000),
             elapsed: Cell::new(0),
+            millis: Cell::new(0),
             jumped: Cell::new(false),
             jump,
+            timer_error: 0,
         }
     }
 }
@@ -1093,6 +1370,12 @@ impl Clock for Jumping {
     }
     fn sleep_until(&self, at: u64) -> bool {
         self.pause(at);
+        true
+    }
+    fn sleep_for(&self, seconds: u64) -> bool {
+        self.pause(self.now() + seconds);
+        self.elapsed
+            .set(self.elapsed().saturating_add_signed(self.timer_error));
         true
     }
     fn interrupted(&self) -> bool {
@@ -1110,36 +1393,230 @@ impl Clock for Jumping {
     fn elapsed(&self) -> u64 {
         self.elapsed.get()
     }
+    fn elapsed_duration(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.elapsed())
+            + std::time::Duration::from_millis(self.millis.get())
+    }
 }
 
-/// Setting the wall clock back doesn't let the scenario run beyond its wait
-/// and cleanup's. The session itself refuses a poll before the
-/// continuation's wait on the wall clock, so this run ends early either way:
-/// it bounds the run, and doesn't single out the scenario's elapsed-time
-/// deadline.
+/// A small step back before or during sleep still permits polling.
+/// Catch-up is bounded both by the clock tolerance and by the plan.
 #[test]
-fn the_interaction_wait_ignores_a_wall_clock_set_back() {
-    // Twenty seconds back, within the AS's tolerance of clock skew.
-    let clock = Jumping::by(-20);
-    let server = server(true, false);
-    let (report, _) = run_on(
-        &clock,
-        &server,
-        &plan("httpsig", "ES256", false, false),
-        &|_| {},
-        live_tokens,
-        &untouched,
-    );
-    assert_eq!(
-        outcome(&report, "interaction-outcome"),
-        Some(Outcome::Inconclusive)
-    );
-    // The 30-second wait, then cleanup's own bounded wait.
-    assert!(
-        clock.elapsed.get() <= 30 + gnap_conformance::scenario::CLEANUP_WAIT,
-        "{} seconds",
-        clock.elapsed.get()
-    );
+fn polling_after_a_wall_clock_step_respects_both_limits() {
+    for (before, during, budget, succeeds) in [
+        (1, 0, 6, true),
+        (0, 1, 6, true),
+        (0, 5, 10, true),
+        (0, 6, 30, false),
+        (0, 20, 30, false),
+        (1, 0, 5, false),
+    ] {
+        let clock = Jumping::by(-during);
+        let server = server(true, false);
+        let mut plan = plan("httpsig", "ES256", false, false);
+        plan.wait = budget;
+        let (report, sent) = run_on(
+            &clock,
+            &server,
+            &plan,
+            &|message| {
+                let handle = message.rsplit('/').next().unwrap();
+                server.complete_interaction(handle, clock.now()).unwrap();
+                clock.now.set(clock.now() - before);
+            },
+            live_tokens,
+            &untouched,
+        );
+        let polls: Vec<_> = sent
+            .iter()
+            .filter(|(m, url, _)| m == "POST" && url.contains("/continue"))
+            .collect();
+        if succeeds {
+            assert_eq!(polls.len(), 1, "{sent:?}");
+            assert_eq!(polls[0].2, 1_700_000_005);
+            assert_eq!(outcome(&report, "token-issued"), Some(Outcome::Passed));
+            assert_eq!(report.exit_code(), 0, "{}", report.text());
+        } else {
+            assert!(polls.is_empty(), "{sent:?}");
+            let interaction = report
+                .findings
+                .iter()
+                .find(|f| f.id == "interaction-outcome")
+                .unwrap();
+            assert_eq!(interaction.outcome, Outcome::Inconclusive);
+            assert!(
+                interaction.detail.contains("wall clock") && interaction.detail.contains("no poll"),
+                "{}",
+                interaction.detail
+            );
+            assert_eq!(report.exit_code(), 2);
+        }
+        assert!(clock.elapsed() <= budget + scenario::CLEANUP_WAIT);
+    }
+}
+
+/// A clock that wakes exactly at an absolute Unix second. Starting at
+/// W.600, the first wake at W+5 has only waited 4.4 seconds.
+struct ExactSecond {
+    millis: Cell<u64>,
+    overshoot: u64,
+}
+
+impl Clock for ExactSecond {
+    fn now(&self) -> u64 {
+        1_700_000_000 + self.millis.get() / 1000
+    }
+
+    fn elapsed(&self) -> u64 {
+        self.millis.get() / 1000
+    }
+
+    fn elapsed_duration(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.millis.get())
+    }
+
+    fn interrupted(&self) -> bool {
+        false
+    }
+
+    fn sleep_until(&self, at: u64) -> bool {
+        self.pause(at);
+        true
+    }
+
+    fn pause(&self, at: u64) {
+        let target = (at - 1_700_000_000) * 1000;
+        self.millis
+            .set(self.millis.get().max(target + self.overshoot));
+    }
+}
+
+#[test]
+fn absolute_second_wakeups_are_checked_against_receipt() {
+    for pending in [false, true] {
+        let clock = ExactSecond {
+            millis: Cell::new(600),
+            overshoot: 0,
+        };
+        let server = server(pending, false);
+        let (report, sent) = run_on(
+            &clock,
+            &server,
+            &plan("httpsig", "EdDSA", false, false),
+            &|message| {
+                server
+                    .complete_interaction(message.rsplit('/').next().unwrap(), clock.now())
+                    .unwrap();
+            },
+            live_tokens,
+            &untouched,
+        );
+        let calls: Vec<_> = sent
+            .iter()
+            .filter(|(_, url, _)| url.contains("/continue"))
+            .map(|(m, _, at)| (m.as_str(), at - 1_700_000_000))
+            .collect();
+        if pending {
+            assert_eq!(calls, [("POST", 6), ("DELETE", 11)]);
+        } else {
+            assert_eq!(calls, [("DELETE", 6)]);
+        }
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        assert_eq!(report.exit_code(), 0, "{}", report.text());
+    }
+}
+
+#[test]
+fn rounding_a_cleanup_pause_never_spends_an_extra_second_past_the_cap() {
+    for (wait, expected) in [
+        (scenario::CLEANUP_WAIT - 1, Outcome::Passed),
+        (scenario::CLEANUP_WAIT, Outcome::Inconclusive),
+    ] {
+        let clock = ExactSecond {
+            millis: Cell::new(600),
+            overshoot: 0,
+        };
+        let (report, sent) = run_on(
+            &clock,
+            &server(false, false),
+            &plan("httpsig", "EdDSA", false, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.method == "POST" && request.url == GRANT {
+                    let mut body: serde_json::Value =
+                        serde_json::from_slice(&response.body).unwrap();
+                    body["continue"]["wait"] = wait.into();
+                    return json_answer(200, &body);
+                }
+                response
+            },
+        );
+        assert_eq!(clock.millis.get(), scenario::CLEANUP_WAIT * 1000);
+        let sent_delete = sent
+            .iter()
+            .any(|(m, url, _)| m == "DELETE" && url.contains("/continue"));
+        assert_eq!(sent_delete, expected == Outcome::Passed);
+        assert_eq!(outcome(&report, "grant-revocation"), Some(expected));
+    }
+}
+
+#[test]
+fn a_final_poll_has_a_bounded_wakeup_tolerance() {
+    for (late_ms, count) in [(3, 1), (50, 1), (51, 0)] {
+        let clock = ExactSecond {
+            millis: Cell::new(998),
+            overshoot: 998 + late_ms,
+        };
+        let mut plan = plan("httpsig", "EdDSA", false, false);
+        plan.wait = 5;
+        let (report, sent) = run_on(
+            &clock,
+            &server(true, false),
+            &plan,
+            &|_| {},
+            live_tokens,
+            &untouched,
+        );
+        let polls = sent
+            .iter()
+            .filter(|(m, url, _)| m == "POST" && url.contains("/continue"))
+            .count();
+        assert_eq!(polls, count, "{late_ms} ms late: {}", report.text());
+    }
+}
+
+/// A wall-clock second alone cannot authorize an early or late poll.
+#[test]
+fn a_timer_outside_the_poll_window_never_sends_a_poll() {
+    for timer_error in [-1, 1] {
+        let clock = Jumping {
+            timer_error,
+            ..Jumping::by(0)
+        };
+        let mut plan = plan("httpsig", "EdDSA", false, false);
+        plan.wait = 5;
+        let (report, sent) = run_on(
+            &clock,
+            &server(true, false),
+            &plan,
+            &|_| {},
+            live_tokens,
+            &untouched,
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|(m, url, _)| m == "POST" && url.contains("/continue")),
+            "{sent:?}"
+        );
+        assert_eq!(
+            outcome(&report, "interaction-outcome"),
+            Some(Outcome::Inconclusive)
+        );
+        assert!(report.text().contains("outside the polling window"));
+    }
 }
 
 /// The interaction's wait is measured on elapsed time: a wall clock that
@@ -1293,7 +1770,7 @@ fn an_interaction_a_poll_brings_is_shown() {
 /// the second of the read before it: the scenario waits past it.
 #[test]
 fn a_read_after_revocation_never_repeats_a_proof_second() {
-    for (set_back, fresh) in [(1, true), (60, false)] {
+    for (set_back, fresh, poll) in [(1, true, false), (1, true, true), (60, false, false)] {
         let clock = Jumping::by(0);
         let reads = Cell::new(0);
         let created: RefCell<Vec<u64>> = RefCell::new(Vec::new());
@@ -1319,15 +1796,26 @@ fn a_read_after_revocation_never_repeats_a_proof_second() {
             }
             response
         };
-        let server = server(false, false);
-        let (report, _) = run_on(
+        let server = server(poll, false);
+        let (report, sent) = run_on(
             &clock,
             &server,
             &plan("httpsig", "ES256", true, false),
-            &|_| {},
+            &|message| {
+                let handle = message.rsplit('/').next().unwrap();
+                server.complete_interaction(handle, clock.now()).unwrap();
+            },
             live_tokens,
             &tamper,
         );
+        let grant_delete = sent
+            .iter()
+            .any(|(m, url, _)| m == "DELETE" && url.contains("/continue"));
+        let cleanup = report
+            .findings
+            .iter()
+            .find(|f| f.id == "grant-revocation")
+            .unwrap();
         let created = created.into_inner();
         assert!(
             created.windows(2).all(|pair| pair[1] > pair[0]),
@@ -1336,11 +1824,20 @@ fn a_read_after_revocation_never_repeats_a_proof_second() {
         let refused = outcome(&report, "revoked-token-refused");
         if fresh {
             // The scenario waited past the second of the read before.
+            assert!(grant_delete, "poll={poll}: {sent:?}");
+            assert_eq!(cleanup.outcome, Outcome::Passed);
             assert_eq!(created.len(), 3, "{created:?}");
             assert_eq!(refused, Some(Outcome::Passed), "{}", report.text());
         } else {
             // Too far back to wait for: the read isn't sent, and decides
             // nothing.
+            assert!(!grant_delete);
+            assert_eq!(cleanup.outcome, Outcome::Inconclusive);
+            assert!(
+                cleanup.detail.contains("wall clock") && cleanup.detail.contains("no grant DELETE"),
+                "{}",
+                cleanup.detail
+            );
             assert_eq!(created.len(), 2, "{created:?}");
             assert_eq!(refused, Some(Outcome::Inconclusive), "{}", report.text());
             assert!(clock.elapsed.get() < 60, "{} seconds", clock.elapsed.get());
@@ -1471,4 +1968,303 @@ fn a_retried_revocation_never_repeats_its_proof() {
 fn an_access_object_with_a_repeated_member_is_refused() {
     let access = ["{\"type\":\"files\",\"type\":\"photos\"}".to_owned()];
     assert!(Plan::new(GRANT, "httpsig", "ES256", &access, None, false, 30).is_err());
+}
+
+/// A fresh continuation with this wait would outlast the cleanup budget.
+fn with_long_wait(response: &HttpResponse) -> HttpResponse {
+    let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+    body["continue"]["wait"] = (scenario::CLEANUP_WAIT + 1).into();
+    json_answer(200, &body)
+}
+
+/// A failed poll leaves the original continuation and its receipt time intact.
+#[test]
+fn cleanup_after_a_failed_poll_keeps_the_original_wait() {
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let poll_at = clock.now() + scenario::CLEANUP_WAIT + 1;
+    let (report, sent) = run_on(
+        &clock,
+        &server(true, false),
+        &plan("httpsig", "EdDSA", false, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            if request.method == "POST" && request.url == GRANT {
+                return with_long_wait(&forward());
+            }
+            if request.method == "POST" && request.url.starts_with("https://as.example/continue") {
+                return HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: vec![],
+                };
+            }
+            forward()
+        },
+    );
+    let calls: Vec<_> = sent
+        .iter()
+        .filter(|(_, url, _)| url.starts_with("https://as.example/continue"))
+        .map(|(method, _, at)| (method.as_str(), *at))
+        .collect();
+    assert_eq!(
+        outcome(&report, "interaction-outcome"),
+        Some(Outcome::Failed)
+    );
+    assert_eq!(calls, [("POST", poll_at), ("DELETE", poll_at + 1)]);
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+}
+
+/// The token retry itself spends the last second of the continuation wait.
+#[test]
+fn cleanup_counts_time_spent_revoking_the_token() {
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let start = clock.now();
+    let retry_at = start + scenario::CLEANUP_WAIT;
+    let refused = Cell::new(false);
+    let (report, sent) = run_on(
+        &clock,
+        &server(false, false),
+        &plan("httpsig", "EdDSA", false, false),
+        &|_| {},
+        live_tokens,
+        &|request, forward| {
+            if request.method == "POST" && request.url == GRANT {
+                return with_long_wait(&forward());
+            }
+            if request.method == "DELETE" && request.url.starts_with("https://as.example/manage") {
+                if !refused.replace(true) {
+                    return HttpResponse {
+                        status: 500,
+                        headers: vec![],
+                        body: vec![],
+                    };
+                }
+                let response = forward();
+                clock.pause(clock.now() + 1);
+                return response;
+            }
+            forward()
+        },
+    );
+    assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Failed));
+    assert_eq!(outcome(&report, "token-cleanup"), Some(Outcome::Passed));
+    let deletes: Vec<_> = sent
+        .iter()
+        .filter(|(method, _, _)| method == "DELETE")
+        .map(|(_, url, at)| (url.as_str(), *at))
+        .collect();
+    let manage = deletes.first().unwrap().0;
+    assert!(manage.starts_with("https://as.example/manage/"));
+    assert_eq!(
+        deletes,
+        [
+            (manage, start),
+            (manage, retry_at),
+            ("https://as.example/continue", retry_at + 1),
+        ]
+    );
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+}
+
+/// Only a confirmed grant DELETE warrants telling the operator it succeeded.
+#[test]
+fn grant_revocation_reports_the_delete_result() {
+    const CONTINUE: &str = "https://as.example/continue";
+    let unavailable = HttpResponse {
+        status: 500,
+        headers: vec![],
+        body: vec![],
+    };
+    let refused = json_answer(
+        400,
+        &serde_json::json!({"error": {"code": "invalid_client"}}),
+    );
+    for (reply, expected, exit) in [
+        (None, Outcome::Passed, 0),
+        (Some(unavailable), Outcome::Failed, 1),
+        (Some(refused), Outcome::Inconclusive, 2),
+    ] {
+        let (report, sent) = run_with(
+            &server(false, false),
+            &plan("httpsig", "EdDSA", false, false),
+            &|_| {},
+            live_tokens,
+            &|request, forward| {
+                if request.method != "DELETE" || request.url != CONTINUE {
+                    return forward();
+                }
+                reply.clone().unwrap_or_else(|| {
+                    let response = forward();
+                    assert_eq!(response.status, 204);
+                    response
+                })
+            },
+        );
+        assert_eq!(
+            sent.iter()
+                .filter(|(method, uri, _)| method == "DELETE" && uri == CONTINUE)
+                .count(),
+            1
+        );
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "grant-revocation")
+            .unwrap();
+        assert_eq!(finding.outcome, expected, "{}", report.text());
+        if expected == Outcome::Passed {
+            assert_eq!(
+                finding.detail,
+                "The AS confirmed grant revocation with HTTP 204."
+            );
+        } else {
+            assert!(
+                finding.detail.contains("may remain active"),
+                "{}",
+                finding.detail
+            );
+            assert!(!finding.detail.contains("204"), "{}", finding.detail);
+        }
+        assert_eq!(report.exit_code(), exit, "{}", report.text());
+    }
+}
+
+/// A warning neither replaces the last valid link nor hides the next one.
+#[test]
+fn polling_warns_once_and_shows_each_new_interaction_link() {
+    let hidden = "https://as.example/interaction unsafe";
+    let first = "https://as.example/first";
+    let second = "https://as.example/second";
+    let links = RefCell::new([first, hidden, hidden, first, hidden, second].into_iter());
+    let messages = RefCell::new(Vec::new());
+    let (report, _) = run_with(
+        &server(true, false),
+        &plan("httpsig", "EdDSA", false, false),
+        &|message| messages.borrow_mut().push(message.to_owned()),
+        live_tokens,
+        &|request, forward| {
+            let response = forward();
+            if request.method != "POST" {
+                return response;
+            }
+            let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            let link = links.borrow_mut().next().unwrap_or(second);
+            body["interact"] = serde_json::json!({"redirect": link});
+            json_answer(200, &body)
+        },
+    );
+    assert_eq!(links.into_inner().len(), 0, "{}", report.text());
+    let messages = messages.into_inner();
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert!(messages[1].contains("can't show"));
+    assert!(messages.iter().all(|message| !message.contains(hidden)));
+    assert!(messages[0].ends_with(first));
+    assert!(messages[2].ends_with(second));
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+}
+
+/// The time in transit of either approval cannot shorten the cleanup wait.
+#[test]
+fn cleanup_waits_from_receipt_of_a_slow_grant_or_poll_response() {
+    const CONTINUE: &str = "https://as.example/continue";
+    const TRANSIT: u64 = 3;
+    const WAIT: u64 = 10;
+    for delayed in [GRANT, CONTINUE] {
+        let clock = Virtual(Cell::new(1_700_000_000));
+        let server = server(delayed == CONTINUE, false);
+        let (report, sent) = run_on(
+            &clock,
+            &server,
+            &plan("httpsig", "EdDSA", false, false),
+            &|message| {
+                let handle = message.rsplit('/').next().unwrap();
+                server.complete_interaction(handle, clock.now()).unwrap();
+            },
+            live_tokens,
+            &|request, forward| {
+                let response = forward();
+                if request.method != "POST" || request.url != delayed {
+                    return response;
+                }
+                assert_eq!(response.status, 200);
+                let mut body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+                body["continue"]["wait"] = WAIT.into();
+                clock.pause(clock.now() + TRANSIT);
+                json_answer(200, &body)
+            },
+        );
+        let requested_at = sent
+            .iter()
+            .find(|(method, uri, _)| method == "POST" && uri == delayed)
+            .unwrap()
+            .2;
+        let deletes: Vec<_> = sent
+            .iter()
+            .filter(|(method, uri, _)| method == "DELETE" && uri == CONTINUE)
+            .map(|(_, _, at)| *at)
+            .collect();
+        assert_eq!(
+            deletes,
+            [requested_at + TRANSIT + WAIT],
+            "{delayed}: {sent:?}"
+        );
+        assert_eq!(outcome(&report, "token-issued"), Some(Outcome::Passed));
+        assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+        assert_eq!(report.exit_code(), 0, "{}", report.text());
+    }
+}
+
+/// A policy may refuse rotations and still allow both DELETE requests.
+#[test]
+fn a_refused_post_never_prevents_an_admitted_delete() {
+    struct DeleteOnly<'a>(&'a Admitted);
+    impl Admission for DeleteOnly<'_> {
+        fn admit(&self, method: &'static str, url: &str) -> bool {
+            method == "DELETE" && self.0.admit_same_origin(method, url)
+        }
+        fn clean_up(&self) {}
+    }
+    let admitted = Admitted::new(GRANT, false).unwrap();
+    admitted.allow("POST", GRANT);
+    let clock = Virtual(Cell::new(1_700_000_000));
+    let refused = Cell::new(false);
+    let transport = InMemory {
+        server: &server(false, false),
+        clock: &clock,
+        admitted: &admitted,
+        sent: RefCell::new(Vec::new()),
+        resource: live_tokens,
+        tamper: &|request, forward| {
+            if request.method == "DELETE"
+                && request.url.starts_with("https://as.example/manage/")
+                && !refused.replace(true)
+            {
+                return HttpResponse {
+                    status: 500,
+                    headers: vec![],
+                    body: vec![],
+                };
+            }
+            forward()
+        },
+    };
+    let report = scenario::lifecycle(
+        &transport,
+        &DeleteOnly(&admitted),
+        &clock,
+        &|_| {},
+        &plan("httpsig", "EdDSA", false, false),
+        false,
+    );
+    assert_eq!(
+        outcome(&report, "destination-profile"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(
+        outcome(&report, "token-rotation"),
+        Some(Outcome::Inconclusive)
+    );
+    assert_eq!(outcome(&report, "token-cleanup"), Some(Outcome::Passed));
+    assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
 }

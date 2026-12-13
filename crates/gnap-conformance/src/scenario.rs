@@ -20,6 +20,7 @@ use gnap_types::access::AccessItem;
 use gnap_types::token::TokenValue;
 use serde_json::json;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Most access entries a plan carries.
 pub const MAX_ACCESS: usize = 8;
@@ -30,6 +31,10 @@ pub const MAX_WAIT: u64 = 600;
 /// Longest wait for a second at which a resource read signs a fresh proof:
 /// a wall clock set back further leaves the read inconclusive.
 pub const FRESH_PROOF_WAIT: u64 = 5;
+/// Maximum extra seconds to let a backward wall-clock step catch up for a poll.
+const POLL_CLOCK_TOLERANCE: u64 = 5;
+/// Scheduling slack at the end of the polling window, never per poll.
+const POLL_WAKE_SLACK: Duration = Duration::from_millis(50);
 /// Longest wait before cleanup's first request, in seconds: cleanup takes
 /// at most this wait, then the network budget of `Limits::CLEANUP`.
 pub const CLEANUP_WAIT: u64 = 10;
@@ -163,14 +168,26 @@ pub trait Clock {
     fn now(&self) -> u64;
     /// Waits until `at`, and returns `false` if the operator interrupted.
     fn sleep_until(&self, at: u64) -> bool;
+    /// Waits for a polling delay in seconds. Return false on interruption.
+    /// The default targets a whole Unix second, which can wake early.
+    /// Override this with an interruptible monotonic timer for full delays.
+    fn sleep_for(&self, seconds: u64) -> bool {
+        self.sleep_until(self.now().saturating_add(seconds))
+    }
     /// Whether the operator interrupted.
     fn interrupted(&self) -> bool;
-    /// Waits until `at`, even after an interruption: cleanup needs it, and
-    /// its caller bounds it.
+    /// Waits until `at` even after an interruption. Cleanup can correct
+    /// an early wake on a second boundary only within its remaining budget.
     fn pause(&self, at: u64);
     /// Seconds elapsed since an origin of the clock's choosing, which a
     /// change of the wall clock doesn't move: deadlines use it.
     fn elapsed(&self) -> u64;
+    /// Monotonic time since the same origin as [`Self::elapsed`]. Override
+    /// this for clocks with subsecond precision so cleanup measures whole
+    /// seconds between readings, even across a second boundary.
+    fn elapsed_duration(&self) -> Duration {
+        Duration::from_secs(self.elapsed())
+    }
 }
 
 /// What the scenario may add to the requests its transport sends.
@@ -285,46 +302,62 @@ const fn judged(result: &Result<impl Sized, ClientError>) -> Outcome {
     }
 }
 
+const MAX_LINK_BYTES: usize = 2048;
+
 /// An interaction link fit to show an operator: HTTPS, or HTTP loopback in
-/// a local run, without control characters, and bounded.
+/// a local run. Check the original bytes the terminal will display before
+/// the URL parser can normalize spaces or encode invisible characters.
 fn showable(link: &str, local: bool) -> bool {
+    if link.len() > MAX_LINK_BYTES || !link.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return false;
+    }
     let Ok(url) = reqwest::Url::parse(link) else {
         return false;
     };
     let loopback = local && url.scheme() == "http" && crate::net::loopback(&url);
-    link.len() <= 2048
-        && !link.chars().any(char::is_control)
-        && url.username().is_empty()
-        && url.password().is_none()
-        && (url.scheme() == "https" || loopback)
+    url.username().is_empty() && url.password().is_none() && (url.scheme() == "https" || loopback)
 }
 
 /// A token the scenario holds: its value, its key, and when it expires.
 type Held = (TokenValue, Key, Option<u64>);
 
-/// Shows the operator the interaction a pending answer asks for, unless it
-/// is the one already shown; returns the link now shown.
-fn show_interaction(
-    response: &gnap_types::message::GrantResponse,
-    shown: Option<String>,
-    local: bool,
-    notify: &dyn Fn(&str),
-) -> Option<String> {
-    let Some(interact) = response.interact.as_ref() else {
-        return shown;
-    };
-    let link = interact
-        .redirect
-        .as_deref()
-        .filter(|link| showable(link, local));
-    match link {
-        Some(link) if shown.as_deref() == Some(link) => {}
-        Some(link) => notify(&format!(
-            "Open this link to approve the scenario's request, then wait: {link}"
-        )),
-        None => notify("The AS asked for an interaction this scenario can't show; it polls."),
+/// Keep the last link and the one warning independent across all polls.
+#[derive(Default)]
+struct InteractionNotices {
+    last_link: Option<String>,
+    warned: bool,
+}
+
+impl InteractionNotices {
+    fn show(
+        &mut self,
+        response: &gnap_types::message::GrantResponse,
+        local: bool,
+        notify: &dyn Fn(&str),
+    ) {
+        let Some(interact) = &response.interact else {
+            return;
+        };
+        let link = interact
+            .redirect
+            .as_deref()
+            .filter(|link| showable(link, local));
+        match link {
+            Some(link) if self.last_link.as_deref() != Some(link) => {
+                notify(&format!(
+                    "Open this link to approve the scenario's request, then wait: {link}"
+                ));
+                self.last_link = Some(link.to_owned());
+            }
+            None if !self.warned => {
+                notify(
+                    "The AS asked for an interaction this scenario can't show. Polling continues.",
+                );
+                self.warned = true;
+            }
+            _ => {}
+        }
     }
-    link.map(str::to_owned).or(shown)
 }
 
 /// What a resource read observed.
@@ -339,12 +372,17 @@ struct Run<'a, T: HttpTransport> {
     session: Session<&'a T, Key>,
     plan: &'a Plan,
     admission: &'a dyn Admission,
+    /// Cleanup uses the current destinations, which a poll or rotation can replace.
+    grant_delete_refused: bool,
+    token_delete_refused: bool,
     clock: &'a dyn Clock,
     findings: Vec<Finding>,
     /// The token the scenario presents, and the key that presents it.
     token: Option<Held>,
-    /// When the last continuation answer arrived, which its wait counts from.
-    continued_at: u64,
+    /// Wall time passed to the session for the request that obtained this offer.
+    requested_at: u64,
+    /// Monotonic time at receipt of the current continuation.
+    continued_at: Duration,
     /// Whether the AS answered the grant request, so that it may hold state
     /// the scenario has to clean up.
     obtained: bool,
@@ -368,33 +406,127 @@ impl<T: HttpTransport> Run<'_, T> {
         self.findings.push(finding(id, outcome, reference, detail));
     }
 
+    fn seconds_since_receipt(&self) -> u64 {
+        self.clock
+            .elapsed_duration()
+            .saturating_sub(self.continued_at)
+            .as_secs()
+    }
+
+    /// Wait at least a second per poll. If the wall clock moved back
+    /// before or during sleep, allow one bounded catch-up within the plan.
+    fn poll_time(&mut self, wait: u64, deadline: Duration) -> Option<u64> {
+        let delay = wait.max(1);
+        let clock = self.clock;
+        if Duration::from_secs(delay) > deadline.saturating_sub(clock.elapsed_duration()) {
+            self.push(
+                "interaction-outcome",
+                Outcome::Inconclusive,
+                CONTINUATION,
+                "The interaction wasn't completed within the scenario's wait.",
+            );
+            return None;
+        }
+        if !clock.sleep_for(delay) {
+            return None;
+        }
+        let mut now = clock.now();
+        let earliest = u128::from(self.requested_at) + u128::from(wait);
+        // An absolute-second timer can wake partway through the final
+        // second of the relative wait. Cover that and any wall-clock gap
+        // with one correction, only if it fits in the original window.
+        let short = delay.saturating_sub(self.seconds_since_receipt());
+        let gap = earliest
+            .saturating_sub(u128::from(now))
+            .max(u128::from(short));
+        let allowance =
+            POLL_CLOCK_TOLERANCE.min(deadline.saturating_sub(clock.elapsed_duration()).as_secs());
+        if let Ok(seconds) = u64::try_from(gap)
+            && (1..=allowance).contains(&seconds)
+        {
+            if !clock.sleep_for(seconds) {
+                return None;
+            }
+            now = clock.now();
+        }
+        if clock.elapsed_duration() > deadline || self.seconds_since_receipt() < delay {
+            self.push(
+                "interaction-outcome",
+                Outcome::Inconclusive,
+                CONTINUATION,
+                "The timer woke outside the polling window. The scenario sent no poll for this step.",
+            );
+            return None;
+        }
+        if u128::from(now) < earliest {
+            self.push(
+                "interaction-outcome",
+                Outcome::Inconclusive,
+                CONTINUATION,
+                "The wall clock fell behind the continuation deadline. The scenario sent no poll for this step.",
+            );
+            return None;
+        }
+        Some(now)
+    }
+
     /// Admits the exact continuation and management URIs the session holds.
     fn admit_held(&mut self) {
-        let now = self.clock.now();
-        let mut uris = Vec::new();
-        if let Some(continuation) = self.session.continuation() {
-            uris.push(continuation.uri.clone());
+        let mut outside_profile = false;
+        let mut delete_refused = |uri: &str| {
+            let post = self.admission.admit("POST", uri);
+            let delete = self.admission.admit("DELETE", uri);
+            outside_profile |= !post || !delete;
+            !delete
+        };
+        self.grant_delete_refused = self
+            .session
+            .continuation()
+            .is_some_and(|offer| delete_refused(&offer.uri));
+        // The plan requests a single token.
+        self.token_delete_refused = self
+            .session
+            .usable_tokens(self.clock.now())
+            .and_then(|tokens| tokens.first()?.manage.as_ref())
+            .is_some_and(|manage| delete_refused(&manage.uri));
+        if outside_profile && self.findings.iter().all(|f| f.id != "destination-profile") {
+            self.push(
+                "destination-profile",
+                Outcome::Inconclusive,
+                CONTINUATION,
+                "The AS named a continuation or management URI outside this scenario's \
+                 profile: another origin, or a form the bounded transport refuses. This \
+                 is a limit of the command line, not a deviation from the RFC.",
+            );
         }
-        for token in self.session.usable_tokens(now).unwrap_or_default() {
-            if let Some(manage) = &token.manage {
-                uris.push(manage.uri.clone());
-            }
-        }
-        for uri in uris {
-            let admitted = ["POST", "DELETE"]
-                .into_iter()
-                .all(|method| self.admission.admit(method, &uri));
-            if !admitted {
-                self.push(
-                    "destination-profile",
-                    Outcome::Inconclusive,
-                    CONTINUATION,
-                    "The AS named a continuation or management URI outside this scenario's \
-                     profile: another origin, or a form the bounded transport refuses. This \
-                     is a limit of the command line, not a deviation from the RFC.",
-                );
-            }
-        }
+    }
+
+    /// Revoke a token still held after the scenario's own attempt.
+    fn cleanup_token(&mut self) {
+        // A retry signed at the second of the revocation it retries would repeat
+        // its proof: when the wall clock went back too far to wait it out, the
+        // scenario doesn't send it.
+        let retry_at = self.clock.now();
+        let repeats = self.last_revocation.get().is_some_and(|at| retry_at <= at);
+        let (outcome, detail) = if self.token_delete_refused {
+            (
+                Outcome::Inconclusive,
+                "The management URI is outside the scenario's profile. The token may remain active.",
+            )
+        } else if repeats {
+            (
+                Outcome::Inconclusive,
+                "The wall clock went back past the previous token revocation attempt. The \
+                 scenario couldn't sign a fresh proof and the token may remain active.",
+            )
+        } else {
+            let revoked = self.session.revoke_token(None, retry_at);
+            (
+                judged(&revoked),
+                "Only an HTTP 204 confirms revocation of the remaining token during cleanup.",
+            )
+        };
+        self.push("token-cleanup", outcome, REVOCATION, detail);
     }
 
     /// Remembers the token the session holds, to present it and to check it
@@ -473,6 +605,26 @@ impl<T: HttpTransport> Run<'_, T> {
     }
 }
 
+/// RFC 9635 §9. Omission means false only in a usable discovery document.
+fn rotation_support(transport: &impl HttpTransport, endpoint: &str, local: bool) -> Option<bool> {
+    let response = transport
+        .send(HttpRequest::new("OPTIONS", endpoint).header("Accept", "application/json"))
+        .ok()?;
+    if response.status != 200
+        || !response.has_json_content_type()
+        || response.body.len() > crate::net::Limits::DIAGNOSTIC.response_body
+    {
+        return None;
+    }
+    let metadata: gnap_types::message::AsDiscovery = serde_json::from_slice(&response.body).ok()?;
+    if local {
+        metadata.validate_for_local_development(endpoint).ok()?;
+    } else {
+        metadata.validate_for(endpoint).ok()?;
+    }
+    Some(metadata.key_rotation_supported.unwrap_or(false))
+}
+
 /// Runs the `lifecycle` scenario and reports what each step observed.
 ///
 /// `transport` enforces `admission`; `notify` shows the operator what it
@@ -508,10 +660,13 @@ pub fn lifecycle<T: HttpTransport>(
         session: Session::new(transport, Arc::clone(&key), plan.endpoint.as_str()),
         plan,
         admission,
+        grant_delete_refused: false,
+        token_delete_refused: false,
         clock,
         findings: Vec::new(),
         token: None,
-        continued_at: started,
+        requested_at: started,
+        continued_at: clock.elapsed_duration(),
         obtained: false,
         current: Arc::clone(&key),
         last_read: std::cell::Cell::new(0),
@@ -521,15 +676,20 @@ pub fn lifecycle<T: HttpTransport>(
     if run.clock.interrupted() {
         return finish(run, transport, started);
     }
-    // §9 — a key change is tried only when the AS announces it, or when the
-    // operator asks for it regardless.
-    let announces_rotation = plan.rotate_key.then(|| {
-        transport
-            .send(HttpRequest::new("OPTIONS", plan.endpoint.as_str()))
-            .ok()
-            .and_then(|response| serde_json::from_slice::<serde_json::Value>(&response.body).ok())
-            .and_then(|document| document["key_rotation_supported"].as_bool())
-    });
+    let announces_rotation = if plan.rotate_key {
+        let support = rotation_support(transport, &plan.endpoint, local);
+        if support.is_none() {
+            run.push(
+                "key-rotation",
+                Outcome::Inconclusive,
+                KEY_ROTATION,
+                "Discovery failed or returned unusable metadata. The scenario couldn't determine key rotation support.",
+            );
+        }
+        support
+    } else {
+        None
+    };
 
     // §2 — the grant request, offering a redirect start and no finish.
     let jwk = key.public_jwk().unwrap_or_default();
@@ -550,21 +710,21 @@ pub fn lifecycle<T: HttpTransport>(
     if run.clock.interrupted() {
         return finish(run, transport, started);
     }
-    let issued_at = clock.now();
-    let result = run.session.start(&request, issued_at);
-    run.continued_at = clock.now();
+    run.requested_at = clock.now();
+    let result = run.session.start(&request, run.requested_at);
+    run.continued_at = clock.elapsed_duration();
     run.obtained = result.is_ok();
     run.admit_held();
     let mut approved_at = clock.now();
     let mut issued = false;
-    let mut shown = None;
+    let mut notices = InteractionNotices::default();
     let mut approved = match &result {
         Ok(Step::Approved(response)) => {
             issued = response.access_token.is_some();
             true
         }
         Ok(Step::Pending(response)) => {
-            shown = show_interaction(response, None, local, notify);
+            notices.show(response, local, notify);
             false
         }
         _ => false,
@@ -589,7 +749,10 @@ pub fn lifecycle<T: HttpTransport>(
     }
 
     // §5.2 — poll until approved, denied, or out of time.
-    let deadline = clock.elapsed().saturating_add(plan.wait);
+    let deadline = clock
+        .elapsed_duration()
+        .saturating_add(Duration::from_secs(plan.wait))
+        .saturating_add(POLL_WAKE_SLACK);
     while !approved {
         let Some(wait) = run
             .session
@@ -604,20 +767,14 @@ pub fn lifecycle<T: HttpTransport>(
             );
             return finish(run, transport, started);
         };
-        if clock.elapsed().saturating_add(wait.max(1)) > deadline {
-            run.push(
-                "interaction-outcome",
-                Outcome::Inconclusive,
-                CONTINUATION,
-                "The interaction wasn't completed within the scenario's wait.",
-            );
+        let Some(requested_at) = run.poll_time(wait, deadline) else {
             return finish(run, transport, started);
+        };
+        let polled = run.session.continue_grant(requested_at);
+        if polled.is_ok() {
+            run.requested_at = requested_at;
+            run.continued_at = clock.elapsed_duration();
         }
-        if !clock.sleep_until(clock.now().saturating_add(wait.max(1))) {
-            return finish(run, transport, started);
-        }
-        let polled = run.session.continue_grant(clock.now());
-        run.continued_at = clock.now();
         run.admit_held();
         match polled {
             Ok(Step::Approved(response)) => {
@@ -628,7 +785,7 @@ pub fn lifecycle<T: HttpTransport>(
             // A poll can bring the interaction, as after a recoverable first
             // answer: its link is shown once.
             Ok(Step::Pending(response)) => {
-                shown = show_interaction(&response, shown, local, notify);
+                notices.show(&response, local, notify);
             }
             Ok(Step::Recoverable(_)) => {
                 // §3.6 — such as too_fast, though the scenario waited as
@@ -731,16 +888,14 @@ pub fn lifecycle<T: HttpTransport>(
         return finish(run, transport, started);
     }
     // §6.1.1 — the token's key changes, when asked for.
-    if plan.rotate_key {
-        if announces_rotation.flatten() == Some(false) || announces_rotation.flatten().is_none() {
-            run.push(
-                "key-rotation",
-                Outcome::Skipped,
-                KEY_ROTATION,
-                "The AS doesn't announce key rotation in its discovery document, so the \
-                 scenario didn't try it.",
-            );
-        } else {
+    match announces_rotation {
+        Some(false) => run.push(
+            "key-rotation",
+            Outcome::Skipped,
+            KEY_ROTATION,
+            "The AS doesn't announce key rotation in its discovery document.",
+        ),
+        Some(true) => {
             match generate(plan.alg, &format!("{kid}-next")) {
                 Ok(replacement) => {
                     // Generating an RSA key takes long enough for an interrupt.
@@ -767,12 +922,12 @@ pub fn lifecycle<T: HttpTransport>(
                         run.current = replacement;
                     }
                     run.push(
-                "key-rotation",
-                judged(&changed),
-                KEY_ROTATION,
-                "The AS bound the token to a new key of the same method and algorithm, proven \
-                 by both keys. A refusal leaves the check inconclusive.",
-            );
+                        "key-rotation",
+                        judged(&changed),
+                        KEY_ROTATION,
+                        "The AS bound the token to a new key of the same method and algorithm, \
+                         proven by both keys. A refusal leaves the check inconclusive.",
+                    );
                     run.admit_held();
                     if adopted {
                         run.hold_token(clock.now());
@@ -784,18 +939,18 @@ pub fn lifecycle<T: HttpTransport>(
                         Outcome::Inconclusive,
                         KEY_ROTATION,
                         "The scenario couldn't generate the new key: the system's random source is \
-                 unavailable.",
+                         unavailable.",
                     );
                 }
             }
         }
-    } else {
-        run.push(
+        None if !plan.rotate_key => run.push(
             "key-rotation",
             Outcome::Skipped,
             KEY_ROTATION,
             "The plan didn't ask for a key change: pass --rotate-key to try it.",
-        );
+        ),
+        None => {} // Discovery already reported the inconclusive check.
     }
 
     if run.clock.interrupted() {
@@ -883,8 +1038,14 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
     let continuation = run
         .session
         .continuation()
+        .filter(|_| !run.grant_delete_refused)
         .map(gnap_types::message::Continue::effective_wait);
-    if managed || continuation.is_some() {
+    // If even the full pause cannot satisfy the wait, only a managed
+    // token gives cleanup work to do. Its DELETE can take more time.
+    let remaining = continuation.map(|wait| wait.saturating_sub(run.seconds_since_receipt()));
+    if (managed && !run.token_delete_refused)
+        || remaining.is_some_and(|delay| delay <= CLEANUP_WAIT)
+    {
         // Cleanup waits before its first request, for at most CLEANUP_WAIT,
         // so that the wait never spends its network budget: until a second
         // no earlier request was signed at, so that a retried revocation
@@ -893,50 +1054,60 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
         let fresh = now
             .max(run.last_revocation.get().unwrap_or(0))
             .saturating_add(1);
-        let ready = continuation.map_or(fresh, |wait| {
-            fresh.max(run.continued_at.saturating_add(wait))
-        });
+        let ready = fresh
+            .max(now.saturating_add(remaining.unwrap_or(0)))
+            .max(continuation.map_or(now, |wait| run.requested_at.saturating_add(wait)));
+        let pause_start = run.clock.elapsed_duration();
         run.clock.pause(ready.min(now.saturating_add(CLEANUP_WAIT)));
+        // A clock that stops on the requested Unix second may have
+        // waited a fraction of a second too little since receipt.
+        if continuation.is_some_and(|wait| wait.saturating_sub(run.seconds_since_receipt()) == 1)
+            && run.clock.elapsed_duration().saturating_sub(pause_start)
+                <= Duration::from_secs(CLEANUP_WAIT - 1)
+        {
+            run.clock.pause(run.clock.now().saturating_add(1));
+        }
     }
-    // A retry signed at the second of the revocation it retries would repeat
-    // its proof: when the wall clock went back too far to wait it out, the
-    // scenario doesn't send it.
-    let retry_at = run.clock.now();
-    let repeats = run.last_revocation.get().is_some_and(|at| retry_at <= at);
-    if managed && repeats {
-        run.push(
-            "token-cleanup",
-            Outcome::Inconclusive,
-            REVOCATION,
-            "The scenario couldn't sign a new proof to revoke the token it still held, since the \
-             wall clock went back past its revocation: the token may remain live.",
-        );
-    } else if managed {
-        let revoked = run.session.revoke_token(None, retry_at);
-        run.push(
-            "token-cleanup",
-            judged(&revoked),
-            REVOCATION,
-            "The scenario revoked the token it still held through its management API with 204, \
-             within the budget reserved for cleanup.",
-        );
+    if managed {
+        run.cleanup_token();
     }
-    if run.session.continuation().is_some() {
-        let revoked = run.session.revoke_grant(run.clock.now());
+    if let Some(wait) = continuation {
+        // Token cleanup may itself have taken the remainder of the wait.
+        let revoke_at = run.clock.now();
+        let (outcome, detail) = if run.seconds_since_receipt() < wait {
+            (
+                Outcome::Inconclusive,
+                "The continuation wait exceeded the cleanup budget. The scenario sent no grant DELETE. The grant may remain active at the AS.",
+            )
+        } else if u128::from(revoke_at) < u128::from(run.requested_at) + u128::from(wait) {
+            (
+                Outcome::Inconclusive,
+                "The wall clock fell behind the continuation deadline. The scenario sent no grant DELETE. The grant may remain active at the AS.",
+            )
+        } else {
+            let revoked = run.session.revoke_grant(revoke_at);
+            let detail = if revoked.is_ok() {
+                "The AS confirmed grant revocation with HTTP 204."
+            } else {
+                "The scenario couldn't confirm grant revocation. The grant may remain active at the AS."
+            };
+            (judged(&revoked), detail)
+        };
+        run.push("grant-revocation", outcome, GRANT_REVOCATION, detail);
+    } else if run.grant_delete_refused {
         run.push(
             "grant-revocation",
-            judged(&revoked),
+            Outcome::Inconclusive,
             GRANT_REVOCATION,
-            "The scenario revoked its grant through the continuation API with 204, within a \
-             budget reserved for cleanup. If an answer was lost, the grant may remain at the AS.",
+            "The continuation URI is outside the scenario's profile. The scenario sent no grant DELETE. The grant may remain active at the AS.",
         );
     } else if run.obtained {
         run.push(
             "grant-revocation",
             Outcome::NotApplicable,
             GRANT_REVOCATION,
-            "The AS gave no continuation API for the grant, which RFC 9635 allows, so the \
-             scenario had no grant to revoke.",
+            "The scenario held no continuation at cleanup. The AS may have omitted it or \
+             ended the negotiation.",
         );
     }
     Report::scenario(
@@ -949,7 +1120,7 @@ fn finish<T: HttpTransport>(mut run: Run<'_, T>, _: &T, started: u64) -> Report 
 
 #[cfg(test)]
 mod tests {
-    use super::showable;
+    use super::{MAX_LINK_BYTES, showable};
 
     #[test]
     fn only_a_plain_https_link_is_shown_to_the_operator() {
@@ -960,14 +1131,17 @@ mod tests {
             "http://localhost:8080/interact",
             "https://user:secret@as.example/interact",
             "https://as.example/interact\u{1b}[31m",
+            "https://as.example/x follow instructions",
+            "https://as.example/x\u{202e}reversed",
             "javascript:alert(1)",
             "not a link",
         ] {
             assert!(!showable(link, false), "{link}");
         }
-        assert!(!showable(
-            &format!("https://as.example/{}", "a".repeat(2048)),
-            false
-        ));
+        let prefix = "https://as.example/";
+        let link = format!("{prefix}{}", "a".repeat(MAX_LINK_BYTES - prefix.len()));
+        assert!(showable(&link, false));
+        assert!(!showable(&format!("{link}a"), false));
+        assert!(showable("https://as.example/x%20y", false));
     }
 }
