@@ -28,7 +28,7 @@ The root [README](../README.md#try-the-applications) links to the hosted instanc
 
 - [Authenticated workbench](authenticated-workbench.md): drive a signed lifecycle against an approved server pair
 - [Verification](verification.md): run every check and understand what its result establishes
-- [Releasing](releasing.md): check the package contents and plan the publication order
+- [Releasing](releasing.md): review and approve a release, verify packages, publish, recover and tag
 - [Application-driven development](ecosystem-development.md): turn integration friction into library improvements
 - [GNAP and modern OAuth](gnap-and-modern-oauth.md): compare the design of GNAP with modern OAuth extensions
 

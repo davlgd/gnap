@@ -16,7 +16,9 @@ In the release commit, set the version in all twelve crate manifests and the int
 
 Keep the [installation instructions](getting-started.md#add-the-libraries-to-your-application) and registry examples on the published version until all twelve new crates are available on crates.io.
 
-Before pushing, verify the release commit's parent and run the [local checks](../CONTRIBUTING.md#check-your-change). Run `mise run lint:commits` while the release commit is ahead of `origin/main` and confirm its subject appears in the output. CI checks commit subjects only on pull requests. Never force a push past a concurrent change.
+Before pushing, verify the release commit's parent. Run the [local checks](../CONTRIBUTING.md#check-your-change) and the [application checks](verification.md#applications). The latter use `--locked` in each application workspace, so a stale application lockfile fails the check.
+
+Run `mise run lint:commits` while the release commit is ahead of `origin/main` and confirm its subject appears in the output. CI checks commit subjects only on pull requests. Never force a push past a concurrent change.
 
 Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
@@ -104,4 +106,6 @@ To publish by hand or to recover, use an order in which each crate's dependencie
 
 Recompute this order when the dependencies change, and check that each dependency is visible on the registry before you publish a crate that needs it.
 
-Once all twelve crates are published, verify their versions, package contents and docs.rs builds. With the maintainer's approval, tag the exact commit used for all uploads and confirm who will push the tag. Publish the release notes for that tag. Make any later edits to the installation instructions or [changelog](../CHANGELOG.md) in a separate commit.
+Once all twelve crates are published, verify their versions, package contents and docs.rs builds. With the maintainer's approval, tag the exact commit used for all uploads and confirm who will push the tag. Publish the release notes for that tag.
+
+After publication and tagging, update the [installation instructions](getting-started.md#add-the-libraries-to-your-application) and registry examples if their version requirements changed. Make those edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
