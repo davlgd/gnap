@@ -540,7 +540,7 @@ impl<T: HttpTransport> Run<'_, T> {
                 "interaction-outcome",
                 Outcome::Inconclusive,
                 CONTINUATION,
-                "The delay before the next poll exceeded the remaining time. The scenario sent no poll for this offer.",
+                "The next poll didn't fit in the remaining time, including any time spent showing the interaction. The scenario sent no poll for this offer.",
             );
             return None;
         };
@@ -1118,6 +1118,12 @@ pub fn lifecycle<T: HttpTransport>(
             Outcome::Skipped,
             KEY_ROTATION,
             "The AS doesn't announce key rotation in its discovery document.",
+        ),
+        Some(true) if run.token.as_ref().is_some_and(|token| token.key.is_none()) => run.push(
+            "key-rotation",
+            Outcome::Inconclusive,
+            KEY_ROTATION,
+            "The client couldn't establish a presentation key to change. The scenario sent no key rotation request.",
         ),
         Some(true) => {
             match generate(plan.alg, &format!("{kid}-next")) {

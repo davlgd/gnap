@@ -3949,6 +3949,7 @@ fn polling_credits_the_time_spent_showing_an_offer() {
         (5000, 5, Some(5000)),
         (5050, 5, Some(5050)),
         (5051, 5, None),
+        (6000, 5, None),
         (6000, 10, Some(6000)),
     ] {
         let clock = FractionClock(Cell::new(0));
@@ -3975,6 +3976,20 @@ fn polling_credits_the_time_spent_showing_an_offer() {
             },
         );
         assert_eq!(poll_ms.get(), expected, "notice {notice}, budget {budget}");
+        if expected.is_none() {
+            let interaction = report
+                .findings
+                .iter()
+                .find(|f| f.id == "interaction-outcome")
+                .unwrap();
+            assert_eq!(interaction.outcome, Outcome::Inconclusive);
+            assert!(
+                interaction.detail.contains("time spent showing")
+                    && interaction.detail.contains("no poll"),
+                "{}",
+                interaction.detail
+            );
+        }
         assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
         assert_eq!(
             report.exit_code(),
@@ -4079,10 +4094,18 @@ fn a_resource_proof_can_wait_at_most_five_seconds_for_a_fresh_timestamp() {
 /// which key, if any, the client can use to present the token.
 #[test]
 fn resource_reads_and_management_use_the_keys_available_to_the_session() {
-    for (bearer, requested) in [(true, true), (false, true), (true, false), (false, false)] {
+    for (bearer, requested, rotate) in [
+        (true, true, true),
+        (true, false, true),
+        (false, true, true),
+        (true, true, false),
+        (false, true, false),
+        (true, false, false),
+        (false, false, false),
+    ] {
         let (report, sent) = run_with(
             &server(false, false),
-            &plan("httpsig", "EdDSA", requested, false),
+            &plan("httpsig", "EdDSA", requested, rotate),
             &|_| {},
             live_tokens,
             &|request, forward| {
@@ -4117,56 +4140,90 @@ fn resource_reads_and_management_use_the_keys_available_to_the_session() {
             assert_eq!(finding.outcome, expected);
             assert_eq!(finding.detail.contains("presentation key"), requested);
         }
-        if bearer {
-            assert_eq!(outcome(&report, "token-rotation"), Some(Outcome::Passed));
-            assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
-            let last = report
-                .findings
-                .iter()
-                .find(|f| f.id == "revoked-token-refused")
-                .unwrap();
-            assert_eq!(last.outcome, expected);
-            assert_eq!(
-                last.detail.contains("presentation key"),
-                requested,
-                "{}",
-                last.detail
-            );
-            assert!(
-                sent.iter()
-                    .any(|(m, u, _)| m == "DELETE" && u.contains("/manage/"))
-            );
-        } else {
-            assert!(
-                sent.iter().all(|(_, u, _)| !u.contains("/manage/")),
-                "unexpected management call {sent:?}"
-            );
-            assert_eq!(
-                outcome(&report, "token-rotation"),
-                Some(Outcome::Inconclusive)
-            );
-            assert_eq!(
-                outcome(&report, "token-revocation"),
-                Some(Outcome::Inconclusive)
-            );
-            assert_eq!(
-                outcome(&report, "revoked-token-refused"),
-                Some(Outcome::Skipped)
-            );
-            let cleanup = report
-                .findings
-                .iter()
-                .find(|f| f.id == "token-cleanup")
-                .unwrap();
-            assert!(cleanup.detail.contains("may remain active"));
-            assert!(
-                !report
-                    .text()
-                    .contains("replacement token may remain active")
-            );
-        }
+        check_management_without_presentation_key(&report, &sent, bearer, rotate, expected);
         assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
-        assert_eq!(report.exit_code(), if requested || !bearer { 2 } else { 0 });
+        assert_eq!(
+            report.exit_code(),
+            if requested || rotate || !bearer { 2 } else { 0 }
+        );
+    }
+}
+
+fn check_management_without_presentation_key(
+    report: &gnap_conformance::cli::Report,
+    sent: &[(String, String, u64)],
+    bearer: bool,
+    rotate: bool,
+    expected: Outcome,
+) {
+    let rotation = report
+        .findings
+        .iter()
+        .find(|f| f.id == "key-rotation")
+        .unwrap();
+    if rotate {
+        assert_eq!(rotation.outcome, Outcome::Inconclusive);
+        assert!(
+            rotation.detail.contains("no key rotation request")
+                && rotation.detail.contains("presentation key"),
+            "{}",
+            rotation.detail
+        );
+    } else {
+        assert_eq!(rotation.outcome, Outcome::Skipped);
+    }
+    let posts = sent
+        .iter()
+        .filter(|(m, u, _)| m == "POST" && u.contains("/manage/"))
+        .count();
+    assert_eq!(posts, usize::from(bearer));
+    if bearer {
+        assert_eq!(outcome(report, "token-rotation"), Some(Outcome::Passed));
+        assert_eq!(outcome(report, "token-revocation"), Some(Outcome::Passed));
+        let last = report
+            .findings
+            .iter()
+            .find(|f| f.id == "revoked-token-refused")
+            .unwrap();
+        assert_eq!(last.outcome, expected);
+        assert_eq!(
+            last.detail.contains("presentation key"),
+            expected == Outcome::Inconclusive,
+            "{}",
+            last.detail
+        );
+        assert!(
+            sent.iter()
+                .any(|(m, u, _)| m == "DELETE" && u.contains("/manage/"))
+        );
+    } else {
+        assert!(
+            sent.iter().all(|(_, u, _)| !u.contains("/manage/")),
+            "unexpected management call {sent:?}"
+        );
+        assert_eq!(
+            outcome(report, "token-rotation"),
+            Some(Outcome::Inconclusive)
+        );
+        assert_eq!(
+            outcome(report, "token-revocation"),
+            Some(Outcome::Inconclusive)
+        );
+        assert_eq!(
+            outcome(report, "revoked-token-refused"),
+            Some(Outcome::Skipped)
+        );
+        let cleanup = report
+            .findings
+            .iter()
+            .find(|f| f.id == "token-cleanup")
+            .unwrap();
+        assert!(cleanup.detail.contains("may remain active"));
+        assert!(
+            !report
+                .text()
+                .contains("replacement token may remain active")
+        );
     }
 }
 
