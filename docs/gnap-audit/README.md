@@ -55,16 +55,16 @@ Filter by membership in the role column. Shared rows count once for each party. 
 | Assessment | 9635 | 9767 | What the review established |
 | --- | ---: | ---: | --- |
 | Trace | 333 | 43 | A relevant implementation path exists. Verify each condition and refusal. |
-| Limited | 75 | 12 | A selected profile or caller obligation limits the behavior. |
+| Limited | 76 | 12 | A selected profile or caller obligation limits the behavior. |
 | Integration | 62 | 1 | The application, policy, trust configuration or deployment owns the decision. |
 | Model | 36 | 6 | A message or registry can represent the option. Execution remains unqualified. |
-| Review | 19 | 5 | An interpretation, applicability decision or runtime check remains open. |
+| Review | 18 | 5 | An interpretation, applicability decision or runtime check remains open. |
 | Gap | 8 | 2 | The selected SDK or demo lacks this path. Some gaps depend on optional features. |
 | Specification | 9 | 0 | A method designer or registry author owns the rule. |
 
 The matrix retains the original role and condition analysis except where this review found a change. The 611 occurrence IDs and their keywords match the pinned inventory. The 163 distinct sentence IDs cited in Rust and JSON files under the crates' test directories point to 191 rows. The three unknown IDs from the earlier audit no longer appear in this search.
 
-Only 52 rows name a candidate case or a historical observation. A test name, a comment and a source path are leads for a reviewer. Read the assertion and its controls before crediting any behavior.
+Only 54 rows name a candidate case or a historical observation. A test name, a comment and a source path are leads for a reviewer. Read the assertion and its controls before crediting any behavior.
 
 The [published report](../../conformance/REPORT.md) links six assertions to two discovery blocks from one historical capture. The [local SDK adapter](../../conformance/README.md#local-sdk-assertions) maps six Rust cases to ten occurrences in five other blocks. Both sets concern RFC 9635. Neither establishes profile completion or independent interoperability.
 
@@ -81,6 +81,8 @@ For PARAM, the old probe obtained tokens with missing or inconsistent parameters
 ### Continuation and cleanup
 
 For WAIT, the [client tests](../../crates/gnap-client/src/session/tests/receipt.rs) install a monotonic receipt clock. A delayed response starts a new wait on arrival. The tests count transport calls for early POST, PATCH and DELETE requests. Callers must supply the clock to get this check in the session.
+
+For credential isolation, the [introspection test](../../crates/gnap-as/tests/rs.rs) reports a continuation token as inactive. The [RS test](../../crates/gnap-rs/tests/authorize.rs) separately denies access on an inactive response. An integrated request with the same credential remains a separate check.
 
 The [CLI scenario tests](../../crates/gnap-conformance/tests/scenario.rs) distinguish a safe presentation deadline from the longer interval during which cleanup can still matter. They exercise interruptions, delayed replies and whole-second clocks. The [CLI](../../crates/gnap-conformance/README.md) polls without a finish callback. This leaves C.1 open.
 
