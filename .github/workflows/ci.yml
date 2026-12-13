@@ -176,6 +176,19 @@ jobs:
             cargo test --manifest-path "apps/$app/Cargo.toml" --locked
             cargo build --manifest-path "apps/$app/Cargo.toml" --locked
           done
+      - name: Exercise identity consent and callbacks in Chromium
+        shell: bash
+        timeout-minutes: 6
+        working-directory: apps/delegation-demo
+        run: |
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/gnap-playwright"
+          npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
+          node tests/browser/node_modules/playwright-core/cli.js install chromium --only-shell
+          cargo clippy --locked --all-targets --features browser-tests -- -D warnings
+          cargo test --locked --features browser-tests -- identity::tests::browser::identity_redirect --exact --color never \
+            | tee "$RUNNER_TEMP/gnap-identity.log"
+          grep -Fx 'test identity::tests::browser::identity_redirect ... ok' "$RUNNER_TEMP/gnap-identity.log"
+
       - name: Exercise actual HTTP applications
         shell: bash
         run: |

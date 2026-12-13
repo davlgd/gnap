@@ -87,3 +87,44 @@ fn scenario(app: App, origin: String) {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn callback_route_enforces_the_finish_deadline_before_continuation() {
+    use crate::trace_session_tests::{post, routes, start, status, timed_lab};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tower::ServiceExt;
+
+    let clock = Arc::new(AtomicU64::new(now()));
+    let worker_clock = clock.clone();
+    let (_app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, move || {
+        worker_clock.load(Ordering::SeqCst)
+    })
+    .await;
+    for (offset, expected, state) in [
+        (299, StatusCode::SEE_OTHER, "ready"),
+        (300, StatusCode::BAD_REQUEST, "awaiting_callback"),
+    ] {
+        let started = now();
+        clock.store(started, Ordering::SeqCst);
+        let id = start(&router, &origin).await;
+        let (code, response) = post(&router, &origin, &id, "approve").await;
+        assert_eq!(code, StatusCode::OK);
+        let path = response["redirect"]
+            .as_str()
+            .unwrap()
+            .strip_prefix(&origin)
+            .unwrap();
+        clock.store(started + offset, Ordering::SeqCst);
+        let request = Request::builder()
+            .uri(path)
+            .header("host", origin.strip_prefix("http://").unwrap())
+            .header("cookie", format!("gnap_demo={id}"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let reply = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(reply.status(), expected, "finish after {offset} seconds");
+        let view = status(&router, &origin, Some(&id)).await;
+        assert_eq!(view["state"], state);
+        assert_eq!(routes(&view), ["grant"]);
+    }
+}

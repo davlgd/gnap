@@ -1,0 +1,77 @@
+//! Run the real page, worker and protocol routes on an ephemeral loopback origin.
+//! Node terminates TLS. Only its public certificate and port come back over stdout.
+use super::*;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+const DRIVER_TIMEOUT: Duration = Duration::from_secs(135);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn identity_redirect() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut driver = Command::new("node")
+        .arg("tests/browser/identity.mjs")
+        .arg(listener.local_addr().unwrap().port().to_string())
+        .env_remove("DEBUG")
+        .env_remove("PWDEBUG")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = driver.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let handshake = rx.recv_timeout(HANDSHAKE_TIMEOUT).ok();
+    let Some((port, pem)) =
+        handshake.and_then(|line| serde_json::from_str::<(u16, String)>(&line).ok())
+    else {
+        let _ = driver.kill();
+        let _ = driver.wait();
+        panic!("browser TLS handshake failed");
+    };
+    let origin = format!("https://127.0.0.1:{port}");
+    let cert = reqwest::Certificate::from_pem(pem.as_bytes()).unwrap();
+    let mut app = crate::tests::test_app_at(&origin);
+    app.decisions.lock().unwrap().identity = Identity::generate(&origin, &app.signer).unwrap();
+    let (sender, receiver) = mpsc::sync_channel(8);
+    app.commands = sender;
+    let worker = Worker {
+        origin: origin.clone(),
+        signer: app.signer.clone(),
+        server: app.server.clone(),
+        storage: app.storage.clone(),
+        decisions: app.decisions.clone(),
+        references: app.bootstrap.get().unwrap().as_ref().unwrap().clone(),
+        lifetime: SESSION_LIFETIME,
+        generated: None,
+    };
+    let router = application_router(app, CanonicalOrigin::parse(&origin).unwrap());
+    let serving = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    std::thread::spawn(move || {
+        let http = reqwest::blocking::Client::builder().tls_certs_only([cert]);
+        run_worker(worker, receiver, http, now);
+    });
+    driver.stdin.take().unwrap().write_all(b"ready\n").unwrap();
+    let started = Instant::now();
+    while driver.try_wait().unwrap().is_none() {
+        if started.elapsed() >= DRIVER_TIMEOUT {
+            let _ = driver.kill();
+            let _ = driver.wait();
+            panic!("browser driver timed out");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    serving.abort();
+    assert!(driver.wait().unwrap().success(), "browser test failed");
+    assert!(
+        rx.recv_timeout(HANDSHAKE_TIMEOUT)
+            .is_ok_and(|line| line == "approved and denied")
+    );
+}

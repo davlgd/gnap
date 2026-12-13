@@ -78,6 +78,14 @@ pub(super) async fn observed_lab(
     lifetime: Duration,
     reach: Option<String>,
 ) -> (App, Router, String, GeneratedKeys) {
+    timed_lab(lifetime, reach, now).await
+}
+
+pub(super) async fn timed_lab(
+    lifetime: Duration,
+    reach: Option<String>,
+    interaction_time: impl Fn() -> u64 + Send + 'static,
+) -> (App, Router, String, GeneratedKeys) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let mut app = tests::test_app_at(&origin);
@@ -102,7 +110,7 @@ pub(super) async fn observed_lab(
     );
     let references = app.bootstrap.get().unwrap().as_ref().unwrap().clone();
     std::thread::spawn(move || {
-        client_worker(
+        run_worker(
             Worker {
                 origin: worker_origin,
                 signer,
@@ -114,6 +122,8 @@ pub(super) async fn observed_lab(
                 generated: Some(generated),
             },
             receiver,
+            reqwest::blocking::Client::builder(),
+            interaction_time,
         )
     });
     let router = application_router(app.clone(), CanonicalOrigin::parse(&origin).unwrap());
@@ -151,7 +161,12 @@ async fn announced_wait(app: &App, id: &str) -> u64 {
 
 /// An action a browser posts with its cookie, and the status and body of the
 /// answer.
-async fn post(router: &Router, origin: &str, cookie: &str, action: &str) -> (StatusCode, Value) {
+pub(super) async fn post(
+    router: &Router,
+    origin: &str,
+    cookie: &str,
+    action: &str,
+) -> (StatusCode, Value) {
     let response = router
         .clone()
         .oneshot(

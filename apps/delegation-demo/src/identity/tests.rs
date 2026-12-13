@@ -147,7 +147,12 @@ fn identity_release_requires_matching_consent_and_verified_consumer_context() {
         ));
         let result = client.continue_grant(now());
         if !allow {
-            assert!(result.is_err());
+            assert!(matches!(
+                result,
+                Err(ClientError::Server(error)) if error.code == gnap_registry::ErrorCode::UserDenied
+            ));
+            assert!(client.usable_tokens(now()).is_none());
+            assert!(client.continuation().is_none());
             assert!(client.subject().is_none());
             continue;
         }
@@ -298,3 +303,6 @@ fn local_http_worker_refuses_identity_before_creating_client_or_grant() {
     assert_eq!(lab.lock().unwrap().count(), clients_before);
     assert!(decisions.lock().unwrap().grants.is_empty());
 }
+
+#[cfg(feature = "browser-tests")]
+mod browser;
