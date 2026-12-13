@@ -17,7 +17,7 @@ use gnap_types::{
     access::AccessItem,
     client::Client,
     interact::InteractCallback,
-    message::{ContinueRequest, GrantRequest, GrantResponse},
+    message::{Continue, ContinueRequest, GrantRequest, GrantResponse},
     token::{AccessToken, TokenValue},
 };
 use std::{
@@ -654,22 +654,20 @@ fn replacing_pending_interaction_invalidates_the_old_handle_and_callback() {
         Some(reference_body),
         1_010,
     );
+    assert_eq!(refused.status, 400);
     let refused: GrantResponse = serde_json::from_slice(&refused.body).unwrap();
-    assert!(refused.error.is_some());
-    assert!(refused.r#continue.is_some());
+    assert_eq!(
+        refused.error.unwrap().code,
+        gnap_registry::ErrorCode::InvalidInteraction
+    );
+    let replacement = refused.r#continue.unwrap().access_token.value;
+    assert_ne!(replacement, continuation);
     let snapshot = server
         .storage()
-        .lookup(GrantSelector::Continuation(
-            refused
-                .r#continue
-                .as_ref()
-                .unwrap()
-                .access_token
-                .value
-                .as_str(),
-        ))
+        .lookup(GrantSelector::Continuation(replacement.as_str()))
         .unwrap()
         .unwrap();
+    assert_eq!(snapshot.aggregate.record.grant.state(), State::Pending);
     assert!(!snapshot.aggregate.record.interaction_completed);
     assert!(snapshot.aggregate.record.interact_ref.is_none());
 }
@@ -794,5 +792,117 @@ fn denial_after_a_callback_and_deletion_while_pending_have_distinct_token_outcom
         assert!(server.complete_interaction(handle, 1_011).is_err());
         assert_closed(&server, &continuation, id, revoke);
         assert_eq!(rs_accepts(&server, &old.value, "write", 1_020), !revoke);
+    }
+}
+
+fn approve_redirect(
+    server: &Server,
+    control: &Control,
+) -> (InteractCallback, Continue, AccessToken) {
+    control.choice.set(Choice::Interact);
+    let key = signer();
+    let transport = Direct {
+        server,
+        now: Cell::new(1_000),
+    };
+    let mut client = Session::new(&transport, &key, GRANT);
+    let pending = client.start(&request(), 1_000).unwrap();
+    assert!(matches!(pending, Step::Pending(_)));
+    let first = client.continuation().unwrap().access_token.value.clone();
+    let handle = pending
+        .response()
+        .interact
+        .as_ref()
+        .unwrap()
+        .redirect
+        .as_ref()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let Finish::Redirect { uri } = server.complete_interaction(handle, 1_001).unwrap() else {
+        panic!("redirect expected");
+    };
+    let callback = InteractCallback::from_redirect(&uri).unwrap();
+    client.accept_callback(&callback, 1_001).unwrap();
+    control.choice.set(Choice::Approve);
+    transport.now.set(1_005);
+    let approved = client.continue_grant(1_005).unwrap();
+    assert!(matches!(approved, Step::Approved(_)));
+    assert_eq!(
+        control.contexts.borrow()[1].reference.as_deref(),
+        Some(callback.interact_ref.as_str())
+    );
+    let current = client.continuation().unwrap();
+    assert_eq!(current.uri, CONTINUE);
+    assert_ne!(current.access_token.value, first);
+
+    // Reusing the old credential fails before the AS considers the reference.
+    let response = post_reference(server, &first, &callback.interact_ref, 1_005);
+    assert_eq!(
+        response.error.unwrap().code,
+        gnap_registry::ErrorCode::InvalidContinuation
+    );
+    (callback, current.clone(), held(&client, 1_005))
+}
+
+fn post_reference(server: &Server, token: &TokenValue, reference: &str, now: u64) -> GrantResponse {
+    let body = serde_json::to_vec(&serde_json::json!({"interact_ref":reference})).unwrap();
+    let response = call(server, "POST", CONTINUE, token, Some(body), now);
+    assert_eq!(response.status, 400);
+    let returned: GrantResponse = serde_json::from_slice(&response.body).unwrap();
+    assert!(returned.r#continue.is_none());
+    assert!(returned.access_token.is_none());
+    assert!(returned.subject.is_none());
+    returned
+}
+
+#[test]
+fn approved_post_without_reference_stays_open() {
+    let (server, control) = server();
+    let (_, current, _) = approve_redirect(&server, &control);
+    let credential = &current.access_token.value;
+    let now = 1_005 + current.effective_wait();
+    let response = call(&server, "POST", CONTINUE, credential, None, now);
+    assert_eq!(response.status, 200);
+    let returned: GrantResponse = serde_json::from_slice(&response.body).unwrap();
+    assert!(returned.error.is_none());
+    assert_ne!(returned.r#continue.unwrap().access_token.value, *credential);
+}
+
+#[test]
+fn a_reference_after_approval_closes_only_continuation() {
+    use gnap_registry::ErrorCode::{TooFast, TooManyAttempts};
+
+    // §5.1 applies to any reference outside the pending state, once the wait has elapsed.
+    for (unknown, early, expected) in [
+        (false, false, TooManyAttempts),
+        (true, false, TooManyAttempts),
+        (false, true, TooFast),
+    ] {
+        let (server, control) = server();
+        let (callback, current, access) = approve_redirect(&server, &control);
+        let credential = &current.access_token.value;
+        let before = server
+            .storage()
+            .lookup(GrantSelector::Continuation(credential.as_str()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(before.aggregate.record.grant.state(), State::Approved);
+        assert!(before.aggregate.record.interact_ref.is_none());
+        let now = 1_005 + current.effective_wait() - u64::from(early);
+        let reference = if unknown {
+            "unknown"
+        } else {
+            &callback.interact_ref
+        };
+        let response = post_reference(&server, credential, reference, now);
+        assert_eq!(
+            response.error.unwrap().code,
+            expected,
+            "unknown={unknown}, early={early}"
+        );
+        assert_closed(&server, credential, before.id, false);
+        assert!(rs_accepts(&server, &access.value, "write", 1_020));
     }
 }

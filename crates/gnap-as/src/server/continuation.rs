@@ -139,12 +139,11 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
             }
         };
 
-        // §4.2 — the reference is one the AS issued for this grant, and it is
-        // one-time-use. Without this check any string would do, and anyone able
-        // to reach the continuation endpoint could claim the interaction had
-        // finished.
+        // A reference presented while pending must match the one issued (§4.2).
+        // Otherwise let the state machine check the wait before §5.1.
         let returning = matches!(event, Event::ContinueWithInteractRef(_));
         if let Event::ContinueWithInteractRef(presented) = &event
+            && record.grant.state() == State::Pending
             && record.interact_ref.as_deref() != Some(presented.as_str())
         {
             // The grant survives: presenting a wrong reference is not a
