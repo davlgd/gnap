@@ -916,6 +916,10 @@ pub fn lifecycle<T: HttpTransport>(
     // request itself wasn't granted.
     let (answered, detail) = match &result {
         Ok(Step::Approved(_)) => (Outcome::Passed, "The AS approved the grant request."),
+        Ok(Step::Pending(response)) if response.r#continue.is_none() => (
+            Outcome::Inconclusive,
+            "The grant response contains no approval, continuation or GNAP error. Check the grant status at the AS.",
+        ),
         Ok(Step::Pending(_)) => (Outcome::Passed, "The AS returned a pending grant."),
         Ok(Step::Recoverable(_)) => (
             Outcome::Inconclusive,
@@ -975,7 +979,7 @@ pub fn lifecycle<T: HttpTransport>(
                 "interaction-outcome",
                 Outcome::Inconclusive,
                 CONTINUATION,
-                "The grant is pending without a continuation the scenario can poll.",
+                "The AS supplied no continuation for another request. The scenario couldn't determine the interaction outcome.",
             );
             return finish(run, transport, started);
         };

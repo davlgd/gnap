@@ -4078,8 +4078,8 @@ fn a_resource_proof_can_wait_at_most_five_seconds_for_a_fresh_timestamp() {
 /// The resource fixture checks liveness alone. A 2xx there cannot tell us
 /// which key, if any, the client can use to present the token.
 #[test]
-fn resource_reads_require_a_presentation_key_but_cleanup_is_independent() {
-    for (bearer, requested) in [(true, true), (false, true), (true, false)] {
+fn resource_reads_and_management_use_the_keys_available_to_the_session() {
+    for (bearer, requested) in [(true, true), (false, true), (true, false), (false, false)] {
         let (report, sent) = run_with(
             &server(false, false),
             &plan("httpsig", "EdDSA", requested, false),
@@ -4120,14 +4120,53 @@ fn resource_reads_require_a_presentation_key_but_cleanup_is_independent() {
         if bearer {
             assert_eq!(outcome(&report, "token-rotation"), Some(Outcome::Passed));
             assert_eq!(outcome(&report, "token-revocation"), Some(Outcome::Passed));
-            assert_eq!(outcome(&report, "revoked-token-refused"), Some(expected));
+            let last = report
+                .findings
+                .iter()
+                .find(|f| f.id == "revoked-token-refused")
+                .unwrap();
+            assert_eq!(last.outcome, expected);
+            assert_eq!(
+                last.detail.contains("presentation key"),
+                requested,
+                "{}",
+                last.detail
+            );
             assert!(
                 sent.iter()
                     .any(|(m, u, _)| m == "DELETE" && u.contains("/manage/"))
             );
+        } else {
+            assert!(
+                sent.iter().all(|(_, u, _)| !u.contains("/manage/")),
+                "unexpected management call {sent:?}"
+            );
+            assert_eq!(
+                outcome(&report, "token-rotation"),
+                Some(Outcome::Inconclusive)
+            );
+            assert_eq!(
+                outcome(&report, "token-revocation"),
+                Some(Outcome::Inconclusive)
+            );
+            assert_eq!(
+                outcome(&report, "revoked-token-refused"),
+                Some(Outcome::Skipped)
+            );
+            let cleanup = report
+                .findings
+                .iter()
+                .find(|f| f.id == "token-cleanup")
+                .unwrap();
+            assert!(cleanup.detail.contains("may remain active"));
+            assert!(
+                !report
+                    .text()
+                    .contains("replacement token may remain active")
+            );
         }
         assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
-        assert_eq!(report.exit_code(), if requested { 2 } else { 0 });
+        assert_eq!(report.exit_code(), if requested || !bearer { 2 } else { 0 });
     }
 }
 
@@ -4451,4 +4490,76 @@ fn a_success_after_revocation_requires_prior_acceptance() {
     );
     assert!(finding.detail.contains("prior acceptance"));
     assert_eq!(report.exit_code(), 2);
+}
+
+/// A response with neither an approval nor a continuation can end a
+/// negotiation, even though the session returns a Pending step.
+#[test]
+fn no_pending_claim_without_a_continuation() {
+    for after_poll in [false, true] {
+        for body in [
+            serde_json::json!({}),
+            serde_json::json!({"instance_id":"example"}),
+        ] {
+            let notices = Cell::new(0);
+            let (report, sent) = run_with(
+                &server(after_poll, false),
+                &plan("httpsig", "EdDSA", false, false),
+                &|_| notices.set(notices.get() + 1),
+                live_tokens,
+                &|request, forward| {
+                    if request.method == "POST"
+                        && request.url
+                            == if after_poll {
+                                "https://as.example/continue"
+                            } else {
+                                GRANT
+                            }
+                    {
+                        return json_answer(200, &body);
+                    }
+                    forward()
+                },
+            );
+            let finding = |id| report.findings.iter().find(|f| f.id == id).unwrap();
+            let grant = finding("grant-request");
+            if after_poll {
+                assert_eq!(grant.outcome, Outcome::Passed);
+                assert!(grant.detail.contains("pending"));
+            } else {
+                assert_eq!(
+                    grant.outcome,
+                    Outcome::Inconclusive,
+                    "grant without a continuation"
+                );
+                assert!(grant.detail.contains("no approval") && !grant.detail.contains("pending"));
+            }
+            let interaction = finding("interaction-outcome");
+            assert_eq!(notices.get(), usize::from(after_poll));
+            if after_poll {
+                // In an already pending session the client rejects the same
+                // reply. Cleanup still has the original continuation.
+                assert_eq!(interaction.outcome, Outcome::Failed);
+                assert!(interaction.detail.contains("refused by the client"));
+                assert_eq!(sent.len(), 3);
+                assert_eq!(sent[2].0, "DELETE");
+                assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
+                assert_eq!(report.exit_code(), 1);
+            } else {
+                assert_eq!(interaction.outcome, Outcome::Inconclusive);
+                assert!(
+                    interaction.detail.contains("no continuation")
+                        && !interaction.detail.contains("pending"),
+                    "{}",
+                    interaction.detail
+                );
+                assert_eq!(sent.len(), 1);
+                assert_eq!(
+                    outcome(&report, "grant-revocation"),
+                    Some(Outcome::NotApplicable)
+                );
+                assert_eq!(report.exit_code(), 2);
+            }
+        }
+    }
 }
