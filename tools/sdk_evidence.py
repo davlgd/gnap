@@ -1,8 +1,9 @@
-"""Run a fixed set of SDK assertions and check a local receipt against its sources."""
+"""Run the SDK assertions, check a local receipt or compare a shareable result."""
 
 from __future__ import annotations
 
 import argparse
+import os
 import platform
 import re
 import subprocess
@@ -152,7 +153,7 @@ def verify(root, receipt):
         check_output(names, receipt["results"][f"{package}/{target}"])
 
 
-def run(root):
+def run(root, *, show_path=True):
     tests = groups(root, CASES)
     environment = {"system": platform.system(), "machine": platform.machine()}
     receipt = {"runner": "sdk-local-v1", "inputs": inputs(root), "started": int(time.time()),
@@ -181,22 +182,65 @@ def run(root):
     with tempfile.NamedTemporaryFile("w", dir=directory, prefix="sdk-", suffix=".json",
                                      encoding="utf-8", delete=False) as output:
         output.write(ledger.canonical(receipt))
-    print(Path(output.name).relative_to(root))
+    if show_path:
+        print(Path(output.name).relative_to(root))
     return receipt
+
+
+def export_origin(revision):
+    if "GITHUB_ACTIONS" not in os.environ:
+        return None
+    require(os.environ["GITHUB_ACTIONS"] == "true" and os.environ.get("GITHUB_SHA") == revision,
+            "Expected the GitHub Actions checkout revision")
+    return f"{os.environ.get('GITHUB_RUN_ID', '')}/{os.environ.get('GITHUB_RUN_ATTEMPT', '')}"
+
+
+def public_result(snapshot, github_run):
+    # Rebuild from the reviewed mappings. Never copy a receipt, environment
+    # description, file name or harness output into the public document.
+    origin = {"kind": "local"}
+    if github_run is not None:
+        require(re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", github_run), "Expected a GitHub run ID and attempt")
+        run_id, attempt = github_run.split("/")
+        origin = {"kind": "github-actions", "run_id": run_id, "attempt": attempt}
+    return ledger.canonical({
+        "format": "sdk-observations-v1",
+        "revision": snapshot["revision"],
+        "sources_sha256": ledger.digest(ledger.canonical(snapshot["sources"]).encode("utf-8")),
+        "origin": origin,
+        "cases": [{**item, "result": "passed"} for item in CASES],
+    })
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verify", help="Check a local receipt without executing Rust tests")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--verify", help="Check a local receipt without executing Rust tests")
+    modes.add_argument("--export", action="store_true", help="Run the tests and print only the shareable JSON result")
+    modes.add_argument("--verify-export", action="store_true", help="Check the exported JSON on stdin without running tests")
+    parser.add_argument("--github-run", metavar="ID/ATTEMPT", help="Expect this GitHub run with --verify-export")
     args = parser.parse_args()
     try:
+        require(args.github_run is None or args.verify_export, "--github-run requires --verify-export")
+        if args.verify_export:
+            groups(ROOT, CASES)
+            expected = public_result(inputs(ROOT), args.github_run)
+            # Exact canonical comparison rejects duplicate keys, additions
+            # and omissions without parsing or trusting any supplied field.
+            require(sys.stdin.read(len(expected) + 1) == expected, "SDK export differs from the expected result")
+            print(f"Matched {len(CASES)} SDK cases. Execution was not authenticated or replayed.")
+            return 0
         if args.verify is not None:
             path = ledger.local_path(ROOT, args.verify)
             require(path.is_relative_to(ROOT / "conformance/runs"), "Expected a local receipt")
             receipt = ledger.read_json(path)
         else:
-            receipt = run(ROOT)
+            receipt = run(ROOT, show_path=not args.export)
         verify(ROOT, receipt)
+        if args.export:
+            snapshot = receipt["inputs"]
+            sys.stdout.write(public_result(snapshot, export_origin(snapshot["revision"])))
+            return 0
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as error:
         print(f"SDK evidence failed: {error}", file=sys.stderr)
         return 1

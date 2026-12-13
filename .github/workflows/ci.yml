@@ -131,6 +131,18 @@ jobs:
           python3 -B tools/conformance_ledger.py run-tests
           # Offline synthetic oracle tests, never an opt-in live collection.
           python3 -B tools/conformance_ledger.py discovery-tests
+      - name: Run and verify the SDK assertions
+        shell: bash
+        run: |
+          result=$(mktemp)
+          python3 -B tools/sdk_evidence.py --export > "$result"
+          python3 -B tools/sdk_evidence.py --verify-export --github-run "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" < "$result"
+          {
+            echo '### SDK observations'
+            echo '```json'
+            cat "$result"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   msrv:
     name: Minimum supported Rust version
