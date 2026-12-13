@@ -45,4 +45,6 @@ This option isn't user authentication, a pairwise-identifier service, account li
 
 The [assertion tests](../crates/gnap-subject/tests/id_token.rs) cover issuance, pinned keys, hostile headers and claims, time boundaries, encoding, size, and identity consistency. The [client tests](../crates/gnap-client/tests/flow/subject_assertions.rs) check the binding to the endpoint, key, and nonce through the real session state machine and a scripted transport, without a network, and don't establish full conformance to the C1 or C2 profile.
 
-The [lab tests](../apps/delegation-demo/src/identity/tests.rs) drive its real authorization-server policy and client through an in-memory transport: consent and refusal, closed continuation, wrong recipients and impersonated keys, disclosure, and expiry. That's executable integration evidence, not an identity test over deployed HTTPS or in a real browser engine.
+The [lab tests](../apps/delegation-demo/src/identity/tests.rs) use an in-memory transport to check consent and refusal, closed continuation, wrong recipients and impersonated keys, disclosure, and expiry.
+
+The [Chromium test](../apps/delegation-demo/README.md#test-identity-in-chromium) drives the consent page over loopback HTTPS. It checks that approval displays a verified identity and that refusal releases neither identity nor access. Both tests use the lab's own client and authorization server. Neither runs against a hosted deployment.

@@ -6,6 +6,9 @@ publish = false
 
 [workspace]
 
+[features]
+browser-tests = []
+
 [dependencies]
 axum = { version = "0.8.9", features = ["http2"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }

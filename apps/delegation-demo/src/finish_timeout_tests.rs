@@ -1,6 +1,10 @@
-//! Real HTTP grant responses, with an explicit clock at callback acceptance.
-//! No five-minute sleep or simulated AS reply: only the callback clock advances.
+//! The route tests shift the client clock when start or PATCH opens the window
+//! and again at callback acceptance. They respect the AS's actual continuation
+//! waits without sleeping five minutes for the finish deadline.
 use super::*;
+use crate::trace_session_tests::{post, routes, start, status, timed_lab};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tower::ServiceExt;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn browser_client_policy_refuses_late_finish_before_the_as_window_ends() {
@@ -83,6 +87,114 @@ fn scenario(app: App, origin: String) {
                     .lookup(GrantSelector::Id(snapshot.id))
                     .unwrap()
                     .is_some()
+            );
+        }
+    }
+}
+
+async fn approve_and_return(router: &Router, origin: &str, id: &str) -> StatusCode {
+    let (code, response) = post(router, origin, id, "approve").await;
+    assert_eq!(code, StatusCode::OK);
+    let path = response["redirect"]
+        .as_str()
+        .unwrap()
+        .strip_prefix(origin)
+        .unwrap();
+    let request = Request::builder()
+        .uri(path)
+        .header("host", origin.strip_prefix("http://").unwrap())
+        .header("cookie", format!("gnap_demo={id}"))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    router.clone().oneshot(request).await.unwrap().status()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn callback_route_enforces_the_finish_deadline_before_continuation() {
+    let clock = Arc::new(AtomicU64::new(now()));
+    let worker_clock = clock.clone();
+    let (_app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, move || {
+        worker_clock.load(Ordering::SeqCst)
+    })
+    .await;
+    for (offset, expected, state) in [
+        (299, StatusCode::SEE_OTHER, "ready"),
+        (300, StatusCode::BAD_REQUEST, "awaiting_callback"),
+    ] {
+        // A start on the system clock would accept the callback at 300.
+        let started = now() - 10;
+        clock.store(started, Ordering::SeqCst);
+        let id = start(&router, &origin).await;
+        clock.store(started + offset, Ordering::SeqCst);
+        let reply = approve_and_return(&router, &origin, &id).await;
+        assert_eq!(reply, expected, "finish after {offset} seconds");
+        let view = status(&router, &origin, Some(&id)).await;
+        assert_eq!(view["state"], state);
+        assert_eq!(routes(&view), ["grant"]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn expansion_opens_its_own_redirect_window() {
+    let clock = Arc::new(AtomicU64::new(now()));
+    let worker_clock = clock.clone();
+    let (_app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, move || {
+        worker_clock.load(Ordering::SeqCst)
+    })
+    .await;
+
+    // Run both grants against the same AS, respecting each actual wait.
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        clock.store(now(), Ordering::SeqCst);
+        let id = start(&router, &origin).await;
+        assert_eq!(
+            approve_and_return(&router, &origin, &id).await,
+            StatusCode::SEE_OTHER
+        );
+        ids.push(id);
+    }
+    for action in ["continue", "downscope", "expand"] {
+        for (id, offset) in ids.iter().zip([299, 300]) {
+            let view = status(&router, &origin, Some(id)).await;
+            let wait = view["continuation_wait_seconds"].as_u64().unwrap();
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            // Put the expansion clock ahead. A PATCH on the system clock would
+            // reject the valid callback at 299, as would reusing the first window.
+            let started = if action == "expand" {
+                now() + 10
+            } else {
+                now()
+            };
+            clock.store(started, Ordering::SeqCst);
+            let (code, result) = post(&router, &origin, id, action).await;
+            assert_eq!(code, StatusCode::OK, "{action}");
+            if action != "expand" {
+                assert_eq!(result["state"], "approved");
+                continue;
+            }
+            assert_eq!(result["state"], "pending");
+            assert_eq!(result["rights"], json!([FOLDER_READ]));
+            clock.store(started + offset, Ordering::SeqCst);
+            let reply = approve_and_return(&router, &origin, id).await;
+            let valid = offset == 299;
+            assert_eq!(
+                reply,
+                if valid {
+                    StatusCode::SEE_OTHER
+                } else {
+                    StatusCode::BAD_REQUEST
+                },
+                "expanded finish after {offset} seconds"
+            );
+            let after = status(&router, &origin, Some(id)).await;
+            assert_eq!(
+                after["state"],
+                if valid { "ready" } else { "awaiting_callback" }
+            );
+            assert_eq!(
+                routes(&after),
+                ["grant", "continue", "continue", "continue"]
             );
         }
     }
