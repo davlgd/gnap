@@ -148,7 +148,7 @@ function page() {
       querySelectorAll: () => buttons,
       createElement: element,
     },
-    fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })),
+    fetch: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
     setTimeout: (callback, delay) => { timers.push(Object.assign(callback, { delay })); return timers.length; },
     clearTimeout: id => cleared.add(id),
     location: { origin: 'https://demo.example', assign() {} },
@@ -206,6 +206,81 @@ test('a late countdown response cannot restore an expired code', async () => {
   assert.equal(lab.nodes.get('#device-code').hidden, true);
   assert.equal(lab.nodes.get('#state').textContent, 'code_expired');
   assert.equal(lab.nodes.get('[data-action="continue"]').textContent, 'Continue in 1s');
+});
+
+const awaitingPush = {
+  state: 'awaiting_push', continuation_open: true,
+  push_finish: { received: false, expired: false, delivery: 'waiting_for_consent' },
+};
+
+for (const [failure, fail] of [
+  ['network', (lab, i) => lab.requests[i].reject(new Error('offline'))],
+  ['queue', (lab, i) => lab.answer(i, { error: 'queue full' })],
+]) {
+  test(`a ${failure} failure while waiting for push retries only the status read`, async () => {
+    const lab = page();
+    lab.answer(0, { state: 'new' });
+    await settle();
+    const start = lab.nodes.get('[data-action="start-push-code"]').click();
+    lab.answer(1, awaitingPush);
+    await start;
+    assert.equal(lab.nodes.get('[data-action="continue"]').disabled, true);
+    lab.timers[0]();
+    fail(lab, 2);
+    await settle();
+    assert.equal(lab.timers.length, 2, 'the current failure schedules another read');
+    assert.equal(lab.timers[1].delay, 1000);
+    lab.timers[1]();
+    assert.deepEqual(lab.requests.map(r => [r.options.method || 'GET', r.url]), [
+      ['GET', '/api/status'], ['POST', '/api/start-push-code'], ['GET', '/api/status'], ['GET', '/api/status'],
+    ]);
+    lab.answer(3, { state: 'ready', continuation_open: true, push_finish: { received: true, delivery: 'delivered' } });
+    await settle();
+    assert.equal(lab.nodes.get('[data-action="continue"]').disabled, false);
+    assert.equal(lab.nodes.get('#error').textContent, '');
+    assert.equal(lab.timers.length, 2, 'receipt stops the refresh chain');
+  });
+
+  test(`a superseded ${failure} failure never schedules another refresh`, async () => {
+    const lab = page();
+    lab.answer(0, { ...awaitingPush, user_code: 'TEST2345', code_expires_in: 2 });
+    await settle();
+    lab.timers.find(timer => timer.delay === 1000)();
+    lab.timers.find(timer => timer.delay === 2000)();
+    fail(lab, 1);
+    await settle();
+    assert.equal(lab.timers.length, 2, 'the expiry read superseded the countdown');
+    assert.equal(lab.nodes.get('#error').textContent, '');
+    fail(lab, 2);
+    await settle();
+    assert.equal(lab.timers.length, 3, 'only the failed expiry read retries');
+    assert.equal(lab.nodes.get('#device-code').hidden, true);
+  });
+}
+
+test('a failed refresh cannot retry over a later action', async () => {
+  const lab = page();
+  lab.answer(0, awaitingPush);
+  await settle();
+  lab.timers[0]();
+  lab.requests[1].reject(new Error('offline'));
+  await settle();
+  assert.equal(lab.timers.length, 2);
+  const started = lab.nodes.get('[data-action="start"]').click();
+  lab.answer(2, { state: 'pending' });
+  await started;
+  assert.ok(lab.cleared.has(2), 'the new view cancels the retry');
+  lab.timers[1](); // Even a callback already queued cannot read the old grant.
+  assert.equal(lab.requests.length, 3);
+  assert.equal(lab.nodes.get('#error').textContent, '');
+});
+
+test('a failed initial status read does not start a refresh loop', async () => {
+  const lab = page();
+  lab.requests[0].reject(new Error('offline'));
+  await settle();
+  assert.equal(lab.nodes.get('#error').textContent, 'offline');
+  assert.equal(lab.timers.length, 0);
 });
 
 test('a late status read from before a new start never shows the old grant', async () => {
@@ -369,8 +444,15 @@ test('a start sends the proof chosen for its grant, and a JOSE choice keeps iden
   const lab = page();
   lab.answer(0, { state: 'new', trace: { attempts: [], dropped: 0 } });
   await settle();
-  assert.equal(lab.nodes.get('[data-action="start-identity"]').disabled, false);
-  lab.nodes.get('#proof-jwsd').checked = true;
+  const httpsigOnly = ['start-identity', 'start-push', 'start-push-code', 'start-push-user-code'];
+  for (const proof of ['jws', 'httpsig', 'jwsd']) {
+    for (const name of ['jws', 'httpsig', 'jwsd']) lab.nodes.get('#proof-' + name).checked = name === proof;
+    lab.nodes.get('#proof-' + proof).change();
+    assert.equal(lab.nodes.get('[data-action="start"]').disabled, false);
+    for (const action of httpsigOnly) {
+      assert.equal(lab.nodes.get(`[data-action="${action}"]`).disabled, proof !== 'httpsig', `${proof} with ${action}`);
+    }
+  }
   const started = lab.nodes.get('[data-action="start"]').click();
   const request = lab.requests[lab.requests.length - 1];
   assert.equal(request.url, '/api/start');

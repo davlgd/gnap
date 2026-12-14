@@ -132,8 +132,8 @@ for (const [mode, offer, address] of [
   });
 }
 
-test('revocation stops the push and identity consent prompts', () => {
-  const view = renderSnapshot({state:'grant_revoked', continuation_open:false,
+for (const state of ['grant_revoked', 'code_closed']) test(`${state} stops the push and identity consent prompts`, () => {
+  const view = renderSnapshot({state, continuation_open:false,
     identity_requested:true, push_finish:{received:false, expired:false, delivery:'waiting_for_consent'}});
   assert.equal(view.get('#push-finish').hidden, true);
   assert.equal(view.get('#push-status').textContent, '');
