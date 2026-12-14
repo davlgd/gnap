@@ -112,9 +112,11 @@ The comparison uses synthetic consent and one client read. Node checks the same 
 | `client.challenge` | Resolve the registered reference and reject another path before a grant POST. |
 | `files.introspection` | Separate inactivity, missing rights, a different proof key and an authorized read. |
 | `files.audience` | Change only the expected audience and refuse the same active answer. |
-| `files.validation` | Observe HTTP 503 during an outage and confirm recovery with fresh introspection. |
+| `files.validation` | Observe HTTP 503, confirm recovery and classify six altered answers as unavailable. |
 | `as.derivation` | Distinguish a disabled handler from a denied write and a granted metadata read. |
 | `metadata.read` | Observe an active child under both keys. Only its holder gets the resource. |
+
+Files changes one field at a time in a local copy of the active response. It checks the activity flag, issuer, issue time, expiry, flags and access array. These fixed expectations describe this fixture. The AS sends the original response.
 
 The base AS handler returns `invalid_request` for a derivation request in this fixture. With derivation enabled, policy refuses `metadata:write` with `request_denied`. You can't infer an arbitrary AS's capabilities from those error codes alone. This project maintains both implementations.
 
