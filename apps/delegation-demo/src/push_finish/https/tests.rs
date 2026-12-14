@@ -345,3 +345,18 @@ async fn missing_or_invalid_push_never_enables_polling() {
     }
     receiver.check_counts(1, 1);
 }
+
+#[test]
+fn check_the_certificate_tool_before_requesting_a_key() {
+    assert!(supports_piped_pem(b"OpenSSL 3.0.0"));
+    assert!(supports_piped_pem(b"OpenSSL 4.1.1 1 Dec 2026"));
+    for version in [
+        "LibreSSL 3.3.6",
+        "OpenSSL 1.1.1",
+        "OpenSSL 2.9",
+        "OpenSSL 3",
+        "",
+    ] {
+        assert!(!supports_piped_pem(version.as_bytes()));
+    }
+}

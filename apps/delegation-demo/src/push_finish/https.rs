@@ -44,7 +44,25 @@ impl Endpoint {
     }
 }
 
+fn supports_piped_pem(version: &[u8]) -> bool {
+    std::str::from_utf8(version)
+        .ok()
+        .and_then(|v| v.strip_prefix("OpenSSL "))
+        .and_then(|v| v.split_once('.'))
+        .and_then(|(major, _)| major.parse::<u32>().ok())
+        .is_some_and(|major| major >= 3)
+}
+
 fn tls() -> (TlsAcceptor, reqwest::Certificate) {
+    // Check the implementation before relying on "-" for both output streams.
+    let version = Command::new("openssl")
+        .arg("version")
+        .output()
+        .expect("OpenSSL 3 or later");
+    assert!(
+        version.status.success() && supports_piped_pem(&version.stdout),
+        "the push tests require OpenSSL 3 or later"
+    );
     // OpenSSL writes the ephemeral key and leaf only to a private pipe.
     let output = Command::new("openssl")
         .args([

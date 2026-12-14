@@ -14,11 +14,16 @@ const sha256Chars = 43;
 
 // Startup errors may carry OpenSSL output. Never print the exception.
 function tlsFrontEnd() {
+  stage = 'checking for OpenSSL 3 or later';
+  const options = { stdio: ['ignore', 'pipe', 'ignore'], timeout: certificateMs, killSignal: 'SIGKILL' };
+  const major = /^OpenSSL ([0-9]+)\./.exec(execFileSync('openssl', ['version'], options).toString('utf8'));
+  check(major && Number(major[1]) >= 3, stage);
+  stage = 'TLS setup';
   const pem = execFileSync('openssl', [
     'req', '-newkey', 'rsa:' + rsaBits, '-nodes', '-x509', '-days', '1', '-subj', '/CN=127.0.0.1',
     '-addext', 'subjectAltName=IP:127.0.0.1', '-addext', 'basicConstraints=critical,CA:FALSE',
     '-out', '-', '-keyout', '-',
-  ], { stdio: ['ignore', 'pipe', 'ignore'], timeout: certificateMs, killSignal: 'SIGKILL' });
+  ], options);
   const cert = new X509Certificate(pem);
   const pin = createHash('sha256').update(cert.publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
   const proxy = createServer({ cert: cert.toString(), key: pem }, (req, res) => {
