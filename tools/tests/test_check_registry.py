@@ -288,6 +288,9 @@ class RegistryTests(unittest.TestCase):
              "Table 1: invalid row"),
             (9635, reference, lambda c: c.clear(), "Table 1: missing reference target"),
             (9635, reference + "/xref", lambda x: x.attrib.pop("target"), "Table 1: missing reference target"),
+            (9635, reference + "/xref", lambda x: x.set("target", "missing"), "Table 1: unresolved section"),
+            (9767, ".//reference[@anchor='RFC7519']", lambda x: x.set("anchor", "removed"),
+             "Table 1: unresolved section .*RFC7519"),
             (9635, ".//table[@pn='table-2']/tbody/tr/td[3]/xref",
              lambda x: x.set("target", "missing"), "Table 2: unresolved section"),
             (9767, addition + "/name", lambda n: setattr(n, "text", "Other"),
@@ -315,11 +318,11 @@ class RegistryTests(unittest.TestCase):
         row = doc.find(".//table[@pn='table-1']/tbody/tr")
         row[0].text = "existing_access_token"
         row[1].text = "string"
-        row[2].find("xref").set("target", "RFC7519")
+        row[2].find("xref").set("target", "RFC8259")
         self.pin_test_copy(first, doc)
         second = self.sources / "rfc9767.xml"
         doc = ET.parse(second)
-        doc.find(".//section[@pn='section-5.2']/dl/dd/xref").set("target", "RFC7519")
+        doc.find(".//section[@pn='section-5.2']/dl/dd/xref").set("target", "RFC8259")
         self.pin_test_copy(second, doc)
         with self.assertRaisesRegex(ValueError, "RFC 9767 §5.2: duplicate record .*existing_access_token"):
             registry.check()

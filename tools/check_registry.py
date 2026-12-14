@@ -41,14 +41,14 @@ def filename(section, source):
     return title.lower().replace(" ", "-") + ".csv"
 
 
-def record(cells, header, sections, number, source):
+def record(cells, header, sections, references, number, source):
     """Render the final XML cross-references in IANA citation format."""
     if len(cells) != len(header) or header[-1] != "Reference":
         raise ValueError(f"{source}: invalid row for {header!r}")
     targets = [xref.get("target") for xref in cells[-1].findall("xref")]
     if not targets or not all(targets):
         raise ValueError(f"{source}: missing reference target")
-    if len(targets) == 1 and targets[0] not in sections:
+    if len(targets) == 1 and targets[0] in references:
         # RFC 9767 Table 1 cites other documents (e.g. RFC7519, shown as JWT).
         citation = targets[0]
     else:
@@ -70,6 +70,7 @@ def registries(root):
         ledger.require(ledger.digest(data) == item["sha256"], f"Source hash mismatch: {item['path']}")
         doc = ET.fromstring(data)
         ledger.require(doc.tag == "rfc" and doc.get("number") == number, f"Expected RFC {number}")
+        references = {ref.get("anchor") for ref in doc.findall(".//reference[@anchor]")}
         sections = {s.get("anchor"): ledger.section_label(s)
                     for s in doc.findall(".//section[@anchor][@pn]")}
         for index in range(1, count + 1):
@@ -83,7 +84,7 @@ def registries(root):
             header = tuple(text(cell) for cell in one(table, "thead/tr", source))
             rows = {}
             for row in one(table, "tbody", source).findall("tr"):
-                entry = record(row, header, sections, number, source)
+                entry = record(row, header, sections, references, number, source)
                 if entry in rows:
                     raise ValueError(f"{source}: duplicate record {entry!r}")
                 rows[entry] = source
@@ -102,7 +103,7 @@ def registries(root):
             fields = one(addition, "dl", source)
             if tuple(text(term) for term in fields.findall("dt")) != tuple(h + ":" for h in header):
                 raise ValueError(f"{source}: expected fields {header!r}")
-            entry = record(fields.findall("dd"), header, sections, number, source)
+            entry = record(fields.findall("dd"), header, sections, references, number, source)
             if entry in rows:
                 raise ValueError(f"{source}: duplicate record {entry!r}")
             rows[entry] = source
