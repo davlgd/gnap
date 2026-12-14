@@ -154,7 +154,7 @@ function page() {
     location: { origin: 'https://demo.example', assign() {} },
   };
   runInNewContext(script, context, { timeout: 1000 });
-  const answer = (index, data) => requests[index].resolve({ json: async () => data });
+  const answer = (index, data, status = 200) => requests[index].resolve({ status, json: async () => data });
   const routes = () => text(nodes.get('#trace'));
   return { nodes, requests, timers, cleared, answer, routes };
 }
@@ -215,7 +215,7 @@ const awaitingPush = {
 
 for (const [failure, fail] of [
   ['network', (lab, i) => lab.requests[i].reject(new Error('offline'))],
-  ['queue', (lab, i) => lab.answer(i, { error: 'queue full' })],
+  ['queue', (lab, i) => lab.answer(i, { error: 'Demo queue full; retry shortly' }, 503)],
 ]) {
   test(`a ${failure} failure while waiting for push retries only the status read`, async () => {
     const lab = page();
@@ -257,6 +257,76 @@ for (const [failure, fail] of [
     assert.equal(lab.nodes.get('#device-code').hidden, true);
   });
 }
+
+const missing = { error: 'Session missing or expired; start again' };
+
+for (const status of [410, 200]) test(`status ${status} retires the previous session and all its timers`, async () => {
+  const lab = page();
+  lab.answer(0, {
+    ...awaitingPush, user_code: 'TEST2345', code_expires_in: 60, identity_requested: true,
+    trace: { attempts: [attempt('grant')], dropped: 0 },
+  });
+  await settle();
+  assert.equal(lab.nodes.get('#user-code').textContent, 'TEST2345');
+  assert.equal(lab.nodes.get('#push-finish').hidden, false);
+  assert.equal(lab.nodes.get('#identity-consent').hidden, false);
+  assert.ok(lab.routes().includes('/gnap'));
+  const read = lab.timers.find(timer => timer.delay === 1000);
+  read();
+  lab.answer(1, status === 410 ? missing : { state: 'new', events: [] }, status);
+  await settle();
+  assert.equal(lab.timers.length, 2, 'no retry after losing the session');
+  assert.equal(lab.nodes.get('#error').textContent, status === 410 ? missing.error : '');
+  assert.equal(lab.nodes.get('#state').textContent, 'new');
+  assert.equal(lab.nodes.get('#user-code').textContent, '');
+  assert.equal(lab.nodes.get('#device-code').hidden, true);
+  assert.equal(lab.nodes.get('#push-finish').hidden, true);
+  assert.equal(lab.nodes.get('#identity-consent').hidden, true);
+  assert.equal(lab.nodes.get('[data-action="start"]').disabled, false);
+  assert.equal(lab.nodes.get('[data-action="continue"]').disabled, true);
+  assert.ok(!lab.routes().includes('/gnap'));
+  assert.ok(lab.cleared.has(1) && lab.cleared.has(2));
+  for (const queued of lab.timers) queued();
+  assert.equal(lab.requests.length, 2, 'queued timers cannot read a lost session');
+});
+
+test('a stale 410 cannot erase the new session', async () => {
+  const lab = page();
+  const started = lab.nodes.get('[data-action="start-push-code"]').click();
+  lab.answer(1, { ...awaitingPush, user_code: 'TEST2345', code_expires_in: 60 });
+  await started;
+  lab.answer(0, missing, 410);
+  await settle();
+  assert.equal(lab.nodes.get('#user-code').textContent, 'TEST2345');
+  assert.equal(lab.nodes.get('#error').textContent, '');
+  assert.equal(lab.cleared.size, 0);
+});
+
+for (const status of [200, 400, 500]) test(`status error ${status} stops refreshes even at code expiry`, async () => {
+  const lab = page();
+  lab.answer(0, { ...awaitingPush, user_code: 'TEST2345', code_expires_in: 60 });
+  await settle();
+  lab.timers.find(timer => timer.delay === 1000)();
+  // Only the HTTP status distinguishes a busy queue from a permanent error.
+  lab.answer(1, { error: 'Demo queue full; retry shortly' }, status);
+  await settle();
+  assert.equal(lab.timers.length, 2, 'no automatic retry');
+  assert.equal(lab.nodes.get('#error').textContent, 'Demo queue full; retry shortly');
+  lab.timers.find(timer => timer.delay === 60000)();
+  assert.equal(lab.nodes.get('#user-code').textContent, '');
+  assert.equal(lab.requests.length, 2);
+});
+
+test('unreadable status JSON does not count as a network failure', async () => {
+  const lab = page();
+  lab.answer(0, awaitingPush);
+  await settle();
+  lab.timers[0]();
+  lab.requests[1].resolve({ status: 200, json: async () => { throw new SyntaxError('invalid JSON'); } });
+  await settle();
+  assert.equal(lab.timers.length, 1);
+  assert.ok(lab.nodes.get('#error').textContent);
+});
 
 test('a failed refresh cannot retry over a later action', async () => {
   const lab = page();

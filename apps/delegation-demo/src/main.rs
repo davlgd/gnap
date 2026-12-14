@@ -33,6 +33,8 @@ use std::{
 };
 
 const MAX_SESSIONS: usize = 64;
+const SESSION_GONE: &str = "Session missing or expired; start again";
+const QUEUE_FULL: &str = "Demo queue full; retry shortly";
 const MAX_GRANTS: usize = 256;
 const SESSION_LIFETIME: Duration = Duration::from_secs(1200);
 const FINISH_TIMEOUT: NonZeroU64 = NonZeroU64::new(300).unwrap();
@@ -1300,9 +1302,7 @@ fn run_worker(
                     },
                 );
             }
-            let session = sessions
-                .get_mut(&command.session)
-                .ok_or("Session missing or expired; start again")?;
+            let session = sessions.get_mut(&command.session).ok_or(SESSION_GONE)?;
             if command.action != "status" && !multiple::is_start(&command.action) {
                 session.operations += 1;
                 if session.operations > 40 {
@@ -1793,7 +1793,10 @@ async fn dispatch_with(
             proof,
             reply,
         }))
-        .map_err(|_| "Demo queue full; retry shortly".to_owned())?;
+        .map_err(|error| match error {
+            mpsc::TrySendError::Full(_) => QUEUE_FULL.to_owned(),
+            mpsc::TrySendError::Disconnected(_) => "Client worker unavailable".to_owned(),
+        })?;
     // A browser disconnect must not discard an already committed push. The
     // reply observer stays alive independently of this HTTP request future.
     let app = app.clone();
@@ -1933,7 +1936,15 @@ async fn status(State(app): State<App>, headers: HeaderMap) -> Response {
     };
     match dispatch(&app, session, "status".into()).await {
         Ok(v) => Json(v).into_response(),
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error":e}))).into_response(),
+        Err(e) => {
+            // Only temporary queue pressure warrants another status read.
+            let code = match e.as_str() {
+                SESSION_GONE => StatusCode::GONE,
+                QUEUE_FULL => StatusCode::SERVICE_UNAVAILABLE,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            (code, Json(json!({"error":e}))).into_response()
+        }
     }
 }
 async fn callback(
