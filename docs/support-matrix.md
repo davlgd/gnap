@@ -114,6 +114,24 @@ The [management tests](../crates/gnap-as/tests/multiple_tokens.rs) pair each sib
 
 The [introspection tests](../crates/gnap-as/tests/rs.rs) compare structured and opaque rights exactly, including case and Unicode spelling. The deployment policy decides which RS may see which rights for an ordinary opaque token.
 
+### Local RFC 9767 coverage by role
+
+[Run the process example](resource-server-sdk.md#run-three-local-processes) with three ephemeral HTTPS origins. The supervisor also plays the client. Each server holds its own keys and only the AS has grant storage. The example uses opaque, key-bound reference tokens with Ed25519 HTTP signatures. The AS advertises no named token format.
+
+| Caller             | Endpoint                         | Evidence in this deployment                                                                                                                                             |
+| ------------------ | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client             | AS `OPTIONS /gnap`               | [Grant URI, proof and redirect](../apps/delegation-demo/examples/resource_servers/discovery.rs)                                                                         |
+| Files              | AS `GET /.well-known/gnap-as-rs` | [Pinned endpoints and registration switch](../apps/delegation-demo/examples/resource_servers/discovery.rs)                                                              |
+| Files and Metadata | AS `POST /resources`             | [Immutable references and fresh retries](../apps/delegation-demo/examples/resource_servers/registration.rs)                                                             |
+| Client             | Files `GET /documents/1`         | [Two challenges and the registered right](../apps/delegation-demo/examples/resource_servers/journey.rs)                                                                 |
+| Files and Metadata | AS `POST /introspect`            | [Files decisions](../apps/delegation-demo/examples/resource_servers/access.rs) and [Metadata decisions](../apps/delegation-demo/examples/resource_servers/lifecycle.rs) |
+| Files              | AS `POST /gnap`                  | [One derived token bound to Files](../apps/delegation-demo/examples/resource_servers/delegation.rs)                                                                     |
+| Files              | Metadata `GET /metadata/1`       | [Both children retire with the parent. Deleting one preserves its sibling.](../apps/delegation-demo/examples/resource_servers/lifecycle.rs)                             |
+
+The client discovery and challenge rows exercise RFC 9635 alongside the RS operations of RFC 9767. This deployment maps `documents:read` to `metadata:read`. The [delegation guide](downstream-delegation.md#follow-a-grant-across-processes) explains who signs each request, how revocation propagates and what the supervisor can detect after an outage.
+
+CI checks [the transcript](../tools/check_resource_servers.py) for readiness and every scenario group. These processes share this repository's SDKs, use synthetic consent and keep state in memory. The run gives no evidence about independent implementations, hosted services or other token formats.
+
 ### Starting at a protected resource
 
 The [in-process test](../crates/gnap-conformance/tests/rs_first.rs) uses two simulated HTTPS origins. The [process example](../apps/delegation-demo/examples/resource_servers/journey.rs) runs the journey over [local HTTPS](resource-server-sdk.md#run-three-local-processes). The RS signs a resource set registration with its own key. The AS resolves the resulting reference during simulated consent and issues a finite-lived, key-bound token. The RS permits a read and refuses a write. A fresh proof after grant revocation fails on the next read.
