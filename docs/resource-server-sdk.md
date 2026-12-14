@@ -77,9 +77,11 @@ cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example res
 
 The supervisor starts an AS and two resource servers, Files (RS1) and Metadata (RS2). Each binds its own ephemeral HTTPS port on IPv4 loopback and generates its own keys. The supervisor distributes public identities through private pipes and checks each role over HTTPS. Only the AS holds grant storage.
 
+The initial `/check` route tests the link from each RS to the AS. It signs the introspection request directly with `gnap-client`. This route skips discovery and doesn't use `gnap-rs` or verify a client's proof. To protect a resource, use `Authorizer` as described above.
+
 Each RS signs an introspection request for an absent synthetic token. The AS authenticates the RS and returns `active: false`. In a separate set of processes, changing only the public key for Files produces `invalid_resource_server`. Metadata still succeeds. The supervisor tests a certificate mismatch, a failed replacement and AS loss, then waits for its children to exit.
 
-The transcript names the roles and outcomes without printing messages, keys or tokens. These processes share the SDK implementation. The inactive response establishes neither a successful resource read nor interoperability with an independent server.
+The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. The inactive response establishes neither a successful resource read nor interoperability with an independent server.
 
 ## What it doesn't do
 
