@@ -41,6 +41,15 @@ class PeerEvidenceTests(unittest.TestCase):
         self.report["peers"]["client"]["revision"] = "b" * 40
         self.rejected()
 
+    def test_other_environment(self):
+        self.report["environment"] = {"os": "other"}
+        self.rejected()
+
+    def test_unknown_outcome(self):
+        report = peers.record(self.name, self.sha, "success", self.env)
+        with self.assertRaisesRegex(peers.EvidenceError, "unknown outcome"):
+            peers.verify(report, self.name, self.sha, self.env)
+
     def test_no_extra_fields(self):
         self.report["trace"] = "synthetic"
         self.rejected()
@@ -87,6 +96,8 @@ class PeerEvidenceTests(unittest.TestCase):
             for i in range(len(lines)):
                 proc.stdout = b"".join(lines[:i] + lines[i+1:])
                 self.assertEqual(peers.replay(name), "mismatch")
+            proc.stdout = b"".join(reversed(lines))
+            self.assertEqual(peers.replay(name), "mismatch")
             proc.stdout = b"".join(lines) + b"unexpected\n"
             self.assertEqual(peers.replay(name), "mismatch")
             proc.stdout = b"".join(lines)
@@ -94,6 +105,26 @@ class PeerEvidenceTests(unittest.TestCase):
             self.assertEqual(peers.replay(name), "failed")
         run.side_effect = FileNotFoundError
         self.assertEqual(peers.replay(self.name), "unavailable")
+
+    @patch.object(peers.subprocess, "run")
+    def test_each_replay_builds_in_an_empty_directory(self, run):
+        targets = []
+
+        def observe(*args, **kwargs):
+            target = Path(kwargs["env"]["CARGO_TARGET_DIR"]).resolve()
+            self.assertTrue(target.is_dir())
+            self.assertFalse(target.is_relative_to(peers.ROOT))
+            self.assertEqual(list(target.iterdir()), [])
+            self.assertNotIn(target, targets)
+            targets.append(target)
+            return run.return_value
+
+        run.side_effect = observe
+        run.return_value.returncode = 1
+        for _ in range(2):
+            self.assertEqual(peers.replay(self.name), "failed")
+        self.assertEqual(len(targets), 2)
+        self.assertTrue(all(not path.exists() for path in targets))
 
     def test_revision_changes_before_output(self):
         output = io.StringIO()
@@ -165,12 +196,26 @@ class CheckoutTests(unittest.TestCase):
         self.assertEqual(result.stderr.strip(), "commit the peer inputs before recording evidence")
 
     def test_untracked_inputs(self):
-        for path in ("tools/untracked", ".cargo/config.toml", "rust-toolchain",
-                     "rust-toolchain.toml", "mise.toml"):
+        for path in ("tools/untracked", "crates/gnap-client/examples/c1_peer.mjs",
+                     "crates/gnap-client/examples/c1_peer.rs", "apps/new-example.rs",
+                     "Cargo.toml", "Cargo.lock", ".cargo/config.toml", "rust-toolchain",
+                     "rust-toolchain.toml", "mise.toml", "vectors/local", "registries/local"):
             with self.subTest(path=path):
                 file = self.root / path
-                file.parent.mkdir(exist_ok=True)
+                file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text("# local override\n")
+                with self.assertRaisesRegex(peers.EvidenceError, "commit the peer inputs"):
+                    peers.checkout()
+                file.unlink()
+
+    def test_ignored_build_configuration(self):
+        (self.root / ".git/info/exclude").write_text(".cargo/\nrust-toolchain.toml\n")
+        for path in (".cargo/config.toml", "rust-toolchain.toml"):
+            with self.subTest(path=path):
+                file = self.root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("# local override\n")
+                self.git("check-ignore", path)
                 with self.assertRaisesRegex(peers.EvidenceError, "commit the peer inputs"):
                     peers.checkout()
                 file.unlink()

@@ -4,14 +4,16 @@ import argparse
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-INPUTS = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml",
-          "mise.toml", "crates", "apps", "tools", "vectors", "registries")
+BUILD_FILES = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml", "mise.toml")
+INPUTS = (*BUILD_FILES, "crates", "apps", "tools", "vectors", "registries")
 
 
 @dataclass(frozen=True)
@@ -51,7 +53,9 @@ def checkout():
         return subprocess.check_output(("git", "--no-replace-objects", *args), cwd=ROOT, stderr=subprocess.DEVNULL)
 
     head = git("rev-parse", "HEAD").decode().strip()
-    if git("status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
+    # Local excludes can hide build overrides even with all untracked files requested.
+    overrides = git("ls-files", "--others", "--", *BUILD_FILES)
+    if overrides or git("status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
         raise EvidenceError("commit the peer inputs before recording evidence")
     # Check raw bytes too. Index flags and filters can hide changes from status.
     tree = git("ls-tree", "-r", "-z", head, "--", *INPUTS)
@@ -94,7 +98,10 @@ def expected_lines(name):
 def replay(name):
     suite = SUITES[name]
     try:
-        run = subprocess.run(suite.command, cwd=ROOT, stdout=subprocess.PIPE, check=False)
+        # A restored timestamp can make Cargo reuse an older peer binary.
+        with tempfile.TemporaryDirectory(prefix="gnap-peer-") as target:
+            run = subprocess.run(suite.command, cwd=ROOT, stdout=subprocess.PIPE, check=False,
+                                 env={**os.environ, "CARGO_TARGET_DIR": target})
     except OSError:
         return "unavailable"
     if run.returncode:
