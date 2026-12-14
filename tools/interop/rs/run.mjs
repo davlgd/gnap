@@ -50,6 +50,31 @@ async function compare(exchange) {
   const request = await exchange([reference, challenge(endpoints.files + '/documents/2'), challenge(resource)]);
   const proof = presentation(request, resource);
   const { now } = request;
+  // Alter only local copies of the synthetic read. None are forwarded.
+  const replaceHeader = (field, value) => request.headers.map(([name, original]) =>
+    [name, name.toLowerCase() === field ? value : original]);
+  for (const [change, expected] of [
+    [{ method: 'POST' }, 'resource'],
+    [{ url: resource + '/other' }, 'resource'],
+    [{ now: now + 1 }, 'presentation'],
+    [{ headers: [...request.headers, request.headers[0]] }, 'presentation'],
+    [{ headers: [...request.headers, ['Extra', 'unexpected']] }, 'presentation'],
+    [{ headers: replaceHeader('signature-input', '') }, 'presentation'],
+    [{ headers: replaceHeader('signature', '') }, 'presentation'],
+    [{ headers: replaceHeader('authorization', '') }, 'presentation'],
+  ]) {
+    let reason;
+    try {
+      presentation({ ...request, ...change }, resource);
+    } catch (error) {
+      reason = error.message;
+    }
+    check(reason === expected);
+  }
+  const changed = presentation({ ...request,
+    headers: replaceHeader('authorization', 'GNAP synthetic-other'),
+  }, resource);
+  check(changed.token !== proof.token);
   const config = { grant, now, audience: endpoints.files };
   pass();
 
@@ -63,6 +88,7 @@ async function compare(exchange) {
   const active = json(await introspect(proof.token));
   check(same(denied, { ...active, access: [] }) && decide(denied, config, proof) === 'denied');
   check(decide(active, config, proof) === 'allowed');
+  check(decide(active, config, changed) === 'proof');
   const other = { ...active.key, jwk: { ...active.key.jwk, x: files.jwk.x } };
   check(decide({ ...active, key: other }, config, proof) === 'proof');
   pass();
@@ -132,6 +158,9 @@ async function run() {
     worker.stdin.end();
     check((await lines.next()).done && await closed === 0);
     pass();
+  } catch (error) {
+    if (worker.killed) console.error('Supervisor stopped by the deadline or a closed pipe');
+    throw error;
   } finally {
     worker.stdin.destroy();
     if (worker.exitCode === null) worker.kill();
