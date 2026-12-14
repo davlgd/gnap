@@ -52,7 +52,14 @@ def lab_body(action, proof="httpsig"):
     return {"proof": proof} if action.startswith("start") else None
 
 
-def request(opener, base, path, method="GET", data=None, browser_origin=None, *, html=False):
+def discovery_fields(pairs):
+    # A later occurrence must not hide an unexpected capability.
+    result = dict(pairs)
+    expect(len(result) == len(pairs), "Discovery repeated a JSON field")
+    return result
+
+
+def request(opener, base, path, method="GET", data=None, browser_origin=None, *, html=False, discovery=False):
     headers = {"Accept": "text/html" if html else "application/json"}
     if browser_origin is not None:
         headers["Origin"] = browser_origin
@@ -70,7 +77,9 @@ def request(opener, base, path, method="GET", data=None, browser_origin=None, *,
         if len(raw) > 131_072:
             raise AssertionError("Response exceeds smoke-test bound")
         try:
-            body = raw.decode("utf-8") if html else json.loads(raw)
+            body = raw.decode("utf-8") if html else json.loads(
+                raw, object_pairs_hook=discovery_fields if discovery else None
+            )
         except (ValueError, UnicodeDecodeError):
             body = None
         return response.status, response.headers, body, round((time.monotonic() - started) * 1000)
@@ -103,12 +112,9 @@ def ready(base, *, registration=False):
     raise AssertionError("Application did not reach the required startup state")
 
 
-def demo(base, outcomes):
-    browser = client()
-    status, _, _, _ = request(browser, base, "/health")
-    expect(status == 200, "Demo health failed")
-    # Independent wire assertions: do not reuse the SDK discovery validator.
-    status, headers, body, elapsed = request(browser, base, "/gnap", "OPTIONS")
+def as_discovery(browser, base, outcomes):
+    # Check the lab's exact configuration independently of the SDK and registry.
+    status, headers, body, elapsed = request(browser, base, "/gnap", "OPTIONS", discovery=True)
     expect(status == 200 and isinstance(body, dict), "AS discovery is not a JSON object response")
     expect(headers.get_content_type() == "application/json", "AS discovery has the wrong media type")
     expect(body.get("grant_request_endpoint") == base + "/gnap", "Discovery changed the exact grant endpoint")
@@ -116,12 +122,24 @@ def demo(base, outcomes):
     # their own, a JWS; its resource servers use HTTP message signatures only.
     expect(body.get("key_proofs_supported") == ["httpsig", "jws", "jwsd"], "Demo advertised unexpected proof capabilities")
     expect(body.get("key_rotation_supported") is False, "Demo advertised unsupported key rotation")
+    expect(body.get("interaction_start_modes_supported") == ["redirect", "user_code", "user_code_uri"],
+           "Demo advertised unexpected interaction starts")
+    expect(set(body) == {"grant_request_endpoint", "interaction_start_modes_supported",
+                         "key_proofs_supported", "key_rotation_supported"},
+           "Demo advertised unexpected discovery fields")
     expect(headers.get("cache-control") == "no-store", "Discovery response is cacheable")
     expect(headers.get("set-cookie") is None, "Discovery created browser state")
     expect(headers.get("location") is None, "Discovery redirected the request")
     expected_deviation = "insecure-loopback-discovery" if base.startswith("http://") else None
     expect(headers.get("gnap-development-only") == expected_deviation, "Discovery development mode is mislabelled")
     outcomes.append({"check": "as-options-discovery", "status": "pass", "elapsed_ms": elapsed})
+
+
+def demo(base, outcomes):
+    browser = client()
+    status, _, _, _ = request(browser, base, "/health")
+    expect(status == 200, "Demo health failed")
+    as_discovery(browser, base, outcomes)
     rs_api(base, outcomes)
     status, _, _, _ = request(browser, base, "/resource/folder")
     expect(status in (401, 403), "Resource did not reject an unauthenticated request")
@@ -662,18 +680,19 @@ def rs_imports(base, outcomes):
         outcomes.append({"check": "workbench-rs-" + label, "status": "pass", "elapsed_ms": elapsed})
 
 
-def rs_api(base, outcomes):
-    """Wire checks independent of the SDK; no claim of RS authentication here."""
-    browser = client()
-    status, headers, body, elapsed = request(browser, base, "/.well-known/gnap-as-rs")
+def rs_discovery(browser, base, outcomes):
+    status, headers, body, elapsed = request(browser, base, "/.well-known/gnap-as-rs", discovery=True)
     expect(status == 200 and isinstance(body, dict), "RS-facing discovery is not a JSON object response")
     expect(headers.get_content_type() == "application/json", "RS-facing discovery has the wrong media type")
     expect(body.get("grant_request_endpoint") == base + "/gnap", "RS-facing discovery changed the grant endpoint")
     expect(body.get("introspection_endpoint") == base + "/introspect", "RS-facing discovery changed the introspection endpoint")
     expect(body.get("key_proofs_supported") == ["httpsig"], "RS-facing discovery advertised unsupported proofs")
-    expect("token_formats_supported" not in body, "RS-facing discovery invented an opaque token-format name")
+    expect("token_formats_supported" not in body, "RS-facing discovery advertised a named token format")
     expect(body.get("resource_registration_endpoint") == base + "/register-resources",
            "RS-facing discovery changed the registration endpoint")
+    expect(set(body) == {"grant_request_endpoint", "introspection_endpoint",
+                         "key_proofs_supported", "resource_registration_endpoint"},
+           "RS-facing discovery advertised unexpected fields")
     expect(headers.get("cache-control") == "no-store", "RS-facing discovery response is cacheable")
     expect(headers.get("set-cookie") is None and headers.get("location") is None,
            "RS-facing discovery created browser state or redirected")
@@ -681,6 +700,12 @@ def rs_api(base, outcomes):
     expect(headers.get("gnap-development-only") == expected_deviation,
            "RS-facing discovery development mode is mislabelled")
     outcomes.append({"check": "rs-facing-discovery", "status": "pass", "elapsed_ms": elapsed})
+
+
+def rs_api(base, outcomes):
+    """Wire checks independent of the SDK; no claim of RS authentication here."""
+    browser = client()
+    rs_discovery(browser, base, outcomes)
     # These are refusal cases, not evidence that a valid RS proof is accepted.
     for label, payload, expected_error in [
         ("unsigned", {"access_token": "synthetic-not-issued", "resource_server": "delegation-demo-rs"},

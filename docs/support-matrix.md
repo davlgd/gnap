@@ -12,6 +12,8 @@ The project maintains both sides of the exchanges below. Separate Node.js peers 
 
 ## Decisions
 
+See [optional mechanisms](optional-profiles.md) for the consumers, trust conditions and activation criteria of options such as JWT access tokens and mTLS. The application smoke tests check what the lab actually advertises.
+
 - Biscuit is a required target: support means issuing, validating, and attenuating tokens in a working application
 - Signed and encrypted JWT access tokens are allowed alternatives, for a concrete integration
 - Macaroon and ZCAP tokens are out of scope, and their registry names stay as reference data
@@ -42,6 +44,28 @@ The authorization server and the resource server agree on a format. [RFC 9767 §
 | Changing a token's bound key        | Conditional; [RFC 9635 §6.1.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-6.1.1) | Required target                    | **Implemented and tested** with [linked signatures and atomic nonce reservation](../crates/gnap-as/tests/key_rotation.rs). The `"httpsig"` string allows [switching](../crates/gnap-as/tests/key_types.rs) between PS256, ES256 and Ed25519. An explicit `alg` fixes the algorithm. A derived token can't change keys.                  |
 
 A JWT carried as an access token isn't the `jws` or `jwsd` proof method, and an `id_token` assertion isn't a JWT access token: signature primitives implement neither format.
+
+### Biscuit file decisions
+
+The [direct HTTP test](../apps/biscuit-files/tests/processes/file_profile.rs) starts the authorization server and file service on loopback. A test client requests two rights, verifies the issued Biscuit and adds a restriction to `notes` locally. The test checks each HTTP status and reads the notes again to confirm that refused writes preserve their content.
+
+| Requested operation | Granted right | Parent | Restricted to notes |
+| --- | --- | --- | --- |
+| `GET /files/notes` | Read notes | 200 | 200 |
+| `PUT /files/notes` | None | 403 | 403 |
+| `GET /files/draft` | None | 403 | 403 |
+| `PUT /files/draft` | Write draft | 200 | 403 |
+
+Run both process checks from the repository root.
+
+```bash
+cargo test --locked --manifest-path apps/biscuit-files/Cargo.toml --test processes -- \
+  --exact file_profile::direct_file_rights_and_retirement three_process_flow_and_authority_outage_fail_closed
+```
+
+A different key with the same label and an expired restriction each give 403. Revoking the parent retires both forms. The [outage test](../apps/biscuit-files/tests/processes.rs) observes 503 on an eligible read when the AS stops. The file service checks every eligible operation with the AS through its application-specific `/resource-check` route.
+
+The issuer and audience checks vary one local verifier setting at a time with the same signed read and a simulated live decision. Both roles use this SDK. No external verifier participated. Local attenuation preserves the holder and authority. It uses neither opaque-token introspection nor downstream issuance.
 
 ## Proofs, keys, and interaction
 

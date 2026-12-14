@@ -13,6 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "processes/file_profile.rs"]
+mod file_profile;
+
 struct Processes {
     children: Vec<Child>,
     keys: PathBuf,
@@ -143,6 +146,17 @@ fn resource_call(
     backend: &str,
     public_authority: &str,
 ) -> u16 {
+    resource_response(client, request, backend, public_authority)
+        .status()
+        .as_u16()
+}
+
+fn resource_response(
+    client: &reqwest::blocking::Client,
+    request: &gnap_client::HttpRequest,
+    backend: &str,
+    public_authority: &str,
+) -> reqwest::blocking::Response {
     let path = reqwest::Url::parse(&request.url).unwrap().path().to_owned();
     let mut call = client
         .request(
@@ -156,11 +170,10 @@ fn resource_call(
     if let Some(body) = &request.body {
         call = call.body(body.clone());
     }
-    call.send().unwrap().status().as_u16()
+    call.send().unwrap()
 }
 
-#[test]
-fn three_process_flow_and_authority_outage_fail_closed() {
+fn launch(count: usize) -> (Processes, [u16; 3], [String; 3], reqwest::blocking::Client) {
     let keys = std::env::temp_dir().join(format!(
         "gnap-biscuit-files-test-{}",
         gnap_crypto::httpsig::fresh_nonce().unwrap()
@@ -173,14 +186,12 @@ fn three_process_flow_and_authority_outage_fail_closed() {
         children: vec![],
         keys,
     };
-    for (binary, p) in [
+    let binaries = [
         env!("CARGO_BIN_EXE_as"),
         env!("CARGO_BIN_EXE_rs"),
         env!("CARGO_BIN_EXE_client"),
-    ]
-    .into_iter()
-    .zip(ports)
-    {
+    ];
+    for (binary, p) in binaries.into_iter().zip(ports).take(count) {
         processes
             .children
             .push(start(binary, p, &origins, &processes.keys));
@@ -191,9 +202,31 @@ fn three_process_flow_and_authority_outage_fail_closed() {
         .timeout(Duration::from_secs(5))
         .build()
         .unwrap();
-    for origin in &origins {
+    for origin in &origins[..count] {
         ready(&client, origin);
     }
+    (processes, ports, origins, client)
+}
+
+fn role_config(processes: &Processes, origins: &[String; 3], role: config::Role) -> Config {
+    let values = std::collections::BTreeMap::from([
+        ("AS_ORIGIN", origins[0].clone()),
+        ("RS_ORIGIN", origins[1].clone()),
+        ("CLIENT_ORIGIN", origins[2].clone()),
+        ("KEY_DIRECTORY", processes.keys.to_str().unwrap().to_owned()),
+    ]);
+    Config::load_with(
+        role,
+        |name| values.get(name).cloned(),
+        |name| values.contains_key(name),
+        |path| std::fs::read_to_string(path).map_err(|_| config::ConfigError::Keys),
+    )
+    .unwrap()
+}
+
+#[test]
+fn three_process_flow_and_authority_outage_fail_closed() {
+    let (mut processes, ports, origins, client) = launch(3);
     assert_eq!(
         client
             .get(format!("{}/files/notes", origins[1]))
@@ -306,23 +339,8 @@ fn three_process_flow_and_authority_outage_fail_closed() {
         403
     );
 
-    let values = std::collections::BTreeMap::from([
-        ("AS_ORIGIN", origins[0].clone()),
-        ("RS_ORIGIN", origins[1].clone()),
-        ("CLIENT_ORIGIN", origins[2].clone()),
-        ("KEY_DIRECTORY", processes.keys.to_str().unwrap().to_owned()),
-    ]);
-    let load = |role| {
-        Config::load_with(
-            role,
-            |name| values.get(name).cloned(),
-            |name| values.contains_key(name),
-            |path| std::fs::read_to_string(path).map_err(|_| config::ConfigError::Keys),
-        )
-        .unwrap()
-    };
-    let config = load(config::Role::Client);
-    let rs_config = load(config::Role::Rs);
+    let config = role_config(&processes, &origins, config::Role::Client);
+    let rs_config = role_config(&processes, &origins, config::Role::Rs);
     let network = Network::new(config.as_origin.clone()).unwrap();
     let endpoint = format!("{}/resource-check", origins[0]);
     let now = gnap_biscuit_files::now().unwrap();
@@ -453,6 +471,11 @@ fn three_process_flow_and_authority_outage_fail_closed() {
     );
     processes.children[0].kill().unwrap();
     processes.children[0].wait().unwrap();
+    assert_eq!(
+        resource_call(&client, &resource_request(), &origins[1], public_authority),
+        503,
+        "an otherwise eligible read needs the live authority"
+    );
     let refused = client
         .post(format!("{}/action/rotate", origins[2]))
         .header("origin", &origins[2])
@@ -638,38 +661,7 @@ fn view(answer: &Value) -> &Value {
 /// client presents next, and what its rotations and probes can still do.
 #[test]
 fn every_answer_describes_the_session_the_client_holds() {
-    let keys = std::env::temp_dir().join(format!(
-        "gnap-biscuit-files-view-{}",
-        gnap_crypto::httpsig::fresh_nonce().unwrap()
-    ));
-    config::initialize(&keys).unwrap();
-    let ports = [port(), port(), port()];
-    let origins = ports.map(|p| format!("http://127.0.0.1:{p}"));
-    let mut processes = Processes {
-        children: vec![],
-        keys,
-    };
-    for (binary, p) in [
-        env!("CARGO_BIN_EXE_as"),
-        env!("CARGO_BIN_EXE_rs"),
-        env!("CARGO_BIN_EXE_client"),
-    ]
-    .into_iter()
-    .zip(ports)
-    {
-        processes
-            .children
-            .push(start(binary, p, &origins, &processes.keys));
-    }
-    let client = reqwest::blocking::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
-    for origin in &origins {
-        ready(&client, origin);
-    }
+    let (mut processes, _, origins, client) = launch(3);
     let origin = &origins[2];
     let (a, started) = action(&client, origin, "", "start", json!({}));
     let (b, _) = action(&client, origin, "", "start", json!({}));
