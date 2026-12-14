@@ -17,10 +17,13 @@ class SecondaryDeviceChecklist(unittest.TestCase):
         guide = GUIDE.read_text(encoding="utf-8")
         header = "| Capability | Client | AS |"
         self.assertEqual(guide.count(header), 1)
-        table = guide.split(header, 1)[1].strip().split("\n\n", 1)[0]
-        self.assertRegex(table.splitlines()[0], r"^\|(?: *:?-{3,}:? *\|){3}$")
+        lines = guide.splitlines()
+        start = lines.index(header) + 1
+        table = lines[start:lines.index("", start)]
+        self.assertTrue(table, "The separator must follow the header directly")
+        self.assertRegex(table[0], r"^\|(?: *:?-{3,}:? *\|){3}$")
         capabilities = []
-        for row in table.splitlines()[1:]:
+        for row in table[1:]:
             name, client, server = (cell.strip() for cell in row.strip("|").split("|"))
             self.assertTrue(client and server, f"Missing role for {name}")
             capabilities.append(name.strip("`"))
