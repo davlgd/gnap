@@ -1,5 +1,11 @@
 use super::*;
 
+impl Registry {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+}
+
 #[test]
 fn registrations_are_private_per_client_and_removed_at_cleanup() {
     let mut registry = Registry::default();

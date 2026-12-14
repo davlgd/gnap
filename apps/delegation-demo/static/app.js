@@ -52,7 +52,7 @@ async function refreshStatus(apply) {
     render({state: 'new', events: []});
     error.textContent = view?.error || 'Session missing or expired; start again';
   } else if (response.status !== 200 || view?.error || typeof view?.state !== 'string') {
-    failed(view?.error || 'Could not read the session status.', response.status === 503);
+    failed(view?.error || 'Could not read the session status.', [502, 503, 504].includes(response.status));
   } else {
     apply(view);
   }
@@ -116,7 +116,14 @@ function render(data) {
   const reports = lot && has('reports');
   const complete = lot ? has('documents') && has('reports') && (data.rights || []).includes('synthetic-archive:read') : (data.rights || []).includes('synthetic-archive:read');
   const startable = !['starting', 'failed'].includes(data.state);
-  const enabled = {start: startable, 'start-identity': startable, 'start-multiple': startable, 'start-code': startable, approve: data.state === 'pending' && !codes, 'approve-reports': data.state === 'pending' && !codes && lot && (data.requested_tokens || []).some(t => t.label === 'reports'), deny: data.state === 'pending' && !codes, continue: continuable && wait === 0, read: documents, 'read-archive': documents, 'read-metadata': documents, 'read-reports': reports, rotate: documents, revoke: documents, 'rotate-reports': reports, 'revoke-reports': reports, 'revoke-grant': data.continuation_open && wait === 0, downscope: changeable && (lot ? (reports || (data.rights || []).includes('synthetic-archive:read')) : (data.rights || []).length > 1), expand: changeable && !complete, 'check-retired':data.retired_token_present};
+  const canDecide = data.continuation_open && data.state === 'pending' && !codes;
+  if (data.state === 'code_closed' || (data.state === 'pending' && !data.continuation_open)) {
+    document.querySelector('[data-action="continue"]').textContent = 'Continuation closed';
+    document.querySelector('#identity-consent').hidden = true;
+    document.querySelector('#push-finish').hidden = true;
+    document.querySelector('#push-status').textContent = '';
+  }
+  const enabled = {start: startable, 'start-identity': startable, 'start-multiple': startable, 'start-code': startable, approve: canDecide, 'approve-reports': canDecide && lot && (data.requested_tokens || []).some(t => t.label === 'reports'), deny: canDecide, continue: continuable && wait === 0, read: documents, 'read-archive': documents, 'read-metadata': documents, 'read-reports': reports, rotate: documents, revoke: documents, 'rotate-reports': reports, 'revoke-reports': reports, 'revoke-grant': data.continuation_open && wait === 0, downscope: changeable && (lot ? (reports || (data.rights || []).includes('synthetic-archive:read')) : (data.rights || []).length > 1), expand: changeable && !complete, 'check-retired':data.retired_token_present};
   for (const button of document.querySelectorAll('[data-action]')) button.disabled = !enabled[button.dataset.action];
   document.querySelector('[data-action="start-push"]').disabled = !startable;
   lastStartable = startable;

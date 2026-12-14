@@ -218,6 +218,10 @@ for (const [failure, fail] of [
     status: 200, json: async () => { throw new TypeError('network interrupted'); },
   })],
   ['network', (lab, i) => lab.requests[i].reject(new Error('offline'))],
+  ['gateway 502', (lab, i) => lab.requests[i].resolve({
+    status: 502, json: async () => { throw new SyntaxError('HTML gateway response'); },
+  })],
+  ['gateway 504', (lab, i) => lab.answer(i, { error: 'gateway timeout' }, 504)],
   ['queue', (lab, i) => lab.answer(i, { error: 'Demo queue full; retry shortly' }, 503)],
 ]) {
   test(`a ${failure} failure while waiting for push retries only the status read`, async () => {
