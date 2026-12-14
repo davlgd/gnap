@@ -333,17 +333,27 @@ jobs:
         timeout-minutes: 5
         run: python3 tools/fetch_registries.py
       - name: Report upstream registry changes
-        if: steps.fetch.outcome == 'success'
+        if: ${{ !cancelled() && (steps.fetch.outcome == 'success' || steps.fetch.outcome == 'failure') }}
+        env:
+          FETCH_OUTCOME: ${{ steps.fetch.outcome }}
         run: |
+          if [ "$FETCH_OUTCOME" = failure ]; then
+            echo "::warning::IANA download incomplete. Checking available files only. Skipping regeneration."
+          fi
           if ! git diff --quiet -- registries/; then
             if python3 -B tools/check_registry.py; then
-              echo "::notice::IANA records match the RFCs. Review formatting and row order."
+              echo "::notice::Available records match the RFCs. Review formatting and row order."
             else
-              echo "::warning::Fetched IANA data failed the RFC comparison. See the registry diagnostics above."
+              echo "::warning::IANA comparison failed. See the registry diagnostics above."
             fi
             git --no-pager diff --stat -- registries/
           fi
       - name: Regenerate from the fetched registries
-        # Once the data is fetched, a generator failure on it is a real failure
+        # A generator failure after a successful download blocks the build.
         if: steps.fetch.outcome == 'success'
-        run: python3 tools/generate_registry.py
+        run: |
+          python3 tools/generate_registry.py
+          if ! git diff --quiet -- crates/gnap-registry/src/generated.rs; then
+            echo "::warning::IANA data changes generated Rust. Check the names and their order."
+            git --no-pager diff --stat -- crates/gnap-registry/src/generated.rs
+          fi
