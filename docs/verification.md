@@ -97,6 +97,7 @@ for app in delegation-demo conformance-web biscuit-files; do
   cargo clippy --manifest-path "apps/$app/Cargo.toml" --all-targets --locked -- -D warnings
   cargo test --manifest-path "apps/$app/Cargo.toml" --locked
 done
+cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers
 (
   set -o pipefail
   cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers |

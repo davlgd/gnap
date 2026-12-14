@@ -136,6 +136,25 @@ pub struct Driver {
     pub key: Arc<Ed25519Signer>,
     children: Arc<Mutex<Vec<AccessToken>>>,
 }
+// Only called after Authorizer has checked this exact request on Files.
+// Match the separator handling of gnap-rs and the in-process lab.
+fn parent_value(request: &HttpRequest) -> Result<TokenValue> {
+    let (_, value) = request
+        .header_value("authorization")
+        .and_then(|v| v.split_once(' '))
+        .ok_or("missing parent")?;
+    TokenValue::new(value.trim_start_matches(' ')).map_err(|_| "parent presentation")
+}
+
+#[test]
+fn parent_value_trims_separator_spaces() {
+    for field in ["GNAP synthetic", "GNAP  synthetic", "GNAP   synthetic"] {
+        let request = HttpRequest::new("GET", "https://files.example/documents/1")
+            .header("Authorization", field);
+        assert_eq!(parent_value(&request).unwrap().as_str(), "synthetic");
+    }
+}
+
 impl Driver {
     pub fn new(key: Ed25519Signer) -> Self {
         Self {
@@ -161,13 +180,7 @@ impl Driver {
     }
 
     pub fn issue(&self, p: &Network, request: &HttpRequest) -> Result<()> {
-        // Called only for the exact request accepted on the Files route.
-        let raw = request
-            .header_value("authorization")
-            .and_then(|v| v.split_once(' '))
-            .ok_or("missing parent")?
-            .1;
-        let parent = TokenValue::new(raw).map_err(|_| "parent presentation")?;
+        let parent = parent_value(request)?;
         let r = self.request(&p.authority, Role::Files, &parent, READ)?;
         let grant = decode(&r)?;
         if refused(&r, &grant) {
@@ -372,10 +385,14 @@ impl Cluster {
     }
 
     pub fn derive(&mut self, key: &Ed25519Signer, parent: &TokenValue, status: u16) -> Result<()> {
+        self.derive_request(self.peers.files.signed(key, parent)?, status)
+    }
+
+    fn derive_request(&mut self, request: HttpRequest, status: u16) -> Result<()> {
         self.configure(|s| s.issue = true)?;
         let p = &self.peers;
         let before = p.authority.observation()?.0;
-        let r = p.files.send(p.files.signed(key, parent)?)?;
+        let r = p.files.send(request)?;
         // A transport or decoding error also gives 502, with no error code.
         let expected: &[u8] = if status == 502 {
             b"request_denied"
@@ -390,6 +407,37 @@ impl Cluster {
         }
         self.configure(|s| s.issue = false)
     }
+}
+
+// sign_request formats a single space. Sign the two-space fixture as sent.
+fn spaced_read(files: &Endpoint, key: &Ed25519Signer, parent: &TokenValue) -> Result<HttpRequest> {
+    use gnap_crypto::httpsig::{Component, Message, SignatureInput, Tag, fresh_nonce, sign};
+    use gnap_crypto::proof::Signer;
+    let url = files.resource();
+    let field = format!("GNAP  {}", parent.as_str());
+    let message = Message {
+        method: "GET",
+        target_uri: &url,
+        content_digest: None,
+        authorization: Some(&field),
+        other: Vec::new(),
+    };
+    let input = SignatureInput {
+        components: vec![
+            Component::Method,
+            Component::TargetUri,
+            Component::Authorization,
+        ],
+        created: now(),
+        keyid: key.key_id().to_owned(),
+        nonce: Some(fresh_nonce().map_err(|_| "read nonce")?),
+        tag: Tag::Gnap,
+    };
+    let (params, signature) = sign(&message, &input, key, "sig").map_err(|_| "spaced read")?;
+    Ok(HttpRequest::new("GET", url)
+        .header("Authorization", field)
+        .header("Signature-Input", params)
+        .header("Signature", signature))
 }
 
 pub fn scenarios() -> Result<()> {
@@ -418,7 +466,7 @@ pub fn scenarios() -> Result<()> {
         .clone();
     c.exercise_status(OtherParent(other_parent), 400)?;
     c.counters([2, 1, 0, 0, 0])?;
-    c.derive(&key, &parent, 201)?;
+    c.derive_request(spaced_read(&c.peers.files, &key, &parent)?, 201)?;
     c.lifetime(0, MAX_CHILD)?;
     c.counters([3, 1, 1, 1, 0])?;
     let a = c.peers.authority.clone();

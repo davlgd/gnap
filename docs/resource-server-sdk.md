@@ -81,7 +81,7 @@ The initial `/check` route tests the link from each RS to the AS. It signs the i
 
 Each RS signs an introspection request for an absent synthetic token. The AS authenticates the RS and returns `active: false`. In a separate set of processes, changing only the public key for Files produces `invalid_resource_server`. Metadata still succeeds. The supervisor tests a certificate mismatch, a failed replacement and AS loss, then waits for its children to exit.
 
-The [discovery checks](../apps/delegation-demo/examples/resource_servers/discovery.rs) compare client OPTIONS with the RS document at `/.well-known/gnap-as-rs`. Both name the grant endpoint and support HTTP signatures. The client follows a redirect to a pending interaction. Each RS checks the introspection and registration addresses against its configuration. A conflicting address or incompatible profile stops the exchange before any protected request.
+The [discovery checks](../apps/delegation-demo/examples/resource_servers/discovery.rs) compare client OPTIONS with `/.well-known/gnap-as-rs`. Both advertise the same grant endpoint and HTTP signatures. On `/check` and `/register`, each RS checks the advertised profile before a signed POST. Resource reads use the SDK's `TrustedAs` checks.
 
 With [registration](../apps/delegation-demo/examples/resource_servers/registration.rs) enabled, Files registers `documents:read` and Metadata registers `metadata:read`. The test transport hides the first successful response from each caller. Signing the same request again with a fresh proof returns the same reference for that owner. The AS refuses a named token format, an attempt by Metadata to register the right of Files and a simulated loss of introspection eligibility for Files. After simulated consent, an unknown reference is refused and both original references yield exactly their registered rights.
 
@@ -89,7 +89,9 @@ The [resource checks](../apps/delegation-demo/examples/resource_servers/access.r
 
 The [delegation scenarios](downstream-delegation.md#follow-a-grant-across-processes) follow a child token from Files to Metadata and check when it stops working. The private pipes also carry test commands and synthetic token values for these checks. Each signing key stays in its own process.
 
-The supervisor advances a logical clock by the requested wait before continuation. TLS and process deadlines still use real time. The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. Interoperability with an independent server remains unverified.
+The supervisor advances a logical clock before continuation. TLS and process deadlines use real time. The blocking HTTP client applies a timeout while waiting for response headers, then restarts it for each body read. This transport has no total deadline. A deployment must also bound the full exchange.
+
+The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. Interoperability with an independent server remains unverified.
 
 ## What it doesn't do
 
