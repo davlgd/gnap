@@ -155,6 +155,7 @@ pub fn scenarios() -> Result<()> {
     p.expect(&rs, read()?, 200, Active)?;
     let other = Ed25519Signer::generate("reader").map_err(|_| "second client key")?;
     p.expect(&rs, rs.signed(&other, value)?, 401, Active)?;
+    p.expect(&p.metadata, p.metadata.signed(&key, value)?, 401, Inactive)?;
     let mut another_target = p.metadata.signed(&key, value)?;
     another_target.url = rs.resource();
     p.expect(&rs, another_target, 401, Active)?;
