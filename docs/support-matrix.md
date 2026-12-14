@@ -43,6 +43,28 @@ The authorization server and the resource server agree on a format. [RFC 9767 §
 
 A JWT carried as an access token isn't the `jws` or `jwsd` proof method, and an `id_token` assertion isn't a JWT access token: signature primitives implement neither format.
 
+### Biscuit file decisions
+
+The [direct HTTP test](../apps/biscuit-files/tests/processes/file_profile.rs) starts the authorization server and file service on loopback. A test client requests two rights, verifies the issued Biscuit and adds a restriction to `notes` locally. The test checks each HTTP status and reads the notes again to confirm that refused writes preserve their content.
+
+| Requested operation | Granted right | Parent | Restricted to notes |
+| --- | --- | --- | --- |
+| `GET /files/notes` | Read notes | 200 | 200 |
+| `PUT /files/notes` | None | 403 | 403 |
+| `GET /files/draft` | None | 403 | 403 |
+| `PUT /files/draft` | Write draft | 200 | 403 |
+
+Run both process checks from the repository root.
+
+```bash
+cargo test --locked --manifest-path apps/biscuit-files/Cargo.toml --test processes -- \
+  --exact file_profile::direct_file_rights_and_retirement three_process_flow_and_authority_outage_fail_closed
+```
+
+A different key with the same label and an expired restriction each give 403. Revoking the parent retires both forms. The [outage test](../apps/biscuit-files/tests/processes.rs) observes 503 on an eligible read when the AS stops. The file service checks every eligible operation with the AS through its application-specific `/resource-check` route.
+
+The issuer and audience checks vary one local verifier setting at a time with the same signed read and a simulated live decision. Both roles use this SDK. No external verifier participated. Local attenuation preserves the holder and authority. It uses neither opaque-token introspection nor downstream issuance.
+
 ## Proofs, keys, and interaction
 
 The [Web-Based Redirection checklist](web-redirection.md#compare-the-roles) maps the eight C.1 features to the client and AS. The CLI runs both roles in memory. Separate checks cover browser consent and the Rust client with a local Node.js AS.
