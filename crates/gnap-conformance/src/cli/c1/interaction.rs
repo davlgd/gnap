@@ -41,7 +41,7 @@ impl Mode {
         match (self, id) {
             (Self::Redirect, _) => standard,
             (_, "client-start") => {
-                "Request only the selected code mode once and accept a valid offer."
+                "Send the intended JSON grant request once without extra fields, requesting only the selected code mode. Accept a valid offer."
             }
             (Self::UserCode, "as-start") => {
                 "Return HTTP 200, no-store JSON with a nonempty finish nonce, no interaction extensions and the expected continuation URI and credential. Offer only a canonical code usable after the wait. Withhold access and identity."

@@ -561,6 +561,9 @@ fn check_local_profile(command: &str, prefixes: &[&str], appendix: &str) {
                     );
                     let detail = finding["detail"].as_str().unwrap();
                     assert!(!detail.is_empty(), "{id}");
+                    if role == "client" && feature == "start" {
+                        assert!(detail.contains("without extra fields"), "{id}: {detail}");
+                    }
                     if command == "c2" {
                         assert!(!detail.contains("redirect"), "{id}: {detail}");
                         if feature == "finish" {
