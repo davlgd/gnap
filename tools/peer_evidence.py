@@ -27,6 +27,23 @@ class Comparison:
 
 
 SUITES = {
+    "biscuit": Comparison(
+        {"client": "gnap-client", "as": "biscuit-files/as", "files": "biscuit-files/rs"},
+        "local HTTP, status at the file service, separate local trust checks",
+        "Biscuit file authority and restrictions, PS256 and live retirement",
+        ("python3", "-B", "tools/interop/biscuit.py"),
+        ("file-rights-and-retirement", "live-authority-outage"),
+    ),
+    "jose": Comparison(
+        {"rust-signer": "gnap-crypto", "rust-verifier": "gnap-as and gnap-crypto",
+         "node-signer": "jose/peer.mjs", "node-verifier": "jose/peer.mjs"},
+        "local pipes, synthetic read grant, ordinary proofs and same-algorithm rotation",
+        "JWS and detached JWS, exact request bytes, ephemeral public keys",
+        ("cargo", "run", "--quiet", "--locked", "--manifest-path",
+         "apps/delegation-demo/Cargo.toml", "--example", "jose_peer"),
+        tuple(f"{method} {alg} {direction}" for method in ("jws", "jwsd")
+              for alg in ("RS256", "ES256", "EdDSA") for direction in ("node-to-rust", "rust-to-node")),
+    ),
     "identity-node-client": Comparison(
         {"client": "identity/client.mjs", "as": "gnap-as"},
         "local pipes, simulated consent, identity only, direct finish",
@@ -110,7 +127,7 @@ def environment():
 def available(name, env):
     if not env.get("rust") or not env.get("cargo"):
         return False
-    if not env.get("node"):
+    if name != "biscuit" and not env.get("node"):
         return False
     if name == "files-node-rs":
         match = re.match(r"OpenSSL ([0-9]+)\.", env.get("openssl") or "")
