@@ -1,5 +1,6 @@
-//! Each child announces its public identity on a private pipe. The parent
-//! provisions peers before serving any request and owns each process handle.
+//! Children announce their public identity on a private pipe, acknowledge
+//! clock and policy updates and exchange test controls with the supervisor.
+//! The parent provisions peers before serving requests and owns each process.
 use super::delegation::{Action, Control, Driver, Report};
 use super::{Endpoint, Network, Result, Role, SETTINGS, Settings, authority, resource, wire};
 use gnap_crypto::Ed25519Signer;
@@ -72,7 +73,10 @@ pub fn worker(role: Role) -> Result<()> {
                 }
                 Control::Exercise(action) if role != Role::As => agent
                     .exercise(&config, role, action)
-                    .unwrap_or(Report::Failed),
+                    .unwrap_or_else(|reason| {
+                        eprintln!("{} worker: {reason}", role.name());
+                        Report::Failed
+                    }),
                 _ => Report::Failed,
             };
             if send(std::io::stdout(), &report).is_err() {

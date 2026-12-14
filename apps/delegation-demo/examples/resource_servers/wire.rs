@@ -11,9 +11,20 @@ const BODY_LIMIT: usize = 8192;
 const CONNECT: Duration = Duration::from_secs(2);
 // Leave each caller time to report an upstream timeout to its own caller.
 const AUTHORITY_REQUEST: Duration = Duration::from_secs(3);
-const METADATA_REQUEST: Duration = Duration::from_secs(8);
+// /retry performs discovery and two registration requests.
+const METADATA_REQUEST: Duration = AUTHORITY_REQUEST
+    .saturating_mul(3)
+    .saturating_add(Duration::from_secs(2));
 const FILES_REQUEST: Duration = Duration::from_secs(16);
 const CONNECTION: Duration = Duration::from_secs(20);
+
+pub fn upstream_failure(reason: &str) -> HttpResponse {
+    match reason {
+        "peer unavailable" | "response read" => reply(503, b""),
+        super::discovery::REFUSED => reply(502, reason.as_bytes()),
+        _ => reply(502, b""),
+    }
+}
 
 impl Endpoint {
     pub fn origin(&self) -> String {

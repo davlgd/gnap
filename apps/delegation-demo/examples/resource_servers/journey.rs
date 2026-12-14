@@ -87,6 +87,19 @@ fn first(c: &mut Cluster, key: &Ed25519Signer, detailed: bool) -> Result<()> {
         return Err("unexpected first read");
     }
     if detailed {
+        let metadata = &c.peers.metadata;
+        metadata.register("/register")?;
+        let posts = a.posts()?;
+        for (method, peer) in [("PUT", &files), ("GET", metadata)] {
+            let r = peer.send(HttpRequest::new(method, peer.resource()))?;
+            if r.status != 401
+                || !r.body.is_empty()
+                || !r.header_values("www-authenticate").eq(["GNAP"])
+                || a.posts()? != posts
+            {
+                return Err("unexpected challenge outside Files read");
+            }
+        }
         for (original, substitute, reason) in [
             (
                 a.origin(),
@@ -129,7 +142,7 @@ fn first(c: &mut Cluster, key: &Ed25519Signer, detailed: bool) -> Result<()> {
         now(),
     )
     .map_err(|_| "write proof")?;
-    c.peers.expect(&files, write, 403, Answer::Active)?;
+    c.peers.expect(&files, write, 403, Answer::Inactive)?;
     c.configure(|s| s.answer = Answer::Offline)?;
     c.peers.expect(&files, read()?, 503, Answer::Offline)?;
     c.configure(|s| s.answer = Answer::Active)?;

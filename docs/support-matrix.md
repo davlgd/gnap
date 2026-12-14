@@ -154,9 +154,9 @@ Call `discover` on the pinned endpoint. The [client](../crates/gnap-client/tests
 
 Review the rights and the disclosure of the resource URI before starting a grant. A reference can cover more than the attempted operation. Include it unchanged once in the chosen token's access list. `Session::start_from_challenge` sends a verified `referrer` as `Referer` on the initial POST only. The SDK leaves that header unsigned. The AS must make its own authorization decision.
 
-The example route returns HTTP 401 and a bare GNAP challenge on a denied read with a token. The tests cover a wrong key and a revoked token. Unavailable introspection gives HTTP 503.
+Both examples return HTTP 401 and a bare GNAP challenge when a read carries a revoked token or a proof signed with the wrong key. Unavailable introspection gives HTTP 503.
 
-In the in-process test, a denied write carrying an `Authorization` header gets HTTP 403 without a challenge. The tests cover a read-only token before and after revocation. A write signed with the wrong key would get the same response, since `AuthorizationError::Denied` does not distinguish these cases. The route avoids offering a read grant for a write. For invalid tokens on writes this differs from the §9.1 recommendation to challenge. The exchange uses this SDK for all roles.
+Both routes return HTTP 403 without a challenge for a denied write carrying an `Authorization` header. The AS reports a read-only token as inactive for the requested write. The in-process test also checks the write after revocation. A write signed with the wrong key would get the same response, since `AuthorizationError::Denied` does not distinguish these cases. The routes avoid offering a read grant for a write. For invalid tokens on writes this differs from the §9.1 recommendation to challenge.
 
 ## Diagnostics and deployment
 

@@ -120,12 +120,21 @@ impl IntrospectionPolicy for Server<'_> {
         &self,
         rs: &ResourceServer,
         record: &TokenRecord,
-        _: Option<&[AccessItem]>,
+        requested: Option<&[AccessItem]>,
     ) -> IntrospectionDecision {
         self.evaluations.set(self.evaluations.get() + 1);
         let Some(access) = record.token.access.as_ref() else {
             return IntrospectionDecision::Inactive;
         };
+        if super::settings().request_files_read {
+            assert!(
+                matches!(requested, Some([AccessItem::Reference(r)]) if r == "documents:read"),
+                "unexpected requested right"
+            );
+        }
+        if requested.is_some_and(|rights| rights.iter().any(|right| !access.contains(right))) {
+            return IntrospectionDecision::Inactive;
+        }
         if ![Role::Files, Role::Metadata].iter().any(|role| {
             rs.as_reference() == Some(role.name())
                 && access == &[AccessItem::Reference(role.right().into())]
@@ -219,8 +228,10 @@ impl<'a> Server<'a> {
                 .storage()
                 .lookup(GrantSelector::Interaction(handle))
             {
-                Ok(Some(_)) => reply(200, b"consent required"),
-                Ok(None) => reply(404, b""),
+                Ok(Some(g)) if g.aggregate.record.interact_expires_at > Some(now()) => {
+                    reply(200, b"consent required")
+                }
+                Ok(_) => reply(404, b""),
                 Err(_) => reply(503, b""),
             };
         }
