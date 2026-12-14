@@ -41,13 +41,13 @@ Read the same decisions by actor below. Signer and verifier rows apply to every 
 
 Filter the index by `historical_assessment`. The 23 former Review entries now have eight selected decisions, ten exclusions, two contracts, one design duty and two divergences. The twelve original Gap entries include six for dynamic client identifiers, two for native launch and two for RS credential issuance. Those ten remain outside the selected profiles.
 
-The two continuation gaps have checks on the actual server path. For a signed POST before the wait expires, `wait-order` requires `too_fast`. With a current credential at the pending deadline it expects `invalid_interaction` for a wrong reference, then accepts a valid one. After approval, `wait-reference` checks `too_many_attempts`. See the [continuation cases](145-cases.tsv) for authentication, clock, replacement and lost reply controls.
+The two continuation gaps have checks on the actual server path. For a signed POST before the wait expires, `wait-order` requires `too_fast`. With a current credential at the pending deadline it expects `invalid_interaction` for a wrong reference, then accepts a valid one. After approval, `wait-reference` checks `too_many_attempts`. Check [lost replies and credential replacement](145-cases.tsv).
 
-The [web client](../../docs/web-redirection.md) sends string starts. The model also accepts an object with a string `mode`. Proof objects use `method`. The application owns native launch. A changed grant can require fresh consent even before the previous callback arrives. The AS invalidates the previous offer in that case.
+The [web client](../../docs/web-redirection.md) sends string starts. The model also accepts an object with a string `mode`. Proof objects use `method`. The application owns native launch. A changed grant can require fresh consent even before the previous callback arrives. In this case the AS invalidates the old handle, callback and reference before issuing the next offer.
 
 The [device flow](../../docs/secondary-device-interaction.md) checks two starts with push. Applications own delivery and owner authentication. The lab has no account history for the recommended update timestamp. The [subject guide](../../docs/subject-assertions.md) explains the separate checks for trusted assertions and approved claims.
 
-For [multiple tokens](../../docs/multiple-access-tokens.md), distinguish managing one binding from continuing the grant. The AS returns alternate public keys by value and can refuse a repeated deletion once the binding is gone. Check both proofs together on key change. Each candidate must satisfy the entire proof policy.
+For [multiple tokens](../../docs/multiple-access-tokens.md), distinguish managing one binding from continuing the grant. The AS returns alternate public keys by value and can refuse a repeated deletion once the binding is gone. Check both proofs together on key change. Never combine properties of different signatures to satisfy the policy for a single candidate.
 
 For [resource access](../../docs/resource-server-sdk.md), review a response alongside the authenticated RS and its rights. The RS omits the recommended proof hint for JOSE presentations. The example can return 403 without a challenge for a denied signed write. Four HTTPS requirements have an explicit loopback development exception. A deployment needs protected endpoints.
 
@@ -65,7 +65,7 @@ python3 -B tools/normative_review.py run > "$result"
 python3 -B tools/normative_review.py verify < "$result"
 ```
 
-Look up `rfc9635:section-2.1.1-5:bcp14-2` under `occurrences`. Follow its block to the XML text and its AS case to the precise assertion. Repeated flags require `invalid_flag`. The client serialization check cannot establish which error the AS sends. Use `groups` to compare decisions by topic and role.
+Look up `rfc9635:section-2.1.1-5:bcp14-2` under `occurrences`. Follow its block to the XML text and its AS case to the precise assertion. Repeated flags require `invalid_flag`. The client serialization check cannot establish which error the AS sends. For a breakdown of the decisions by topic and role, consult the `groups` entry in the index.
 
 The 184 labels select 165 distinct Rust tests. The runner requires each selected test exactly once per Cargo target. Its two in-memory Appendix C scenarios also require 36 Web and 72 Secondary Device findings. Each role, start and decision has eight capability findings and a decision check. The client can implement a working subset under Appendix C. These scenarios exercise the full list, interpreting `jwks` as one `jwk` with `alg` under §7.1.
 
@@ -75,6 +75,6 @@ The observation records the revision, input and index digests, platform, tool ve
 
 ## Maintain the index
 
-The TSV files use literal tabs and one record per line. Quotes are part of Rust excerpts. Keep one decision per occurrence and role. Reuse a case label within its topic only when its assertion or control applies. The index records the current matching lines inside the named test. For a delegated assertion the excerpt can be the helper call. Read the helper and check the limit before relying on it.
+The TSV files use literal tabs and one record per line. Quotes are part of Rust excerpts. Keep one decision per occurrence and role. Reuse a case label within its topic only when its assertion or control applies. The index records the current matching lines inside the named test. For a delegated assertion the excerpt can be the helper call. The review fingerprints pin the named function bodies. The replay digest also covers helper sources. Read delegated helpers such as `journey` separately and check the limit before relying on a case.
 
 After a change, compare the affected decisions, source text, list children and test bodies. Check the refusal and the positive control. Run `python3 -B tools/normative_index.py fingerprints` and compare the output with [reviewed.json](reviewed.json). Replace the file from that output only after reviewing every changed entry. The digests detect drift and cannot decide whether a change is correct.

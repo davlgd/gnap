@@ -111,7 +111,7 @@ Run `python3 -B tools/sdk_evidence.py --export` with committed sources to exerci
 
 To keep a private SDK receipt, run `python3 -B tools/sdk_evidence.py` without an option. It runs the same tests and prints the path of a new receipt. Pass that path to `python3 -B tools/sdk_evidence.py --verify` on the same revision. The [SDK receipt](../conformance/README.md#local-sdk-assertions) records a local observation and cannot support claims in `evidence.json`.
 
-The [review by role](../conformance/review/README.md) reconciles the 611 normative occurrences with individual decisions. Run `python3 -B tools/normative_index.py check` to validate the tables. The separate replay runs the selected Rust cases and the in-memory C.1 and C.2 scenarios against committed sources.
+The [review by role](../conformance/review/README.md) reconciles the 611 normative occurrences with individual decisions. Run `python3 -B tools/normative_index.py check` to validate the tables. The separate replay runs the selected Rust cases and both Appendix C scenarios against committed sources. It records the toolchain and checks each role independently.
 
 ## Applications
 
