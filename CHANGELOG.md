@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 `gnap-conformance c2 [--json]` and `gnap_conformance::cli::c2(started)` check both Secondary Device starts with push, approval and denial. The 72 findings cover the SDK client and authorization server in memory. Both `c1` and `c2` now check the returned token value against the server's store.
 

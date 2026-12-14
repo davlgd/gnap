@@ -1,6 +1,6 @@
 [package]
 name = "gnap-rs"
-version = "0.3.0"
+version = "0.4.0"
 description = "GNAP resource-request authorization using authenticated opaque-token introspection"
 keywords = ["gnap", "authorization", "rfc9767", "introspection"]
 categories = ["authentication", "web-programming"]
