@@ -10,23 +10,59 @@ use gnap_as::{
     KeyResolver, MemoryStorage, OsNonces, Policy, ResolvedResourceServer, ResourceServerResolver,
     RsId, TokenRecord,
 };
+use gnap_as::{Finish, ResourceSetStore};
 use gnap_as::{
     GrantSelector, GrantStore, MemoryResourceSetStore, ResourceRegistrationPolicy,
     ResourceSetLimits,
 };
 use gnap_client::{HttpRequest, HttpResponse};
 use gnap_crypto::Verifier;
+use gnap_registry::ErrorCode;
 use gnap_types::{access::AccessItem, client::Client, message::GrantRequest, rs::ResourceServer};
 use serde_json::json;
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
-struct Rules;
+struct Consent(Rc<MemoryResourceSetStore>);
 
-impl Policy for Rules {
+impl Policy for Consent {
     fn evaluate(&self, _: &GrantRequest) -> Decision {
         Decision::RequireInteraction
     }
+
+    fn evaluate_after_interaction(&self, request: &GrantRequest) -> Decision {
+        let refused = Decision::Deny(ErrorCode::RequestDenied);
+        let Some([item]) = request.access_token.as_ref().map(|t| t.tokens.as_slice()) else {
+            return refused;
+        };
+        let [AccessItem::Reference(reference)] = item.access.as_slice() else {
+            return refused;
+        };
+        let Ok(Some(set)) = self.0.lookup(reference) else {
+            return refused;
+        };
+        if set.reference != *reference
+            || ![Role::Files, Role::Metadata].iter().any(|role| {
+                set.owner.0 == role.name()
+                    && set.access == [AccessItem::Reference(role.right().into())]
+            })
+        {
+            return refused;
+        }
+        Decision::Approve {
+            access: set.access,
+            subject: None,
+        }
+    }
+
+    fn token_lifetime(&self, _: &GrantRequest) -> Option<std::num::NonZeroU64> {
+        std::num::NonZeroU64::new(super::registration::LIFETIME)
+    }
+    fn keep_grant_open(&self, _: &GrantRequest) -> bool {
+        true
+    }
 }
+
+struct Rules;
 
 impl KeyResolver for Rules {
     fn resolve(&self, client: &Client) -> Option<Box<dyn Verifier>> {
@@ -37,9 +73,9 @@ impl KeyResolver for Rules {
 
 pub struct Server<'a> {
     peers: &'a Network,
-    server: AuthorizationServer<Rules, Rules, MemoryStorage, OsNonces>,
+    server: AuthorizationServer<Consent, Rules, MemoryStorage, OsNonces>,
     nonces: MemoryStorage,
-    sets: MemoryResourceSetStore,
+    sets: Rc<MemoryResourceSetStore>,
     posts: Cell<usize>,
 }
 
@@ -59,7 +95,9 @@ impl ResourceServerResolver for Server<'_> {
 impl ResourceRegistrationPolicy for Server<'_> {
     fn authorize(&self, rs: &ResolvedResourceServer, access: &[AccessItem]) -> bool {
         [Role::Files, Role::Metadata].iter().any(|role| {
-            rs.id.0 == role.name() && access == [AccessItem::Reference(role.right().into())]
+            !(super::settings().files_offline && *role == Role::Files)
+                && rs.id.0 == role.name()
+                && access == [AccessItem::Reference(role.right().into())]
         })
     }
 }
@@ -84,17 +122,18 @@ impl<'a> Server<'a> {
             interaction: origin.url("/interact"),
             token_management: origin.url("/token"),
         };
+        let sets = Rc::new(MemoryResourceSetStore::new(ResourceSetLimits::default()));
         Self {
             peers,
             server: AuthorizationServer::new(
-                Rules,
+                Consent(sets.clone()),
                 Rules,
                 MemoryStorage::new(),
                 OsNonces,
                 endpoints,
             ),
             nonces: MemoryStorage::new(),
-            sets: MemoryResourceSetStore::new(ResourceSetLimits::default()),
+            sets,
             posts: Cell::new(0),
         }
     }
@@ -123,6 +162,14 @@ impl<'a> Server<'a> {
                 Err(_) => reply(503, b""),
             };
         }
+        if request.method == "POST"
+            && let Some(handle) = request.url.strip_prefix(&a.url("/interact/"))
+        {
+            return match self.server.complete_interaction(handle, now()) {
+                Ok(Finish::SendTheUserBack) => reply(204, b""),
+                _ => reply(400, b""),
+            };
+        }
         let introspect = a.url("/introspect");
         let register = a.url("/resources");
         let fixture = self.peers.fixture;
@@ -134,7 +181,7 @@ impl<'a> Server<'a> {
                 .expect("local endpoints");
             if fixture != Fixture::NoRegistration {
                 api = api
-                    .with_resource_registration(&register, self, &self.sets, &OsNonces)
+                    .with_resource_registration(&register, self, self.sets.as_ref(), &OsNonces)
                     .expect("local registration");
             }
             let response = api.handle(&request, now());

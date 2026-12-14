@@ -4,7 +4,7 @@ use super::{Cluster, Endpoint, Result, check, now};
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport, Session, Step, discover};
 use gnap_crypto::Ed25519Signer;
 use gnap_registry::{InteractionStartMode, KeyProofingMethod};
-use gnap_types::{message::GrantRequest, rs::RsDiscovery};
+use gnap_types::rs::RsDiscovery;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -115,12 +115,7 @@ impl Endpoint {
     fn pending(&self) -> Result<()> {
         let grant = self.client_profile()?;
         let key = Ed25519Signer::generate("reader").map_err(|_| "client key")?;
-        let message: GrantRequest = serde_json::from_value(json!({
-            "client":{"key":{"proof":"httpsig","jwk":key.public_jwk().unwrap()}},
-            "access_token":{"access":["documents:read"]},
-            "interact":{"start":["redirect"]}
-        }))
-        .unwrap();
+        let message = super::registration::message(&key, super::Role::Files.right());
         let mut session = Session::new(self, &key, &grant);
         let step = session.start(&message, now()).map_err(|_| "grant failed")?;
         let redirect = step

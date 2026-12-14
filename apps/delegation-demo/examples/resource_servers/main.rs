@@ -2,12 +2,13 @@
 mod authority;
 mod discovery;
 mod process;
+mod registration;
 mod resource;
 mod wire;
 
 use process::Cluster;
 use serde::{Deserialize, Serialize};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -60,11 +61,21 @@ impl Network {
     }
 }
 
+// Logical protocol time is independent of TLS and process deadlines.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Settings {
+    instant: u64,
+    files_offline: bool,
+}
+static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
+    instant: 1000,
+    files_offline: false,
+});
+fn settings() -> Settings {
+    *SETTINGS.lock().unwrap()
+}
 fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
+    settings().instant
 }
 
 fn check(peer: &Endpoint) -> Result<()> {
@@ -113,7 +124,8 @@ fn scenarios() -> Result<()> {
     }
     cluster.shutdown()?;
     println!("PASS certificate isolation, failed startup, unavailable AS and shutdown");
-    discovery::scenarios()
+    discovery::scenarios()?;
+    registration::scenarios()
 }
 
 fn main() -> Result<()> {
