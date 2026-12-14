@@ -23,10 +23,19 @@ struct Message {
 
 fn relay(peer: &Endpoint, method: &str, path: &str) -> Result<HttpResponse> {
     let incoming: Message = receive(stdin())?;
+    peer.send(request_for(incoming, peer, method, path)?)
+}
+
+fn request_for(
+    incoming: Message,
+    peer: &Endpoint,
+    method: &str,
+    path: &str,
+) -> Result<HttpRequest> {
     if incoming.method != method || incoming.url != peer.url(path) {
         return Err("peer relay destination mismatch");
     }
-    peer.send(HttpRequest {
+    Ok(HttpRequest {
         method: incoming.method,
         url: incoming.url,
         headers: incoming.headers,
@@ -128,4 +137,43 @@ pub fn run() -> Result<()> {
         respond(response)?;
     }
     cluster.shutdown()
+}
+
+#[test]
+fn relay_requires_the_exact_destination() {
+    let peer = Endpoint {
+        role: super::Role::As,
+        port: 8443,
+        certificate: Vec::new(),
+        jwk: serde_json::Map::new(),
+    };
+    let frame = |method: &str, url: &str| {
+        let message = Message {
+            method: method.into(),
+            url: url.into(),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: Some("{}".into()),
+        };
+        request_for(message, &peer, "POST", "/resources")
+    };
+    let target = "https://127.0.0.1:8443/resources";
+    let request = frame("POST", target).unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.url, target);
+    assert_eq!(
+        request.headers,
+        [("Content-Type".into(), "application/json".into())]
+    );
+    assert_eq!(request.body, Some(b"{}".to_vec()));
+    for (method, url) in [
+        ("GET", target),
+        ("POST", "https://127.0.0.1:8443/introspect"),
+        ("POST", "https://127.0.0.1:8444/resources"),
+    ] {
+        assert_eq!(
+            frame(method, url).err(),
+            Some("peer relay destination mismatch"),
+            "{method} {url}"
+        );
+    }
 }
