@@ -1,4 +1,5 @@
-//! A validated key change must not publish over a concurrent token revocation.
+//! A failed key change must preserve the original binding and both token indices.
+//! A concurrent revocation must also survive a validated key change.
 
 use super::*;
 use gnap_as::{GrantAggregate, GrantId, NonceStore, Revision, RotationNonceStore, StoreError};
