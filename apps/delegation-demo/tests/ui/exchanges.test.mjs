@@ -214,6 +214,9 @@ const awaitingPush = {
 };
 
 for (const [failure, fail] of [
+  ['body', (lab, i) => lab.requests[i].resolve({
+    status: 200, json: async () => { throw new TypeError('network interrupted'); },
+  })],
   ['network', (lab, i) => lab.requests[i].reject(new Error('offline'))],
   ['queue', (lab, i) => lab.answer(i, { error: 'Demo queue full; retry shortly' }, 503)],
 ]) {
@@ -290,6 +293,32 @@ for (const status of [410, 200]) test(`status ${status} retires the previous ses
   assert.equal(lab.requests.length, 2, 'queued timers cannot read a lost session');
 });
 
+test('status 410 during recovery clears the verified identity and its expiry timer', async () => {
+  const lab = page();
+  lab.answer(0, {
+    state: 'approved', token_present: true, identity_requested: true,
+    identity: { status: 'verified', subject: 'old-user', issuer: 'issuer', as_endpoint: 'endpoint',
+      expires_at: Math.floor(Date.now() / 1000) + 60 },
+  });
+  await settle();
+  const identity = lab.nodes.get('#identity');
+  assert.match(identity.textContent, /old-user/);
+  const read = lab.nodes.get('[data-action="read"]');
+  assert.equal(read.disabled, false);
+  const action = read.click();
+  lab.answer(1, { error: 'action failed' }, 400);
+  await action;
+  assert.equal(lab.requests[2].url, '/api/status');
+  lab.answer(2, missing, 410);
+  await settle();
+  assert.equal(lab.nodes.get('#error').textContent, missing.error);
+  assert.equal(read.disabled, true);
+  assert.equal(identity.textContent, 'Identity was not requested.');
+  assert.ok(lab.cleared.has(1));
+  lab.timers[0]();
+  assert.equal(identity.textContent, 'Identity was not requested.');
+});
+
 test('a stale 410 cannot erase the new session', async () => {
   const lab = page();
   const started = lab.nodes.get('[data-action="start-push-code"]').click();
@@ -315,6 +344,19 @@ for (const status of [200, 400, 500]) test(`status error ${status} stops refresh
   lab.timers.find(timer => timer.delay === 60000)();
   assert.equal(lab.nodes.get('#user-code').textContent, '');
   assert.equal(lab.requests.length, 2);
+});
+
+test('a lost session stops waiting even if the response body was interrupted', async () => {
+  const lab = page();
+  lab.answer(0, awaitingPush);
+  await settle();
+  lab.timers[0]();
+  lab.requests[1].resolve({ status: 410, json: async () => { throw new TypeError('network interrupted'); } });
+  await settle();
+  assert.equal(lab.nodes.get('#state').textContent, 'new');
+  assert.equal(lab.nodes.get('#push-finish').hidden, true);
+  assert.equal(lab.timers.length, 1);
+  assert.equal(lab.nodes.get('#error').textContent, missing.error);
 });
 
 test('unreadable status JSON does not count as a network failure', async () => {

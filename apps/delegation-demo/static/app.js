@@ -35,7 +35,17 @@ async function refreshStatus(apply) {
     failed(e.message, true);
     return;
   }
-  const view = await response.json().catch(() => null);
+  let view;
+  try {
+    view = await response.json();
+  } catch (e) {
+    // A transfer can fail after the headers arrived. A malformed document
+    // is a different failure. A terminal HTTP status takes precedence.
+    if (response.status === 200 && e?.name === 'TypeError') {
+      failed(e.message, true);
+      return;
+    }
+  }
   if (!current()) return;
   if (response.status === 410) {
     // Drop the lost grant even if this read was recovering a failed action.
