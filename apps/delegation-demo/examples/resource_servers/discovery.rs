@@ -59,12 +59,17 @@ impl Endpoint {
     pub fn client_profile(&self) -> Result<String> {
         let grant = self.url("/gnap");
         let profile = discover(self, &grant).map_err(|e| match e {
-            gnap_client::ClientError::Protocol(_) => REFUSED,
+            gnap_client::ClientError::Protocol(reason)
+                if reason == gnap_types::message::DiscoveryError::EndpointMismatch.to_string() =>
+            {
+                "grant mismatch"
+            }
             _ => "client discovery failed",
         })?;
-        if profile.key_proofs_supported != Some(vec![KeyProofingMethod::Httpsig])
-            || profile.interaction_start_modes_supported
-                != Some(vec![InteractionStartMode::Redirect])
+        if profile.key_proofs_supported != Some(vec![KeyProofingMethod::Httpsig]) {
+            return Err("client proof mismatch");
+        }
+        if profile.interaction_start_modes_supported != Some(vec![InteractionStartMode::Redirect])
             || profile.key_rotation_supported != Some(false)
             || profile.interaction_finish_methods_supported.is_some()
             || profile.sub_id_formats_supported.is_some()
@@ -123,10 +128,20 @@ impl Endpoint {
             .interact
             .as_ref()
             .and_then(|i| i.redirect.as_deref());
-        if !matches!(step, Step::Pending(_))
-            || !redirect.is_some_and(|url| url.starts_with(&self.url("/interact/")))
-        {
+        if !matches!(step, Step::Pending(_)) {
             return Err("expected redirect interaction");
+        }
+        self.visit(redirect.ok_or("missing redirect")?)?;
+        Ok(())
+    }
+
+    pub fn visit(&self, url: &str) -> Result<()> {
+        if !url.starts_with(&self.url("/interact/")) {
+            return Err("unexpected interaction endpoint");
+        }
+        let r = self.send(HttpRequest::new("GET", url))?;
+        if r.status != 200 || r.body != b"consent required" {
+            return Err("interaction unavailable");
         }
         Ok(())
     }
@@ -170,11 +185,35 @@ pub fn scenarios() -> Result<()> {
                 }
             }
             ClientGrant | ClientProof => {
-                if a.pending() != Err(REFUSED) || a.posts()? != 0 {
+                let reason = if mode == ClientGrant {
+                    "grant mismatch"
+                } else {
+                    "client proof mismatch"
+                };
+                if a.pending() != Err(reason) || a.posts()? != 0 {
                     return Err("client discovery control failed");
                 }
             }
             _ => {
+                // Check the exact input independently of the field the AS modified.
+                let mut expected = json!({"grant_request_endpoint":a.url("/gnap"),"introspection_endpoint":a.url("/introspect"),"resource_registration_endpoint":a.url("/resources"),"key_proofs_supported":["httpsig"]});
+                let other = json!(a.url("/unconfigured"));
+                match mode {
+                    RsGrant => expected["grant_request_endpoint"] = other,
+                    Introspection => expected["introspection_endpoint"] = other,
+                    Registration => expected["resource_registration_endpoint"] = other,
+                    Proof => expected["key_proofs_supported"] = json!(["mtls"]),
+                    Format => expected["token_formats_supported"] = json!(["biscuit"]),
+                    Mixed => expected["interaction_start_modes_supported"] = json!(["redirect"]),
+                    _ => unreachable!(),
+                }
+                let raw = a.get(WELL_KNOWN)?;
+                if raw.status != 200
+                    || !raw.has_json_content_type()
+                    || serde_json::from_slice::<Value>(&raw.body).ok() != Some(expected)
+                {
+                    return Err("wrong RS discovery input");
+                }
                 let r = if mode == Registration {
                     p.files.post("/register")?
                 } else {

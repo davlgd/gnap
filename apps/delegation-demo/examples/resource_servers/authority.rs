@@ -10,7 +10,10 @@ use gnap_as::{
     KeyResolver, MemoryStorage, OsNonces, Policy, ResolvedResourceServer, ResourceServerResolver,
     RsId, TokenRecord,
 };
-use gnap_as::{MemoryResourceSetStore, ResourceRegistrationPolicy, ResourceSetLimits};
+use gnap_as::{
+    GrantSelector, GrantStore, MemoryResourceSetStore, ResourceRegistrationPolicy,
+    ResourceSetLimits,
+};
 use gnap_client::{HttpRequest, HttpResponse};
 use gnap_crypto::Verifier;
 use gnap_types::{access::AccessItem, client::Client, message::GrantRequest, rs::ResourceServer};
@@ -106,6 +109,19 @@ impl<'a> Server<'a> {
         }
         if request.method == "GET" && request.url == a.url("/posts") {
             return reply(200, self.posts.get().to_string().as_bytes());
+        }
+        if request.method == "GET"
+            && let Some(handle) = request.url.strip_prefix(&a.url("/interact/"))
+        {
+            return match self
+                .server
+                .storage()
+                .lookup(GrantSelector::Interaction(handle))
+            {
+                Ok(Some(_)) => reply(200, b"consent required"),
+                Ok(None) => reply(404, b""),
+                Err(_) => reply(503, b""),
+            };
         }
         let introspect = a.url("/introspect");
         let register = a.url("/resources");
