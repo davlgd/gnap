@@ -129,9 +129,9 @@ class LocalObservation(unittest.TestCase):
             report["version"] = review.tool_version(idx.ROOT)
             reports[command] = {"exit": 0, "stdout": json.dumps(report)}
         execution = {
-            "harnesses": {f"{package}/{target}": {"exit": 0, "stdout": harness(names)}
-                          for (package, target), names in review.targets(cls.index).items()},
-            "reports": reports, "rs": {"authenticated_resource_server": "files", "active": True},
+            "harnesses": {key: {"exit": 0, "stdout": harness(names)}
+                          for key, _, _, names in review.batches(cls.index)},
+            "reports": reports, "rs": {"resource_server_seen_by_policy": "files", "active": True},
         }
         cls.sample = review.evidence(cls.index, cls.inputs, cls.host, execution)
 
@@ -154,12 +154,12 @@ class LocalObservation(unittest.TestCase):
     def test_active_response_requires_authenticated_identity(self):
         sample = copy.deepcopy(self.sample)
         observed = sample["execution"]["rs"]
-        self.assertEqual(observed.pop("authenticated_resource_server"), "files")
+        self.assertEqual(observed.pop("resource_server_seen_by_policy"), "files")
         self.assertIs(observed["active"], True)
         self.reject_even_with_fresh_digest(sample, "RS observation")
-        observed["authenticated_resource_server"] = "reports"
+        observed["resource_server_seen_by_policy"] = "reports"
         self.reject_even_with_fresh_digest(sample, "Wrong RS identity")
-        observed.update(authenticated_resource_server="files", active=1)
+        observed.update(resource_server_seen_by_policy="files", active=1)
         self.reject_even_with_fresh_digest(sample, "inactive response")
 
     def reject_even_with_fresh_digest(self, sample, reason):

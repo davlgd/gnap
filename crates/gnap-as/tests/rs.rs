@@ -277,7 +277,7 @@ fn rs_key_and_client_key_are_not_interchangeable_even_with_the_same_kid() {
     // The local review records only these two values from this synthetic exchange.
     eprintln!(
         "gnap-review-rs {}",
-        json!({"authenticated_resource_server": reference, "active": response["active"]})
+        json!({"resource_server_seen_by_policy": reference, "active": response["active"]})
     );
 }
 

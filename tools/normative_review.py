@@ -66,12 +66,26 @@ RS_TEST = "rs_key_and_client_key_are_not_interchangeable_even_with_the_same_kid"
 RS_PREFIX = "gnap-review-rs "
 
 
+RS_HARNESS = "gnap-as/rs#identity"
+
+
+def batches(index):
+    """Expose stderr only for the test that emits the policy observation."""
+    for (package, target), tests in targets(index).items():
+        if (package, target) == ("gnap-as", "rs"):
+            require(RS_TEST in tests, "Missing RS observation test")
+            yield RS_HARNESS, package, target, [RS_TEST]
+            tests = [test for test in tests if test != RS_TEST]
+        if tests:
+            yield f"{package}/{target}", package, target, tests
+
+
 def rs_observation(index, observed):
     case = index["cases"].get(RS_LABEL, {})
     require((case.get("package"), case.get("target"), case.get("test")) == ("gnap-as", "rs", RS_TEST),
             "Missing or misattributed rs-authenticated case")
-    ledger.fields(observed, {"authenticated_resource_server", "active"}, "RS observation")
-    require(observed["active"] is True and observed["authenticated_resource_server"] == "files",
+    ledger.fields(observed, {"resource_server_seen_by_policy", "active"}, "RS observation")
+    require(observed["active"] is True and observed["resource_server_seen_by_policy"] == "files",
             "Wrong RS identity or inactive response")
 
 
@@ -106,7 +120,7 @@ def evidence(index, inputs, host, execution):
     """Validate the run outputs before attaching reviewed case and role annotations."""
     ledger.fields(execution, {"harnesses", "reports", "rs"}, "execution")
     rs_observation(index, execution["rs"])
-    expected = {f"{package}/{target}": tests for (package, target), tests in targets(index).items()}
+    expected = {key: tests for key, _, _, tests in batches(index)}
     ledger.fields(execution["harnesses"], set(expected), "SDK observations")
     for key, names in expected.items():
         check_harness(key, names, execution["harnesses"][key])
@@ -127,11 +141,10 @@ def evidence(index, inputs, host, execution):
 def execute(index, source, target):
     harnesses = {}
     observed = None
-    for (package, name), tests in targets(index).items():
-        key = f"{package}/{name}"
+    for key, package, name, tests in batches(index):
         print(f"Checking {key} ({len(tests)})", file=sys.stderr, flush=True)
         selection = ["--lib"] if name == "lib" else ["--test", name]
-        capture = key == "gnap-as/rs"
+        capture = key == RS_HARNESS
         flags = ["--nocapture"] if capture else []
         run = subprocess.run(["cargo", "test", "--locked", "--target-dir", str(target),
                               "-p", package, *selection, "--", "--exact", "--format", "pretty",

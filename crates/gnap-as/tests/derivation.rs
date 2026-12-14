@@ -359,18 +359,38 @@ fn unsupported_parameters_and_explicit_null_never_fall_back_to_ordinary_grant() 
 fn rs_identity_requires_its_key_not_a_client_key_with_same_kid() {
     let server = server();
     let parent = issue(&server).access_token.unwrap().tokens.remove(0);
-    assert_eq!(
-        server
-            .handle_grant_with_derivation(
-                &signed(&body(&parent), client(), 1000),
-                &RsKeys,
-                &Mapping,
-                &MemoryStorage::new(),
-                &|| 1000
-            )
-            .status,
-        400
-    );
+    struct ObservedKeys(Cell<bool>);
+    impl ResourceServerResolver for ObservedKeys {
+        fn resolve(&self, identity: &ResourceServer) -> Option<ResolvedResourceServer> {
+            assert_eq!(identity.as_reference(), Some("rs1"));
+            let resolved = RsKeys.resolve(identity)?;
+            self.0.set(true);
+            Some(resolved)
+        }
+    }
+
+    let keys = ObservedKeys(Cell::new(false));
+    let nonces = MemoryStorage::new();
+    let request = body(&parent);
+    let send = |signer| {
+        server.handle_grant_with_derivation(
+            &signed(&request, signer, 1000),
+            &keys,
+            &Mapping,
+            &nonces,
+            &|| 1000,
+        )
+    };
+    let response = send(client());
+    assert!(keys.0.get());
+    assert_eq!(response.status, 400);
+    let denial: GrantResponse = serde_json::from_slice(&response.body).unwrap();
+    let failure = denial.error.unwrap();
+    assert_eq!(failure.code, gnap_registry::ErrorCode::RequestDenied);
+    assert!(denial.access_token.is_none());
+
+    // Only the signer changes. The same parent is still usable by rs1.
+    assert!(decoded(&send(rs1())).access_token.is_some());
 }
 
 #[test]

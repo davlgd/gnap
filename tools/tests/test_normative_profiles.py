@@ -275,7 +275,14 @@ class RunnerTests(unittest.TestCase):
             package = args[args.index("-p") + 1]
             name = "lib" if "--lib" in args else args[args.index("--test") + 1]
             tests = args[args.index("--test-threads=1") + 1:]
-            self.assertEqual(tests, expected[package, name])
+            identity = (package, name) == ("gnap-as", "rs") and tests == [review.RS_TEST]
+            if not identity:
+                names = expected[package, name]
+                if (package, name) == ("gnap-as", "rs"):
+                    names = [test for test in names if test != review.RS_TEST]
+                self.assertEqual(tests, names)
+                self.assertNotIn("--nocapture", args)
+                self.assertIsNone(kwargs["stderr"])
             self.assertIn("--exact", args)
             if fault == "name":
                 tests[0] = "different_test"
@@ -283,14 +290,14 @@ class RunnerTests(unittest.TestCase):
             if fault == "failure":
                 stdout = stdout.replace(" ... ok", " ... FAILED", 1) + "\nsynthetic panic detail"
             stderr = "synthetic build detail\n"
-            if package == "gnap-as" and name == "rs":
+            if identity:
                 self.assertIn("--nocapture", args)
                 self.assertEqual(kwargs["stderr"], subprocess.PIPE)
                 if fault == "rs-build":
                     return subprocess.CompletedProcess(args, 101, "", stderr)
-                rs = {"authenticated_resource_server": "files", "active": True}
+                rs = {"resource_server_seen_by_policy": "files", "active": True}
                 if fault == "anonymous":
-                    del rs["authenticated_resource_server"]
+                    del rs["resource_server_seen_by_policy"]
                 if fault != "absent":
                     stderr += (review.RS_PREFIX + json.dumps(rs) + "\n") * (2 if fault == "duplicate" else 1)
             return subprocess.CompletedProcess(args, int(fault in ("exit", "failure")), stdout, stderr)
@@ -314,14 +321,14 @@ class RunnerTests(unittest.TestCase):
         with patch.object(subprocess, "run", side_effect=cargo), contextlib.redirect_stderr(io.StringIO()):
             fault = None
             results = review.execute(index, idx.ROOT, target)
-            self.assertEqual(len(results["harnesses"]), len(expected))
+            self.assertEqual(len(results["harnesses"]), len(expected) + 1)
             self.assertEqual(set(results["reports"]), {"c1", "c2"})
-            self.assertEqual(results["rs"], {"authenticated_resource_server": "files", "active": True})
+            self.assertEqual(results["rs"], {"resource_server_seen_by_policy": "files", "active": True})
             self.assertNotIn("synthetic build detail", json.dumps(results))
             self.assertIn("0.01s", json.dumps(results))
             fault = "rs-build"
             with contextlib.redirect_stderr(io.StringIO()) as log:
-                with self.assertRaisesRegex(idx.ledger.LedgerError, "gnap-as/rs: Cargo failed"):
+                with self.assertRaisesRegex(idx.ledger.LedgerError, "gnap-as/rs#identity: Cargo failed"):
                     review.execute(index, idx.ROOT, target)
             self.assertIn("synthetic build detail", log.getvalue())
             fault = "failure"
