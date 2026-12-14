@@ -1,0 +1,207 @@
+//! Children publish only their public identity on a private pipe. The parent
+//! provisions peers before serving any request and owns each process handle.
+use super::{Endpoint, Network, Result, Role, authority, resource, wire};
+use gnap_crypto::Ed25519Signer;
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, TcpListener},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+#[path = "../../tests/support/tls.rs"]
+mod certificates;
+
+const STARTUP: Duration = Duration::from_secs(15);
+const STOP: Duration = Duration::from_secs(2);
+const FRAME: u64 = 32768;
+const STALE_IDENTITY: i32 = 42;
+
+fn receive<T: serde::de::DeserializeOwned>(reader: impl Read) -> Result<T> {
+    let mut line = String::new();
+    BufReader::new(reader.take(FRAME))
+        .read_line(&mut line)
+        .map_err(|_| "pipe read")?;
+    if !line.ends_with('\n') {
+        return Err("missing startup frame");
+    }
+    serde_json::from_str(&line).map_err(|_| "invalid startup frame")
+}
+
+fn send(mut pipe: impl Write, data: &impl serde::Serialize) -> Result<()> {
+    let mut frame = serde_json::to_vec(data).map_err(|_| "startup encoding")?;
+    frame.push(b'\n');
+    if frame.len() as u64 > FRAME {
+        return Err("startup frame too large");
+    }
+    pipe.write_all(&frame)
+        .and_then(|_| pipe.flush())
+        .map_err(|_| "startup write")
+}
+
+pub fn worker(role: Role) -> Result<()> {
+    let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| "bind")?;
+    let (tls, leaf) = certificates::ephemeral("subjectAltName=IP:127.0.0.1");
+    let signer = Ed25519Signer::generate(role.name()).map_err(|_| "signer")?;
+    let own = Endpoint {
+        role,
+        port: socket.local_addr().map_err(|_| "local address")?.port(),
+        certificate: leaf.to_vec(),
+        jwk: signer.public_jwk().map_err(|_| "public key")?,
+    };
+    send(std::io::stdout(), &own)?;
+    let peers: Network = receive(std::io::stdin())?;
+    if peers.endpoint(role) != &own {
+        std::process::exit(STALE_IDENTITY);
+    }
+    // Losing the supervisor also closes this pipe.
+    thread::spawn(|| {
+        let mut byte = [0];
+        let _ = std::io::stdin().read(&mut byte);
+        std::process::exit(0);
+    });
+    match role {
+        Role::As => {
+            let server = authority::Server::new(&peers);
+            wire::serve(socket, tls, &own, |req| server.handle(req))
+        }
+        Role::Files | Role::Metadata => {
+            let rs = resource::Service::new(&peers, role, signer);
+            wire::serve(socket, tls, &own, |req| rs.handle(req))
+        }
+    }
+}
+
+struct Process {
+    child: Child,
+    public: Endpoint,
+}
+
+fn stop(child: &mut Child) -> Result<()> {
+    drop(child.stdin.take());
+    let until = Instant::now() + STOP;
+    while Instant::now() < until {
+        if let Ok(Some(status)) = child.try_wait() {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err("child failed")
+            };
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    child.wait().map_err(|_| "could not reap child")?;
+    Err("child did not stop cleanly")
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = stop(&mut self.child);
+    }
+}
+
+impl Process {
+    fn start(role: Role) -> Result<Self> {
+        let mut child = Command::new(std::env::current_exe().map_err(|_| "executable")?)
+            .arg(role.name())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|_| "child spawn")?;
+        let output = child.stdout.take().expect("piped output");
+        let (send, recv) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = send.send(receive::<Endpoint>(output));
+        });
+        match recv.recv_timeout(STARTUP) {
+            Ok(Ok(public)) if public.role == role => Ok(Self { child, public }),
+            _ => {
+                let _ = stop(&mut child);
+                Err("child failed before startup")
+            }
+        }
+    }
+
+    fn provision(&mut self, peers: &Network) -> Result<()> {
+        send(self.child.stdin.as_mut().expect("piped input"), peers)?;
+        let ready = self.public.get("/ready")?;
+        if ready.status != 200 || ready.body != self.public.role.name().as_bytes() {
+            return Err("role not ready");
+        }
+        Ok(())
+    }
+}
+
+pub struct Cluster {
+    pub peers: Network,
+    authority: Process,
+    files: Process,
+    metadata: Process,
+}
+
+impl Cluster {
+    pub fn start(configure_as: impl FnOnce(&mut Network)) -> Result<Self> {
+        let mut authority = Process::start(Role::As)?;
+        let mut files = Process::start(Role::Files)?;
+        let mut metadata = Process::start(Role::Metadata)?;
+        let peers = Network {
+            authority: authority.public.clone(),
+            files: files.public.clone(),
+            metadata: metadata.public.clone(),
+        };
+        let endpoints = [&peers.authority, &peers.files, &peers.metadata];
+        for (i, p) in endpoints.iter().enumerate() {
+            for q in &endpoints[..i] {
+                if p.port == q.port
+                    || p.certificate == q.certificate
+                    || p.jwk.get("x") == q.jwk.get("x")
+                {
+                    return Err("roles share identity");
+                }
+            }
+        }
+        let mut trusted = peers.clone();
+        configure_as(&mut trusted);
+        authority.provision(&trusted)?;
+        files.provision(&peers)?;
+        metadata.provision(&peers)?;
+        Ok(Self {
+            peers,
+            authority,
+            files,
+            metadata,
+        })
+    }
+
+    pub fn stop_authority(&mut self) -> Result<()> {
+        stop(&mut self.authority.child)
+    }
+
+    pub fn shutdown(mut self) -> Result<()> {
+        stop(&mut self.metadata.child)?;
+        stop(&mut self.files.child)?;
+        self.stop_authority()
+    }
+}
+
+// A replacement must decline the old instance's configuration. All three
+// original listeners stay up while we start and reap this one process.
+pub fn startup_control(original: &Network) -> Result<()> {
+    let mut replacement = Process::start(Role::Metadata)?;
+    send(replacement.child.stdin.as_mut().unwrap(), original)?;
+    let until = Instant::now() + STOP;
+    while Instant::now() < until {
+        if let Some(status) = replacement.child.try_wait().map_err(|_| "startup status")? {
+            return if status.code() == Some(STALE_IDENTITY) {
+                Ok(())
+            } else {
+                Err("unexpected startup result")
+            };
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    Err("replacement accepted stale configuration")
+}
