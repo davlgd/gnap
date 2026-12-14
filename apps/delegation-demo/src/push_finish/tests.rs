@@ -8,7 +8,7 @@ fn registrations_are_private_per_client_and_removed_at_cleanup() {
     assert_eq!(first.id.len(), 22);
     assert_ne!(first.id, second.id);
     assert!(registry.register("first", "https://demo.example").is_err());
-    assert!(!view(Some(&first)).to_string().contains(&first.id));
+    assert!(!view(Some(&first)).0.to_string().contains(&first.id));
     registry.remove_client("first");
     assert!(!registry.slots.contains_key(&first.id));
     assert!(registry.slots.contains_key(&second.id));

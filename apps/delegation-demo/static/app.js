@@ -2,6 +2,7 @@
 const error = document.querySelector('#error');
 let identityExpiryTimer;
 let statusTimer;
+let waitingForStatus = false;
 let codeExpiryTimer;
 // One action runs at a time: the commands are locked until it settles, so two
 // starts can never race their session cookies. A status read, from a timer,
@@ -10,13 +11,28 @@ let codeExpiryTimer;
 // its answer and its failure are both dropped.
 let busy = false;
 let generation = 0;
+function scheduleStatus(apply) {
+  const mine = generation;
+  statusTimer = setTimeout(() => {
+    if (mine === generation) refreshStatus(apply);
+  }, 1000);
+}
 function refreshStatus(apply) {
   // A newer refresh supersedes a countdown read that could restore an expired code.
   const mine = ++generation;
   const current = () => !busy && mine === generation;
+  const failed = message => {
+    if (!current()) return;
+    error.textContent = message;
+    // Retry a waiting view's status read, never the action that led here.
+    if (waitingForStatus) scheduleStatus(apply);
+  };
   fetch('/api/status', {credentials: 'same-origin'})
     .then(r => r.json())
-    .then(view => { if (current()) apply(view); }, e => { if (current()) error.textContent = e.message; });
+    .then(view => {
+      if (view.error) failed(view.error);
+      else if (current()) apply(view);
+    }, e => failed(e.message));
 }
 function displayCode(code, uri) {
   document.querySelector('#device-code').hidden = !code;
@@ -28,8 +44,8 @@ function render(data) {
   error.textContent = '';
   if (identityExpiryTimer !== undefined) clearTimeout(identityExpiryTimer);
   if (statusTimer !== undefined) clearTimeout(statusTimer);
-  const revoked = data.state === 'grant_revoked';
-  const push = revoked ? null : data.push_finish;
+  const closed = data.state === 'grant_revoked' || data.state === 'code_closed';
+  const push = closed ? null : data.push_finish;
   document.querySelector('#push-finish').hidden = !push;
   document.querySelector('#push-status').textContent = !push ? '' : push.received
     ? `The client validated the HTTP callback. Sender delivery status: ${push.delivery}.`
@@ -38,7 +54,7 @@ function render(data) {
     : `Waiting for a valid callback. Sender delivery status: ${push.delivery}. An uncertain delivery does not undo consent or prove that the callback was lost.`;
   document.querySelector('#state').textContent = data.state || 'unknown';
   document.querySelector('#state').dataset.state = data.state || 'unknown';
-  document.querySelector('#identity-consent').hidden = revoked || !data.identity_requested;
+  document.querySelector('#identity-consent').hidden = closed || !data.identity_requested;
   const identityLive = data.identity?.status === 'verified' && data.identity.expires_at * 1000 > Date.now();
   document.querySelector('#identity').textContent = identityLive
     ? `Fictional identity ${['River', 'Sky'].includes(data.identity.owner) ? data.identity.owner + ' · ' : ''}${data.identity.subject}, stated by ${data.identity.issuer} through ${data.identity.as_endpoint}. Assertion expires at ${new Date(data.identity.expires_at * 1000).toISOString()}. Not a login or a resource token.`
@@ -84,7 +100,9 @@ function render(data) {
   if (push?.expired) for (const action of ['approve', 'deny']) document.querySelector(`[data-action="${action}"]`).disabled = true;
   if (identityLive) identityExpiryTimer = setTimeout(() => { document.querySelector('#identity').textContent = 'The displayed assertion has expired. Refresh the status to verify again.'; }, data.identity.expires_at * 1000 - Date.now());
   // This refreshes only this client's view. It never polls GNAP continuation.
-  if (data.state === 'starting' || (data.continuation_open && wait > 0) || (push && !push.expired && (data.state === 'awaiting_push' || push.delivery === 'queued'))) statusTimer = setTimeout(() => refreshStatus(render), 1000);
+  waitingForStatus = data.state === 'starting' || (data.continuation_open && wait > 0)
+    || (push && !push.expired && (data.state === 'awaiting_push' || push.delivery === 'queued'));
+  if (waitingForStatus) scheduleStatus(render);
 }
 const actionButtons = [...document.querySelectorAll('[data-action]')];
 for (const button of actionButtons) button.addEventListener('click', async () => {

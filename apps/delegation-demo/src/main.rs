@@ -970,7 +970,7 @@ fn fresh_second(last: u64, clock: impl Fn() -> u64, budget: Duration) -> Option<
 }
 
 fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
-    let push_finish = push_finish::view(session.push.as_ref());
+    let (push_finish, push_remaining) = push_finish::view(session.push.as_ref());
     let open = session.client.continuation().is_some();
     let hide_push_code = session.push.is_some()
         && (push_finish["expired"] == true || push_finish["delivery"] != "waiting_for_consent");
@@ -978,12 +978,12 @@ fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
         .code
         .as_ref()
         .filter(|_| open && !hide_push_code)
-        .and_then(secondary_device::Offer::remaining);
+        .and_then(|offer| offer.remaining().into_iter().chain(push_remaining).min());
     // Retain the code marker even when the offer is unusable. It must never
     // turn into a redirect or enable consent in the client browser.
     let (state, user_code, user_code_uri) = match session.code.as_ref().map(|offer| &offer.value) {
-        Some(_) if hide_push_code => (session.state, None, None),
         Some(_) if !open => ("code_closed", None, None),
+        Some(_) if hide_push_code => (session.state, None, None),
         Some(_) if code_expires_in == Some(0) => ("code_expired", None, None),
         Some(secondary_device::Code::Plain(code)) => (session.state, Some(code), None),
         Some(secondary_device::Code::WithUri(pair)) => (session.state, None, Some(pair)),

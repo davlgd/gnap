@@ -235,7 +235,12 @@ async fn a_start_body_is_read_strictly() {
         );
         assert!(!response.headers().contains_key("set-cookie"), "{body}");
     }
-    for action in ["start-identity", "start-push"] {
+    for action in [
+        "start-identity",
+        "start-push",
+        "start-push-code",
+        "start-push-user-code",
+    ] {
         let response = send(action, r#"{"proof":"jwsd"}"#.into()).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{action}");
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)

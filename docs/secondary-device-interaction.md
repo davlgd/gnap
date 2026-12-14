@@ -20,7 +20,7 @@ The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 963
 
 Run [`gnap-conformance c2`](../crates/gnap-conformance/README.md#exercise-secondary-device-locally) to check both roles in memory. The scenario combines each start with push and a request for an opaque identifier and an ID Token. It checks the signed assertion on approval and the absence of both identity and access on denial. This combination is a project test, not a requirement to use every capability in one grant.
 
-The [SDK code tests](../crates/gnap-as/tests/user_codes.rs) exercise both starts with push in memory. The [lab push tests](../apps/delegation-demo/src/push_finish/tests.rs) use a redirect start and HTTP delivery. With push, even after the wait, a client needs a valid callback to continue. With polling, it can ask again when the wait ends.
+The [SDK code tests](../crates/gnap-as/tests/user_codes.rs) exercise both starts with push in memory. The lab tests cover [redirect with push](../apps/delegation-demo/src/push_finish/tests.rs) and [both code starts](../apps/delegation-demo/src/push_finish/tests/device_clocks.rs) through the HTTP routes. The [Chromium scenario](#combine-codes-push-and-identity) checks HTTPS delivery. With push, even after the wait, a client needs a valid callback to continue. With polling, it can ask again when the wait ends.
 
 The [Web scenario](web-redirection.md#compare-the-roles) checks the hash, proof, key, signature and both identity formats with a redirect. The SDK follows [§7.1](support-matrix.md#public-keys-and-management-credentials) and sends a single `jwk` where Appendix C says `jwks`. The [identity profile](subject-assertions.md) uses the finish nonce, which the polling path lacks.
 
@@ -84,7 +84,7 @@ Those tests are local HTTP evidence. The [6 September validation](validation-202
 
 On HTTPS, choose **Known address** for `user_code` or **Address from server** for `user_code_uri`. Open the displayed address in another browser profile and enter the code. Review the rights, then choose River or Sky to share that fictional identity, or deny the request. The entry page never navigates to the client.
 
-The lab registers a [push callback](push-finish.md) before the request. Complete the interaction and callback within five minutes. The ten-minute code lifetime alone doesn't keep the callback open. The first screen refreshes its local status. Once the client accepts the callback and the wait ends, continue to learn the result.
+The lab registers a [push callback](push-finish.md) before the request. Complete the interaction and callback within five minutes. For push, `code_expires_in` reports the shorter of the remaining code and callback lifetimes. The ten-minute code lifetime alone doesn't keep the callback open. The first screen refreshes its local status. Once the client accepts the callback and the wait ends, continue to learn the result.
 
 The [Chromium test](../apps/delegation-demo/tests/browser/secondary-device.mjs) exercises both decisions for both starts over local HTTPS. It crosses the forms of two live grants, checks consumed and expired codes and compares each identity with the selected owner. A [separate receiver](../apps/delegation-demo/src/push_finish/https.rs) runs on another test origin. In a deployment, the lab registers a same-origin receiver.
 

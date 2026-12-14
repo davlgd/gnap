@@ -347,7 +347,7 @@ async fn missing_or_invalid_push_never_enables_polling() {
 }
 
 #[test]
-fn check_the_certificate_tool_before_requesting_a_key() {
+fn piped_pem_version_check_requires_openssl_3_or_later() {
     assert!(supports_piped_pem(b"OpenSSL 3.0.0"));
     assert!(supports_piped_pem(b"OpenSSL 4.1.1 1 Dec 2026"));
     for version in [
