@@ -44,10 +44,10 @@ impl Mode {
                 "Request only the selected code mode once and accept a valid offer."
             }
             (Self::UserCode, "as-start") => {
-                "Return HTTP 200, no-store JSON with continuation and only a canonical code usable after the wait. Withhold access and identity."
+                "Return HTTP 200, no-store JSON with a nonempty finish nonce, no interaction extensions and the expected continuation URI and credential. Offer only a canonical code usable after the wait. Withhold access and identity."
             }
             (Self::UserCodeUri, "as-start") => {
-                "Return HTTP 200, no-store JSON with continuation and a canonical code usable after the wait at the expected URI. Withhold access and identity."
+                "Return HTTP 200, no-store JSON with a nonempty finish nonce, no interaction extensions and the expected continuation URI and credential. Offer only a canonical code and its expected entry URI. Keep the code usable after the wait. Withhold access and identity."
             }
             (_, "client-finish") => {
                 "Request push finish and continue once with the returned reference."
