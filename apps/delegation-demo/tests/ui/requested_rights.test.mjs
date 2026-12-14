@@ -51,6 +51,44 @@ test('identity is opt-in and consent is explicit without opening grant modificat
   assert.equal(renderSnapshot({state:'pending'}).get('#identity-consent').hidden, true);
 });
 
+for (const [state, received] of [
+  ['awaiting_callback', false],
+  ['ready', true],
+  ['denied', true],
+  ['revoked', true],
+]) {
+  const receipt = received ? 'keeps the validated receipt' : 'has no push panel';
+  test(`closed ${state} identity request retires consent and ${receipt}`, () => {
+    const nodes = renderSnapshot({
+      state, continuation_open: false, identity_requested: true,
+      push_finish: received ? { received, expired: false, delivery: 'delivered' } : null,
+    });
+    assert.equal(nodes.get('[data-action="continue"]').disabled, true);
+    assert.equal(nodes.get('[data-action="continue"]').textContent, 'Continuation closed');
+    assert.equal(nodes.get('#identity-consent').hidden, true);
+    assert.equal(nodes.get('#identity-approved').hidden, true);
+    assert.equal(nodes.get('#push-finish').hidden, !received);
+    if (received) assert.match(nodes.get('#push-status').textContent, /validated.*delivered/);
+  });
+}
+
+test('an approval notice requires both identity and a closed continuation', () => {
+  for (const [identity, open] of [[false, false], [true, true]]) {
+    const view = renderSnapshot({ state: 'approved', identity_requested: identity, continuation_open: open });
+    assert.equal(view.get('#identity-approved').hidden, true);
+  }
+});
+
+test('an expired code push no longer offers identity consent', () => {
+  const view = renderSnapshot({
+    state: 'awaiting_push', continuation_open: true, identity_requested: true,
+    push_finish: { received: false, expired: true, delivery: 'waiting_for_consent' },
+  });
+  assert.equal(view.get('#identity-consent').hidden, true);
+  assert.equal(view.get('#identity-approved').hidden, true);
+  assert.match(view.get('#push-status').textContent, /window expired/);
+});
+
 test('push waits locally without enabling continuation before a verified callback', () => {
   const timers = [];
   const nodes = renderSnapshot({state:'awaiting_push', continuation_open:true,
@@ -139,6 +177,8 @@ for (const state of ['grant_revoked', 'code_closed']) test(`${state} stops the p
   assert.equal(view.get('#push-status').textContent, '');
   assert.equal(view.get('#identity-consent').hidden, true);
   assert.equal(view.get('[data-action="continue"]').disabled, true);
+  assert.equal(view.get('[data-action="continue"]').textContent, 'Continuation closed');
+  assert.equal(view.get('#identity-approved').hidden, true);
 });
 
 test('the client retires a displayed code at its deadline without waiting for a poll', () => {

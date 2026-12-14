@@ -213,6 +213,75 @@ const awaitingPush = {
   push_finish: { received: false, expired: false, delivery: 'waiting_for_consent' },
 };
 
+test('redirect push follows local status past the wait until consent expires', async () => {
+  const lab = page();
+  const pending = { ...awaitingPush, state: 'pending', continuation_wait_seconds: 0 };
+  lab.answer(0, { ...pending, continuation_wait_seconds: 1 });
+  await settle();
+  lab.timers[0]();
+  lab.answer(1, pending);
+  await settle();
+  const decision = action => lab.nodes.get(`[data-action="${action}"]`);
+  assert.equal(decision('approve').disabled, false);
+  assert.equal(decision('deny').disabled, false);
+  assert.equal(decision('continue').disabled, true);
+  assert.equal(lab.timers.length, 2, 'still watching for callback expiry');
+  assert.equal(lab.timers[1].delay, 1000);
+  lab.timers[1]();
+  lab.answer(2, { ...pending, push_finish: { ...pending.push_finish, expired: true } });
+  await settle();
+  assert.match(lab.nodes.get('#push-status').textContent, /window expired/);
+  for (const action of ['approve', 'deny', 'continue']) assert.equal(decision(action).disabled, true, action);
+  assert.equal(lab.timers.length, 2, 'expiry ends refresh');
+  assert.deepEqual(lab.requests.map(r => [r.options.method || 'GET', r.url]), [
+    ['GET', '/api/status'], ['GET', '/api/status'], ['GET', '/api/status'],
+  ]);
+});
+
+test('only an open push request keeps waiting for a callback', async () => {
+  for (const [view, timers] of [
+    [awaitingPush, 1],
+    [{ ...awaitingPush, state: 'pending', continuation_open: false }, 0],
+    [{ ...awaitingPush, continuation_open: false, push_finish: { received: false, expired: false, delivery: 'uncertain' } }, 0],
+    [{ state: 'pending', continuation_open: true }, 0],
+  ]) {
+    const lab = page();
+    lab.answer(0, view);
+    await settle();
+    assert.equal(lab.timers.length, timers, JSON.stringify(view));
+    if (!view.continuation_open) {
+      assert.equal(lab.nodes.get('#push-finish').hidden, true);
+      assert.equal(lab.nodes.get('#push-status').textContent, '');
+      assert.equal(lab.nodes.get('[data-action="continue"]').textContent, 'Continuation closed');
+    }
+  }
+});
+
+test('a closed approval keeps the callback receipt and follows queued delivery without offering a poll', async () => {
+  const lab = page();
+  const approval = { state: 'approved', continuation_open: false, identity_requested: true };
+  lab.answer(0, { ...approval, push_finish: { received: true, delivery: 'queued' } });
+  await settle();
+  assert.equal(lab.timers.length, 1);
+  lab.timers[0]();
+  lab.answer(1, { ...approval, push_finish: { received: true, delivery: 'delivered' } });
+  await settle();
+  const button = lab.nodes.get('[data-action="continue"]');
+  assert.equal(button.disabled, true);
+  assert.equal(button.textContent, 'Continuation closed');
+  assert.equal(lab.nodes.get('#push-finish').hidden, false);
+  assert.match(lab.nodes.get('#push-status').textContent, /validated.*delivered/);
+  assert.equal(lab.nodes.get('#identity-consent').hidden, true);
+  assert.equal(lab.nodes.get('#identity-approved').hidden, false);
+  assert.equal(lab.timers.length, 1);
+  const ongoing = page();
+  ongoing.answer(0, { state: 'approved', continuation_open: true });
+  await settle();
+  assert.equal(ongoing.nodes.get('#identity-approved').hidden, true);
+  assert.equal(ongoing.nodes.get('[data-action="continue"]').disabled, false);
+  assert.equal(ongoing.nodes.get('[data-action="continue"]').textContent, 'Poll without reissuing tokens');
+});
+
 for (const [failure, fail] of [
   ['body', (lab, i) => lab.requests[i].resolve({
     status: 200, json: async () => { throw new TypeError('network interrupted'); },
@@ -291,6 +360,7 @@ for (const status of [410, 200]) test(`status ${status} retires the previous ses
   assert.equal(lab.nodes.get('#identity-consent').hidden, true);
   assert.equal(lab.nodes.get('[data-action="start"]').disabled, false);
   assert.equal(lab.nodes.get('[data-action="continue"]').disabled, true);
+  assert.equal(lab.nodes.get('[data-action="continue"]').textContent, 'Continue after callback');
   assert.ok(!lab.routes().includes('/gnap'));
   assert.ok(lab.cleared.has(1) && lab.cleared.has(2));
   for (const queued of lab.timers) queued();
