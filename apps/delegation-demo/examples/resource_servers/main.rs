@@ -1,5 +1,6 @@
 //! Run with cargo run --locked --example resource_servers from the lab.
 mod authority;
+mod discovery;
 mod process;
 mod resource;
 mod wire;
@@ -17,6 +18,14 @@ enum Role {
     Metadata,
 }
 impl Role {
+    fn right(self) -> &'static str {
+        match self {
+            Self::Files => "documents:read",
+            Self::Metadata => "metadata:read",
+            Self::As => unreachable!("no AS resource"),
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::As => "as",
@@ -36,6 +45,7 @@ struct Endpoint {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Network {
+    fixture: discovery::Fixture,
     authority: Endpoint,
     files: Endpoint,
     metadata: Endpoint,
@@ -103,7 +113,7 @@ fn scenarios() -> Result<()> {
     }
     cluster.shutdown()?;
     println!("PASS certificate isolation, failed startup, unavailable AS and shutdown");
-    Ok(())
+    discovery::scenarios()
 }
 
 fn main() -> Result<()> {

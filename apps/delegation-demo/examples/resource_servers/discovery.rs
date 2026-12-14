@@ -1,0 +1,192 @@
+//! This closed fixture knows the complete profiles of its three peers.
+//! Discovery checks the configuration and never expands the trust list.
+use super::{Cluster, Endpoint, Result, check, now};
+use gnap_client::{HttpRequest, HttpResponse, HttpTransport, Session, Step, discover};
+use gnap_crypto::Ed25519Signer;
+use gnap_registry::{InteractionStartMode, KeyProofingMethod};
+use gnap_types::{message::GrantRequest, rs::RsDiscovery};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub const WELL_KNOWN: &str = "/.well-known/gnap-as-rs";
+pub const REFUSED: &str = "incompatible metadata";
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Fixture {
+    Standard,
+    NoRegistration,
+    ClientGrant,
+    ClientProof,
+    RsGrant,
+    Introspection,
+    Registration,
+    Proof,
+    Format,
+    Mixed,
+}
+impl Fixture {
+    // Change a single field of the real SDK response in the AS process.
+    pub fn respond(
+        self,
+        authority: &Endpoint,
+        client: bool,
+        mut response: HttpResponse,
+    ) -> HttpResponse {
+        let other = json!(authority.url("/unconfigured"));
+        let (field, value) = match (client, self) {
+            (true, Self::ClientGrant) | (false, Self::RsGrant) => ("grant_request_endpoint", other),
+            (true, Self::ClientProof) | (false, Self::Proof) => {
+                ("key_proofs_supported", json!(["mtls"]))
+            }
+            (false, Self::Introspection) => ("introspection_endpoint", other),
+            (false, Self::Registration) => ("resource_registration_endpoint", other),
+            (false, Self::Format) => ("token_formats_supported", json!(["biscuit"])),
+            (false, Self::Mixed) => ("interaction_start_modes_supported", json!(["redirect"])),
+            _ => return response,
+        };
+        let mut body: Value = serde_json::from_slice(&response.body).expect("SDK metadata");
+        body[field] = value;
+        response.body = serde_json::to_vec(&body).unwrap();
+        response
+    }
+}
+
+impl Endpoint {
+    pub fn post(&self, path: &str) -> Result<HttpResponse> {
+        self.send(HttpRequest::new("POST", self.url(path)))
+    }
+
+    pub fn client_profile(&self) -> Result<String> {
+        let grant = self.url("/gnap");
+        let profile = discover(self, &grant).map_err(|e| match e {
+            gnap_client::ClientError::Protocol(_) => REFUSED,
+            _ => "client discovery failed",
+        })?;
+        if profile.key_proofs_supported != Some(vec![KeyProofingMethod::Httpsig])
+            || profile.interaction_start_modes_supported
+                != Some(vec![InteractionStartMode::Redirect])
+            || profile.key_rotation_supported != Some(false)
+            || profile.interaction_finish_methods_supported.is_some()
+            || profile.sub_id_formats_supported.is_some()
+            || profile.assertion_formats_supported.is_some()
+            || !profile.extra.is_empty()
+        {
+            return Err(REFUSED);
+        }
+        Ok(grant)
+    }
+
+    pub fn rs_profile(&self) -> Result<RsDiscovery> {
+        let response = self.get(WELL_KNOWN)?;
+        if response.status != 200 || !response.has_json_content_type() {
+            return Err("RS discovery failed");
+        }
+        let profile: RsDiscovery =
+            serde_json::from_slice(&response.body).map_err(|_| "invalid discovery")?;
+        if profile.discovery_url().ok() != Some(self.url(WELL_KNOWN))
+            || profile.grant_request_endpoint != self.url("/gnap")
+            || profile.introspection_endpoint != Some(self.url("/introspect"))
+            || profile
+                .resource_registration_endpoint
+                .as_ref()
+                .is_some_and(|url| url != &self.url("/resources"))
+            || profile.key_proofs_supported != Some(vec![KeyProofingMethod::Httpsig])
+            || profile.token_formats_supported.is_some()
+            || !profile.extra.is_empty()
+        {
+            return Err(REFUSED);
+        }
+        Ok(profile)
+    }
+
+    pub fn posts(&self) -> Result<usize> {
+        let r = self.get("/posts")?;
+        if r.status != 200 {
+            return Err("missing receiver observations");
+        }
+        serde_json::from_slice(&r.body).map_err(|_| "invalid receiver count")
+    }
+
+    fn pending(&self) -> Result<()> {
+        let grant = self.client_profile()?;
+        let key = Ed25519Signer::generate("reader").map_err(|_| "client key")?;
+        let message: GrantRequest = serde_json::from_value(json!({
+            "client":{"key":{"proof":"httpsig","jwk":key.public_jwk().unwrap()}},
+            "access_token":{"access":["documents:read"]},
+            "interact":{"start":["redirect"]}
+        }))
+        .unwrap();
+        let mut session = Session::new(self, &key, &grant);
+        let step = session.start(&message, now()).map_err(|_| "grant failed")?;
+        let redirect = step
+            .response()
+            .interact
+            .as_ref()
+            .and_then(|i| i.redirect.as_deref());
+        if !matches!(step, Step::Pending(_))
+            || !redirect.is_some_and(|url| url.starts_with(&self.url("/interact/")))
+        {
+            return Err("expected redirect interaction");
+        }
+        Ok(())
+    }
+}
+
+pub fn scenarios() -> Result<()> {
+    use Fixture::*;
+    for mode in [
+        Standard,
+        NoRegistration,
+        ClientGrant,
+        ClientProof,
+        RsGrant,
+        Introspection,
+        Registration,
+        Proof,
+        Format,
+        Mixed,
+    ] {
+        let cluster = Cluster::start(|as_config| as_config.fixture = mode)?;
+        let p = &cluster.peers;
+        let a = &p.authority;
+        match mode {
+            Standard | NoRegistration => {
+                let profile = a.rs_profile()?;
+                if profile.grant_request_endpoint != a.client_profile()?
+                    || profile.resource_registration_endpoint.is_some() != (mode == Standard)
+                {
+                    return Err("discovery disagreement");
+                }
+                a.pending()?;
+                check(&p.files)?;
+                let r = p.files.post("/register")?;
+                if mode == Standard {
+                    if r.status != 200 || !r.body.starts_with(b"rsr_") || a.posts()? != 3 {
+                        return Err("advertised registration unavailable");
+                    }
+                } else if r.status != 404 || a.posts()? != 2 || a.post("/resources")?.status != 404
+                {
+                    return Err("unexpected registration");
+                }
+            }
+            ClientGrant | ClientProof => {
+                if a.pending() != Err(REFUSED) || a.posts()? != 0 {
+                    return Err("client discovery control failed");
+                }
+            }
+            _ => {
+                let r = if mode == Registration {
+                    p.files.post("/register")?
+                } else {
+                    p.files.get("/check")?
+                };
+                if r.status != 502 || r.body != REFUSED.as_bytes() || a.posts()? != 0 {
+                    return Err("RS discovery control failed");
+                }
+            }
+        }
+        cluster.shutdown()?;
+    }
+    println!("PASS OPTIONS and RS discovery, optional registration and zero POSTs on mismatch");
+    Ok(())
+}

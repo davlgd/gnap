@@ -148,6 +148,7 @@ impl Cluster {
         let mut files = Process::start(Role::Files)?;
         let mut metadata = Process::start(Role::Metadata)?;
         let peers = Network {
+            fixture: super::discovery::Fixture::Standard,
             authority: authority.public.clone(),
             files: files.public.clone(),
             metadata: metadata.public.clone(),
