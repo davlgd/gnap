@@ -43,7 +43,7 @@ function renderSnapshot(data, timers) {
 }
 
 test('identity is opt-in and consent is explicit without opening grant modification', () => {
-  const nodes = renderSnapshot({state: 'pending', identity_requested: true});
+  const nodes = renderSnapshot({state: 'pending', identity_requested: true, continuation_open: true});
   assert.equal(nodes.get('#identity-consent').hidden, false);
   assert.equal(nodes.get('[data-action="approve"]').disabled, false);
   assert.equal(nodes.get('[data-action="start-identity"]').disabled, false);
@@ -153,6 +153,27 @@ for (const state of ['code_expired', 'code_closed']) {
       assert.equal(nodes.get(`[data-action="${action}"]`).disabled, true, action);
     }
     // A decision may have been recorded just before expiry.
-    assert.equal(nodes.get('[data-action="continue"]').disabled, state === 'code_closed');
+    const button = nodes.get('[data-action="continue"]');
+    assert.equal(button.disabled, state === 'code_closed');
+    assert.equal(button.textContent, state === 'code_closed' ? 'Continuation closed' : 'Poll for the owner’s decision');
   });
 }
+
+test('a pending redirect without continuation cannot offer consent', () => {
+  const view = renderSnapshot({
+    state: 'pending', continuation_open: false, mode: 'multiple',
+    requested_tokens: [{ label: 'reports', rights: ['reports:read'] }],
+  });
+  for (const action of ['approve', 'approve-reports', 'deny', 'continue']) {
+    assert.equal(view.get(`[data-action="${action}"]`).disabled, true, action);
+  }
+  assert.equal(view.get('[data-action="continue"]').textContent, 'Continuation closed');
+  const identity = renderSnapshot({ state: 'pending', continuation_open: false, identity_requested: true });
+  assert.equal(identity.get('#identity-consent').hidden, true);
+  const push = renderSnapshot({
+    state: 'pending', continuation_open: false,
+    push_finish: { expired: false, received: false, delivery: 'waiting_for_consent' },
+  });
+  assert.equal(push.get('#push-finish').hidden, true);
+  assert.equal(push.get('#push-status').textContent, '');
+});

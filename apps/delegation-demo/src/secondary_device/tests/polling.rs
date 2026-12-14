@@ -545,6 +545,15 @@ async fn grant_revocation_clears_both_code_offers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn lost_revocation_then_terminal_refusal_hides_the_code() {
+    check_lost_revocation("start-code").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lost_revocation_then_terminal_refusal_hides_the_redirect() {
+    check_lost_revocation("start").await;
+}
+
+async fn check_lost_revocation(action: &str) {
     // Drop the successful DELETE reply, but pass the AS refusal on retry.
     let (app, router, origin, _) = served_lab(SESSION_LIFETIME, None, now, |router| {
         router.layer(axum::middleware::from_fn(
@@ -561,9 +570,28 @@ async fn lost_revocation_then_terminal_refusal_hides_the_code() {
         ))
     })
     .await;
-    let screen = start(&app, &router, "start-code").await;
-    let id = &screen.session;
+    let session = start_with(&router, &origin, action).await;
+    let id = &session;
     let view = status(&router, &origin, Some(id)).await;
+    assert_eq!(view["state"], "pending");
+    assert_eq!(view["continuation_open"], true);
+    let handle = if action == "start" {
+        view["interaction_uri"]
+            .as_str()
+            .unwrap()
+            .strip_prefix(&format!("{origin}/interact/"))
+            .unwrap()
+            .to_owned()
+    } else {
+        let code = view["user_code_uri"]["code"].as_str().unwrap();
+        app.server.resolve_user_code(code, now()).unwrap()
+    };
+    let grant = app
+        .storage
+        .lookup(GrantSelector::Interaction(&handle))
+        .unwrap()
+        .unwrap()
+        .id;
     tokio::time::sleep(Duration::from_secs(
         view["continuation_wait_seconds"].as_u64().unwrap(),
     ))
@@ -573,7 +601,7 @@ async fn lost_revocation_then_terminal_refusal_hides_the_code() {
     assert!(lost["error"].as_str().unwrap().contains("not confirmed"));
     assert!(
         app.storage
-            .lookup(GrantSelector::Id(screen.grant))
+            .lookup(GrantSelector::Id(grant))
             .unwrap()
             .is_none()
     );
@@ -587,8 +615,11 @@ async fn lost_revocation_then_terminal_refusal_hides_the_code() {
     );
     let view = status(&router, &origin, Some(id)).await;
     assert_eq!(view["continuation_open"], false);
-    assert_eq!(view["state"], "code_closed");
     assert_closed_offer(&view);
+    if action == "start" {
+        return;
+    }
+    assert_eq!(view["state"], "code_closed");
     let (http, refused) = post(&router, &origin, id, "deny").await;
     assert_eq!(http, StatusCode::BAD_REQUEST);
     assert!(
