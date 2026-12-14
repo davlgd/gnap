@@ -17,7 +17,16 @@ function entry(responses) {
     addEventListener() {},
   });
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element()]));
-  const buttons = [...html.matchAll(/<button\b[^>]*>/g)].map(() => element());
+  const buttons = [...html.matchAll(/<button\b[^>]*>/g)].map(([tag]) => {
+    const button = element();
+    const choice = tag.match(/data-choice="([^"]+)"/)?.[1];
+    if (choice) {
+      button.dataset.choice = choice;
+      button.hidden = tag.includes(' hidden');
+      nodes.set(`[data-choice="${choice}"]`, button);
+    }
+    return button;
+  });
   const requests = [];
   const context = {
     document: {
@@ -80,4 +89,26 @@ test('valid lookup, JSON refusal and consent preserve ticket rotation and comple
   assert.match(ui.nodes.get('#result').textContent, /decision is recorded/);
   assert.match(ui.nodes.get('#remaining').textContent, /^2 attempts remain/);
   assert.ok(ui.buttons.every(button => !button.disabled));
+});
+
+test('the consent choices follow the latest code offer', async () => {
+  const ui = entry([
+    ...[true, false, true].map(identity => ({
+      ok: true, json: async () => ({ identity, rights: [{rights: ['folder:read']}] }),
+    })),
+    {ok: true, json: async () => ({complete: true, push: true})},
+  ]);
+  for (const identity of [true, false, true]) {
+    await ui.submit('/code/lookup', {code: 'ABCD2345'});
+    assert.equal(ui.nodes.get('#consent').hidden, false);
+    assert.equal(ui.nodes.get('#identity').hidden, !identity);
+    assert.equal(ui.nodes.get('[data-choice="allow"]').hidden, identity);
+    for (const owner of ['river', 'sky']) {
+      assert.equal(ui.nodes.get(`[data-choice="allow-${owner}"]`).hidden, !identity);
+    }
+    assert.equal(ui.nodes.get('[data-choice="deny"]').hidden, false);
+  }
+  await ui.submit('/code/consent', {choice: 'allow-sky'});
+  assert.match(ui.nodes.get('#result').textContent, /callback/);
+  assert.doesNotMatch(ui.nodes.get('#result').textContent, /poll/);
 });

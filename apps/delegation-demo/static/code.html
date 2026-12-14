@@ -5,9 +5,9 @@
 <h1>Decide a request from another screen</h1>
 <div class="note"><p>You play a fictional resource owner in a public sandbox: there is no account here, and every resource is synthetic. A code finds a request; it doesn't prove who you are. Only enter a code you recognize from your own first screen.</p></div>
 <section class="panel"><form id="lookup" method="post" action="/code/lookup"><label for="code">The eight-symbol code shown on the first screen</label><input id="code" name="code" class="code" maxlength="128" autocomplete="off" autocapitalize="characters" required><div class="actions"><button class="primary">Show the request</button></div></form></section>
-<section id="consent" class="panel" hidden><h2>Requested rights</h2><ul id="rights"></ul><p>None of them writes or deletes anything. Check them before you decide.</p><div class="actions"><button data-choice="allow" class="primary">Allow this exact request</button><button data-choice="deny">Deny</button></div></section>
+<section id="consent" class="panel" hidden><h2>Requested rights</h2><ul id="rights"></ul><p>None of them writes or deletes anything. Check them before you decide.</p><p id="identity" hidden>Approval shares the chosen fictional owner’s identifier and signed identity assertion with the client. The server sends the callback directly.</p><div class="actions"><button data-choice="allow-river" hidden>Allow as River</button><button data-choice="allow-sky" hidden>Allow as Sky</button><button data-choice="allow" class="primary">Allow this exact request</button><button data-choice="deny">Deny</button></div></section>
 <p id="result" role="status"></p><p id="error" class="error" role="alert"></p><p id="remaining" class="hint">__REMAINING__ of five attempts remain in this ten-minute owner session.</p>
-<p class="hint">Attempts are also limited to 60 a minute across the deployment, and reloading doesn't reset your budget. Once you've decided, go back to the first screen and poll there: this page never redirects you to a client.</p>
+<p class="hint">Attempts are also limited to 60 a minute across the deployment, and reloading doesn't reset your budget. Once you've decided, go back to the first screen. This page never redirects you to a client.</p>
 <noscript>This page needs JavaScript to submit the code without putting it in an address.</noscript>
 </main>
 </body></html>

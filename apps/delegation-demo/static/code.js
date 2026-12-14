@@ -21,12 +21,16 @@ async function submit(path, payload) {
     if (data.rights) {
       const list = document.querySelector('#rights'); list.replaceChildren();
       for (const slot of data.rights) { const item = document.createElement('li'); item.textContent = `${slot.label || 'Access token'}: ${(slot.rights || []).join(', ')}`; list.append(item); }
+      const identity = data.identity === true;
+      document.querySelector('#identity').hidden = !identity;
+      for (const choice of ['allow-river', 'allow-sky']) document.querySelector(`[data-choice="${choice}"]`).hidden = !identity;
+      document.querySelector('[data-choice="allow"]').hidden = identity;
       consent.hidden = false;
     }
     if (data.complete) {
       consent.hidden = true;
       document.querySelector('#lookup').hidden = true;
-      document.querySelector('#result').textContent = 'Your decision is recorded. Return to the first screen and poll for the result.';
+      document.querySelector('#result').textContent = data.push ? 'Your decision is recorded. Wait for the callback on the first screen.' : 'Your decision is recorded. Return to the first screen and poll for the result.';
     }
   } catch (e) { consent.hidden = true; document.querySelector('#error').textContent = e.message; }
   finally { busy = false; for (const button of document.querySelectorAll('button')) button.disabled = false; }

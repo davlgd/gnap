@@ -21,7 +21,8 @@ function render(data) {
   error.textContent = '';
   if (identityExpiryTimer !== undefined) clearTimeout(identityExpiryTimer);
   if (statusTimer !== undefined) clearTimeout(statusTimer);
-  const push = data.push_finish;
+  const revoked = data.state === 'grant_revoked';
+  const push = revoked ? null : data.push_finish;
   document.querySelector('#push-finish').hidden = !push;
   document.querySelector('#push-status').textContent = !push ? '' : push.received
     ? `The client validated the HTTP callback. Sender delivery status: ${push.delivery}.`
@@ -30,10 +31,10 @@ function render(data) {
     : `Waiting for a valid callback. Sender delivery status: ${push.delivery}. An uncertain delivery does not undo consent or prove that the callback was lost.`;
   document.querySelector('#state').textContent = data.state || 'unknown';
   document.querySelector('#state').dataset.state = data.state || 'unknown';
-  document.querySelector('#identity-consent').hidden = !data.identity_requested;
+  document.querySelector('#identity-consent').hidden = revoked || !data.identity_requested;
   const identityLive = data.identity?.status === 'verified' && data.identity.expires_at * 1000 > Date.now();
   document.querySelector('#identity').textContent = identityLive
-    ? `Fictional identity ${data.identity.subject}, stated by ${data.identity.issuer} through ${data.identity.as_endpoint}. Assertion expires at ${new Date(data.identity.expires_at * 1000).toISOString()}. Not a login or a resource token.`
+    ? `Fictional identity ${['River', 'Sky'].includes(data.identity.owner) ? data.identity.owner + ' · ' : ''}${data.identity.subject}, stated by ${data.identity.issuer} through ${data.identity.as_endpoint}. Assertion expires at ${new Date(data.identity.expires_at * 1000).toISOString()}. Not a login or a resource token.`
     : data.identity_requested ? 'No currently verified identity. Consent, a bound callback and signed continuation are required; expired assertions are not displayed.' : 'Identity was not requested.';
   const slots = (data.requested_tokens || []).map(t => `${t.label || 'token'}: ${(t.rights || []).join(', ')}`);
   document.querySelector('#requested-rights').textContent = (data.mode === 'multiple' || slots.length > 1 ? slots.join(' | ') : (data.requested_rights || []).join(', ')) || 'Start a request to choose rights.';
@@ -44,13 +45,13 @@ function render(data) {
   for (const event of data.events || []) { const item = document.createElement('li'); item.textContent = event; events.append(item); }
   renderTrace(data.trace);
   document.querySelector('#resource').textContent = data.folder ? JSON.stringify(data.folder, null, 2) : 'No resource has been read with the current token.';
-  const codes = Boolean(data.user_code_uri);
+  const codes = Boolean(data.user_code_uri || data.user_code);
   document.querySelector('#device-code').hidden = !codes;
-  document.querySelector('#code-uri').textContent = data.user_code_uri?.uri || '';
-  document.querySelector('#user-code').textContent = data.user_code_uri?.code || '';
+  document.querySelector('#code-uri').textContent = data.user_code_uri?.uri || (data.user_code ? location.origin + '/code' : '');
+  document.querySelector('#user-code').textContent = data.user_code_uri?.code || data.user_code || '';
   const wait = data.continuation_wait_seconds || 0;
-  const continuable = data.continuation_open && (['ready', 'approved', 'revoked'].includes(data.state) || (codes && data.state === 'pending'));
-  document.querySelector('[data-action="continue"]').textContent = continuable && wait > 0 ? `Continue in ${wait}s` : data.state === 'approved' ? 'Poll without reissuing tokens' : codes ? 'Poll for the owner’s decision' : 'Continue after callback';
+  const continuable = data.continuation_open && (['ready', 'approved', 'revoked'].includes(data.state) || (codes && !push && data.state === 'pending'));
+  document.querySelector('[data-action="continue"]').textContent = continuable && wait > 0 ? `Continue in ${wait}s` : data.state === 'approved' ? 'Poll without reissuing tokens' : codes && !push ? 'Poll for the owner’s decision' : 'Continue after callback';
   const changeable = ['approved', 'revoked'].includes(data.state) && data.continuation_open && wait === 0;
   // Cancellation also applies before approval; unlike changing rights, it only needs live continuation and an elapsed wait.
   const lot = data.mode === 'multiple';
@@ -229,7 +230,7 @@ function chosenProof() {
 // While an action runs, every command stays locked, whatever the choice.
 function lockHttpsigOnly() {
   if (busy) return;
-  for (const action of ['start-identity', 'start-push']) {
+  for (const action of ['start-identity', 'start-push', 'start-push-code', 'start-push-user-code']) {
     document.querySelector(`[data-action="${action}"]`).disabled = !lastStartable || chosenProof() !== 'httpsig';
   }
 }

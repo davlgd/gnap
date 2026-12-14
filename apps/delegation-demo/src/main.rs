@@ -56,6 +56,7 @@ struct ConsentRegistry {
     grants: HashMap<GrantId, Consent>,
 }
 struct Consent {
+    owner: identity::Owner,
     decided_at: u64,
     request: GrantRequest,
     interaction_reference: Option<String>,
@@ -590,6 +591,7 @@ impl Policy for ConsentPolicy {
                             decision,
                             request,
                             choice.decided_at,
+                            choice.owner,
                             choices.identity.as_deref(),
                         )
                     }
@@ -933,6 +935,7 @@ fn consent_complete_choice(
     choices.grants.insert(
         grant,
         Consent {
+            owner: identity::Owner::River,
             decided_at: now(),
             request: snapshot.aggregate.record.request,
             interaction_reference: Some(callback.interact_ref),
@@ -969,6 +972,12 @@ fn fresh_second(last: u64, clock: impl Fn() -> u64, budget: Duration) -> Option<
 fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
     let push_finish = push_finish::view(session.push.as_ref());
     let (user_code, user_code_uri) = match &session.code {
+        _ if session.push.is_some()
+            && (push_finish["expired"] == true
+                || push_finish["delivery"] != "waiting_for_consent") =>
+        {
+            (None, None)
+        }
         Some(secondary_device::Offer::Code(code)) => (Some(code), None),
         Some(secondary_device::Offer::WithUri(pair)) => (None, Some(pair)),
         None => (None, None),
@@ -1092,7 +1101,8 @@ fn run_worker(
         };
         let result = (|| -> Result<Value, String> {
             if multiple::is_start(&command.action) {
-                let identity = if command.action == "start-identity" {
+                let device_push = secondary_device::with_identity(&command.action);
+                let identity = if command.action == "start-identity" || device_push {
                     Some(decisions.lock().unwrap().identity.clone().ok_or("Identity assertions require this demo's HTTPS origin; local HTTP flows remain available")?)
                 } else {
                     None
@@ -1156,7 +1166,7 @@ fn run_worker(
                     .map_err(|_| "Demo busy: retry later")?;
                 }
                 let code_mode = secondary_device::start_mode(&command.action);
-                let push = if command.action == "start-push" {
+                let push = if command.action == "start-push" || device_push {
                     Some(
                         decisions
                             .lock()
@@ -1170,8 +1180,13 @@ fn run_worker(
                 let trace = trace::SharedTrace::default();
                 let recording = trace::Recording::new(&transport, origin.clone(), trace.clone());
                 let mut client = if let Some(start) = code_mode {
-                    Session::new(recording, key.clone(), format!("{origin}/gnap"))
-                        .supporting(&[start])
+                    let session = Session::new(recording, key.clone(), format!("{origin}/gnap"))
+                        .supporting(&[start]);
+                    if device_push {
+                        session.with_finish_timeout(FINISH_TIMEOUT)
+                    } else {
+                        session
+                    }
                 } else {
                     client_session(recording, key.clone(), &origin)
                 };
@@ -1184,10 +1199,10 @@ fn run_worker(
                     multiple::Mode::Single => json!({"access": [&references.both]}),
                     multiple::Mode::Multiple => multiple::lot(&references, true),
                 };
-                let interact = if let Some(start) = code_mode {
+                let interact = if let Some(push) = &push {
+                    json!({"start":[code_mode.unwrap_or("redirect")], "finish":{"method":"push", "hash_method":"sha-256", "uri":push.uri, "nonce":fresh_nonce().map_err(|_| "Interaction randomness unavailable")?}})
+                } else if let Some(start) = code_mode {
                     json!({"start":[start]})
-                } else if let Some(push) = &push {
-                    json!({"start":["redirect"], "finish":{"method":"push", "uri":push.uri, "nonce":fresh_nonce().map_err(|_| "Interaction randomness unavailable")?}})
                 } else {
                     json!({"start": ["redirect"], "finish": {"method":"redirect", "uri":format!("{origin}/callback"), "nonce":fresh_nonce().map_err(|e| e.to_string())?}})
                 };
@@ -1256,7 +1271,11 @@ fn run_worker(
                         code,
                         born,
                         operations: 0,
-                        state: "pending",
+                        state: if device_push {
+                            "awaiting_push"
+                        } else {
+                            "pending"
+                        },
                         events: vec![
                             "Signed POST /gnap over HTTP: AS requests explicit consent.".into(),
                         ],
@@ -1844,7 +1863,10 @@ async fn action(
                 .into_response();
         }
     };
-    if proof.jose().is_some() && matches!(action, "start-identity" | "start-push") {
+    if proof.jose().is_some()
+        && (matches!(action, "start-identity" | "start-push")
+            || secondary_device::with_identity(action))
+    {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({"error":"Identity disclosure and push finish use HTTP message signatures in this lab"})),

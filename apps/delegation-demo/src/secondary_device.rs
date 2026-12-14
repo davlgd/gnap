@@ -1,5 +1,5 @@
 //! A separate browser locates a synthetic grant and explicitly decides it.
-//! This is a no-finish polling consumer, not authenticated owner identity or C2.
+//! A code locates a grant. Neither polling nor push authenticates the owner.
 use super::*;
 use gnap_types::interact::{InteractResponse, UserCodeUri};
 
@@ -7,10 +7,14 @@ use gnap_types::interact::{InteractResponse, UserCodeUri};
 /// client knows the entry address in advance (§§4.1.2–4.1.3).
 pub(super) fn start_mode(action: &str) -> Option<&'static str> {
     match action {
-        "start-user-code" => Some("user_code"),
-        "start-code" => Some("user_code_uri"),
+        "start-user-code" | "start-push-user-code" => Some("user_code"),
+        "start-code" | "start-push-code" => Some("user_code_uri"),
         _ => None,
     }
+}
+
+pub(super) fn with_identity(action: &str) -> bool {
+    matches!(action, "start-push-code" | "start-push-user-code")
 }
 
 pub(super) enum Offer {
@@ -267,13 +271,21 @@ fn submitted(app: &App, path: &str, headers: &HeaderMap, body: &[u8]) -> Respons
             return invalid();
         };
         let record = snapshot.aggregate.record;
-        // This entry page deliberately serves only polling requests. It never
-        // sends a second browser to the first browser's callback endpoint.
-        if record
-            .request
-            .interact
-            .as_ref()
-            .is_none_or(|i| i.finish.is_some())
+        let push = push_finish::is_device(&record.request);
+        if push
+            && !app.decisions.lock().is_ok_and(|choices| {
+                push_finish::open_device(&record.request, &choices.push, snapshot.id)
+            })
+        {
+            return invalid();
+        }
+        // The second screen never follows a redirect intended for the client.
+        if !push
+            && record
+                .request
+                .interact
+                .as_ref()
+                .is_none_or(|i| i.finish.is_some())
         {
             return invalid();
         }
@@ -289,24 +301,40 @@ fn submitted(app: &App, path: &str, headers: &HeaderMap, body: &[u8]) -> Respons
             request: record.request,
             as_nonce: record.as_nonce,
         });
-        Json(json!({"rights":rights, "ticket":owner.ticket, "remaining":remaining})).into_response()
+        Json(json!({"identity":push,"rights":rights, "ticket":owner.ticket, "remaining":remaining}))
+            .into_response()
     } else {
-        let choice = match (input.code, input.choice.as_deref()) {
-            (None, Some("allow")) => multiple::Choice::All,
-            (None, Some("deny")) => multiple::Choice::Denied,
-            _ => return invalid(),
-        };
         let Some(pending) = owner.pending.take() else {
             return invalid();
         };
-        if complete(app, pending, choice).is_err() {
+        let push = push_finish::is_device(&pending.request);
+        let (choice, subject) = match (input.code, input.choice.as_deref(), push) {
+            (None, Some("allow"), false) | (None, Some("allow-river"), true) => {
+                (multiple::Choice::All, identity::Owner::River)
+            }
+            (None, Some("allow-sky"), true) => (multiple::Choice::All, identity::Owner::Sky),
+            (None, Some("deny"), _) => (multiple::Choice::Denied, identity::Owner::River),
+            _ => return invalid(),
+        };
+        let client = pending.request.client.as_reference().map(str::to_owned);
+        if decide(app, pending, choice, subject).is_err() {
             return invalid();
         }
-        Json(json!({"complete":true, "remaining":remaining, "ticket":owner.ticket})).into_response()
+        drop(entries);
+        if push && let Some(client) = client {
+            push_finish::kick(app, &client);
+        }
+        Json(json!({"complete":true, "push":push, "remaining":remaining, "ticket":ticket}))
+            .into_response()
     }
 }
 
-fn complete(app: &App, pending: Pending, allowed: multiple::Choice) -> Result<(), ()> {
+fn decide(
+    app: &App,
+    pending: Pending,
+    allowed: multiple::Choice,
+    owner: identity::Owner,
+) -> Result<(), ()> {
     let snapshot = app
         .storage
         .lookup(GrantSelector::Interaction(&pending.handle))
@@ -325,12 +353,22 @@ fn complete(app: &App, pending: Pending, allowed: multiple::Choice) -> Result<()
     // can take a snapshot meanwhile, but its policy cannot observe completion
     // without the corresponding choice. A CAS failure inserts no decision.
     let mut choices = app.decisions.lock().map_err(|_| ())?;
-    if !matches!(
+    let interaction_reference = if push_finish::is_device(&pending.request) {
+        Some(push_finish::complete_device(
+            app,
+            pending.id,
+            &pending.request,
+            &pending.handle,
+            &mut choices,
+        )?)
+    } else if matches!(
         app.server.complete_interaction(&pending.handle, now()),
         Ok(Finish::SendTheUserBack)
     ) {
+        None
+    } else {
         return Err(());
-    }
+    };
     #[cfg(test)]
     if let Some(pause) = app.code_completion_hook.as_deref() {
         pause();
@@ -340,7 +378,8 @@ fn complete(app: &App, pending: Pending, allowed: multiple::Choice) -> Result<()
         Consent {
             decided_at: now(),
             request: pending.request,
-            interaction_reference: None,
+            interaction_reference,
+            owner,
             as_nonce: pending.as_nonce,
             allowed,
         },
