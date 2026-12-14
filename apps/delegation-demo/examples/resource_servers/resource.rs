@@ -15,6 +15,7 @@ pub struct Service<'a> {
     role: Role,
     signer: Ed25519Signer,
     seen: RefCell<HashSet<String>>,
+    reference: RefCell<Option<String>>,
 }
 
 impl<'a> Service<'a> {
@@ -24,6 +25,7 @@ impl<'a> Service<'a> {
             role,
             signer,
             seen: Default::default(),
+            reference: Default::default(),
         }
     }
 
@@ -57,7 +59,16 @@ impl<'a> Service<'a> {
             Ok(_) => reply(204, b""),
             Err(AuthorizationError::Unavailable) => reply(503, b""),
             Err(AuthorizationError::Denied) if insufficient.get() => reply(403, b""),
-            Err(AuthorizationError::Denied) => reply(401, b""),
+            Err(AuthorizationError::Denied) => {
+                let detailed = super::settings().detailed
+                    && self.role == Role::Files
+                    && request.method == "GET"
+                    && request.header_value("authorization").is_none();
+                super::journey::challenge(
+                    self.peers,
+                    self.reference.borrow().as_deref().filter(|_| detailed),
+                )
+            }
         }
     }
 
@@ -69,12 +80,12 @@ impl<'a> Service<'a> {
         if request.method == "POST"
             && let Some(path) = request.url.strip_prefix(&own.origin())
         {
-            return super::registration::register(
-                &self.peers.authority,
-                self.role,
-                &self.signer,
-                path,
-            );
+            let response =
+                super::registration::register(&self.peers.authority, self.role, &self.signer, path);
+            if response.status == 200 {
+                *self.reference.borrow_mut() = String::from_utf8(response.body.clone()).ok();
+            }
+            return response;
         }
         if request.method != "GET" || request.url != own.url("/check") {
             return reply(404, b"");

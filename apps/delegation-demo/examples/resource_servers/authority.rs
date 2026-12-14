@@ -77,6 +77,7 @@ pub struct Server<'a> {
     nonces: MemoryStorage,
     sets: Rc<MemoryResourceSetStore>,
     posts: Cell<usize>,
+    headers: super::journey::Headers,
     observations: super::access::Observations,
 }
 
@@ -154,12 +155,17 @@ impl<'a> Server<'a> {
             nonces: MemoryStorage::new(),
             sets,
             posts: Cell::new(0),
+            headers: Default::default(),
             observations: Default::default(),
         }
     }
 
     pub fn handle(&self, request: HttpRequest) -> HttpResponse {
         let a = &self.peers.authority;
+        self.headers.observe(self.peers, &request);
+        if request.method == "GET" && request.url == a.url("/headers") {
+            return self.headers.report();
+        }
         if request.method == "POST"
             || request.header_value("authorization").is_some()
             || request.header_value("signature").is_some()

@@ -110,10 +110,19 @@ impl Network {
         status: u16,
         answer: Answer,
     ) -> Result<()> {
+        let posts = self.authority.posts()?;
         let before = self.authority.observation()?.0;
         let r = rs.send(request)?;
-        if self.authority.observation()? != (before + 1, Some(answer)) {
+        if self.authority.posts()? != posts + 1
+            || self.authority.observation()? != (before + 1, Some(answer))
+        {
             return Err("unexpected introspection evidence");
+        }
+        if !r
+            .header_values("www-authenticate")
+            .eq((status == 401).then_some("GNAP"))
+        {
+            return Err("unexpected challenge on protected request");
         }
         if r.status != status
             || r.body
@@ -155,7 +164,7 @@ pub fn scenarios() -> Result<()> {
         .ok_or("no management")?
         .access_token
         .value;
-    for non_access in [&grant.continuation, manage] {
+    for non_access in [&grant.continuation.access_token.value, manage] {
         p.expect(&rs, rs.signed(&key, non_access)?, 401, Inactive)?;
     }
     for (answer, status) in [

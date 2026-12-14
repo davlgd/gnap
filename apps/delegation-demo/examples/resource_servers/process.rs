@@ -193,6 +193,7 @@ impl Cluster {
         };
         cluster.configure(|s| {
             s.files_offline = false;
+            s.detailed = false;
             s.answer = super::access::Answer::Active;
         })?;
         Ok(cluster)

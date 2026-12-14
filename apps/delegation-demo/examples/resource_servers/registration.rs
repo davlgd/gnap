@@ -115,7 +115,7 @@ pub fn message(key: &Ed25519Signer, reference: &str) -> GrantRequest {
 
 pub struct Grant<'k> {
     pub session: Session<Endpoint, &'k Ed25519Signer>,
-    pub continuation: gnap_types::token::TokenValue,
+    pub continuation: gnap_types::message::Continue,
 }
 
 impl Cluster {
@@ -125,11 +125,23 @@ impl Cluster {
         reference: &str,
         role: Role,
     ) -> Result<Grant<'k>> {
+        self.approve(key, reference, role, None)
+    }
+    pub fn approve<'k>(
+        &mut self,
+        key: &'k Ed25519Signer,
+        reference: &str,
+        role: Role,
+        challenge: Option<&gnap_client::challenge::ResourceChallenge>,
+    ) -> Result<Grant<'k>> {
         let a = self.peers.authority.clone();
         let mut session = Session::new(a.clone(), key, a.client_profile()?);
-        let pending = session
-            .start(&message(key, reference), now())
-            .map_err(|_| "grant failed")?;
+        let request = message(key, reference);
+        let pending = match challenge {
+            Some(parsed) => session.start_from_challenge(parsed, &request, now()),
+            None => session.start(&request, now()),
+        }
+        .map_err(|_| "grant failed")?;
         if !matches!(pending, Step::Pending(_)) || session.usable_tokens(now()).is_some() {
             return Err("expected pending grant");
         }
@@ -155,9 +167,10 @@ impl Cluster {
             .r#continue
             .as_ref()
             .ok_or("expected open grant")?
-            .access_token
-            .value
             .clone();
+        if continuation.uri != a.url("/continue") {
+            return Err("unexpected approved continuation");
+        }
         let tokens = session.usable_tokens(now()).ok_or("missing token")?;
         if tokens.len() != 1
             || tokens[0].access

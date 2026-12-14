@@ -2,6 +2,7 @@
 mod access;
 mod authority;
 mod discovery;
+mod journey;
 mod process;
 mod registration;
 mod resource;
@@ -67,11 +68,13 @@ impl Network {
 struct Settings {
     instant: u64,
     files_offline: bool,
+    detailed: bool,
     answer: access::Answer,
 }
 static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     instant: 1000,
     files_offline: false,
+    detailed: false,
     answer: access::Answer::Active,
 });
 fn settings() -> Settings {
@@ -129,7 +132,8 @@ fn scenarios() -> Result<()> {
     println!("PASS certificate isolation, failed startup, unavailable AS and shutdown");
     discovery::scenarios()?;
     registration::scenarios()?;
-    access::scenarios()
+    access::scenarios()?;
+    journey::scenarios()
 }
 
 fn main() -> Result<()> {
