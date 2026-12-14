@@ -1,5 +1,6 @@
 """Exercise the offline comparison on isolated copies of the real inputs."""
 
+from contextlib import contextmanager
 import csv
 import json
 from pathlib import Path
@@ -29,6 +30,15 @@ class RegistryTests(unittest.TestCase):
         shutil.copyfile(self.original / "conformance" / self.lock.name, self.lock)
         self.enterContext(patch.object(registry, "ROOT", self.root))
         self.enterContext(patch.object(registry.generate_registry, "CSV_DIR", self.csv))
+
+    @contextmanager
+    def restore(self, *paths):
+        originals = {path: path.read_bytes() for path in paths}
+        try:
+            yield
+        finally:
+            for path, data in originals.items():
+                path.write_bytes(data)
 
     def pin_test_copy(self, source, doc):
         doc.write(source, encoding="utf-8")
@@ -60,13 +70,12 @@ class RegistryTests(unittest.TestCase):
         names = sorted(self.csv.glob("*.csv"))
         self.assertEqual(len(names), 23)
         for path in names:
-            with self.subTest(name=path.name):
+            with self.subTest(name=path.name), self.restore(path):
                 rows = self.read(path.name)
                 rows[1][0] += " "
                 self.write(path.name, rows)
                 with self.assertRaisesRegex(ValueError, f"{path.name}:2: unexpected"):
                     registry.check()
-                shutil.copyfile(self.original / "registries" / path.name, path)
 
     def test_same_name_and_distinct_types_are_separate_records(self):
         name = "gnap-key-proofing-methods.csv"
@@ -179,15 +188,13 @@ class RegistryTests(unittest.TestCase):
     def test_xml_supplies_both_the_table_and_the_additional_definition(self):
         for number, path in [(9635, ".//table[@pn='table-1']/tbody/tr/td[2]"),
                              (9767, ".//section[@pn='section-5.2']/dl/dd[2]")]:
-            with self.subTest(number=number):
-                source = self.sources / f"rfc{number}.xml"
+            source = self.sources / f"rfc{number}.xml"
+            with self.subTest(number=number), self.restore(source, self.lock):
                 doc = ET.parse(source)
                 doc.find(path).text = "new type"
                 self.pin_test_copy(source, doc)
                 with self.assertRaisesRegex(ValueError, f"missing .*'new type'.*RFC {number} §"):
                     registry.check()
-                shutil.copyfile(self.original / "conformance" / "sources" / source.name, source)
-                shutil.copyfile(self.original / "conformance" / self.lock.name, self.lock)
 
     def test_a_missing_xml_table_is_a_failure(self):
         source = self.sources / "rfc9767.xml"
@@ -199,12 +206,11 @@ class RegistryTests(unittest.TestCase):
 
     def test_digest_checked_before_parsing_either_document(self):
         for name in ("rfc9635.xml", "rfc9767.xml"):
-            with self.subTest(name=name):
-                source = self.sources / name
+            source = self.sources / name
+            with self.subTest(name=name), self.restore(source):
                 source.write_text("invalid XML", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, f"Source hash mismatch: .*{name}"):
                     registry.check()
-                shutil.copyfile(self.original / "conformance" / "sources" / name, source)
 
     def test_only_the_two_iana_citation_styles_are_equivalent(self):
         flags = "gnap-access-token-flags.csv"
@@ -298,8 +304,8 @@ class RegistryTests(unittest.TestCase):
             (9767, addition + "/dl/dt", lambda term: setattr(term, "text", "Unknown:"),
              "§5.2: expected fields"),
         ]:
-            with self.subTest(number=number, path=path, reason=reason):
-                source = self.sources / f"rfc{number}.xml"
+            source = self.sources / f"rfc{number}.xml"
+            with self.subTest(number=number, path=path, reason=reason), self.restore(source, self.lock):
                 original = self.original / "conformance" / "sources" / source.name
                 doc = ET.parse(original)
                 node = doc.find(path)
@@ -308,8 +314,6 @@ class RegistryTests(unittest.TestCase):
                 self.pin_test_copy(source, doc)
                 with self.assertRaisesRegex(ValueError, reason):
                     registry.check()
-                shutil.copyfile(original, source)
-                shutil.copyfile(self.original / "conformance" / self.lock.name, self.lock)
 
     def test_duplicate_addition_to_an_existing_registry(self):
         # Give two registrations in separate RFCs the same external citation.
