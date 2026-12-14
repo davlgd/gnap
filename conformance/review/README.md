@@ -43,7 +43,7 @@ Filter the index by `historical_assessment`. The 23 former Review entries now ha
 
 The two continuation gaps have checks on the actual server path. For a signed POST before the wait expires, `wait-order` requires `too_fast`. With a current credential at the pending deadline it expects `invalid_interaction` for a wrong reference, then accepts a valid one. After approval, `wait-reference` checks `too_many_attempts`. Check [lost replies and credential replacement](145-cases.tsv).
 
-The [web client](../../docs/web-redirection.md) sends string starts. The model also accepts an object with a string `mode`. Proof objects use `method`. The application owns native launch. A changed grant can require fresh consent even before the previous callback arrives. In this case the AS invalidates the old handle, callback and reference before issuing the next offer.
+The [web client](../../docs/web-redirection.md) sends string starts. The model also accepts an object with a string `mode`. Proof objects use `method`. The application owns native launch. A changed grant can require fresh consent even before the previous callback arrives. After the new offer, the client rejects the old callback and the AS rejects the old handle and reference.
 
 The [device flow](../../docs/secondary-device-interaction.md) checks two starts with push. Applications own delivery and owner authentication. The lab has no account history for the recommended update timestamp. The [subject guide](../../docs/subject-assertions.md) explains the separate checks for trusted assertions and approved claims.
 
