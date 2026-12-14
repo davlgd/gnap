@@ -1,6 +1,9 @@
 """Check attribution and exact output before accepting a peer result."""
 
+import contextlib
+import io
 import json
+import tempfile
 from pathlib import Path
 import sys
 import unittest
@@ -12,18 +15,16 @@ from tools import peer_evidence as peers
 
 class PeerEvidenceTests(unittest.TestCase):
     def setUp(self):
-        env = patch.object(peers, "environment", return_value={"os": "test"})
-        env.start()
-        self.addCleanup(env.stop)
+        self.env = {"os": "test"}
         self.name = "c1-rust-client"
         self.sha = "a" * 40
-        self.report = peers.record(self.name, self.sha, "passed")
-        self.assertTrue(peers.verify(self.report, self.name, self.sha))
+        self.report = peers.record(self.name, self.sha, "passed", self.env)
+        self.assertTrue(peers.verify(self.report, self.name, self.sha, self.env))
         self.assertEqual(len(self.report["observed"]), 7)
 
     def rejected(self):
         with self.assertRaisesRegex(ValueError, "differs"):
-            peers.verify(self.report, self.name, self.sha)
+            peers.verify(self.report, self.name, self.sha, self.env)
 
     def test_role_swap(self):
         roles = self.report["peers"]
@@ -52,10 +53,25 @@ class PeerEvidenceTests(unittest.TestCase):
 
     def test_non_success_is_not_evidence(self):
         for status in ("unsupported", "unavailable", "failed", "mismatch"):
-            record = peers.record(self.name, self.sha, status)
+            record = peers.record(self.name, self.sha, status, self.env)
             self.assertEqual(record["outcome"], status)
-            self.assertFalse(peers.verify(record, self.name, self.sha))
+            self.assertFalse(peers.verify(record, self.name, self.sha, self.env))
             self.assertEqual(record["observed"], [])
+
+    def test_missing_tool_reports_unavailable(self):
+        output = io.StringIO()
+        with (tempfile.TemporaryDirectory() as empty,
+              patch.dict("os.environ", {"PATH": empty}),
+              patch.object(peers, "checkout", return_value=self.sha),
+              patch.object(sys, "argv", ["peer_evidence.py", self.name]),
+              contextlib.redirect_stdout(output)):
+            self.assertEqual(peers.main(), 1)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["outcome"], "unavailable")
+        self.assertIsNone(report["environment"]["node"])
+        self.assertEqual(report["observed"], [])
+        with self.assertRaisesRegex(ValueError, "required tool"):
+            peers.verify(self.report, self.name, self.sha, report["environment"])
 
     @patch.object(peers.subprocess, "run")
     def test_transcript_and_exit_status(self, run):

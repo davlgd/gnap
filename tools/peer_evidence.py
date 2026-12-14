@@ -68,9 +68,12 @@ def checkout():
 
 def environment():
     def version(program):
-        return subprocess.check_output(
-            (program, "--version"), cwd=ROOT, stderr=subprocess.DEVNULL, text=True
-        ).strip()
+        try:
+            return subprocess.check_output(
+                (program, "--version"), cwd=ROOT, stderr=subprocess.DEVNULL, text=True
+            ).strip() or None
+        except (OSError, subprocess.SubprocessError):
+            return None
 
     return {"os": platform.system(), "arch": platform.machine(), "python": platform.python_version(),
             "node": version("node"), "rust": version("rustc"), "cargo": version("cargo")}
@@ -96,13 +99,13 @@ def replay(name):
     return "passed"
 
 
-def record(name, revision, outcome):
+def record(name, revision, outcome, env):
     suite = SUITES[name]
     return {
         "schema": "gnap-peer/1", "comparison": name,
         "peers": {role: {"implementation": impl, "owner": "davlgd/gnap", "revision": revision}
                   for role, impl in suite.roles.items()},
-        "environment": environment(), "boundary": suite.boundary, "policy": suite.policy,
+        "environment": env, "boundary": suite.boundary, "policy": suite.policy,
         "inputs": "project synthetic fixtures, ephemeral keys", "command": list(suite.command),
         "expected": list(suite.cases), "outcome": outcome,
         "observed": list(suite.cases) if outcome == "passed" else [],
@@ -118,13 +121,15 @@ def unique_fields(pairs):
     return result
 
 
-def verify(report, name, revision):
+def verify(report, name, revision, env):
     if not isinstance(report, dict):
         raise ValueError("expected a peer report")
     outcome = report.get("outcome")
     if outcome not in ("passed", "failed", "unsupported", "unavailable", "mismatch"):
         raise ValueError("unknown outcome")
-    reference = record(name, revision, outcome)
+    if None in env.values() and outcome != "unavailable":
+        raise ValueError("required tool unavailable")
+    reference = record(name, revision, outcome, env)
     if report != reference:
         raise ValueError("report differs from the selected comparison or environment")
     return outcome == "passed"
@@ -136,13 +141,15 @@ def main():
     parser.add_argument("--verify", action="store_true", help="check a report on stdin")
     args = parser.parse_args()
     revision = checkout()
+    env = environment()
     if args.verify:
         report = json.load(sys.stdin, object_pairs_hook=unique_fields)
     else:
-        report = record(args.comparison, revision, replay(args.comparison))
+        outcome = "unavailable" if None in env.values() else replay(args.comparison)
+        report = record(args.comparison, revision, outcome, env)
     if checkout() != revision:
         raise ValueError("checkout changed during the comparison")
-    passed = verify(report, args.comparison, revision)
+    passed = verify(report, args.comparison, revision, env)
     if not args.verify:
         print(json.dumps(report, sort_keys=True))
     return 0 if passed else 1
