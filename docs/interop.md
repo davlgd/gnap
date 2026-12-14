@@ -1,0 +1,37 @@
+# Compare GNAP implementations
+
+Run the [matrix](../tools/peer_matrix.py) on a committed checkout with the [verification tools](verification.md#applications). Use the Node.js version in [mise.toml](../mise.toml), OpenSSL 3 or later and the Rust toolchain for the applications. Keep the report outside the repository. The command starts temporary local processes and needs permission to listen on loopback.
+
+```bash
+report=$(mktemp)
+python3 -B tools/peer_matrix.py > "$report"
+python3 -B tools/peer_matrix.py --verify < "$report"
+```
+
+Check both exit codes. CI prints the report when the runner produces one, even if a comparison fails. Verification checks consistency with the checkout and tool versions. It cannot authenticate execution. The `revision` field identifies the checkout. On a pull request, check the tested merge revision before comparing it with your branch. Each [peer record](verification.md#record-a-peer-comparison) includes the command, role owners and revisions, environment, policy and synthetic inputs.
+
+## What each direction checks
+
+This project maintains every implementation in the table. Node.js peers use independent implementations with built-in cryptography. The Rust roles share the SDK. A passing row means that all its listed checks agreed in this run.
+
+| Sender or client | Receiver or service | Observations |
+| --- | --- | --- |
+| Rust client | Node.js AS | [Seven C.1 exchanges](verification.md#local-web-redirection-peer) across two owners and two issuers |
+| Node.js client | Rust AS | [C.1 approval and denial](web-redirection.md#check-the-rust-as-with-a-nodejs-client) with pinned identity |
+| Rust AS | Node.js push receiver | [Four C.2 outcomes](secondary-device-interaction.md#check-a-separate-push-receiver) over pipes, without polling |
+| Node.js Files | Rust AS, client and Metadata | [Eight stages](resource-server-sdk.md#compare-files-with-the-node-peer) from discovery to a downstream read |
+| Node.js signer | Rust verifier | [Six combinations](jose-interop.md#nodejs-signs-and-rust-verifies) with grant and rotation |
+| Rust signer | Node.js verifier | [Six combinations](jose-interop.md#rust-signs-and-nodejs-verifies) with ordinary and linked proofs |
+| Rust client | Rust file service | [Two HTTP process tests](support-matrix.md#biscuit-file-decisions) for rights, retirement and outage |
+
+The matrix keeps observed disagreements separate from unavailable tools and missing reports. A tool failure or mismatch affects every direction in that comparison. A failed comparison contributes no passing checks. Removing a direction invalidates the matrix even if its reverse passed. A successful local run leaves the comparisons in `unverified` open. See [optional mechanisms](optional-profiles.md) for the capabilities the examples omit.
+
+## Third-party coverage
+
+We considered [SUNET Auth Server](https://github.com/SUNET/sunet-auth-server/blob/f5ced9adde1de68af06b08f454bc61e2173c1875/README.md) as a separate AS. Its documented flow issues JWT access tokens. Our C.1 and C.2 peers request identity alone with pinned assertions. We have no agreed fixture for this combination or authorized endpoint for a live exchange. We reviewed the documentation only.
+
+The Rust client needs a separate C.2 AS. Rust Files needs an independent AS for registration, introspection and derivation. No third-party verifier has checked our Biscuit file policy or JOSE rotation fixtures. These gaps limit any claim of interoperability beyond the project.
+
+To try a separate C.1 AS, use the [pipe contract](../crates/gnap-client/examples/c1_peer.mjs) with the [Rust driver](../crates/gnap-client/examples/c1_peer.rs). Send the two public issuer keys as a JSON array on the first line. Answer each subsequent JSON line with one line. The driver sends the initial request, simulated decision and continuation in order.
+
+Keep the method, URL, headers and body bytes unchanged. Return the redirect URI for the decision and a status and JSON body for each POST. Preserve the seven cases and their expected outcomes. Record the external revision and owner separately. Follow the [fixture sharing rules](verification.md#record-a-peer-comparison) before sharing any inputs or results.

@@ -57,7 +57,9 @@ This project maintains both sides. The peer accepts one signature serialization 
 
 ### Record a peer comparison
 
-Use a committed checkout for the [comparison tool](../tools/peer_evidence.py). Save the report outside the source tree. Verify it with the same checkout and tool versions. The verifier prints the recorded outcome to standard error. Each replay gives Cargo a fresh directory for build and target files. The tool checks the revision and tool versions before and after the comparison. It checks root build files and application and crate build scripts even when Git ignores them. It relies on your local toolchain and environment.
+For one comparison, run the [comparison tool](../tools/peer_evidence.py) on a committed checkout. Keep the report outside the source tree. Use the same checkout and tool versions for verification. Run the [interoperability matrix](interop.md) for all comparisons, including the file service. The verifier prints the recorded outcome to standard error.
+
+Each replay gives Cargo a fresh directory for build and target files. The tool checks the revision and tool versions before and after the comparison. It checks root build files and application and crate build scripts even when Git ignores them. It relies on your local toolchain and environment.
 
 ```bash
 report=$(mktemp)
@@ -128,6 +130,8 @@ cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example re
 Run the [peer comparison commands](#record-a-peer-comparison) with `files-node-rs` in place of `c1-rust-client`. Check the [eight stages](resource-server-sdk.md#compare-files-with-the-node-peer) with OpenSSL 3 or later and the Node.js version in [mise.toml](../mise.toml).
 
 CI checks [the transcript](../tools/check_resource_servers.py) for readiness and scenario outcomes. Rust assertions check each exchange. The checker prints each recognized line immediately and rejects missing, changed or extra lines. With `pipefail`, a failure in either program fails the command.
+
+The [matrix](interop.md) checks the identity, Files, JOSE and Biscuit results together with the Rust client exchanges. Use `jose` or `biscuit` for individual reports.
 
 Run the [JOSE comparison](jose-interop.md) with the Node.js version in [mise.toml](../mise.toml). Check the exit status and all twelve results for the two directions.
 

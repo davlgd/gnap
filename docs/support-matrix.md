@@ -10,6 +10,8 @@ The **project decision** column says what this project aims to support, which is
 
 The project maintains both sides of the exchanges below. Separate Node.js peers exercise the [Rust client](verification.md#local-web-redirection-peer) and the [Rust AS](web-redirection.md#check-the-rust-as-with-a-nodejs-client). Interoperability with third-party software remains open. The [evidence ledger](../conformance/README.md) keeps the RFC's normative text block by block, and maps reviewed observations to those blocks.
 
+Use the [interoperability matrix](interop.md) to replay each direction and check the evidence against its revision. The matrix lists the missing comparisons separately.
+
 ## Decisions
 
 See [optional mechanisms](optional-profiles.md) for the consumers, trust conditions and activation criteria of options such as JWT access tokens and mTLS. The application smoke tests check what the lab actually advertises.
