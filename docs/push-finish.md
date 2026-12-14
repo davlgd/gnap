@@ -24,7 +24,9 @@ The receiver returns 204 for the first valid callback. A request to an open URI 
 
 Oversized bodies receive 413. Registered callbacks share a sixty-attempt rolling minute limit. Unknown IDs don't consume it. Queue saturation and receiver timeouts return 503 without indicating whether the operation completed.
 
-Refreshing `/api/status` only reads local client state. It never substitutes AS polling for a missing finish callback. If the callback is lost, wait for expiry or start a fresh grant. A callback validated within its window remains usable for continuation subject to the grant's own lifetime.
+Refreshing `/api/status` only reads local client state. It never substitutes AS polling for a missing finish callback. For redirect with push, the page keeps checking local status while consent is pending, even after the continuation wait ends. When the callback window expires, the page disables approval and denial.
+
+If the callback is lost, wait for expiry or start a fresh grant. A callback validated within its window remains usable for continuation subject to the grant's own lifetime. After approval closes continuation, the page still shows the validated receipt and follows any queued delivery to its final status.
 
 ## Check delivery on a second origin
 
