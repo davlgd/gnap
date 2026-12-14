@@ -1,0 +1,155 @@
+"""Replay project peers and check a redacted report against this checkout."""
+
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+import platform
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+INPUTS = ("Cargo.toml", "Cargo.lock", "crates", "apps", "tools", "vectors", "registries")
+
+
+@dataclass(frozen=True)
+class Comparison:
+    roles: dict[str, str]
+    boundary: str
+    policy: str
+    command: tuple[str, ...]
+    cases: tuple[str, ...]
+
+
+SUITES = {
+    "c1-rust-client": Comparison(
+        {"client": "gnap-client", "as": "c1_peer.mjs"},
+        "local pipes, simulated decision, identity only",
+        "redirect, httpsig PS256, pinned issuers, opaque ID and id_token",
+        ("cargo", "run", "--quiet", "--locked", "-p", "gnap-client", "--example", "c1_peer"),
+        (
+            "client-1 alice issuer-1 allow",
+            "client-1 bob issuer-1 allow",
+            "client-2 alice issuer-1 allow",
+            "client-2 alice issuer-2 allow",
+            "client-2 alice issuer-2 wrong-audience",
+            "client-2 alice issuer-2 wrong-nonce",
+            "client-1 bob issuer-1 deny",
+        ),
+    ),
+}
+
+
+def checkout():
+    def git(*args):
+        return subprocess.check_output(("git", "--no-replace-objects", *args), cwd=ROOT, stderr=subprocess.DEVNULL)
+
+    head = git("rev-parse", "HEAD").decode().strip()
+    if git("status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
+        raise ValueError("commit the peer inputs before recording evidence")
+    # Check raw bytes too. Index flags and filters can hide changes from status.
+    tree = git("ls-tree", "-r", "-z", head, "--", *INPUTS)
+    if not tree:
+        raise ValueError("missing peer inputs")
+    for entry in tree.rstrip(b"\0").split(b"\0"):
+        meta, path = entry.split(b"\t", 1)
+        mode, kind, digest = meta.split()
+        file = ROOT / path.decode()
+        if mode not in (b"100644", b"100755") or kind != b"blob" or file.is_symlink():
+            raise ValueError("expected a regular source file")
+        data = file.read_bytes()
+        algorithm = "sha1" if len(digest) == 40 else "sha256"
+        blob = hashlib.new(algorithm, f"blob {len(data)}\0".encode() + data)
+        if blob.hexdigest().encode() != digest:
+            raise ValueError("peer input differs from revision")
+    return head
+
+
+def environment():
+    def version(program):
+        return subprocess.check_output(
+            (program, "--version"), cwd=ROOT, stderr=subprocess.DEVNULL, text=True
+        ).strip()
+
+    return {"os": platform.system(), "arch": platform.machine(), "python": platform.python_version(),
+            "node": version("node"), "rust": version("rustc"), "cargo": version("cargo")}
+
+
+def expected_lines(name):
+    lines = [f"PASS {case}\n".encode() for case in SUITES[name].cases]
+    if name == "c1-rust-client":
+        lines.append(b"Rust client / local Node.js AS: 7 synthetic exchanges passed\n")
+    return lines
+
+
+def replay(name):
+    suite = SUITES[name]
+    try:
+        run = subprocess.run(suite.command, cwd=ROOT, capture_output=True, check=False)
+    except OSError:
+        return "unavailable"
+    if run.returncode:
+        return "failed"
+    if run.stdout != b"".join(expected_lines(name)):
+        return "mismatch"
+    return "passed"
+
+
+def record(name, revision, outcome):
+    suite = SUITES[name]
+    return {
+        "schema": "gnap-peer/1", "comparison": name,
+        "peers": {role: {"implementation": impl, "owner": "davlgd/gnap", "revision": revision}
+                  for role, impl in suite.roles.items()},
+        "environment": environment(), "boundary": suite.boundary, "policy": suite.policy,
+        "inputs": "project synthetic fixtures, ephemeral keys", "command": list(suite.command),
+        "expected": list(suite.cases), "outcome": outcome,
+        "observed": list(suite.cases) if outcome == "passed" else [],
+    }
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate report field")
+        result[key] = value
+    return result
+
+
+def verify(report, name, revision):
+    if not isinstance(report, dict):
+        raise ValueError("expected a peer report")
+    outcome = report.get("outcome")
+    if outcome not in ("passed", "failed", "unsupported", "unavailable", "mismatch"):
+        raise ValueError("unknown outcome")
+    reference = record(name, revision, outcome)
+    if report != reference:
+        raise ValueError("report differs from the selected comparison or environment")
+    return outcome == "passed"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("comparison", choices=SUITES)
+    parser.add_argument("--verify", action="store_true", help="check a report on stdin")
+    args = parser.parse_args()
+    revision = checkout()
+    if args.verify:
+        report = json.load(sys.stdin, object_pairs_hook=unique_fields)
+    else:
+        report = record(args.comparison, revision, replay(args.comparison))
+    if checkout() != revision:
+        raise ValueError("checkout changed during the comparison")
+    passed = verify(report, args.comparison, revision)
+    if not args.verify:
+        print(json.dumps(report, sort_keys=True))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.SubprocessError, RecursionError):
+        sys.exit("Peer report rejected or required tools unavailable")

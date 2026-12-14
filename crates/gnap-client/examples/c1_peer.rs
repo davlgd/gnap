@@ -174,6 +174,11 @@ fn main() {
     ];
     for (signer, owner, issuer, decision) in exchanges {
         exercise(&peer, &keys, signer, owner, issuer, decision);
+        let client = if std::ptr::eq(signer, &first) { 1 } else { 2 };
+        println!(
+            "PASS client-{client} {owner} issuer-{} {decision}",
+            issuer + 1
+        );
     }
     drop(peer);
     assert!(child.wait().unwrap().success());
