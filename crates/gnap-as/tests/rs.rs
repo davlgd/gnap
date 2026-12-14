@@ -268,13 +268,17 @@ fn rs_key_and_client_key_are_not_interchangeable_even_with_the_same_kid() {
     );
     assert_eq!(policy.calls.get(), 0);
     let request = query(value, resource_server(), 1_005);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&api.handle(&request, 1_005).body).unwrap()["active"],
-        true
-    );
-    assert_eq!(policy.rs_reference.take().as_deref(), Some("files"));
+    let response: Value = serde_json::from_slice(&api.handle(&request, 1_005).body).unwrap();
+    let reference = policy.rs_reference.take();
+    assert_eq!(response["active"], true);
+    assert_eq!(reference.as_deref(), Some("files"));
     rs_error(api.handle(&request, 1_005), "invalid_resource_server");
     assert_eq!(policy.calls.get(), 1);
+    // The local review records only these two values from this synthetic exchange.
+    eprintln!(
+        "gnap-review-rs {}",
+        json!({"authenticated_resource_server": reference, "active": response["active"]})
+    );
 }
 
 #[test]
