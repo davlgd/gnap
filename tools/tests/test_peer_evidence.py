@@ -4,6 +4,8 @@ import contextlib
 import io
 import json
 import tempfile
+import subprocess
+import shutil
 from pathlib import Path
 import sys
 import unittest
@@ -63,6 +65,7 @@ class PeerEvidenceTests(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as empty,
               patch.dict("os.environ", {"PATH": empty}),
               patch.object(peers, "checkout", return_value=self.sha),
+              patch.object(peers, "replay", side_effect=AssertionError("unexpected replay")),
               patch.object(sys, "argv", ["peer_evidence.py", self.name]),
               contextlib.redirect_stdout(output)):
             self.assertEqual(peers.main(), 1)
@@ -91,3 +94,96 @@ class PeerEvidenceTests(unittest.TestCase):
             self.assertEqual(peers.replay(name), "failed")
         run.side_effect = FileNotFoundError
         self.assertEqual(peers.replay(self.name), "unavailable")
+
+    def test_revision_changes_before_output(self):
+        output = io.StringIO()
+        with (patch.object(peers, "checkout", side_effect=[self.sha, "b" * 40]),
+              patch.object(peers, "environment", return_value=self.env),
+              patch.object(peers, "replay", return_value="passed"),
+              patch.object(sys, "argv", ["peer_evidence.py", self.name]),
+              contextlib.redirect_stdout(output),
+              self.assertRaisesRegex(peers.EvidenceError, "checkout changed")):
+            peers.main()
+        self.assertEqual(output.getvalue(), "")
+
+    def test_cli_verification(self):
+        for status in ("passed", "failed", "unavailable", "mismatch", "unsupported"):
+            record = peers.record(self.name, self.sha, status, self.env)
+            message = json.dumps(record)
+            for duplicate in (False, True):
+                source = message if not duplicate else '{"outcome":"passed",' + message[1:]
+                errors = io.StringIO()
+                with (patch.object(peers, "checkout", return_value=self.sha),
+                      patch.object(peers, "environment", return_value=self.env),
+                      patch.object(sys, "argv", ["peer_evidence.py", self.name, "--verify"]),
+                      patch.object(sys, "stdin", io.StringIO(source)),
+                      contextlib.redirect_stderr(errors)):
+                    if duplicate:
+                        with self.assertRaisesRegex(peers.EvidenceError, "duplicate report field"):
+                            peers.main()
+                    else:
+                        self.assertEqual(peers.main(), 0 if status == "passed" else 1)
+                        self.assertIn(f"Outcome {status}.", errors.getvalue())
+
+    @patch.object(peers.subprocess, "run")
+    def test_keep_diagnostics_off_the_report_channel(self, run):
+        run.return_value.returncode = 1
+        self.assertEqual(peers.replay(self.name), "failed")
+        self.assertEqual(run.call_args.kwargs.get("stdout"), subprocess.PIPE)
+        self.assertFalse(run.call_args.kwargs.get("capture_output"))
+        self.assertIsNone(run.call_args.kwargs.get("stderr"))
+
+
+class CheckoutTests(unittest.TestCase):
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                       cwd=self.root, capture_output=True, check=True)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.git("init", "--quiet")
+        self.source = self.root / "tools/peer_evidence.py"
+        self.source.parent.mkdir()
+        shutil.copyfile(peers.__file__, self.source)
+        self.git("add", "tools")
+        self.git("commit", "-qm", "test fixture")
+        root = patch.object(peers, "ROOT", self.root)
+        root.start()
+        self.addCleanup(root.stop)
+        self.assertTrue(peers.checkout())
+
+    def test_dirty_checkout_cli(self):
+        with self.source.open("a") as source:
+            source.write("\n# local edit\n")
+        result = subprocess.run([sys.executable, "-B", self.source, "c1-rust-client"],
+                                cwd=self.root, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr.strip(), "commit the peer inputs before recording evidence")
+
+    def test_untracked_inputs(self):
+        for path in ("tools/untracked", ".cargo/config.toml", "rust-toolchain",
+                     "rust-toolchain.toml", "mise.toml"):
+            with self.subTest(path=path):
+                file = self.root / path
+                file.parent.mkdir(exist_ok=True)
+                file.write_text("# local override\n")
+                with self.assertRaisesRegex(peers.EvidenceError, "commit the peer inputs"):
+                    peers.checkout()
+                file.unlink()
+
+    def test_hidden_edit(self):
+        self.git("update-index", "--assume-unchanged", "tools/peer_evidence.py")
+        self.source.write_text("# local edit\n")
+        with self.assertRaisesRegex(peers.EvidenceError, "peer input differs"):
+            peers.checkout()
+
+    def test_committed_link(self):
+        (self.source.parent / "link").symlink_to(self.source.name)
+        self.git("add", "tools/link")
+        self.git("commit", "-qm", "link fixture")
+        with self.assertRaisesRegex(peers.EvidenceError, "expected a regular source"):
+            peers.checkout()
