@@ -1,6 +1,7 @@
 """Replay project peers and check a redacted report against this checkout."""
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -144,33 +145,58 @@ def expected_lines(name):
     return lines
 
 
+class ExitSignals:
+    """The CLI owns one comparison at a time on the main thread."""
+
+    def __init__(self):
+        self.pending = None
+        self.deferred = False
+
+    def stop(self, signum, _frame):
+        if self.pending is None:
+            self.pending = signum
+            self.check()
+
+    def check(self):
+        if self.pending is not None and not self.deferred:
+            raise SystemExit(128 + self.pending)
+
+    @contextmanager
+    def defer(self, enabled):
+        previous = self.deferred
+        try:
+            self.deferred = enabled
+            self.check()
+            yield
+        finally:
+            self.deferred = previous
+            self.check()
+
+
+exits = ExitSignals()
+
+
 def install_exit_handlers():
     """Let the CLI unwind comparison and temporary directory cleanup on Unix."""
     if os.name != "posix":
         return
 
-    stopping = False
-
-    def stop(signum, _frame):
-        nonlocal stopping
-        # A second signal must leave process and directory cleanup uninterrupted.
-        if stopping:
-            return
-        stopping = True
-        raise SystemExit(128 + signum)
-
-    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGTERM, exits.stop)
     for signum in (signal.SIGHUP, signal.SIGINT):
         if signal.getsignal(signum) != signal.SIG_IGN:
-            signal.signal(signum, stop)
+            signal.signal(signum, exits.stop)
 
 
+@exits.defer(True)
 def run_comparison(command, *, env):
     # On Unix, a child of Cargo may still hold stdout after the driver exits.
     with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, env=env,
                           start_new_session=os.name == "posix") as process:
         try:
-            output, _ = process.communicate(timeout=COMPARISON_TIMEOUT_SECONDS)
+            # Only interrupt the long wait. At this point the cleanup below
+            # owns the child, including when a signal arrived during startup.
+            with exits.defer(False):
+                output, _ = process.communicate(timeout=COMPARISON_TIMEOUT_SECONDS)
         finally:
             # A driver can exit while workers still use the temporary directory.
             # The separate session cannot receive the terminal's interrupt.
@@ -189,6 +215,7 @@ def run_comparison(command, *, env):
         return subprocess.CompletedProcess(command, process.returncode, output)
 
 
+@exits.defer(True)
 def replay(name):
     suite = SUITES[name]
     # A restored timestamp can make Cargo reuse an older peer binary.

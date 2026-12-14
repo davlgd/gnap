@@ -262,8 +262,13 @@ class PeerEvidenceTests(unittest.TestCase):
 
                 child.communicate.side_effect = interrupt
                 child.wait.side_effect = reap
+                child.poll.return_value = None
                 with self.assertRaises(KeyboardInterrupt):
                     peers.replay(self.name)
+                if error is PermissionError:
+                    child.kill.assert_called_once_with()
+                else:
+                    child.kill.assert_not_called()
                 child.wait.assert_called_once_with()
                 self.assertFalse(Path(start.call_args.kwargs["env"]["TMPDIR"]).exists())
 
@@ -480,3 +485,58 @@ with tempfile.TemporaryDirectory(dir=sys.argv[1]) as folder:
                 self.assertEqual(peers.replay(name), expected)
                 child.kill.assert_not_called()
                 child.wait.assert_called_once_with()
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix signal handling")
+    def test_first_signal_during_startup_or_cleanup(self):
+        code = """
+import os, signal, subprocess, sys, tempfile
+from pathlib import Path
+from unittest import TestCase
+from unittest.mock import patch
+from tools import peer_evidence as peers
+phase, root = sys.argv[1:]
+peers.install_exit_handlers()
+directory = tempfile.TemporaryDirectory(dir=root)
+fixture = Path(directory.name) / "fixture"
+fixture.touch()
+remove = directory.cleanup
+
+def interrupt(stage):
+    if phase == stage:
+        signal.raise_signal(signal.SIGTERM)
+        signal.raise_signal(signal.SIGINT)
+        print(stage, flush=True)
+
+def cleanup():
+    interrupt("cleanup")
+    remove()
+
+with patch.object(tempfile, "TemporaryDirectory", return_value=directory), \
+     patch.object(directory, "cleanup", cleanup), \
+     patch.object(subprocess, "Popen") as start, patch.object(os, "killpg") as stop:
+    child = start.return_value.__enter__.return_value
+    def launch():
+        interrupt("startup")
+        return child
+    start.return_value.__enter__.side_effect = launch
+    child.communicate.return_value = (b"", None)
+    stop.side_effect = lambda *args: interrupt("stop")
+    try:
+        peers.replay("biscuit")
+    finally:
+        stop.assert_called_once_with(child.pid, signal.SIGKILL)
+        child.wait.assert_called_once_with()
+        TestCase().assertEqual(child.communicate.call_count, int(phase != "startup"))
+        TestCase().assertFalse(fixture.parent.exists())
+"""
+        for phase in ("startup", "stop", "cleanup"):
+            with self.subTest(phase=phase):
+                root = self.root / phase
+                root.mkdir()
+                result = subprocess.run([sys.executable, "-B", "-c", code, phase, root],
+                                        cwd=Path(peers.__file__).resolve().parents[1],
+                                        capture_output=True, timeout=5)
+                self.assertEqual(result.stderr, b"")
+                self.assertEqual(result.returncode, 128 + signal.SIGTERM)
+                self.assertEqual(result.stdout, phase.encode() + b"\n")
+                self.assertEqual(list(root.iterdir()), [])
