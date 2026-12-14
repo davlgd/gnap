@@ -132,6 +132,13 @@ fn scenarios() -> Result<()> {
     check(&peers.metadata)?;
     println!("PASS signed introspection from RS1 and RS2, inactive fixture");
     cluster.stop_authority()?;
+    // Keep the correct certificate and require a distinct transport error.
+    if !matches!(
+        cluster.peers.authority.get("/ready"),
+        Err("peer unavailable")
+    ) {
+        return Err("expected a connection failure");
+    }
     for rs in [&cluster.peers.files, &cluster.peers.metadata] {
         if rs.get("/check")?.status != 503 {
             return Err("unavailable AS expected");

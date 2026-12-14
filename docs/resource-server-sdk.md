@@ -77,6 +77,8 @@ cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example res
 
 The supervisor starts an AS and two resource servers, Files (RS1) and Metadata (RS2). Each binds its own ephemeral HTTPS port on IPv4 loopback and generates its own keys. The supervisor distributes public identities through private pipes and checks each role over HTTPS. Only the AS holds grant storage.
 
+The initial `/check` route tests the link from each RS to the AS. It signs the introspection request directly with `gnap-client`. It checks the RS discovery document but doesn't use `gnap-rs` or verify a client's proof. To protect a resource, use `Authorizer` as described above.
+
 Each RS signs an introspection request for an absent synthetic token. The AS authenticates the RS and returns `active: false`. In a separate set of processes, changing only the public key for Files produces `invalid_resource_server`. Metadata still succeeds. The supervisor tests a certificate mismatch, a failed replacement and AS loss, then waits for its children to exit.
 
 The [discovery checks](../apps/delegation-demo/examples/resource_servers/discovery.rs) compare client OPTIONS with the RS document at `/.well-known/gnap-as-rs`. Both name the grant endpoint and support HTTP signatures. The client follows a redirect to a pending interaction. Each RS checks the introspection and registration addresses against its configuration. A conflicting address or incompatible profile stops the exchange before any protected request.
@@ -85,7 +87,7 @@ With [registration](../apps/delegation-demo/examples/resource_servers/registrati
 
 The [resource checks](../apps/delegation-demo/examples/resource_servers/access.rs) pair each HTTPS result with a fresh observation from the AS. This fixture adds the intended RS origin as `aud` to active responses and uses `AudiencePolicy::Exact`. Files verifies the request proof and requires `documents:read`. With that right removed, the answer stays active and Files returns HTTP 403. An incompatible issuer, malformed answer or simulated outage gives HTTP 503. At expiry the AS reports inactivity and Files returns HTTP 401.
 
-The supervisor advances a logical clock by the requested wait before continuation. TLS and process deadlines still use real time. The transcript names the roles and outcomes without printing messages, keys or tokens. These processes share the SDK implementation. Interoperability with an independent server remains unverified.
+The supervisor advances a logical clock by the requested wait before continuation. TLS and process deadlines still use real time. The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. Interoperability with an independent server remains unverified.
 
 ## What it doesn't do
 
