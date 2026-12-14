@@ -48,9 +48,9 @@ The push tests use OpenSSL 3 or later to create a temporary HTTPS certificate. L
 
 For polling, choose **Consent on a second screen**. Keep that client page open, then open the displayed code-entry address in another browser profile or private window. Type the eight-symbol code there, read the requested rights, and allow or deny the request. Return to the first page and poll after the displayed wait period. The client can then read the protected resources only if the owner allowed it. An early poll stays pending and doesn't invalidate the consent page.
 
-The button calls `POST /api/start-code`. It requests only `user_code_uri` and displays the address exactly as returned. A client that knows the entry address can call `POST /api/start-user-code` to request only `user_code`. The lab page displays that code with `/code` at its own origin. Both starts use polling without a finish callback.
+The **Start** button calls `POST /api/start-code`. It requests only `user_code_uri` and displays the address exactly as returned. A client that knows the entry address can call `POST /api/start-user-code` to request only `user_code`. The lab page displays that code with `/code` at its own origin. Both starts use polling without a finish callback.
 
-The owner's decision reaches the client on its next poll. Until then the first screen can still show a consumed code. The page hides the code when its lifetime ends or continuation closes. You can still poll an open grant to collect a decision made before expiry. After approval, reducing rights needs no new consent. Expanding them opens a redirect in the client browser.
+The owner's decision reaches the client on its next poll. Until then the first screen can still show a consumed code. The page hides the code when its lifetime ends or continuation closes. Within the [40-action limit](../../docs/secondary-device-interaction.md#try-each-polling-mode), you can still poll an open grant to collect a decision made before expiry. After approval, reducing rights needs no new consent. Expanding them opens a redirect in the client browser.
 
 The entry page uses a separate `gnap_owner` cookie. Neither the code nor an internal grant handle appears in a form URL. Decisions require an Origin matching the configured application, a session-bound form ticket and an explicit POST. Unknown, malformed and expired codes get the same error message. The page never redirects to a client. The lab makes no constant-time lookup claim.
 
@@ -64,7 +64,7 @@ The co-located client worker resolves the issued code internally only to track i
 
 On HTTPS, try [codes with push and identity](../../docs/secondary-device-interaction.md#combine-codes-push-and-identity). **Known address** uses the configured entry page. **Address from server** uses the URI from the offer. Both require HTTP message signatures. Choose a fictional owner on the second screen or refuse disclosure.
 
-While waiting for a callback or counting down to continuation, the page refreshes `GET /api/status`. It retries a network failure, a full queue (HTTP 503) or a temporary gateway error (HTTP 502 or 504). If a restart or expiry removes the session, the server returns HTTP 410. The page clears the offer and stops refreshing. Start a new request to continue.
+While waiting for a callback or counting down to continuation, the page refreshes `GET /api/status`. It retries a network failure, a full queue (HTTP 503) or a temporary gateway error (HTTP 502 or 504). If the cookie names a session lost after restart or expiry, the server returns HTTP 410. After twenty minutes the browser normally drops the cookie and receives HTTP 200 with state `new`. Both responses clear the offer and stop the refreshes. If an action failed, its message stays visible until the next action. Start a new request to continue.
 
 ## HTTP push finish
 

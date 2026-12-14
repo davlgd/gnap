@@ -10,23 +10,26 @@ let codeExpiryTimer;
 // the first load or a refused action, applies only while no action runs and
 // if none settled since it left: otherwise it may carry the old session, and
 // its answer and its failure are both dropped.
+// A status read can retire a lost grant, but only the next user action
+// supersedes a refusal or a warning that an operation was not confirmed.
+let actionError = '';
 let busy = false;
 let generation = 0;
-function scheduleStatus(apply) {
+function scheduleStatus() {
   const mine = generation;
   statusTimer = setTimeout(() => {
-    if (mine === generation) refreshStatus(apply);
+    if (mine === generation) refreshStatus();
   }, 1000);
 }
-async function refreshStatus(apply) {
+async function refreshStatus() {
   // A newer refresh supersedes a countdown read that could restore an expired code.
   const mine = ++generation;
   const current = () => !busy && mine === generation;
   const failed = (message, temporary) => {
     if (!current()) return;
-    error.textContent = message;
+    error.textContent = actionError || message;
     if (!temporary) refreshState = 'stopped';
-    if (refreshState === 'waiting') scheduleStatus(apply);
+    if (refreshState === 'waiting') scheduleStatus();
   };
   let response;
   try {
@@ -50,11 +53,11 @@ async function refreshStatus(apply) {
   if (response.status === 410) {
     // Drop the lost grant even if this read was recovering a failed action.
     render({state: 'new', events: []});
-    error.textContent = view?.error || 'Session missing or expired; start again';
+    error.textContent = actionError || view?.error || 'Session missing or expired; start again';
   } else if (response.status !== 200 || view?.error || typeof view?.state !== 'string') {
     failed(view?.error || 'Could not read the session status.', [502, 503, 504].includes(response.status));
   } else {
-    apply(view);
+    render(view);
   }
 }
 function displayCode(code, uri) {
@@ -64,7 +67,7 @@ function displayCode(code, uri) {
 }
 function render(data) {
   if (data.error) { error.textContent = data.error; return; }
-  error.textContent = '';
+  error.textContent = actionError;
   // Expiry callbacks belong to the displayed view, even across slow reads.
   const mine = ++renderedView;
   if (identityExpiryTimer !== undefined) clearTimeout(identityExpiryTimer);
@@ -101,7 +104,7 @@ function render(data) {
     codeExpiryTimer = setTimeout(() => {
       if (mine !== renderedView) return;
       displayCode('', '');
-      if (refreshState !== 'stopped') refreshStatus(render);
+      if (refreshState !== 'stopped') refreshStatus();
     }, data.code_expires_in * 1000);
   }
   const wait = data.continuation_wait_seconds || 0;
@@ -139,12 +142,13 @@ function render(data) {
   const waiting = data.state === 'starting' || (data.continuation_open && wait > 0)
     || (push && !push.expired && (data.state === 'awaiting_push' || push.delivery === 'queued'));
   refreshState = waiting ? 'waiting' : 'idle';
-  if (waiting) scheduleStatus(render);
+  if (waiting) scheduleStatus();
 }
 const actionButtons = [...document.querySelectorAll('[data-action]')];
 for (const button of actionButtons) button.addEventListener('click', async () => {
   if (busy) return;
   busy = true;
+  actionError = '';
   const before = actionButtons.map(item => item.disabled);
   for (const item of actionButtons) item.disabled = true;
   // The buttons as they were, for an action that renders no new state.
@@ -183,9 +187,10 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
 // the action twice, so the attempt it made shows and a countdown it stopped
 // starts again. The action's error stays shown.
 function recover(message) {
-  refreshStatus(view => { render(view); error.textContent = message; });
+  actionError = message;
+  refreshStatus();
 }
-refreshStatus(render);
+refreshStatus();
 
 // The exchange inspector. Every label comes from these tables: the trace holds
 // only closed values, and anything unexpected reads as Unknown.

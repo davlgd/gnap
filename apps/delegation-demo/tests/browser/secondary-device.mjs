@@ -45,7 +45,10 @@ export async function secondaryDevice(browser, origin, helpers) {
     step('opening ' + action);
     const page = await screen(origin + '/');
     await state(page, 'new');
-    const { reply } = await send(page, '/api/' + action, button(page, action));
+    const label = action === plain ? 'Known address' : 'Address from server';
+    const control = page.getByRole('button', { name: 'Start sharing an identity from a second screen, ' + label, exact: true });
+    check(await control.innerText() === label, 'accessible code start');
+    const { reply } = await send(page, '/api/' + action, control);
     await state(page, 'awaiting_push');
     check(reply.state === 'awaiting_push' && reply.identity_requested && !reply.token_present
       && reply.identity.status === 'unavailable' && !reply.identity.owner

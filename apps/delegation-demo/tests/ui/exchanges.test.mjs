@@ -315,12 +315,53 @@ test('status 410 during recovery clears the verified identity and its expiry tim
   assert.equal(lab.requests[2].url, '/api/status');
   lab.answer(2, missing, 410);
   await settle();
-  assert.equal(lab.nodes.get('#error').textContent, missing.error);
+  assert.equal(lab.nodes.get('#error').textContent, 'action failed');
   assert.equal(read.disabled, true);
   assert.equal(identity.textContent, 'Identity was not requested.');
   assert.ok(lab.cleared.has(1));
   lab.timers[0]();
   assert.equal(identity.textContent, 'Identity was not requested.');
+});
+
+for (const status of [410, 503]) test(`recovery ${status} preserves a refused start until the next action`, async () => {
+  const lab = page();
+  lab.answer(0, { state: 'new' });
+  await settle();
+  const refused = lab.nodes.get('[data-action="start-identity"]').click();
+  const reason = 'Identity assertions require HTTPS';
+  lab.answer(1, { error: reason }, 400);
+  await refused;
+  assert.equal(lab.requests[2].url, '/api/status');
+  lab.answer(2, status === 410 ? missing : { error: 'queue full' }, status);
+  await settle();
+  assert.equal(lab.nodes.get('#error').textContent, reason);
+  assert.equal(lab.timers.length, 0);
+  const started = lab.nodes.get('[data-action="start"]').click();
+  lab.answer(3, { state: 'pending', continuation_open: true });
+  await started;
+  assert.equal(lab.nodes.get('#error').textContent, '');
+});
+
+test('a retry of the recovery read preserves an unconfirmed revocation', async () => {
+  const lab = page();
+  lab.answer(0, awaitingPush);
+  await settle();
+  const revoke = lab.nodes.get('[data-action="revoke-grant"]');
+  assert.equal(revoke.disabled, false);
+  const action = revoke.click();
+  lab.answer(1, { error: 'Revocation not confirmed' }, 400);
+  await action;
+  lab.answer(2, { error: 'queue full' }, 503);
+  await settle();
+  assert.equal(lab.nodes.get('#error').textContent, 'Revocation not confirmed');
+  assert.equal(lab.timers.length, 2);
+  lab.timers[1]();
+  assert.equal(lab.requests[3].url, '/api/status');
+  lab.answer(3, missing, 410);
+  await settle();
+  assert.equal(lab.nodes.get('#error').textContent, 'Revocation not confirmed');
+  assert.equal(lab.nodes.get('#state').textContent, 'new');
+  assert.equal(lab.timers.length, 2);
 });
 
 test('a stale 410 cannot erase the new session', async () => {
