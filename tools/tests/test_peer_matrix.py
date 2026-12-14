@@ -42,9 +42,12 @@ class MatrixTests(unittest.TestCase):
             "c2-user_code-allow", "c2-user_code-deny", "c2-user_code_uri-allow", "c2-user_code_uri-deny"
         ])
 
-    def test_overlapping_directions(self):
-        with patch.dict(coverage.DIRECTIONS, {"JOSE Rust signer to Node verifier": ("jose", "node-to-rust")}):
-            with self.assertRaisesRegex(ValueError, "overlapping"):
+    def test_each_case_has_one_direction(self):
+        # Empty matches every case. The absent marker matches none.
+        for fault, marker in (("overlapping", ""), ("unassigned", "absent")):
+            with (self.subTest(fault=fault),
+                  patch.dict(coverage.DIRECTIONS, {"JOSE Rust signer to Node verifier": ("jose", marker)}),
+                  self.assertRaisesRegex(peers.EvidenceError, "^unassigned or overlapping case$")):
                 coverage.matrix(self.records, self.rev, self.env)
 
     def test_biscuit_needs_neither_node_nor_openssl(self):
@@ -114,6 +117,19 @@ class MatrixTests(unittest.TestCase):
         for label in coverage.DIRECTIONS:
             self.assertIn(f"{label} passed", errors.getvalue())
         self.assertIn("Execution was not authenticated", errors.getvalue())
+
+    def test_duplicate_field_on_stdin(self):
+        message = json.dumps(self.document)
+        inputs = ['{"schema":"other",' + message[1:],
+                  message.replace('"reports": {', '"reports": {"jose": {},', 1)]
+        for source in inputs:
+            with (self.subTest(top_level=source.startswith('{"schema":"other"')),
+                  patch.object(peers, "checkout", return_value=self.rev),
+                  patch.object(peers, "environment", return_value=self.env),
+                  patch.object(sys, "argv", ["peer_matrix.py", "--verify"]),
+                  patch.object(sys, "stdin", io.StringIO(source)),
+                  self.assertRaisesRegex(peers.EvidenceError, "^duplicate report field$")):
+                coverage.main()
 
     def test_run_changes_before_output(self):
         for label, revisions, versions in [
