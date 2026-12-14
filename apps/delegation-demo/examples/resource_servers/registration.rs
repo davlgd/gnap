@@ -37,13 +37,6 @@ fn submit(
 
 // Called inside the RS. The supervisor never receives a signing key.
 pub fn register(a: &Endpoint, role: Role, signer: &Ed25519Signer, path: &str) -> HttpResponse {
-    let profile = match a.rs_profile() {
-        Ok(p) => p,
-        Err(reason) => return super::wire::upstream_failure(reason),
-    };
-    let Some(url) = profile.resource_registration_endpoint else {
-        return reply(404, b"");
-    };
     let mut body = json!({"resource_server":role.name(),"access":[role.right()],"token_introspection_required":true});
     match path {
         "/register" | "/retry" => (),
@@ -51,6 +44,13 @@ pub fn register(a: &Endpoint, role: Role, signer: &Ed25519Signer, path: &str) ->
         "/conflict" if role == Role::Metadata => body["access"] = json!([Role::Files.right()]),
         _ => return reply(404, b""),
     }
+    let profile = match a.rs_profile() {
+        Ok(p) => p,
+        Err(reason) => return super::wire::upstream_failure(reason),
+    };
+    let Some(url) = profile.resource_registration_endpoint else {
+        return reply(404, b"");
+    };
     let request = HttpRequest::new("POST", url).json_body(serde_json::to_vec(&body).unwrap());
     let mut observed = None;
     let mut first_proof = None;

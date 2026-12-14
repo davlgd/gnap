@@ -134,6 +134,11 @@ fn scenarios() -> Result<()> {
         return Err("expected a connection failure");
     }
     for rs in [&cluster.peers.files, &cluster.peers.metadata] {
+        for path in ["/check", "/unknown"] {
+            if rs.post(path)?.status != 404 {
+                return Err("unknown POST depends on discovery");
+            }
+        }
         if rs.get("/check")?.status != 503 || rs.post("/register")?.status != 503 {
             return Err("unavailable AS expected");
         }
