@@ -1,5 +1,6 @@
-//! Children publish only their public identity on a private pipe. The parent
-//! provisions peers before serving any request and owns each process handle.
+//! Children announce their public identity on a private pipe and acknowledge
+//! clock and policy updates. The parent provisions peers before serving any
+//! request and owns each process handle.
 use super::{Endpoint, Network, Result, Role, SETTINGS, Settings, authority, resource, wire};
 use gnap_crypto::Ed25519Signer;
 use std::{

@@ -1,5 +1,5 @@
 //! A resource server knows only its own signer and provisioned public peers.
-use super::{Network, Role, discovery::REFUSED, now, wire::reply};
+use super::{Network, Role, now, wire::reply};
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport, sign_request};
 use gnap_crypto::Ed25519Signer;
 use gnap_rs::{AudiencePolicy, AuthorizationError, Authorizer, TokenInfo, TrustedAs};
@@ -93,8 +93,7 @@ impl<'a> Service<'a> {
         let a = &self.peers.authority;
         let profile = match a.rs_profile() {
             Ok(p) => p,
-            Err(REFUSED) => return reply(502, REFUSED.as_bytes()),
-            Err(_) => return reply(503, b""),
+            Err(reason) => return super::wire::upstream_failure(reason),
         };
         // The AS authenticates the RS before answering about this absent value.
         let body = json!({"resource_server":self.role.name(),"access_token":"synthetic-absent","proof":"httpsig"});
@@ -122,7 +121,7 @@ impl<'a> Service<'a> {
                 reply(400, b"invalid_resource_server")
             }
             Ok(_) => reply(502, b""),
-            Err(_) => reply(503, b""),
+            Err(reason) => super::wire::upstream_failure(reason),
         }
     }
 }
