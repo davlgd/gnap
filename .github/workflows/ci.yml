@@ -200,6 +200,7 @@ jobs:
         timeout-minutes: 3
         run: |
           set -o pipefail
+          cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers
           cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers |
             python3 -B tools/check_resource_servers.py
       - name: Exercise identity consent and callbacks in Chromium
