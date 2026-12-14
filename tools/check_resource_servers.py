@@ -25,6 +25,7 @@ def check(source, output):
         if source.readline(len(line) + 1) != line:
             raise SystemExit(f"Unexpected or missing scenario output on line {number}")
         output.write(line)
+        output.flush()
     if source.read(1):
         raise SystemExit("Unexpected output after the last resource scenario")
 
