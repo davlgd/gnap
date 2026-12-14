@@ -125,6 +125,12 @@ cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example re
 
 CI checks [the transcript](../tools/check_resource_servers.py) for readiness and scenario outcomes. Rust assertions check each exchange. The checker prints each recognized line immediately and rejects missing, changed or extra lines. With `pipefail`, a failure in either program fails the command.
 
+Run the [JOSE comparison](jose-interop.md) with the Node.js version in [mise.toml](../mise.toml). Check the exit status and all twelve results for the two directions.
+
+```bash
+cargo run --quiet --locked --manifest-path apps/delegation-demo/Cargo.toml --example jose_peer
+```
+
 CI then starts the applications on the loopback interface and drives them with [`smoke_ecosystem.py`](../tools/smoke_ecosystem.py), [`smoke_lifecycle.py`](../tools/smoke_lifecycle.py), and [`smoke_biscuit.py`](../tools/smoke_biscuit.py). These scenarios use plain HTTP, so they don't exercise certificate validation.
 
 CI also checks the delegation lab with the browser feature enabled. Follow the [Chromium setup and test commands](../apps/delegation-demo/README.md#test-identity-in-chromium). In `apps/delegation-demo`, run Clippy with the same feature.

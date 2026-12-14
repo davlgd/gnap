@@ -234,6 +234,10 @@ jobs:
             grep -Fx "test $name ... ok" "$RUNNER_TEMP/gnap-$test.log"
           done
 
+      - name: Compare JOSE proofs in both directions
+        timeout-minutes: 10
+        run: cargo run --quiet --locked --manifest-path apps/delegation-demo/Cargo.toml --example jose_peer
+
       - name: Exercise actual HTTP applications
         shell: bash
         run: |
