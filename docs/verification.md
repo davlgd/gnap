@@ -85,7 +85,7 @@ To keep a private SDK receipt, run `python3 -B tools/sdk_evidence.py` without an
 
 ## Applications
 
-Each application is a separate workspace with its own lockfile and tested toolchain, documented in its guide. Biscuit files needs Rust 1.98 and Unix, because its key files rely on Unix permission modes.
+Each application is a separate workspace with its own lockfile and tested toolchain, documented in its guide. The delegation lab needs OpenSSL 3 or later on `PATH` for the [HTTPS push tests](push-finish.md#check-delivery-on-a-second-origin). Check `openssl version` before running the suite. Biscuit files needs Rust 1.98 and Unix, because its key files rely on Unix permission modes.
 
 ```bash
 node --test apps/ui/tests/*.test.mjs apps/conformance-web/tests/ui/*.test.mjs apps/delegation-demo/tests/ui/*.test.mjs apps/biscuit-files/tests/ui/*.test.mjs
