@@ -559,7 +559,20 @@ fn check_local_profile(command: &str, prefixes: &[&str], appendix: &str) {
                         format!("https://www.rfc-editor.org/rfc/rfc9635.html#{clause}"),
                         "{id}"
                     );
-                    assert_ne!(finding["detail"].as_str().unwrap(), "");
+                    let detail = finding["detail"].as_str().unwrap();
+                    assert!(!detail.is_empty(), "{id}");
+                    if command == "c2" {
+                        assert!(!detail.contains("redirect"), "{id}: {detail}");
+                        if feature == "finish" {
+                            assert!(detail.contains("push"), "{id}: {detail}");
+                            if role == "as" {
+                                assert!(
+                                    detail.contains("only the hash and the interaction reference"),
+                                    "{id}: {detail}"
+                                );
+                            }
+                        }
+                    }
                     assert_eq!(finding.as_object().unwrap().len(), 4);
                 }
             }

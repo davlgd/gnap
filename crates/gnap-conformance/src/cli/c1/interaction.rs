@@ -52,7 +52,9 @@ impl Mode {
             (_, "client-finish") => {
                 "Request push finish and continue once with the returned reference."
             }
-            (_, "as-finish") => "Prepare a JSON push callback for the exact requested URI.",
+            (_, "as-finish") => {
+                "Prepare a JSON push callback for the exact requested URI with only the hash and the interaction reference."
+            }
             _ => standard,
         }
     }
