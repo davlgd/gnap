@@ -27,6 +27,7 @@ The root [README](../README.md#try-the-applications) links to the hosted instanc
 ## Test an integration
 
 - [Web-Based Redirection](web-redirection.md) compares the C.1 checks in the CLI, Chromium and the local Node.js exchange
+- [JOSE comparison](jose-interop.md) checks signatures and key rotation between Rust and Node.js
 - [Authenticated workbench](authenticated-workbench.md): drive a signed lifecycle against an approved server pair
 - [Verification](verification.md): run every check and understand what its result establishes
 - [Releasing](releasing.md): review and approve a release, verify packages, publish, recover and tag
