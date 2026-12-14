@@ -12,6 +12,8 @@ The project maintains both sides of the exchanges below. The [Node.js test serve
 
 ## Decisions
 
+See [optional mechanisms](optional-profiles.md) for the consumers, trust conditions and activation criteria behind each decision. The application smoke tests check what the lab actually advertises.
+
 - Biscuit is a required target: support means issuing, validating, and attenuating tokens in a working application
 - Signed and encrypted JWT access tokens are allowed alternatives, for a concrete integration
 - Macaroon and ZCAP tokens are out of scope, and their registry names stay as reference data
