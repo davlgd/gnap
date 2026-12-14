@@ -63,6 +63,8 @@ for (const [state, received] of [
       state, continuation_open: false, identity_requested: true,
       push_finish: received ? { received, expired: false, delivery: 'delivered' } : null,
     });
+    assert.equal(nodes.get('[data-action="continue"]').disabled, true);
+    assert.equal(nodes.get('[data-action="continue"]').textContent, 'Continuation closed');
     assert.equal(nodes.get('#identity-consent').hidden, true);
     assert.equal(nodes.get('#identity-approved').hidden, true);
     assert.equal(nodes.get('#push-finish').hidden, !received);
@@ -175,6 +177,8 @@ for (const state of ['grant_revoked', 'code_closed']) test(`${state} stops the p
   assert.equal(view.get('#push-status').textContent, '');
   assert.equal(view.get('#identity-consent').hidden, true);
   assert.equal(view.get('[data-action="continue"]').disabled, true);
+  assert.equal(view.get('[data-action="continue"]').textContent, 'Continuation closed');
+  assert.equal(view.get('#identity-approved').hidden, true);
 });
 
 test('the client retires a displayed code at its deadline without waiting for a poll', () => {
