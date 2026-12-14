@@ -127,6 +127,16 @@ impl Drop for Process {
     }
 }
 
+impl Role {
+    fn label(self) -> &'static str {
+        match self {
+            Self::As => "AS",
+            Self::Files => "RS1",
+            Self::Metadata => "RS2",
+        }
+    }
+}
+
 impl Process {
     fn exchange(&mut self, control: Control) -> Result<Report> {
         send(self.child.stdin.as_mut().ok_or("closed pipe")?, &control)?;
@@ -141,7 +151,8 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .map_err(|_| "child spawn")?;
+            .map_err(|_| "child spawn")
+            .inspect_err(|reason| eprintln!("{} startup: {reason}", role.label()))?;
         let mut output = child.stdout.take().expect("piped output");
         let (send, recv) = mpsc::channel();
         let (ack, replies) = mpsc::channel();
@@ -167,6 +178,13 @@ impl Process {
                     Role::Metadata => "RS2 failed before startup",
                 })
             }
+        }
+    }
+
+    fn configure(&mut self, state: Settings) -> Result<()> {
+        match self.exchange(Control::Configure(state))? {
+            Report::Configured(received) if received == state => Ok(()),
+            _ => Err("settings not acknowledged"),
         }
     }
 
@@ -211,9 +229,15 @@ impl Cluster {
         }
         let mut trusted = peers.clone();
         configure_as(&mut trusted);
-        authority.provision(&trusted)?;
-        files.provision(&peers)?;
-        metadata.provision(&peers)?;
+        for (worker, network) in [
+            (&mut authority, &trusted),
+            (&mut files, &peers),
+            (&mut metadata, &peers),
+        ] {
+            worker.provision(network).inspect_err(|reason| {
+                eprintln!("{} provisioning: {reason}", worker.public.role.label());
+            })?;
+        }
         let mut cluster = Self {
             peers,
             authority,
@@ -222,6 +246,7 @@ impl Cluster {
         };
         cluster.configure(|s| {
             s.files_offline = false;
+            s.request_files_read = false;
             s.detailed = false;
             s.issue = false;
             s.answer = super::access::Answer::Active;
@@ -233,9 +258,9 @@ impl Cluster {
         let mut state = super::settings();
         change(&mut state);
         for p in [&mut self.authority, &mut self.files, &mut self.metadata] {
-            if !matches!(p.exchange(Control::Configure(state))?,Report::Configured(s) if s==state) {
-                return Err("settings not acknowledged");
-            }
+            p.configure(state).inspect_err(|reason| {
+                eprintln!("{} configuration: {reason}", p.public.role.label());
+            })?;
         }
         *SETTINGS.lock().unwrap() = state;
         Ok(())
