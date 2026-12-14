@@ -129,7 +129,11 @@ function compact(key, typ, target, bytes, access) {
 async function run() {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const reader = lines[Symbol.asyncIterator]();
-  const read = async () => JSON.parse((await reader.next()).value);
+  const read = async () => {
+    const { value, done } = await reader.next();
+    check(!done, 'driver closed the input early');
+    return JSON.parse(value);
+  };
   const fixtures = await read();
   verifyRust(fixtures);
   const { alg, method } = fixtures;

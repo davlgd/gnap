@@ -135,6 +135,31 @@ fn check_proofs(
         );
     };
     let valid = signed(rotation);
+    // Keep the expected key ID so each refusal reaches signature verification.
+    let renamed = |key: &Jwk, named: &Jwk| {
+        let mut jwk = key.clone();
+        jwk.insert("kid".into(), named["kid"].clone());
+        checked(PublicKey::for_jws(&jwk), "substituted key")
+    };
+    let other_previous = renamed(keys.1, keys.0);
+    let other_replacement = renamed(keys.0, keys.1);
+    for (layer, old, new) in [
+        ("inner", &other_previous, &replacement),
+        ("outer", &previous, &other_replacement),
+    ] {
+        let result = verify_jws_rotation(
+            method,
+            &valid,
+            &JwsKey::for_public_key(old, NOW, CLOCK_SKEW),
+            &JwsKey::for_public_key(new, NOW, CLOCK_SKEW),
+            &cache,
+        );
+        assert!(
+            matches!(result, Err(VerifyError::Rejected(s)) if s.contains("signature doesn't verify")),
+            "expected {layer} signature refusal"
+        );
+        assert!(cache.is_empty());
+    }
     let other_uri = format!("{}?extra=1", rotation.url);
     reject(
         SignedRequest {
