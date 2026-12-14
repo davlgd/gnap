@@ -64,6 +64,8 @@ The co-located client worker resolves the issued code internally only to track i
 
 On HTTPS, try [codes with push and identity](../../docs/secondary-device-interaction.md#combine-codes-push-and-identity). **Known address** uses the configured entry page. **Address from server** uses the URI from the offer. Both require HTTP message signatures. Choose a fictional owner on the second screen or refuse disclosure.
 
+While waiting for a callback or counting down to continuation, the page refreshes `GET /api/status`. It retries a network failure or a full queue (HTTP 503). If a restart or expiry removes the session, the server returns HTTP 410. The page clears the offer and stops refreshing. Start a new request to continue.
+
 ## HTTP push finish
 
 **Finish with a server-to-client callback** opens consent in the browser, then sends the finish notification directly from the AS to the client over HTTP. The [push guide](../../docs/push-finish.md) explains callback ownership, DNS pinning, bounded delivery and the distinction between consent and receipt. Only this deployment's pre-registered callback paths are eligible. There is one attempt, no automatic retry and no AS polling fallback if it is lost. This flow closes continuation after issuance; the resource token keeps its individual lifecycle. It isn't a general callback relay or a complete C2 implementation.
