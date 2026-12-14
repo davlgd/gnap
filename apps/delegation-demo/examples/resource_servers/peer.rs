@@ -1,0 +1,129 @@
+//! Private transport for the Node Files peer. Each frame has one allowed
+//! destination. The receiving SDK verifies the peer's signed request.
+use super::{
+    Cluster, Endpoint, Result,
+    access::Answer,
+    journey, now,
+    process::{receive, send},
+    wire::reply,
+};
+use gnap_client::{HttpRequest, HttpResponse, HttpTransport};
+use gnap_crypto::Ed25519Signer;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::io::{stdin, stdout};
+
+#[derive(Deserialize)]
+struct Message {
+    method: String,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Option<String>,
+}
+
+fn relay(peer: &Endpoint, method: &str, path: &str) -> Result<HttpResponse> {
+    let incoming: Message = receive(stdin())?;
+    if incoming.method != method || incoming.url != peer.url(path) {
+        return Err("peer relay destination mismatch");
+    }
+    peer.send(HttpRequest {
+        method: incoming.method,
+        url: incoming.url,
+        headers: incoming.headers,
+        body: incoming.body.map(String::into_bytes),
+    })
+}
+
+fn respond(response: HttpResponse) -> Result<()> {
+    send(
+        stdout(),
+        &json!({
+            "status":response.status, "headers":response.headers,
+            "body":std::str::from_utf8(&response.body).map_err(|_| "peer response encoding")?,
+        }),
+    )
+}
+
+pub fn run() -> Result<()> {
+    let key = receive(stdin())?;
+    // The Rust Files listener only supplies its origin. The AS recognizes
+    // the Node signing key instead, so no Rust Files proof can stand in for it.
+    let mut cluster = Cluster::start(|trusted| trusted.files.jwk = key)?;
+    let p = &cluster.peers;
+    let a = p.authority.clone();
+    send(
+        stdout(),
+        &json!({
+            "authority":a.origin(), "files":p.files.origin(),
+            "metadata":p.metadata.origin(), "now":now(),
+        }),
+    )?;
+    respond(relay(&a, "GET", super::discovery::WELL_KNOWN)?)?;
+    respond(relay(&a, "POST", "/resources")?)?;
+    respond(relay(&a, "POST", "/resources")?)?;
+
+    let reader = Ed25519Signer::generate("reader").map_err(|_| "peer client key")?;
+    let [reference, wrong, valid]: [String; 3] = receive(stdin())?;
+    let challenge = |field| {
+        let mut r = reply(401, b"");
+        r.headers.push(("WWW-Authenticate".into(), field));
+        r
+    };
+    let before = a.posts()?;
+    if !matches!(
+        journey::follow(&mut cluster, &reader, &challenge(wrong), &reference, true),
+        Err("conflicting resource")
+    ) || before != a.posts()?
+    {
+        return Err("client.challenge: conflicting resource");
+    }
+    let grant = journey::follow(&mut cluster, &reader, &challenge(valid), &reference, true)?;
+    let token = &grant
+        .session
+        .usable_tokens(now())
+        .ok_or("client.challenge: missing grant")?[0];
+    let files = &cluster.peers.files;
+    let read = files.signed(&reader, &token.value)?;
+    send(
+        stdout(),
+        &json!({"now":now(),"method":read.method,"url":read.url,"headers":read.headers}),
+    )?;
+
+    for (fixture, expected) in [
+        (Answer::Active, Answer::Inactive),
+        (Answer::MissingRight, Answer::MissingRight),
+        (Answer::Active, Answer::Active),
+        (Answer::Offline, Answer::Offline),
+        (Answer::Active, Answer::Active),
+    ] {
+        let before = a.observation()?.0;
+        cluster.configure(|s| s.answer = fixture)?;
+        let response = relay(&a, "POST", "/introspect")?;
+        if a.observation()? != (before + 1, Some(expected)) {
+            return Err("files.introspection: AS observation");
+        }
+        respond(response)?;
+    }
+    cluster.configure(|s| s.no_derivation = true)?;
+    respond(relay(&a, "POST", "/gnap")?)?;
+    cluster.configure(|s| s.no_derivation = false)?;
+    respond(relay(&a, "POST", "/gnap")?)?;
+    let child = relay(&a, "POST", "/gnap")?;
+    let counters = a.get("/derivations")?;
+    if counters.status != 200
+        || serde_json::from_slice::<Value>(&counters.body).ok() != Some(json!([2, 0, 1, 1, 0]))
+    {
+        return Err("as.derivation: policy and issuance");
+    }
+    respond(child)?;
+    // The same live child is presented under two distinct keys.
+    for _ in 0..2 {
+        let before = a.observation()?.0;
+        let response = relay(&cluster.peers.metadata, "GET", "/metadata/1")?;
+        if a.observation()? != (before + 1, Some(Answer::Active)) {
+            return Err("metadata.read: AS observation");
+        }
+        respond(response)?;
+    }
+    cluster.shutdown()
+}
