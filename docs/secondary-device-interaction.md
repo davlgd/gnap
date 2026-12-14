@@ -1,6 +1,28 @@
 # Human codes for secondary-device interaction
 
-The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 9635 §§3.3.3–3.3.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.3). The [delegation lab](../apps/delegation-demo/README.md#secondary-device-flow) uses them through a code-entry page, separate owner sessions, explicit consent, and bounded attempts. Its code flow polls without a finish callback, on synthetic resources only, and doesn't authenticate the owner. Neither the SDK nor the lab claims the complete Secondary Device profile.
+The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 9635 §§3.3.3–3.3.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.3). The [delegation lab](../apps/delegation-demo/README.md#secondary-device-flow) uses `user_code_uri` through a code-entry page, separate owner sessions, explicit consent, and bounded attempts. Its code flow polls without a finish callback, on synthetic resources only, and doesn't authenticate the owner. Neither the SDK nor the lab claims the complete Secondary Device profile.
+
+## Compare the roles
+
+[Appendix C](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C) requires every [Secondary Device capability](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.2) for an authorization server (AS) claiming this profile. A client can use a working subset. For instance, the lab's polling client requests `user_code_uri` without a finish method.
+
+| Capability | Client | AS |
+| --- | --- | --- |
+| `user_code` | Uses a known entry address | Returns a code without an address |
+| `user_code_uri` | Reads the address from the offer | Returns the code and entry URI together |
+| `push` | Validates the callback before continuing | Checks the requested destination before sending the reference and hash |
+| `sha-256` | Checks the interaction hash | Binds both nonces, the reference and the grant endpoint |
+| `httpsig` | Sends the proof name without parameters | Verifies the signed requests |
+| `jwk` | Sends one public key with `alg` | Imports that key for proof verification |
+| `PS256` | Signs with the corresponding RSA key | Checks the signatures with the public key |
+| `opaque` | Requests and retains an unverified identifier | Releases the identifier only on approval |
+| `id_token` | Verifies the assertion and its context | Issues the requested assertion only on approval |
+
+The [SDK code tests](../crates/gnap-as/tests/user_codes.rs) exercise both starts with push in memory. The [lab push tests](../apps/delegation-demo/src/push_finish/tests.rs) use a redirect start and HTTP delivery. With push, even after the wait, a client needs a valid callback to continue. With polling, it can ask again when the wait ends.
+
+The [Web scenario](web-redirection.md#compare-the-roles) checks the hash, proof, key, signature and both identity formats with a redirect. The SDK follows [§7.1](support-matrix.md#public-keys-and-management-credentials) and sends a single `jwk` where Appendix C says `jwks`. The [identity profile](subject-assertions.md) uses the finish nonce, which the polling path lacks.
+
+The [AS engine](../crates/gnap-as/src/server/interaction.rs) returns the requested push URI. The sender checks that destination before connecting. The lab restricts it to a [registered callback](push-finish.md#callback-ownership-and-network-boundary). Likewise, the Web test knows the synthetic owner in advance. A signature on the ID Token alone cannot establish who an opaque identifier represents.
 
 ## Configure the authorization server
 
