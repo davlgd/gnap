@@ -89,7 +89,7 @@ The [resource checks](../apps/delegation-demo/examples/resource_servers/access.r
 
 The [delegation scenarios](downstream-delegation.md#follow-a-grant-across-processes) follow a child token from Files to Metadata and check when it stops working. The private pipes also carry test commands and synthetic token values for these checks. Each signing key stays in its own process.
 
-The supervisor advances a logical clock before continuation. TLS and process deadlines use real time. The HTTP timeout applies to each body read. The example doesn't test a total deadline for slow streams.
+The supervisor advances a logical clock before continuation. TLS and process deadlines use real time. The blocking HTTP client applies a timeout while waiting for response headers, then restarts it for each body read. This transport has no total deadline. A deployment must also bound the full exchange.
 
 The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. Interoperability with an independent server remains unverified.
 
