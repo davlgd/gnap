@@ -52,7 +52,7 @@ async function refreshStatus(apply) {
     render({state: 'new', events: []});
     error.textContent = view?.error || 'Session missing or expired; start again';
   } else if (response.status !== 200 || view?.error || typeof view?.state !== 'string') {
-    failed(view?.error || 'Could not read the session status.', response.status === 503);
+    failed(view?.error || 'Could not read the session status.', [502, 503, 504].includes(response.status));
   } else {
     apply(view);
   }
