@@ -54,7 +54,7 @@ def main():
     seen = set(re.findall(r"gnap-[a-z0-9-]+", index))
     unknown = sorted(seen - set(REGISTRIES))
     if unknown:
-        print(f"WARNING: registries not listed in this script: {unknown}",
+        print(f"::warning::GNAP registries missing from the fetch list: {', '.join(unknown)}",
               file=sys.stderr)
 
     for name in REGISTRIES:

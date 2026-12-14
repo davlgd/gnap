@@ -1,7 +1,8 @@
 """Exercise the offline comparison on isolated copies of the real inputs."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import csv
+import io
 import json
 from pathlib import Path
 import shutil
@@ -232,6 +233,27 @@ class RegistryTests(unittest.TestCase):
                 self.write(flags, rows)
                 with self.assertRaisesRegex(ValueError, "missing .*'bearer'"):
                     registry.check()
+
+    def test_fetcher_annotates_unknown_registries_without_downloading_them(self):
+        fetch = registry.fetch_registries
+        urls = {fetch.BASE.format(name): (self.csv / f"{name}.csv").read_bytes()
+                for name in fetch.REGISTRIES}
+        known = " ".join(fetch.REGISTRIES)
+        for extra, message in [
+            ("", ""),
+            ("gnap-new-2 gnap-new-1 gnap-new-2",
+             "::warning::GNAP registries missing from the fetch list: gnap-new-1, gnap-new-2\n"),
+        ]:
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as work:
+                files = {fetch.INDEX: (known + " " + extra).encode(), **urls}
+                with (patch.object(fetch, "OUT", Path(work)),
+                      patch.object(fetch.urllib.request, "urlopen", side_effect=lambda url: io.BytesIO(files[url])),
+                      redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors):
+                    fetch.main()
+                self.assertEqual(errors.getvalue(), message)
+                self.assertEqual({p.stem for p in Path(work).iterdir()}, set(fetch.REGISTRIES))
+                for name in fetch.REGISTRIES:
+                    self.assertEqual((Path(work) / f"{name}.csv").read_bytes(), urls[fetch.BASE.format(name)])
 
     def test_fetcher_inventory_is_complete_and_unique(self):
         fetch = registry.fetch_registries
