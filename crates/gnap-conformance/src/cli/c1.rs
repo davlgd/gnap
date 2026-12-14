@@ -54,9 +54,13 @@ pub fn c1(started: u64) -> Report {
 /// `started` is the Unix timestamp of the report in seconds.
 #[must_use]
 pub fn c2(started: u64) -> Report {
+    device_report(started, UNCHANGED)
+}
+
+fn device_report(started: u64, observe: Observe) -> Report {
     let code = generate_keys();
     let pair = generate_keys();
-    device_cases(started, [code.as_ref(), pair.as_ref()], UNCHANGED)
+    device_cases(started, [code.as_ref(), pair.as_ref()], observe)
 }
 
 type Keys = (Ps256Signer, Ps256Signer);
@@ -84,6 +88,8 @@ struct Observe {
     nonces: fn(Option<usize>) -> Option<usize>,
     finish_nonce: fn() -> Result<String, ProofError>,
     trial_result: ObserveTrial,
+    #[cfg(test)]
+    consent: fn(&Consent<'_>),
     #[cfg(test)]
     after_start: fn(&Local<'_>),
     #[cfg(test)]
@@ -117,6 +123,8 @@ const UNCHANGED: Observe = Observe {
     nonces: std::convert::identity,
     finish_nonce: fresh_nonce,
     trial_result: |_, result| result,
+    #[cfg(test)]
+    consent: |_| {},
     #[cfg(test)]
     after_start: |_| {},
     #[cfg(test)]
@@ -418,6 +426,8 @@ impl Case {
             audience: &audience,
             now: &now,
         };
+        #[cfg(test)]
+        (observe.consent)(&consent);
         let server = AuthorizationServer::new(
             consent,
             PresentedKey {

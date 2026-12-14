@@ -26,6 +26,43 @@ fn redacted_failure(report: &Report) {
 }
 
 #[test]
+fn the_two_starts_use_distinct_issuers_and_key_pairs() {
+    assert_ne!(Mode::UserCode.issuer(), Mode::UserCodeUri.issuer());
+    thread_local! {
+        static KEYS: RefCell<Vec<(Mode, String, String)>> = const { RefCell::new(Vec::new()) };
+    }
+    // Observe the key pairs passed to the two authorization servers by c2.
+    let report = device_report(
+        42,
+        Observe {
+            consent: |consent| {
+                if consent.allow {
+                    KEYS.with_borrow_mut(|pairs| {
+                        pairs.push((
+                            consent.mode,
+                            consent.audience.to_owned(),
+                            consent.issuer.thumbprint(),
+                        ));
+                    });
+                }
+            },
+            ..UNCHANGED
+        },
+    );
+    assert_eq!(report.summary.passed, 72);
+    let pairs = KEYS.take();
+    let [
+        (Mode::UserCode, client, issuer),
+        (Mode::UserCodeUri, other_client, other_issuer),
+    ] = pairs.as_slice()
+    else {
+        panic!("expected one approval per start");
+    };
+    assert!(client != other_client, "client key reused across starts");
+    assert!(issuer != other_issuer, "issuer key reused across starts");
+}
+
+#[test]
 fn each_start_requests_only_its_own_code_mode_and_push() {
     let report = run(Observe {
         after_start: |local| {
