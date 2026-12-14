@@ -179,6 +179,17 @@ class RegistryTests(unittest.TestCase):
         path = self.csv / "gnap-key-formats.csv"
         path.rename(self.root / "saved")
         path.mkdir()
+        (self.csv / "gnap-token-formats.csv").write_text("wrong header", encoding="utf-8")
+        run = self.cli()
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stdout, "")
+        self.assertIn(f"{path.name}:", run.stderr)
+        self.assertIn("gnap-token-formats.csv:1: expected header", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+
+    def test_cli_reports_missing_pinned_xml(self):
+        path = self.sources / "rfc9767.xml"
+        path.rename(self.root / "saved")
         run = self.cli()
         self.assertEqual(run.returncode, 1)
         self.assertEqual(run.stdout, "")
