@@ -270,7 +270,7 @@ impl<'a> Server<'a> {
             return response;
         }
         if request.method == "GET" && request.url == a.url("/derivations") {
-            return self.mapping.report(self.server.storage().children.get());
+            return self.mapping.report(self.server.storage());
         }
         let response = self.server.handle_grant_with_derivation(
             &request,
