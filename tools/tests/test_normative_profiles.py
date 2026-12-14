@@ -273,7 +273,10 @@ class RunnerTests(unittest.TestCase):
             lines.extend(f"test {test} ... ok" for test in tests)
             lines.extend(["", f"test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; "
                           "0 filtered out; finished in 0.01s"])
-            return subprocess.CompletedProcess(args, int(fault == "exit"), "\n".join(lines))
+            if fault == "failure":
+                lines[1] = f"test {tests[0]} ... FAILED"
+                lines.append("synthetic panic detail")
+            return subprocess.CompletedProcess(args, int(fault in ("exit", "failure")), "\n".join(lines))
 
         def report(args, **kwargs):
             self.assertEqual(args[:2], ["cargo", "run"])
@@ -291,6 +294,11 @@ class RunnerTests(unittest.TestCase):
             results, scenarios = review.execute(index, idx.ROOT, target)
             self.assertEqual(results, expected)
             self.assertEqual(set(scenarios), {"c1", "c2"})
+            fault = "failure"
+            with self.assertRaises(idx.ledger.LedgerError) as error:
+                review.execute(index, idx.ROOT, target)
+            package, name = next(iter(expected))
+            self.assertEqual(str(error.exception), f"{package}/{name}: FAILED {expected[package, name][0]}")
             for fault, reason in [("exit", "Cargo failed"), ("name", "Wrong or missing SDK tests"),
                                   ("c1", "c1: missing findings"), ("c2", "c2: missing findings")]:
                 with self.subTest(fault=fault), self.assertRaisesRegex(idx.ledger.LedgerError, reason):

@@ -88,7 +88,14 @@ def execute(index, source, target):
         run = subprocess.run(["cargo", "test", "--locked", "--target-dir", str(target),
                               "-p", package, *selection, "--", "--exact", "--format", "pretty",
                               "--test-threads=1", *tests], cwd=source, stdout=subprocess.PIPE, text=True)
-        sdk.check_output(tests, {"exit": run.returncode, "stdout": run.stdout})
+        try:
+            sdk.check_output(tests, {"exit": run.returncode, "stdout": run.stdout})
+        except ledger.LedgerError as error:
+            # Print only reviewed names from harness status lines, never panic text.
+            lines = run.stdout.strip().splitlines()[1:len(tests) + 1]
+            failed = [test for test in tests if f"test {test} ... FAILED" in lines]
+            reason = "FAILED " + ", ".join(failed) if failed else str(error)
+            raise ledger.LedgerError(f"{package}/{name}: {reason}") from error
         results[package, name] = tests
     manifest = source / "crates/gnap-conformance/Cargo.toml"
     version = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["version"]
