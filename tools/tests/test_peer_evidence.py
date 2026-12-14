@@ -170,11 +170,12 @@ class PeerEvidenceTests(unittest.TestCase):
         self.assertTrue(all(not path.exists() for path in targets))
 
     def test_build_directory_creation_error(self):
-        with (patch.object(peers.tempfile, "TemporaryDirectory", side_effect=OSError),
-              patch.object(peers, "run_comparison") as run,
-              self.assertRaisesRegex(peers.EvidenceError, "unable to create a temporary build directory")):
-            peers.replay(self.name)
+        errors = io.StringIO()
+        with (patch.object(peers.tempfile, "TemporaryDirectory", side_effect=OSError("private path")),
+              patch.object(peers, "run_comparison") as run, contextlib.redirect_stderr(errors)):
+            self.assertEqual(peers.replay(self.name), "unavailable")
         run.assert_not_called()
+        self.assertEqual(errors.getvalue(), "Unable to create a temporary build directory\n")
 
     def test_cleanup_error_preserves_result(self):
         with (patch.object(peers.tempfile, "TemporaryDirectory") as directory,

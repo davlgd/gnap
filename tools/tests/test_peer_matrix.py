@@ -147,6 +147,35 @@ class MatrixTests(unittest.TestCase):
                 coverage.main()
             self.assertEqual(output.getvalue(), "")
 
+    def test_directory_error_preserves_earlier_and_later_reports(self):
+        output, errors = io.StringIO(), io.StringIO()
+        create = tempfile.TemporaryDirectory
+        names = iter(peers.SUITES)
+
+        def directory(**kwargs):
+            if next(names) == "c1-rust-client":
+                raise OSError("private path")
+            return create(**kwargs)
+
+        def execute(command, *, env):
+            name = next(key for key, suite in peers.SUITES.items() if suite.command == command)
+            return subprocess.CompletedProcess(command, 0, b"".join(peers.expected_lines(name)))
+
+        with (patch.object(peers, "checkout", return_value=self.rev),
+              patch.object(peers, "environment", return_value=self.env),
+              patch.object(tempfile, "TemporaryDirectory", side_effect=directory),
+              patch.object(peers, "run_comparison", side_effect=execute) as run,
+              patch.object(sys, "argv", ["peer_matrix.py"]),
+              contextlib.redirect_stderr(errors), contextlib.redirect_stdout(output)):
+            self.assertEqual(coverage.main(), 1)
+        self.assertIn("Unable to create a temporary build directory", errors.getvalue())
+        self.assertNotIn("private path", errors.getvalue())
+        self.assertEqual(run.call_count, len(peers.SUITES) - 1)
+        document = json.loads(output.getvalue())
+        self.assertFalse(coverage.verify(document, self.rev, self.env))
+        self.records["c1-rust-client"] = peers.record("c1-rust-client", self.rev, "unavailable", self.env)
+        self.assertEqual(document, coverage.matrix(self.records, self.rev, self.env))
+
     def test_partial_run_keeps_available_comparisons(self):
         for tool, usable in [
             ("node", {"biscuit"}),

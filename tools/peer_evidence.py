@@ -221,8 +221,9 @@ def replay(name):
     # A restored timestamp can make Cargo reuse an older peer binary.
     try:
         directory = tempfile.TemporaryDirectory(prefix="gnap-peer-")
-    except OSError as error:
-        raise EvidenceError("unable to create a temporary build directory") from error
+    except OSError:
+        print("Unable to create a temporary build directory", file=sys.stderr)
+        return "unavailable"
     try:
         # A stopped peer cannot remove its own temporary fixtures.
         env = {**os.environ, "CARGO_TARGET_DIR": directory.name, "CARGO_BUILD_BUILD_DIR": directory.name,
