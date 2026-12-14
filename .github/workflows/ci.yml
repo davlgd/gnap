@@ -332,18 +332,18 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: python3 tools/fetch_registries.py
+      - name: Report upstream registry changes
+        if: steps.fetch.outcome == 'success'
+        run: |
+          if ! git diff --quiet -- registries/; then
+            if python3 -B tools/check_registry.py; then
+              echo "::notice::IANA records match the RFCs. Review formatting and row order."
+            else
+              echo "::warning::Fetched IANA data failed the RFC comparison. See the registry diagnostics above."
+            fi
+            git --no-pager diff --stat -- registries/
+          fi
       - name: Regenerate from the fetched registries
         # Once the data is fetched, a generator failure on it is a real failure
         if: steps.fetch.outcome == 'success'
         run: python3 tools/generate_registry.py
-      - name: Report upstream registry changes
-        if: steps.fetch.outcome == 'success'
-        run: |
-          if ! git diff --quiet -- registries/ crates/gnap-registry/src/generated.rs; then
-            if python3 -B tools/check_registry.py; then
-              echo "::notice::IANA records match the RFCs. Review formatting, order and generated differences."
-            else
-              echo "::warning::Fetched IANA data failed the RFC comparison. See the registry diagnostics above."
-            fi
-            git --no-pager diff --stat -- registries/ crates/gnap-registry/src/generated.rs
-          fi
