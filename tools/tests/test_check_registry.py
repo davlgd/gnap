@@ -72,7 +72,11 @@ class RegistryTests(unittest.TestCase):
             old = [line[1:] for line in lines[2:] if line.startswith("-")]
             new = [line[1:] for line in lines[2:] if line.startswith("+")]
             self.assertEqual(len(old), len(new))
-            count += len(new)
+            for left, right in zip(csv.reader(old), csv.reader(new), strict=True):
+                self.assertEqual(left[:-1], right[:-1])
+                self.assertNotEqual(left[-1], right[-1])
+                self.assertEqual(registry.reference(right[-1]), left[-1])
+                count += 1
             data = path.read_text(encoding="utf-8").splitlines(keepends=True)
             self.assertIn(data[1:1 + len(old)], (old, new))
             before = data[:1] + old + data[1 + len(old):]
