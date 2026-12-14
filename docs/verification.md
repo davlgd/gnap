@@ -67,7 +67,9 @@ python3 -B tools/peer_evidence.py c1-rust-client > "$report"
 python3 -B tools/peer_evidence.py c1-rust-client --verify < "$report"
 ```
 
-The `gnap-peer/1` report lists each role, implementation, owner and revision. It records the environment, command, policy and observation boundary. Each case names a synthetic input and the decision or condition the peers check. A pass requires the exact sequence and a successful exit. Diagnostics go to standard error. The report excludes raw output, keys and wire messages.
+The `gnap-peer/1` report lists each role, implementation, owner and revision. It records the environment, command, policy and observation boundary. A pass requires the exact sequence and a successful exit. Diagnostics go to standard error. The report excludes raw output, keys and wire messages.
+
+The case labels depend on the comparison. The Rust client names the participants and expected outcome. The Node.js client names the flow, start where relevant and decision. Each `files-node-rs` label names a stage. The [stage table](resource-server-sdk.md#compare-files-with-the-node-peer) lists its expected observations. JOSE labels give the method, algorithm and direction. Biscuit labels identify the [two HTTP tests](support-matrix.md#biscuit-file-decisions).
 
 An unavailable runner, unsupported comparison, failed process or transcript mismatch gives no passing observations. A missing required program means unavailable. For `files-node-rs`, check the report's `openssl` field. Files requires OpenSSL 3 or later. LibreSSL and earlier OpenSSL versions also give `unavailable`. The C.1 comparison runs without OpenSSL.
 
