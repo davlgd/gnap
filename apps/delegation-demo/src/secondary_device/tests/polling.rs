@@ -327,7 +327,9 @@ async fn deny_plain_code_and_allow_code_with_uri() {
 
 // Shorten the advertised lifetime for one mode. Keep the full
 // continuation wait, so the first poll happens after expiry.
-async fn short_offer(mode: &'static str) -> (App, Router) {
+const SHORT_LIFETIME: u64 = 5;
+
+async fn short_offer(mode: &'static str, lifetime: u64) -> (App, Router) {
     let (app, router, _, _) = served_lab(SESSION_LIFETIME, None, now, |router| {
         router.layer(axum::middleware::from_fn(
             move |request: Request, next: Next| async move {
@@ -340,7 +342,7 @@ async fn short_offer(mode: &'static str) -> (App, Router) {
                 let bytes = to_bytes(body, 65_536).await.unwrap();
                 let mut reply: Value = serde_json::from_slice(&bytes).unwrap();
                 if reply["interact"].get(mode).is_some() {
-                    reply["interact"]["expires_in"] = json!(2);
+                    reply["interact"]["expires_in"] = json!(lifetime);
                 }
                 parts.headers.remove("content-length");
                 Response::from_parts(parts, Body::from(reply.to_string()))
@@ -351,16 +353,37 @@ async fn short_offer(mode: &'static str) -> (App, Router) {
     (app, router)
 }
 
+fn expire_interaction(app: &App, screen: &Screen, completed: bool) {
+    let snapshot = app
+        .storage
+        .lookup(GrantSelector::Id(screen.grant))
+        .unwrap()
+        .unwrap();
+    let mut grant = snapshot.aggregate;
+    assert_eq!(grant.record.interaction_completed, completed);
+    assert!(grant.record.interact_expires_at.unwrap() > now());
+    grant.record.interact_expires_at = Some(now() - 1);
+    app.storage
+        .compare_exchange(snapshot.id, snapshot.revision, grant)
+        .unwrap();
+}
+
+async fn wait_for_code_expiry(app: &App, router: &Router, screen: &Screen) {
+    let view = status(router, &app.origin, Some(&screen.session)).await;
+    let remaining = view["code_expires_in"].as_u64().unwrap();
+    assert!(remaining <= SHORT_LIFETIME);
+    tokio::time::sleep(Duration::from_secs(remaining)).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn approval_before_code_expiry_can_be_collected_afterwards() {
-    let (app, router) = short_offer("user_code_uri").await;
+    let (app, router) = short_offer("user_code_uri", SHORT_LIFETIME).await;
     let screen = start(&app, &router, "start-code").await;
     let mut owner = Browser::open(&screen.entry).await;
     owner.lookup(&app, &screen).await;
     owner.decide(&app, true).await;
-    let view = status(&router, &app.origin, Some(&screen.session)).await;
-    assert!((1..=2).contains(&view["code_expires_in"].as_u64().unwrap()));
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    wait_for_code_expiry(&app, &router, &screen).await;
+    expire_interaction(&app, &screen, true);
     let view = status(&router, &app.origin, Some(&screen.session)).await;
     assert_eq!(view["state"], "code_expired");
     assert_eq!(view["continuation_open"], true);
@@ -373,7 +396,7 @@ async fn approval_before_code_expiry_can_be_collected_afterwards() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn expired_code_and_exhausted_owner_leave_the_other_form_usable() {
-    let (app, router) = short_offer("user_code").await;
+    let (app, router) = short_offer("user_code", SHORT_LIFETIME).await;
     let expired = start(&app, &router, "start-user-code").await;
     let live = start(&app, &router, "start-code").await;
     let mut first = Browser::open(&expired.entry).await;
@@ -382,16 +405,7 @@ async fn expired_code_and_exhausted_owner_leave_the_other_form_usable() {
     second.lookup(&app, &live).await;
 
     // Expire the interaction while its owner reads the displayed rights.
-    let snapshot = app
-        .storage
-        .lookup(GrantSelector::Id(expired.grant))
-        .unwrap()
-        .unwrap();
-    let mut grant = snapshot.aggregate;
-    grant.record.interact_expires_at = Some(now());
-    app.storage
-        .compare_exchange(snapshot.id, snapshot.revision, grant)
-        .unwrap();
+    expire_interaction(&app, &expired, false);
     first
         .submit(
             &app,
@@ -408,7 +422,7 @@ async fn expired_code_and_exhausted_owner_leave_the_other_form_usable() {
             StatusCode::BAD_REQUEST,
         )
         .await;
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    wait_for_code_expiry(&app, &router, &expired).await;
     let view = status(&router, &app.origin, Some(&expired.session)).await;
     assert_eq!(view["state"], "code_expired");
     assert_eq!(view["code_expires_in"], 0);
