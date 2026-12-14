@@ -2,6 +2,7 @@
 const error = document.querySelector('#error');
 let identityExpiryTimer;
 let statusTimer;
+let codeExpiryTimer;
 // One action runs at a time: the commands are locked until it settles, so two
 // starts can never race their session cookies. A status read, from a timer,
 // the first load or a refused action, applies only while no action runs and
@@ -15,6 +16,11 @@ function refreshStatus(apply) {
   fetch('/api/status', {credentials: 'same-origin'})
     .then(r => r.json())
     .then(view => { if (current()) apply(view); }, e => { if (current()) error.textContent = e.message; });
+}
+function displayCode(code, uri) {
+  document.querySelector('#device-code').hidden = !code;
+  document.querySelector('#code-uri').textContent = uri;
+  document.querySelector('#user-code').textContent = code;
 }
 function render(data) {
   if (data.error) { error.textContent = data.error; return; }
@@ -44,13 +50,19 @@ function render(data) {
   for (const event of data.events || []) { const item = document.createElement('li'); item.textContent = event; events.append(item); }
   renderTrace(data.trace);
   document.querySelector('#resource').textContent = data.folder ? JSON.stringify(data.folder, null, 2) : 'No resource has been read with the current token.';
-  const codes = Boolean(data.user_code_uri);
-  document.querySelector('#device-code').hidden = !codes;
-  document.querySelector('#code-uri').textContent = data.user_code_uri?.uri || '';
-  document.querySelector('#user-code').textContent = data.user_code_uri?.code || '';
+  const codes = Boolean(data.user_code_uri || data.user_code);
+  displayCode(data.user_code_uri?.code || data.user_code || '',
+    data.user_code_uri?.uri || (data.user_code ? location.origin + '/code' : ''));
+  if (codeExpiryTimer !== undefined) clearTimeout(codeExpiryTimer);
+  if (codes && data.code_expires_in > 0) {
+    codeExpiryTimer = setTimeout(() => {
+      displayCode('', '');
+      refreshStatus(render);
+    }, data.code_expires_in * 1000);
+  }
   const wait = data.continuation_wait_seconds || 0;
-  const continuable = data.continuation_open && (['ready', 'approved', 'revoked'].includes(data.state) || (codes && data.state === 'pending'));
-  document.querySelector('[data-action="continue"]').textContent = continuable && wait > 0 ? `Continue in ${wait}s` : data.state === 'approved' ? 'Poll without reissuing tokens' : codes ? 'Poll for the owner’s decision' : 'Continue after callback';
+  const continuable = data.continuation_open && (['ready', 'approved', 'revoked', 'code_expired'].includes(data.state) || (codes && data.state === 'pending'));
+  document.querySelector('[data-action="continue"]').textContent = continuable && wait > 0 ? `Continue in ${wait}s` : data.state === 'approved' ? 'Poll without reissuing tokens' : codes || data.state === 'code_expired' ? 'Poll for the owner’s decision' : 'Continue after callback';
   const changeable = ['approved', 'revoked'].includes(data.state) && data.continuation_open && wait === 0;
   // Cancellation also applies before approval; unlike changing rights, it only needs live continuation and an elapsed wait.
   const lot = data.mode === 'multiple';

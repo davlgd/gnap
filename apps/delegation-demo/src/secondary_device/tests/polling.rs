@@ -3,6 +3,7 @@
 use super::*;
 use crate::trace_session_tests::{post, served_lab, start_with, status};
 use gnap_as::UserCodeStore;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Screen {
     session: String,
@@ -143,28 +144,46 @@ impl Browser {
     }
 }
 
+async fn after_wait(router: &Router, origin: &str, screen: &Screen, action: &str) -> Value {
+    let view = status(router, origin, Some(&screen.session)).await;
+    tokio::time::sleep(Duration::from_secs(
+        view["continuation_wait_seconds"].as_u64().unwrap(),
+    ))
+    .await;
+    let (http, result) = post(router, origin, &screen.session, action).await;
+    assert_eq!(http, StatusCode::OK, "{action}: {}", result["error"]);
+    result
+}
+
 async fn opposite_decisions(allow_plain: bool) {
     // Capture the actual offer before the SDK or the browser view can filter it.
     let (sent, offers) = mpsc::channel();
-    let (app, router, _, _) = served_lab(SESSION_LIFETIME, None, now, |router| {
-        router.layer(axum::middleware::from_fn(
-            move |request: Request, next: Next| {
-                let grant = request.uri().path() == "/gnap";
-                let sent = sent.clone();
-                async move {
-                    let response = next.run(request).await;
-                    if !grant {
-                        return response;
+    let shifted = Arc::new(AtomicU64::default());
+    let clock = shifted.clone();
+    let (app, router, _, _) = served_lab(
+        SESSION_LIFETIME,
+        None,
+        move || now() + clock.load(Ordering::SeqCst),
+        |router| {
+            router.layer(axum::middleware::from_fn(
+                move |request: Request, next: Next| {
+                    let grant = request.uri().path() == "/gnap";
+                    let sent = sent.clone();
+                    async move {
+                        let response = next.run(request).await;
+                        if !grant {
+                            return response;
+                        }
+                        let (parts, body) = response.into_parts();
+                        let bytes = to_bytes(body, 65_536).await.unwrap();
+                        let mut reply: Value = serde_json::from_slice(&bytes).unwrap();
+                        sent.send(reply["interact"].take()).unwrap();
+                        Response::from_parts(parts, Body::from(bytes))
                     }
-                    let (parts, body) = response.into_parts();
-                    let bytes = to_bytes(body, 65_536).await.unwrap();
-                    let mut reply: Value = serde_json::from_slice(&bytes).unwrap();
-                    sent.send(reply["interact"].take()).unwrap();
-                    Response::from_parts(parts, Body::from(bytes))
-                }
-            },
-        ))
-    })
+                },
+            ))
+        },
+    )
     .await;
     let plain = start(&app, &router, "start-user-code").await;
     let uri = start(&app, &router, "start-code").await;
@@ -192,6 +211,22 @@ async fn opposite_decisions(allow_plain: bool) {
             assert_eq!(pending.id, screen.grant, "owner bound to the wrong grant");
         }
     }
+    // A poll while the owner reads renews only the continuation.
+    for action in ["approve", "deny"] {
+        let (http, refused) = post(&router, &app.origin, &plain.session, action).await;
+        assert_eq!(http, StatusCode::BAD_REQUEST);
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("separate resource-owner")
+        );
+    }
+    let pending = after_wait(&router, &app.origin, &plain, "continue").await;
+    assert_eq!(pending["state"], "pending");
+    assert_eq!(pending["token_present"], false);
+    assert_eq!(pending["user_code"], plain.code);
+    assert!(pending["interaction_uri"].is_null());
     // A valid ticket from another owner cannot decide this form.
     std::mem::swap(&mut first.ticket, &mut second.ticket);
     let refused = first
@@ -226,18 +261,57 @@ async fn opposite_decisions(allow_plain: bool) {
             StatusCode::BAD_REQUEST,
         )
         .await;
-    for (screen, allow) in [(&plain, allow_plain), (&uri, !allow_plain)] {
+    for (screen, allow, field) in [
+        (&plain, allow_plain, "/user_code"),
+        (&uri, !allow_plain, "/user_code_uri/code"),
+    ] {
         let view = status(&router, &app.origin, Some(&screen.session)).await;
-        tokio::time::sleep(Duration::from_secs(
-            view["continuation_wait_seconds"].as_u64().unwrap(),
-        ))
-        .await;
-        let (http, result) = post(&router, &app.origin, &screen.session, "continue").await;
-        assert_eq!(http, StatusCode::OK);
+        assert_eq!(view["state"], "pending");
+        assert_eq!(
+            view.pointer(field).unwrap(),
+            &screen.code,
+            "consent is known only after a poll"
+        );
+        let result = after_wait(&router, &app.origin, screen, "continue").await;
         assert_eq!(result["state"], if allow { "approved" } else { "denied" });
         assert_eq!(result["token_present"], allow);
         assert_closed_offer(&result);
         assert_closed_offer(&status(&router, &app.origin, Some(&screen.session)).await);
+    }
+
+    // Only the initial interaction uses a code. Expanding rights opens a
+    // fresh redirect and the same bounded finish window as a redirect start.
+    let approved = if allow_plain { &plain } else { &uri };
+    let narrowed = after_wait(&router, &app.origin, approved, "downscope").await;
+    assert_eq!(narrowed["state"], "approved");
+    assert_eq!(narrowed["rights"], json!([FOLDER_READ]));
+    let expanded = after_wait(&router, &app.origin, approved, "expand").await;
+    assert_eq!(expanded["state"], "pending");
+    assert_eq!(expanded["rights"], json!([FOLDER_READ]));
+    assert!(expanded["interaction_uri"].is_string());
+    assert!(expanded["user_code"].is_null() && expanded["user_code_uri"].is_null());
+    shifted.store(
+        if allow_plain { 0 } else { FINISH_TIMEOUT.get() },
+        Ordering::SeqCst,
+    );
+    let response =
+        crate::finish_timeout_tests::approve_and_return(&router, &app.origin, &approved.session)
+            .await;
+    if allow_plain {
+        assert_eq!(response, StatusCode::SEE_OTHER);
+        let issued = after_wait(&router, &app.origin, approved, "continue").await;
+        assert_eq!(issued["state"], "approved");
+        assert_eq!(issued["rights"], json!([ARCHIVE_READ, FOLDER_READ]));
+    } else {
+        assert_eq!(
+            response,
+            StatusCode::BAD_REQUEST,
+            "late redirect after a code start"
+        );
+        assert_eq!(
+            status(&router, &app.origin, Some(&approved.session)).await["state"],
+            "awaiting_callback"
+        );
     }
 }
 
@@ -251,9 +325,55 @@ async fn deny_plain_code_and_allow_code_with_uri() {
     opposite_decisions(false).await;
 }
 
+// Shorten the advertised lifetime for one mode. Keep the full
+// continuation wait, so the first poll happens after expiry.
+async fn short_offer(mode: &'static str) -> (App, Router) {
+    let (app, router, _, _) = served_lab(SESSION_LIFETIME, None, now, |router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: Request, next: Next| async move {
+                let initial = request.uri().path() == "/gnap";
+                let response = next.run(request).await;
+                if !initial {
+                    return response;
+                }
+                let (mut parts, body) = response.into_parts();
+                let bytes = to_bytes(body, 65_536).await.unwrap();
+                let mut reply: Value = serde_json::from_slice(&bytes).unwrap();
+                if reply["interact"].get(mode).is_some() {
+                    reply["interact"]["expires_in"] = json!(2);
+                }
+                parts.headers.remove("content-length");
+                Response::from_parts(parts, Body::from(reply.to_string()))
+            },
+        ))
+    })
+    .await;
+    (app, router)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approval_before_code_expiry_can_be_collected_afterwards() {
+    let (app, router) = short_offer("user_code_uri").await;
+    let screen = start(&app, &router, "start-code").await;
+    let mut owner = Browser::open(&screen.entry).await;
+    owner.lookup(&app, &screen).await;
+    owner.decide(&app, true).await;
+    let view = status(&router, &app.origin, Some(&screen.session)).await;
+    assert!((1..=2).contains(&view["code_expires_in"].as_u64().unwrap()));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let view = status(&router, &app.origin, Some(&screen.session)).await;
+    assert_eq!(view["state"], "code_expired");
+    assert_eq!(view["continuation_open"], true);
+    assert_closed_offer(&view);
+    let result = after_wait(&router, &app.origin, &screen, "continue").await;
+    assert_eq!(result["state"], "approved");
+    assert_eq!(result["token_present"], true);
+    assert_closed_offer(&result);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn expired_code_and_exhausted_owner_leave_the_other_form_usable() {
-    let (app, router, _) = crate::trace_session_tests::lab(SESSION_LIFETIME).await;
+    let (app, router) = short_offer("user_code").await;
     let expired = start(&app, &router, "start-user-code").await;
     let live = start(&app, &router, "start-code").await;
     let mut first = Browser::open(&expired.entry).await;
@@ -288,6 +408,22 @@ async fn expired_code_and_exhausted_owner_leave_the_other_form_usable() {
             StatusCode::BAD_REQUEST,
         )
         .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let view = status(&router, &app.origin, Some(&expired.session)).await;
+    assert_eq!(view["state"], "code_expired");
+    assert_eq!(view["code_expires_in"], 0);
+    assert_closed_offer(&view);
+    let polled = after_wait(&router, &app.origin, &expired, "continue").await;
+    assert_eq!(polled["state"], "code_expired");
+    assert_closed_offer(&polled);
+    let (http, refused) = post(&router, &app.origin, &expired.session, "approve").await;
+    assert_eq!(http, StatusCode::BAD_REQUEST);
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("separate resource-owner")
+    );
     // Two more bad entries exhaust this owner's five attempts. A valid
     // code for a different request then meets only the local limit.
     for remaining in [1, 0] {
@@ -391,4 +527,60 @@ async fn grant_revocation_clears_both_code_offers() {
         assert_closed_offer(&status(&router, &app.origin, Some(&screen.session)).await);
         assert!(app.server.resolve_user_code(&screen.code, now()).is_err());
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lost_revocation_then_terminal_refusal_hides_the_code() {
+    // Drop the successful DELETE reply, but pass the AS refusal on retry.
+    let (app, router, origin, _) = served_lab(SESSION_LIFETIME, None, now, |router| {
+        router.layer(axum::middleware::from_fn(
+            |request: Request, next: Next| async move {
+                let delete =
+                    request.method() == Method::DELETE && request.uri().path() == "/continue";
+                let response = next.run(request).await;
+                if delete && response.status() == StatusCode::NO_CONTENT {
+                    StatusCode::BAD_GATEWAY.into_response()
+                } else {
+                    response
+                }
+            },
+        ))
+    })
+    .await;
+    let screen = start(&app, &router, "start-code").await;
+    let id = &screen.session;
+    let view = status(&router, &origin, Some(id)).await;
+    tokio::time::sleep(Duration::from_secs(
+        view["continuation_wait_seconds"].as_u64().unwrap(),
+    ))
+    .await;
+    let (http, lost) = post(&router, &origin, id, "revoke-grant").await;
+    assert_eq!(http, StatusCode::BAD_REQUEST);
+    assert!(lost["error"].as_str().unwrap().contains("not confirmed"));
+    assert!(
+        app.storage
+            .lookup(GrantSelector::Id(screen.grant))
+            .unwrap()
+            .is_none()
+    );
+    let (http, retry) = post(&router, &origin, id, "revoke-grant").await;
+    assert_eq!(http, StatusCode::BAD_REQUEST);
+    assert!(
+        retry["error"]
+            .as_str()
+            .unwrap()
+            .contains("invalid_continuation")
+    );
+    let view = status(&router, &origin, Some(id)).await;
+    assert_eq!(view["continuation_open"], false);
+    assert_eq!(view["state"], "code_closed");
+    assert_closed_offer(&view);
+    let (http, refused) = post(&router, &origin, id, "deny").await;
+    assert_eq!(http, StatusCode::BAD_REQUEST);
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("separate resource-owner")
+    );
 }

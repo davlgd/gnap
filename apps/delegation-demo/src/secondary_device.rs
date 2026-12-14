@@ -13,8 +13,14 @@ pub(super) fn start_mode(action: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) enum Offer {
-    Code(String),
+pub(super) struct Offer {
+    pub(super) value: Code,
+    received: Instant,
+    expires_in: Option<u64>,
+}
+
+pub(super) enum Code {
+    Plain(String),
     WithUri(UserCodeUri),
 }
 
@@ -22,19 +28,31 @@ impl Offer {
     pub(super) fn from_response(
         mode: &str,
         response: &InteractResponse,
+        received: Instant,
     ) -> Result<Self, &'static str> {
-        match (mode, &response.user_code, &response.user_code_uri) {
-            ("user_code", Some(code), None) => Ok(Self::Code(code.clone())),
-            ("user_code_uri", None, Some(pair)) => Ok(Self::WithUri(pair.clone())),
-            _ => Err("Missing or unexpected code offer"),
-        }
+        let value = match (mode, &response.user_code, &response.user_code_uri) {
+            ("user_code", Some(code), None) => Code::Plain(code.clone()),
+            ("user_code_uri", None, Some(pair)) => Code::WithUri(pair.clone()),
+            _ => return Err("Missing or unexpected code offer"),
+        };
+        Ok(Self {
+            value,
+            received,
+            expires_in: response.expires_in,
+        })
     }
 
     pub(super) fn code(&self) -> &str {
-        match self {
-            Self::Code(code) => code,
-            Self::WithUri(pair) => &pair.code,
+        match &self.value {
+            Code::Plain(code) => code,
+            Code::WithUri(pair) => &pair.code,
         }
+    }
+
+    // Polls renew continuation, never the interaction's own deadline.
+    pub(super) fn remaining(&self) -> Option<u64> {
+        self.expires_in
+            .map(|life| life.saturating_sub(self.received.elapsed().as_secs()))
     }
 }
 
