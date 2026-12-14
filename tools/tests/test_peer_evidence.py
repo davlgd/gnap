@@ -150,6 +150,8 @@ class PeerEvidenceTests(unittest.TestCase):
         def observe(*args, **kwargs):
             target = Path(kwargs["env"]["CARGO_TARGET_DIR"]).resolve()
             self.assertEqual(Path(kwargs["env"]["CARGO_BUILD_BUILD_DIR"]).resolve(), target)
+            for variable in ("TMPDIR", "TEMP", "TMP"):
+                self.assertEqual(Path(kwargs["env"][variable]).resolve(), target)
             self.assertTrue(target.is_dir())
             self.assertFalse(target.is_relative_to(peers.ROOT))
             self.assertEqual(list(target.iterdir()), [])
@@ -234,6 +236,33 @@ class PeerEvidenceTests(unittest.TestCase):
         self.assertIsNone(run.call_args.kwargs.get("stderr"))
         self.assertEqual(run.call_args.kwargs["start_new_session"], peers.os.name == "posix")
         child.communicate.assert_called_once_with(timeout=peers.COMPARISON_TIMEOUT_SECONDS)
+
+    @unittest.skipUnless(peers.os.name == "posix", "requires a process group")
+    def test_interrupt_stops_group_before_cleaning_fixtures(self):
+        for already_gone in (False, True):
+            with (self.subTest(already_gone=already_gone),
+                  patch.object(peers.subprocess, "Popen") as start,
+                  patch.object(peers.os, "killpg") as stop):
+                child = start.return_value.__enter__.return_value
+                if already_gone:
+                    stop.side_effect = ProcessLookupError
+
+                def interrupt(**kwargs):
+                    directory = Path(start.call_args.kwargs["env"]["TMPDIR"])
+                    (directory / "synthetic").write_text("fixture")
+                    raise KeyboardInterrupt
+
+                def reap():
+                    stop.assert_called_once_with(child.pid, peers.signal.SIGKILL)
+                    directory = Path(start.call_args.kwargs["env"]["TMPDIR"])
+                    self.assertTrue((directory / "synthetic").is_file())
+
+                child.communicate.side_effect = interrupt
+                child.wait.side_effect = reap
+                with self.assertRaises(KeyboardInterrupt):
+                    peers.replay(self.name)
+                child.wait.assert_called_once_with()
+                self.assertFalse(Path(start.call_args.kwargs["env"]["TMPDIR"]).exists())
 
 
 class CheckoutTests(unittest.TestCase):

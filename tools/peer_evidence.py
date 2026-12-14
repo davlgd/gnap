@@ -150,7 +150,9 @@ def run_comparison(command, *, env):
                           start_new_session=os.name == "posix") as process:
         try:
             output, _ = process.communicate(timeout=COMPARISON_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
+        except BaseException:
+            # The separate session cannot receive the terminal's interrupt.
+            # Reap the driver before replay removes its working files.
             if os.name == "posix":
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -158,6 +160,7 @@ def run_comparison(command, *, env):
                     pass
             else:
                 process.kill()
+            process.wait()
             raise
         return subprocess.CompletedProcess(command, process.returncode, output)
 
@@ -170,7 +173,9 @@ def replay(name):
     except OSError as error:
         raise EvidenceError("unable to create a temporary build directory") from error
     try:
-        env = {**os.environ, "CARGO_TARGET_DIR": directory.name, "CARGO_BUILD_BUILD_DIR": directory.name}
+        # A stopped peer cannot remove its own temporary fixtures.
+        env = {**os.environ, "CARGO_TARGET_DIR": directory.name, "CARGO_BUILD_BUILD_DIR": directory.name,
+               "TMPDIR": directory.name, "TEMP": directory.name, "TMP": directory.name}
         run = run_comparison(suite.command, env=env)
     except subprocess.TimeoutExpired:
         print(f"{name} exceeded {COMPARISON_TIMEOUT_SECONDS} seconds", file=sys.stderr)
