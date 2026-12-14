@@ -259,6 +259,16 @@ pub fn scenarios() -> Result<()> {
                 if r.status != 502 || r.body != REFUSED.as_bytes() || a.posts()? != 0 {
                     return Err("RS discovery control failed");
                 }
+                if mode == Introspection {
+                    // The resource route uses TrustedAs, independently of /check.
+                    let reader = Ed25519Signer::generate("reader").map_err(|_| "client key")?;
+                    let absent = gnap_types::token::TokenValue::new("synthetic-absent")
+                        .map_err(|_| "test value")?;
+                    let read = p.files.send(p.files.signed(&reader, &absent)?)?;
+                    if read.status != 503 || !read.body.is_empty() || a.posts()? != 0 {
+                        return Err("resource discovery control failed");
+                    }
+                }
             }
         }
         cluster.shutdown()?;
