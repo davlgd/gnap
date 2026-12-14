@@ -113,13 +113,18 @@ pub fn message(key: &Ed25519Signer, reference: &str) -> GrantRequest {
     .unwrap()
 }
 
+pub struct Grant<'k> {
+    pub session: Session<Endpoint, &'k Ed25519Signer>,
+    pub continuation: gnap_types::token::TokenValue,
+}
+
 impl Cluster {
     pub fn consent<'k>(
         &mut self,
         key: &'k Ed25519Signer,
         reference: &str,
         role: Role,
-    ) -> Result<Session<Endpoint, &'k Ed25519Signer>> {
+    ) -> Result<Grant<'k>> {
         let a = self.peers.authority.clone();
         let mut session = Session::new(a.clone(), key, a.client_profile()?);
         let pending = session
@@ -143,9 +148,16 @@ impl Cluster {
             return Err("interaction failed");
         }
         self.configure(|s| s.instant += offer.effective_wait())?;
-        if !matches!(session.continue_grant(now()), Ok(Step::Approved(_))) {
+        let Ok(Step::Approved(approved)) = session.continue_grant(now()) else {
             return Err("consent refused");
-        }
+        };
+        let continuation = approved
+            .r#continue
+            .as_ref()
+            .ok_or("expected open grant")?
+            .access_token
+            .value
+            .clone();
         let tokens = session.usable_tokens(now()).ok_or("missing token")?;
         if tokens.len() != 1
             || tokens[0].access
@@ -161,7 +173,10 @@ impl Cluster {
         {
             return Err("incorrect rights or lifetime");
         }
-        Ok(session)
+        Ok(Grant {
+            session,
+            continuation,
+        })
     }
 }
 
