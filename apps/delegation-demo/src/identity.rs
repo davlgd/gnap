@@ -1,15 +1,22 @@
-//! One fictional resource owner and one application client, never a login system.
+//! Two fictional owners and one application client, never a login system.
 use super::*;
 use gnap_as::{ReleasedSubject, SubjectGround};
 use gnap_subject::{Issuance, Trust};
 
 const LIFETIME: u64 = 300;
 
+#[derive(Clone, Copy)]
+pub(super) enum Owner {
+    River,
+    Sky,
+}
+
 pub(super) struct Identity {
     issuer: String,
     endpoint: String,
     audience: String,
     subject: String,
+    sky: String,
     signer: Ps256Signer,
     verifier: gnap_crypto::Ps256Verifier,
 }
@@ -26,9 +33,10 @@ impl Identity {
             issuer: origin.into(),
             endpoint: format!("{origin}/gnap"),
             audience: client.thumbprint(),
-            // This deployment has exactly one fictional RO and one client key.
+            // This deployment has two fictional owners and one client key.
             // Do not present this as a general pairwise account identifier store.
             subject: fresh_nonce().map_err(|_| "Subject randomness unavailable")?,
+            sky: fresh_nonce().map_err(|_| "Subject randomness unavailable")?,
             signer,
             verifier,
         })))
@@ -63,13 +71,17 @@ pub(super) fn acceptable_request(request: &GrantRequest, identity: Option<&Ident
             .interact
             .as_ref()
             .and_then(|i| i.finish.as_ref())
-            .is_some_and(|finish| finish.method == gnap_registry::InteractionFinishMethod::Redirect)
+            .is_some_and(|finish| {
+                finish.method == gnap_registry::InteractionFinishMethod::Redirect
+                    || push_finish::is_device(request)
+            })
 }
 
 pub(super) fn release(
     decision: Decision,
     request: &GrantRequest,
     decided_at: u64,
+    owner: Owner,
     identity: Option<&Identity>,
 ) -> Decision {
     if request.subject.is_none() {
@@ -85,12 +97,16 @@ pub(super) fn release(
     let Some(finish) = request.interact.as_ref().and_then(|i| i.finish.as_ref()) else {
         return denied();
     };
+    let selected = match owner {
+        Owner::River => &identity.subject,
+        Owner::Sky => &identity.sky,
+    };
     let issued_at = now();
     let Ok(assertion) = gnap_subject::issue(
         &identity.signer,
         &Issuance {
             issuer: &identity.issuer,
-            subject: &identity.subject,
+            subject: selected,
             audience: &identity.audience,
             nonce: &finish.nonce,
             // A fictional authentication event: explicit sandbox consent, not proof
@@ -103,8 +119,8 @@ pub(super) fn release(
         return denied();
     };
     let subject = serde_json::from_value(json!({
-        "sub_ids":[{"format":"opaque", "id":identity.subject},
-            {"format":"iss_sub", "iss":identity.issuer, "sub":identity.subject}],
+        "sub_ids":[{"format":"opaque", "id":selected},
+            {"format":"iss_sub", "iss":identity.issuer, "sub":selected}],
         "assertions":[assertion]
     }))
     .expect("fixed subject response shape");
@@ -121,7 +137,15 @@ pub(super) fn view(session: &BrowserSession<'_>, at: u64) -> Value {
     let Some(identity) = &session.identity else {
         return Value::Null;
     };
-    verified_view(&session.client, identity, at)
+    let mut view = verified_view(&session.client, identity, at);
+    if session.push.is_some() && view["status"] == "verified" {
+        view["owner"] = if view["subject"] == identity.subject {
+            json!("River")
+        } else {
+            json!("Sky")
+        };
+    }
+    view
 }
 
 fn verified_view<T: HttpTransport, S: gnap_crypto::JwkSigner>(
@@ -130,12 +154,23 @@ fn verified_view<T: HttpTransport, S: gnap_crypto::JwkSigner>(
     at: u64,
 ) -> Value {
     match client.verify_subject(&identity.trust(), at) {
-        Ok(verified) => json!({
-            "status":"verified", "as_endpoint":verified.as_endpoint,
-            "issuer":verified.identity.issuer(), "subject":verified.identity.subject(),
-            "expires_at":verified.identity.expires_at(),
-        }),
-        Err(_) => json!({"status":"unavailable"}),
+        Ok(verified)
+            if client.subject().is_some_and(|response| {
+                let subject = verified.identity.subject();
+                (subject == identity.subject || subject == identity.sky)
+                    && matches!(response.subject.sub_ids.as_deref(), Some([opaque, pair])
+                    if opaque.format == "opaque"
+                        && opaque.value.get("id").and_then(Value::as_str) == Some(subject)
+                        && pair.issuer_subject() == Some((identity.issuer.as_str(), subject)))
+            }) =>
+        {
+            json!({
+                "status":"verified", "as_endpoint":verified.as_endpoint,
+                "issuer":verified.identity.issuer(), "subject":verified.identity.subject(),
+                "expires_at":verified.identity.expires_at(),
+            })
+        }
+        _ => json!({"status":"unavailable"}),
     }
 }
 

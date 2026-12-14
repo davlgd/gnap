@@ -265,10 +265,10 @@ fn identity_release_requires_matching_consent_and_verified_consumer_context() {
 }
 
 #[test]
-fn local_http_worker_refuses_identity_before_creating_client_or_grant() {
+fn local_http_identity_refusal_leaves_no_client_grant_or_callback() {
     let app = crate::tests::test_app_at("http://127.0.0.1:8080");
     let clients_before = app.storage.lab.lock().unwrap().count();
-    let lab = app.storage.lab.clone();
+    let storage = app.storage.clone();
     let decisions = app.decisions.clone();
     let references = app.bootstrap.get().unwrap().as_ref().unwrap().clone();
     let (sender, receiver) = mpsc::sync_channel(1);
@@ -287,22 +287,38 @@ fn local_http_worker_refuses_identity_before_creating_client_or_grant() {
             receiver,
         )
     });
-    let (reply, received) = tokio::sync::oneshot::channel();
-    sender
-        .send(WorkerCommand::Browser(Command {
-            proof: crate::lab::ProofChoice::default(),
-            session: "unused-client".into(),
-            action: "start-identity".into(),
-            reply,
-        }))
-        .unwrap();
-    let result = received.blocking_recv().unwrap();
+    for action in ["start-identity", "start-push-code", "start-push-user-code"] {
+        let (reply, received) = tokio::sync::oneshot::channel();
+        sender
+            .send(WorkerCommand::Browser(Command {
+                proof: crate::lab::ProofChoice::default(),
+                session: "unused-client".into(),
+                action: action.into(),
+                reply,
+            }))
+            .unwrap();
+        let error = received.blocking_recv().unwrap().unwrap_err();
+        assert!(
+            error.contains("require this demo's HTTPS origin"),
+            "{action}: {error}"
+        );
+        assert_eq!(
+            storage.lab.lock().unwrap().count(),
+            clients_before,
+            "{action}"
+        );
+        assert!(
+            storage.lock().unwrap().continuation_deadlines.is_empty(),
+            "{action}"
+        );
+        let choices = decisions.lock().unwrap();
+        assert!(choices.grants.is_empty(), "{action} recorded consent");
+        assert!(choices.push.is_empty(), "{action} registered a callback");
+    }
     drop(sender);
     worker.join().unwrap();
-    assert!(result.unwrap_err().contains("HTTPS"));
-    assert_eq!(lab.lock().unwrap().count(), clients_before);
-    assert!(decisions.lock().unwrap().grants.is_empty());
 }
 
 #[cfg(feature = "browser-tests")]
 mod browser;
+mod device;

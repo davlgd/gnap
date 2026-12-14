@@ -2,21 +2,63 @@
 const error = document.querySelector('#error');
 let identityExpiryTimer;
 let statusTimer;
+let refreshState = 'idle';
+let renderedView = 0;
 let codeExpiryTimer;
 // One action runs at a time: the commands are locked until it settles, so two
 // starts can never race their session cookies. A status read, from a timer,
 // the first load or a refused action, applies only while no action runs and
 // if none settled since it left: otherwise it may carry the old session, and
 // its answer and its failure are both dropped.
+// A status read can retire a lost grant, but only the next user action
+// supersedes a refusal or a warning that an operation was not confirmed.
+let actionError = '';
 let busy = false;
 let generation = 0;
-function refreshStatus(apply) {
+function scheduleStatus() {
+  const mine = generation;
+  statusTimer = setTimeout(() => {
+    if (mine === generation) refreshStatus();
+  }, 1000);
+}
+async function refreshStatus() {
   // A newer refresh supersedes a countdown read that could restore an expired code.
   const mine = ++generation;
   const current = () => !busy && mine === generation;
-  fetch('/api/status', {credentials: 'same-origin'})
-    .then(r => r.json())
-    .then(view => { if (current()) apply(view); }, e => { if (current()) error.textContent = e.message; });
+  const failed = (message, temporary) => {
+    if (!current()) return;
+    error.textContent = actionError || message;
+    if (!temporary) refreshState = 'stopped';
+    if (refreshState === 'waiting') scheduleStatus();
+  };
+  let response;
+  try {
+    response = await fetch('/api/status', {credentials: 'same-origin'});
+  } catch (e) {
+    failed(e.message, true);
+    return;
+  }
+  let view;
+  try {
+    view = await response.json();
+  } catch (e) {
+    // A transfer can fail after the headers arrived. A malformed document
+    // is a different failure. A terminal HTTP status takes precedence.
+    if (response.status === 200 && e?.name === 'TypeError') {
+      failed(e.message, true);
+      return;
+    }
+  }
+  if (!current()) return;
+  if (response.status === 410) {
+    // Drop the lost grant even if this read was recovering a failed action.
+    render({state: 'new', events: []});
+    error.textContent = actionError || view?.error || 'Session missing or expired; start again';
+  } else if (response.status !== 200 || view?.error || typeof view?.state !== 'string') {
+    failed(view?.error || 'Could not read the session status.', [502, 503, 504].includes(response.status));
+  } else {
+    render(view);
+  }
 }
 function displayCode(code, uri) {
   document.querySelector('#device-code').hidden = !code;
@@ -25,10 +67,13 @@ function displayCode(code, uri) {
 }
 function render(data) {
   if (data.error) { error.textContent = data.error; return; }
-  error.textContent = '';
+  error.textContent = actionError;
+  // Expiry callbacks belong to the displayed view, even across slow reads.
+  const mine = ++renderedView;
   if (identityExpiryTimer !== undefined) clearTimeout(identityExpiryTimer);
   if (statusTimer !== undefined) clearTimeout(statusTimer);
-  const push = data.push_finish;
+  const closed = data.state === 'grant_revoked' || data.state === 'code_closed';
+  const push = closed ? null : data.push_finish;
   document.querySelector('#push-finish').hidden = !push;
   document.querySelector('#push-status').textContent = !push ? '' : push.received
     ? `The client validated the HTTP callback. Sender delivery status: ${push.delivery}.`
@@ -37,10 +82,10 @@ function render(data) {
     : `Waiting for a valid callback. Sender delivery status: ${push.delivery}. An uncertain delivery does not undo consent or prove that the callback was lost.`;
   document.querySelector('#state').textContent = data.state || 'unknown';
   document.querySelector('#state').dataset.state = data.state || 'unknown';
-  document.querySelector('#identity-consent').hidden = !data.identity_requested;
+  document.querySelector('#identity-consent').hidden = closed || !data.identity_requested;
   const identityLive = data.identity?.status === 'verified' && data.identity.expires_at * 1000 > Date.now();
   document.querySelector('#identity').textContent = identityLive
-    ? `Fictional identity ${data.identity.subject}, stated by ${data.identity.issuer} through ${data.identity.as_endpoint}. Assertion expires at ${new Date(data.identity.expires_at * 1000).toISOString()}. Not a login or a resource token.`
+    ? `Fictional identity ${['River', 'Sky'].includes(data.identity.owner) ? data.identity.owner + ' · ' : ''}${data.identity.subject}, stated by ${data.identity.issuer} through ${data.identity.as_endpoint}. Assertion expires at ${new Date(data.identity.expires_at * 1000).toISOString()}. Not a login or a resource token.`
     : data.identity_requested ? 'No currently verified identity. Consent, a bound callback and signed continuation are required; expired assertions are not displayed.' : 'Identity was not requested.';
   const slots = (data.requested_tokens || []).map(t => `${t.label || 'token'}: ${(t.rights || []).join(', ')}`);
   document.querySelector('#requested-rights').textContent = (data.mode === 'multiple' || slots.length > 1 ? slots.join(' | ') : (data.requested_rights || []).join(', ')) || 'Start a request to choose rights.';
@@ -57,13 +102,15 @@ function render(data) {
   if (codeExpiryTimer !== undefined) clearTimeout(codeExpiryTimer);
   if (codes && data.code_expires_in > 0) {
     codeExpiryTimer = setTimeout(() => {
+      if (mine !== renderedView) return;
       displayCode('', '');
-      refreshStatus(render);
+      if (refreshState !== 'stopped') refreshStatus();
     }, data.code_expires_in * 1000);
   }
   const wait = data.continuation_wait_seconds || 0;
-  const continuable = data.continuation_open && (['ready', 'approved', 'revoked', 'code_expired'].includes(data.state) || (codes && data.state === 'pending'));
-  document.querySelector('[data-action="continue"]').textContent = continuable && wait > 0 ? `Continue in ${wait}s` : data.state === 'approved' ? 'Poll without reissuing tokens' : codes || data.state === 'code_expired' ? 'Poll for the owner’s decision' : 'Continue after callback';
+  const pollCode = !push && ((codes && data.state === 'pending') || data.state === 'code_expired');
+  const continuable = data.continuation_open && (['ready', 'approved', 'revoked'].includes(data.state) || pollCode);
+  document.querySelector('[data-action="continue"]').textContent = continuable && wait > 0 ? `Continue in ${wait}s` : data.state === 'approved' ? 'Poll without reissuing tokens' : pollCode ? 'Poll for the owner’s decision' : 'Continue after callback';
   const changeable = ['approved', 'revoked'].includes(data.state) && data.continuation_open && wait === 0;
   // Cancellation also applies before approval; unlike changing rights, it only needs live continuation and an elapsed wait.
   const lot = data.mode === 'multiple';
@@ -87,14 +134,21 @@ function render(data) {
   const proof = data.proof && Object.hasOwn(PROOF_NAMES, data.proof.method) ? data.proof : null;
   document.querySelector('#proof').textContent = proof ? `${PROOF_NAMES[proof.method]}, ${Object.hasOwn(PROOF_ALGS, proof.alg) ? PROOF_ALGS[proof.alg] : 'Unknown'}` : 'None yet';
   if (push?.expired) for (const action of ['approve', 'deny']) document.querySelector(`[data-action="${action}"]`).disabled = true;
-  if (identityLive) identityExpiryTimer = setTimeout(() => { document.querySelector('#identity').textContent = 'The displayed assertion has expired. Refresh the status to verify again.'; }, data.identity.expires_at * 1000 - Date.now());
+  if (identityLive) identityExpiryTimer = setTimeout(() => {
+    if (mine !== renderedView) return;
+    document.querySelector('#identity').textContent = 'The displayed assertion has expired. Refresh the status to verify again.';
+  }, data.identity.expires_at * 1000 - Date.now());
   // This refreshes only this client's view. It never polls GNAP continuation.
-  if (data.state === 'starting' || (data.continuation_open && wait > 0) || (push && !push.expired && (data.state === 'awaiting_push' || push.delivery === 'queued'))) statusTimer = setTimeout(() => refreshStatus(render), 1000);
+  const waiting = data.state === 'starting' || (data.continuation_open && wait > 0)
+    || (push && !push.expired && (data.state === 'awaiting_push' || push.delivery === 'queued'));
+  refreshState = waiting ? 'waiting' : 'idle';
+  if (waiting) scheduleStatus();
 }
 const actionButtons = [...document.querySelectorAll('[data-action]')];
 for (const button of actionButtons) button.addEventListener('click', async () => {
   if (busy) return;
   busy = true;
+  actionError = '';
   const before = actionButtons.map(item => item.disabled);
   for (const item of actionButtons) item.disabled = true;
   // The buttons as they were, for an action that renders no new state.
@@ -133,9 +187,10 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
 // the action twice, so the attempt it made shows and a countdown it stopped
 // starts again. The action's error stays shown.
 function recover(message) {
-  refreshStatus(view => { render(view); error.textContent = message; });
+  actionError = message;
+  refreshStatus();
 }
-refreshStatus(render);
+refreshStatus();
 
 // The exchange inspector. Every label comes from these tables: the trace holds
 // only closed values, and anything unexpected reads as Unknown.
@@ -249,7 +304,7 @@ function chosenProof() {
 // While an action runs, every command stays locked, whatever the choice.
 function lockHttpsigOnly() {
   if (busy) return;
-  for (const action of ['start-identity', 'start-push']) {
+  for (const action of ['start-identity', 'start-push', 'start-push-code', 'start-push-user-code']) {
     document.querySelector(`[data-action="${action}"]`).disabled = !lastStartable || chosenProof() !== 'httpsig';
   }
 }

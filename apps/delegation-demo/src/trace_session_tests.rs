@@ -143,6 +143,14 @@ pub(super) async fn served_lab(
 
 /// The status a browser reads, with the cookie it holds, if any.
 pub(super) async fn status(router: &Router, origin: &str, cookie: Option<&str>) -> Value {
+    status_response(router, origin, cookie).await.1
+}
+
+async fn status_response(
+    router: &Router,
+    origin: &str,
+    cookie: Option<&str>,
+) -> (StatusCode, Value) {
     let mut request = Request::builder()
         .uri("/api/status")
         .header("host", origin.strip_prefix("http://").unwrap());
@@ -155,10 +163,44 @@ pub(super) async fn status(router: &Router, origin: &str, cookie: Option<&str>) 
         .await
         .unwrap();
     assert_eq!(response.headers()["cache-control"], "no-store");
+    let code = response.status();
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
-    serde_json::from_slice(&body).unwrap()
+    (code, serde_json::from_slice(&body).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_distinguishes_a_missing_session_from_a_busy_or_stopped_worker() {
+    let (mut app, router, origin) = lab(SESSION_LIFETIME).await;
+    let (code, view) = status_response(&router, &origin, None).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(view["state"], "new");
+
+    // A valid cookie left behind after the server lost its sessions.
+    let stale = Some("abcdefghijklmnopqrstuv");
+    let (code, view) = status_response(&router, &origin, stale).await;
+    assert_eq!(code, StatusCode::GONE);
+    assert_eq!(view["error"], "Session missing or expired; start again");
+
+    let session = start(&router, &origin).await;
+    let live = Some(session.as_str());
+    assert_eq!(
+        status_response(&router, &origin, live).await.0,
+        StatusCode::OK
+    );
+    // A zero-capacity queue without a waiting consumer is full until its
+    // receiver is dropped. Disconnection must not ask the page to retry.
+    let (sender, receiver) = mpsc::sync_channel(0);
+    app.commands = sender;
+    let busy = application_router(app, CanonicalOrigin::parse(&origin).unwrap());
+    let (code, view) = status_response(&busy, &origin, live).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(view["error"], "Demo queue full; retry shortly");
+    drop(receiver);
+    let (code, view) = status_response(&busy, &origin, live).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(view["error"], "Client worker unavailable");
 }
 
 /// The wait a session announces, in seconds.

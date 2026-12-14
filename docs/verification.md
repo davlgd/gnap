@@ -103,7 +103,7 @@ CI also checks the delegation lab with the browser feature enabled. Follow the [
 cargo clippy --locked --all-targets --features browser-tests -- -D warnings
 ```
 
-Look for one passing `identity::tests::browser::identity_redirect` test. It checks consent, denial and callback handling in two browser sessions over loopback HTTPS. The test uses an ephemeral certificate and leaves the system trust store unchanged.
+Check that both `identity::tests::browser::identity_redirect` and `identity::tests::browser::secondary_device_push` run and pass. The second test covers each code start with approval and denial. Both tests use isolated Chromium contexts and temporary certificates on loopback HTTPS. They leave the system trust store unchanged.
 
 The applications and `gnap-conformance` make HTTPS requests through rustls, which loads the certificate authorities of the system on Linux and fails if it finds none. Install the system CA bundle in a deployment image, and a C compiler, which the AWS-LC backend needs to build. Check an outbound HTTPS request from the target image before you deploy. The other SDK crates don't depend on this stack.
 

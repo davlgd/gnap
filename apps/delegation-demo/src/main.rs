@@ -33,6 +33,8 @@ use std::{
 };
 
 const MAX_SESSIONS: usize = 64;
+const SESSION_GONE: &str = "Session missing or expired; start again";
+const QUEUE_FULL: &str = "Demo queue full; retry shortly";
 const MAX_GRANTS: usize = 256;
 const SESSION_LIFETIME: Duration = Duration::from_secs(1200);
 const FINISH_TIMEOUT: NonZeroU64 = NonZeroU64::new(300).unwrap();
@@ -56,6 +58,7 @@ struct ConsentRegistry {
     grants: HashMap<GrantId, Consent>,
 }
 struct Consent {
+    owner: identity::Owner,
     decided_at: u64,
     request: GrantRequest,
     interaction_reference: Option<String>,
@@ -590,6 +593,7 @@ impl Policy for ConsentPolicy {
                             decision,
                             request,
                             choice.decided_at,
+                            choice.owner,
                             choices.identity.as_deref(),
                         )
                     }
@@ -933,6 +937,7 @@ fn consent_complete_choice(
     choices.grants.insert(
         grant,
         Consent {
+            owner: identity::Owner::River,
             decided_at: now(),
             request: snapshot.aggregate.record.request,
             interaction_reference: Some(callback.interact_ref),
@@ -967,17 +972,20 @@ fn fresh_second(last: u64, clock: impl Fn() -> u64, budget: Duration) -> Option<
 }
 
 fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
-    let push_finish = push_finish::view(session.push.as_ref());
+    let (push_finish, push_remaining) = push_finish::view(session.push.as_ref());
     let open = session.client.continuation().is_some();
+    let hide_push_code = session.push.is_some()
+        && (push_finish["expired"] == true || push_finish["delivery"] != "waiting_for_consent");
     let code_expires_in = session
         .code
         .as_ref()
-        .filter(|_| open)
-        .and_then(secondary_device::Offer::remaining);
+        .filter(|_| open && !hide_push_code)
+        .and_then(|offer| offer.remaining().into_iter().chain(push_remaining).min());
     // Retain the code marker even when the offer is unusable. It must never
     // turn into a redirect or enable consent in the client browser.
     let (state, user_code, user_code_uri) = match session.code.as_ref().map(|offer| &offer.value) {
         Some(_) if !open => ("code_closed", None, None),
+        Some(_) if hide_push_code => (session.state, None, None),
         Some(_) if code_expires_in == Some(0) => ("code_expired", None, None),
         Some(secondary_device::Code::Plain(code)) => (session.state, Some(code), None),
         Some(secondary_device::Code::WithUri(pair)) => (session.state, None, Some(pair)),
@@ -1103,7 +1111,8 @@ fn run_worker(
         };
         let result = (|| -> Result<Value, String> {
             if multiple::is_start(&command.action) {
-                let identity = if command.action == "start-identity" {
+                let device_push = secondary_device::with_identity(&command.action);
+                let identity = if command.action == "start-identity" || device_push {
                     Some(decisions.lock().unwrap().identity.clone().ok_or("Identity assertions require this demo's HTTPS origin; local HTTP flows remain available")?)
                 } else {
                     None
@@ -1167,7 +1176,7 @@ fn run_worker(
                     .map_err(|_| "Demo busy: retry later")?;
                 }
                 let code_mode = secondary_device::start_mode(&command.action);
-                let push = if command.action == "start-push" {
+                let push = if command.action == "start-push" || device_push {
                     Some(
                         decisions
                             .lock()
@@ -1195,10 +1204,10 @@ fn run_worker(
                     multiple::Mode::Single => json!({"access": [&references.both]}),
                     multiple::Mode::Multiple => multiple::lot(&references, true),
                 };
-                let interact = if let Some(start) = code_mode {
+                let interact = if let Some(push) = &push {
+                    json!({"start":[code_mode.unwrap_or("redirect")], "finish":{"method":"push", "hash_method":"sha-256", "uri":push.uri, "nonce":fresh_nonce().map_err(|_| "Interaction randomness unavailable")?}})
+                } else if let Some(start) = code_mode {
                     json!({"start":[start]})
-                } else if let Some(push) = &push {
-                    json!({"start":["redirect"], "finish":{"method":"push", "uri":push.uri, "nonce":fresh_nonce().map_err(|_| "Interaction randomness unavailable")?}})
                 } else {
                     json!({"start": ["redirect"], "finish": {"method":"redirect", "uri":format!("{origin}/callback"), "nonce":fresh_nonce().map_err(|e| e.to_string())?}})
                 };
@@ -1236,9 +1245,9 @@ fn run_worker(
                     })
                     .transpose()?;
                 let handle = if let Some(code) = &code {
-                    // Co-located bookkeeping for session cleanup and event
-                    // views only. A separate client uses the offered code/URI
-                    // and signed polling; it cannot call the AS resolver.
+                    // Only the lab can use the AS resolver for cleanup and
+                    // event views. A separate client polls or validates a push
+                    // callback and continues with its interaction reference.
                     server
                         .resolve_user_code(code.code(), now())
                         .map_err(|_| "Code lookup unavailable")?
@@ -1273,7 +1282,11 @@ fn run_worker(
                         code,
                         born,
                         operations: 0,
-                        state: "pending",
+                        state: if device_push {
+                            "awaiting_push"
+                        } else {
+                            "pending"
+                        },
                         events: vec![
                             "Signed POST /gnap over HTTP: AS requests explicit consent.".into(),
                         ],
@@ -1289,9 +1302,7 @@ fn run_worker(
                     },
                 );
             }
-            let session = sessions
-                .get_mut(&command.session)
-                .ok_or("Session missing or expired; start again")?;
+            let session = sessions.get_mut(&command.session).ok_or(SESSION_GONE)?;
             if command.action != "status" && !multiple::is_start(&command.action) {
                 session.operations += 1;
                 if session.operations > 40 {
@@ -1782,7 +1793,10 @@ async fn dispatch_with(
             proof,
             reply,
         }))
-        .map_err(|_| "Demo queue full; retry shortly".to_owned())?;
+        .map_err(|error| match error {
+            mpsc::TrySendError::Full(_) => QUEUE_FULL.to_owned(),
+            mpsc::TrySendError::Disconnected(_) => "Client worker unavailable".to_owned(),
+        })?;
     // A browser disconnect must not discard an already committed push. The
     // reply observer stays alive independently of this HTTP request future.
     let app = app.clone();
@@ -1861,7 +1875,10 @@ async fn action(
                 .into_response();
         }
     };
-    if proof.jose().is_some() && matches!(action, "start-identity" | "start-push") {
+    if proof.jose().is_some()
+        && (matches!(action, "start-identity" | "start-push")
+            || secondary_device::with_identity(action))
+    {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({"error":"Identity disclosure and push finish use HTTP message signatures in this lab"})),
@@ -1919,7 +1936,15 @@ async fn status(State(app): State<App>, headers: HeaderMap) -> Response {
     };
     match dispatch(&app, session, "status".into()).await {
         Ok(v) => Json(v).into_response(),
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error":e}))).into_response(),
+        Err(e) => {
+            // Only temporary queue pressure warrants another status read.
+            let code = match e.as_str() {
+                SESSION_GONE => StatusCode::GONE,
+                QUEUE_FULL => StatusCode::SERVICE_UNAVAILABLE,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            (code, Json(json!({"error":e}))).into_response()
+        }
     }
 }
 async fn callback(

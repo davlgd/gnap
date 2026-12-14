@@ -2,6 +2,10 @@ use super::*;
 use axum::body::{Body, to_bytes};
 use tower::ServiceExt;
 
+fn complete(app: &App, pending: Pending, allowed: multiple::Choice) -> Result<(), ()> {
+    decide(app, pending, allowed, identity::Owner::River)
+}
+
 fn code_request() -> GrantRequest {
     serde_json::from_value(json!({"client":"test-client", "access_token":{"access":[FOLDER_READ]}, "interact":{"start":["user_code_uri"]}})).unwrap()
 }

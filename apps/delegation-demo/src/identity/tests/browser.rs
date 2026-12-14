@@ -9,10 +9,53 @@ const DRIVER_TIMEOUT: Duration = Duration::from_secs(135);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn identity_redirect() {
+    run("redirect", "approved and denied").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn secondary_device_push() {
+    run("secondary-device", "both code starts approved and denied").await;
+}
+
+// The first owner looks up a valid code twice. Expire just that interaction
+// after the first successful lookup, keeping the owner cookie and ticket live.
+fn expire_first_code(router: Router, storage: Arc<IndexedStorage>) -> Router {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let first = Arc::new(AtomicBool::new(true));
+    router.layer(axum::middleware::from_fn(
+        move |request: Request, next: Next| {
+            let lookup = request.uri().path() == "/code/lookup";
+            let storage = storage.clone();
+            let first = first.clone();
+            async move {
+                let response = next.run(request).await;
+                if lookup && response.status().is_success() && first.swap(false, Ordering::SeqCst) {
+                    let id = {
+                        let state = storage.lock().unwrap();
+                        assert_eq!(state.continuation_deadlines.len(), 1);
+                        *state.continuation_deadlines.keys().next().unwrap()
+                    };
+                    let snapshot = storage.lookup(GrantSelector::Id(id)).unwrap().unwrap();
+                    let mut grant = snapshot.aggregate;
+                    let at = now();
+                    assert!(grant.record.interact_expires_at.is_some_and(|end| end > at));
+                    grant.record.interact_expires_at = Some(at);
+                    storage
+                        .compare_exchange(id, snapshot.revision, grant)
+                        .unwrap();
+                }
+                response
+            }
+        },
+    ))
+}
+
+async fn run(scenario: &str, expected: &str) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut driver = Command::new("node")
         .arg("tests/browser/identity.mjs")
         .arg(listener.local_addr().unwrap().port().to_string())
+        .arg(scenario)
         .env_remove("DEBUG")
         .env_remove("PWDEBUG")
         .stdin(Stdio::piped())
@@ -42,6 +85,11 @@ async fn identity_redirect() {
     app.decisions.lock().unwrap().identity = Identity::generate(&origin, &app.signer).unwrap();
     let (sender, receiver) = mpsc::sync_channel(8);
     app.commands = sender;
+    let _receiver = if scenario == "secondary-device" {
+        Some(push_finish::https::Receiver::start(&app).await)
+    } else {
+        None
+    };
     let worker = Worker {
         origin: origin.clone(),
         signer: app.signer.clone(),
@@ -53,6 +101,11 @@ async fn identity_redirect() {
         generated: None,
     };
     let router = application_router(app, CanonicalOrigin::parse(&origin).unwrap());
+    let router = if scenario == "secondary-device" {
+        expire_first_code(router, worker.storage.clone())
+    } else {
+        router
+    };
     let serving = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     std::thread::spawn(move || {
         let http = reqwest::blocking::Client::builder().tls_certs_only([cert]);
@@ -72,6 +125,6 @@ async fn identity_redirect() {
     assert!(driver.wait().unwrap().success(), "browser test failed");
     assert!(
         rx.recv_timeout(HANDSHAKE_TIMEOUT)
-            .is_ok_and(|line| line == "approved and denied")
+            .is_ok_and(|line| line == expected)
     );
 }

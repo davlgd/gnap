@@ -126,6 +126,15 @@ pub(super) fn is_push(request: &GrantRequest) -> bool {
         .is_some_and(|f| f.method == gnap_registry::InteractionFinishMethod::Push)
 }
 
+pub(super) fn is_device(request: &GrantRequest) -> bool {
+    is_push(request)
+        && request.subject.is_some()
+        && request.interact.as_ref().is_some_and(|i| {
+            i.start.len() == 1
+                && matches!(i.start[0].method().as_str(), "user_code" | "user_code_uri")
+        })
+}
+
 pub(super) fn acceptable_request(
     request: &GrantRequest,
     registry: &Registry,
@@ -140,13 +149,14 @@ pub(super) fn acceptable_request(
     let Some(client) = request.client.as_reference() else {
         return false;
     };
-    request.subject.is_none()
+    (is_device(request)
+        || (request.subject.is_none()
+            && interact.start.len() == 1
+            && interact.start[0].method().as_str() == "redirect"))
         && request
             .access_token
             .as_ref()
             .is_some_and(|t| t.cardinality == gnap_types::token::Cardinality::Single)
-        && interact.start.len() == 1
-        && interact.start[0].method().as_str() == "redirect"
         && registry.slots.values().any(|slot| {
             slot.client == client
                 && slot.grant == grant
@@ -189,16 +199,75 @@ pub(super) fn complete(
     if slot.grant != Some(session.grant_id) || slot.client != client || uri != registration.uri {
         return Err("Push callback context mismatch".into());
     }
-    registration.status.lock().unwrap().queued = true;
-    slot.outbox = Some(Notification {
-        uri,
-        body,
-        status: registration.status.clone(),
-    });
+    slot.enqueue(uri, body);
     Ok(())
 }
 
-/// Called after a worker reply, with no worker or registry lock held during I/O.
+impl Slot {
+    fn enqueue(&mut self, uri: String, body: Vec<u8>) {
+        self.registration.status.lock().unwrap().queued = true;
+        self.outbox = Some(Notification {
+            uri,
+            body,
+            status: self.registration.status.clone(),
+        });
+    }
+}
+
+// Only a live registration can present an offer or accept the owner's choice.
+// Once the callback is accepted the time limit no longer governs continuation.
+pub(super) fn open_device(request: &GrantRequest, registry: &Registry, grant: GrantId) -> bool {
+    is_device(request)
+        && acceptable_request(request, registry, Some(grant))
+        && registry.slots.values().any(|slot| {
+            slot.grant == Some(grant)
+                && Some(slot.client.as_str()) == request.client.as_reference()
+                && slot
+                    .registration
+                    .status
+                    .lock()
+                    .is_ok_and(|s| !s.queued && s.created.elapsed() < CALLBACK_WINDOW)
+        })
+}
+
+/// Hold the consent lock through completion and queue insertion. The owner
+/// browser never sees the callback address, reference or client session ID.
+pub(super) fn complete_device(
+    app: &App,
+    grant: GrantId,
+    request: &GrantRequest,
+    handle: &str,
+    choices: &mut ConsentRegistry,
+) -> Result<String, ()> {
+    let client = request.client.as_reference().ok_or(())?;
+    if !open_device(request, &choices.push, grant) {
+        return Err(());
+    }
+    let slot = choices
+        .push
+        .slots
+        .values_mut()
+        .find(|s| s.grant == Some(grant) && s.client == client)
+        .ok_or(())?;
+    let Finish::Push { uri, body } = app
+        .server
+        .complete_interaction(handle, now())
+        .map_err(|_| ())?
+    else {
+        return Err(());
+    };
+    if uri != slot.registration.uri {
+        return Err(());
+    }
+    let reference = InteractCallback::from_push(&body)
+        .map_err(|_| ())?
+        .interact_ref;
+    slot.enqueue(uri, body);
+    Ok(reference)
+}
+
+/// Called after a worker reply or a decision on the code-entry page.
+/// No worker, owner-entry or registry lock is held during I/O.
 pub(super) fn kick(app: &App, client: &str) {
     let job = app.decisions.lock().ok().and_then(|mut choices| {
         let slot = choices
@@ -273,7 +342,10 @@ pub(super) fn process(
             .status
             .lock()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        if status.received || status.created.elapsed() >= CALLBACK_WINDOW {
+        if status.received
+            || status.created.elapsed() >= CALLBACK_WINDOW
+            || (session.code.is_some() && !status.queued)
+        {
             return Err(StatusCode::NOT_FOUND);
         }
         session
@@ -282,6 +354,7 @@ pub(super) fn process(
             .map_err(|_| StatusCode::BAD_REQUEST)?;
         status.received = true;
         session.state = "ready";
+        session.code = None;
         session.events.push("Client received an HTTP push and validated its interaction hash. Continue once the AS wait has elapsed.".into());
         Ok(())
     })();
@@ -371,16 +444,20 @@ pub(super) async fn receive(
     }
 }
 
-pub(super) fn view(registration: Option<&Registration>) -> Value {
+// Use the same clock reading for the callback state and the usable code lifetime.
+pub(super) fn view(registration: Option<&Registration>) -> (Value, Option<u64>) {
     let Some(registration) = registration else {
-        return Value::Null;
+        return (Value::Null, None);
     };
     let status = registration.status.lock().unwrap();
-    json!({
+    let elapsed = status.created.elapsed();
+    let remaining = CALLBACK_WINDOW.as_secs().saturating_sub(elapsed.as_secs());
+    let view = json!({
         "received": status.received,
-        "expired": !status.received && status.created.elapsed() >= CALLBACK_WINDOW,
+        "expired": !status.received && elapsed >= CALLBACK_WINDOW,
         "delivery": status.delivery.map_or(if status.queued { "queued" } else { "waiting_for_consent" }, transport::Delivery::name),
-    })
+    });
+    (view, Some(remaining))
 }
 
 #[cfg(test)]

@@ -1,5 +1,11 @@
 use super::*;
 
+impl Registry {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+}
+
 #[test]
 fn registrations_are_private_per_client_and_removed_at_cleanup() {
     let mut registry = Registry::default();
@@ -8,7 +14,7 @@ fn registrations_are_private_per_client_and_removed_at_cleanup() {
     assert_eq!(first.id.len(), 22);
     assert_ne!(first.id, second.id);
     assert!(registry.register("first", "https://demo.example").is_err());
-    assert!(!view(Some(&first)).to_string().contains(&first.id));
+    assert!(!view(Some(&first)).0.to_string().contains(&first.id));
     registry.remove_client("first");
     assert!(!registry.slots.contains_key(&first.id));
     assert!(registry.slots.contains_key(&second.id));
@@ -42,6 +48,26 @@ fn push_policy_requires_the_registered_client_and_exact_selected_shape() {
     let mut subject = request.clone();
     subject.subject = Some(serde_json::from_value(identity::request()).unwrap());
     assert!(!acceptable_request(&subject, &registry, None));
+    for mode in ["user_code", "user_code_uri"] {
+        let mut device = subject.clone();
+        device.interact.as_mut().unwrap().start = serde_json::from_value(json!([mode])).unwrap();
+        assert!(acceptable_request(&device, &registry, None), "{mode}");
+
+        let mut anonymous = device.clone();
+        anonymous.subject = None;
+        assert!(
+            !acceptable_request(&anonymous, &registry, None),
+            "{mode} without a subject"
+        );
+
+        // Keep the code first so only the number of start modes disqualifies it.
+        device.interact.as_mut().unwrap().start =
+            serde_json::from_value(json!([mode, "redirect"])).unwrap();
+        assert!(
+            !acceptable_request(&device, &registry, None),
+            "{mode} plus redirect"
+        );
+    }
     assert!(!acceptable_request(&request, &Registry::default(), None));
     assert!(!acceptable_request(&request, &registry, Some(GrantId(1))));
     registry.bind(&registration, GrantId(1)).unwrap();
@@ -466,3 +492,5 @@ async fn push_route_uses_the_clock_that_opened_the_window() {
         assert_eq!(routes(&view), ["grant"]);
     }
 }
+
+mod device_clocks;

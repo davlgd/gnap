@@ -1,0 +1,192 @@
+// The callback travels between servers. Neither screen may navigate with its
+// material, even briefly, or send a code as part of a URL.
+export async function secondaryDevice(browser, origin, helpers) {
+  const { check, button, state, beforeContinuation, signedContinuation, step } = helpers;
+  const plain = 'start-push-user-code';
+  const withUri = 'start-push-code';
+  const entry = origin + '/code';
+  let unexpected = false;
+
+  async function screen(address) {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    const allowed = new Set([
+      address, origin + '/assets/gnap.css', origin + '/favicon.ico',
+      ...(address === entry ? ['/code.js', '/code/lookup', '/code/consent']
+        : ['/app.js', '/api/status', '/api/' + plain, '/api/' + withUri, '/api/continue'])
+        .map(path => origin + path),
+    ]);
+    await context.route('**/*', route => {
+      if (allowed.has(route.request().url())) return route.continue();
+      unexpected = true;
+      return route.abort();
+    });
+    context.on('request', request => {
+      if (!allowed.has(request.url()) || (request.isNavigationRequest() && request.url() !== address)) {
+        unexpected = true;
+      }
+    });
+    const page = await context.newPage();
+    page.on('framenavigated', frame => { if (frame.url() !== address) unexpected = true; });
+    check((await page.goto(address)).status() === 200, 'screen opened');
+    return page;
+  }
+
+  async function send(page, path, control, status = 200) {
+    const [response] = await Promise.all([
+      page.waitForResponse(origin + path),
+      control.click(),
+    ]);
+    check(response.request().method() === 'POST' && response.status() === status
+      && !response.headers().location, 'POST ' + path + ' status');
+    return { reply: await response.json(), sent: response.request().postDataJSON() };
+  }
+
+  async function start(action) {
+    step('opening ' + action);
+    const page = await screen(origin + '/');
+    await state(page, 'new');
+    const label = action === plain ? 'Known address' : 'Address from server';
+    const control = page.getByRole('button', { name: 'Start sharing an identity from a second screen, ' + label, exact: true });
+    check(await control.innerText() === label, 'accessible code start');
+    const { reply } = await send(page, '/api/' + action, control);
+    await state(page, 'awaiting_push');
+    check(reply.state === 'awaiting_push' && reply.identity_requested && !reply.token_present
+      && reply.identity.status === 'unavailable' && !reply.identity.owner
+      && (await page.locator('#identity').innerText()).startsWith('No currently verified identity.'),
+      'identity hidden before consent');
+    const code = await page.locator('#user-code').innerText();
+    const address = await page.locator('#code-uri').innerText();
+    check(await page.locator('#device-code').isVisible() && /^[0-9A-HJKMNP-TV-Z]{8}$/.test(code)
+      && address === entry && !reply.interaction_uri, 'visible code and clean entry address');
+    check(action === plain
+      ? reply.user_code === code && !reply.user_code_uri
+      : reply.user_code_uri?.code === code && reply.user_code_uri.uri === address && !reply.user_code,
+      'code belongs to the requested mode');
+    const cookies = await page.context().cookies();
+    check(cookies.some(c => c.name === 'gnap_demo' && c.secure && c.httpOnly)
+      && !cookies.some(c => c.name === 'gnap_owner'), 'client cookie isolation');
+    const status = () => page.evaluate(async () => (await fetch('/api/status')).json());
+    return { page, code, entry: action === plain ? entry : address, status };
+  }
+
+  async function waiting(client) {
+    step('waiting without a push');
+    const { page } = client;
+    await page.locator('[data-action="revoke-grant"]:enabled').waitFor({ state: 'attached' });
+    check(await button(page, 'continue').isDisabled() && await button(page, 'approve').isDisabled()
+      && await button(page, 'deny').isDisabled(), 'no local consent or polling fallback');
+    await beforeContinuation(client, 'awaiting_push');
+    const view = await client.status();
+    check(!view.push_finish.received && view.push_finish.delivery === 'waiting_for_consent'
+      && !view.identity.owner, 'no early callback or identity');
+  }
+
+  async function lookup(owner, code, valid) {
+    step(valid ? 'entering displayed code' : 'refusing unavailable code');
+    await owner.locator('#code').fill(code);
+    const { reply, sent } = await send(owner, '/code/lookup', owner.locator('#lookup button'), valid ? 200 : 400);
+    check(sent.code === code, 'submitted displayed code');
+    const cookies = await owner.context().cookies();
+    check(cookies.some(c => c.name === 'gnap_owner' && c.secure && c.httpOnly && c.sameSite === 'Strict')
+      && !cookies.some(c => c.name === 'gnap_demo'), 'owner cookie isolation');
+    if (!valid) {
+      await owner.locator('#error').waitFor();
+      check(!await owner.locator('#consent').isVisible()
+        && reply.error === 'The code or request is unavailable. Check the first screen and try again.'
+        && await owner.locator('#error').innerText() === reply.error
+        && Object.keys(reply).every(key => ['error', 'remaining', 'ticket'].includes(key)),
+        'generic refusal without grant details');
+      return;
+    }
+    await owner.locator('#consent').waitFor();
+    check(reply.identity === true && await owner.locator('#identity').isVisible()
+      && !await owner.locator('[data-choice="allow"]').isVisible(), 'explicit identity disclosure');
+    check((await owner.locator('#rights').innerText()).includes('synthetic-folder:read'), 'visible requested rights');
+    for (const name of ['River', 'Sky']) {
+      const choice = owner.locator('[data-choice="allow-' + name.toLowerCase() + '"]');
+      check(await choice.isVisible() && (await choice.innerText()).includes(name), 'visible owner choice');
+    }
+  }
+
+  async function decide(owner, choice) {
+    step('choosing ' + choice);
+    const control = owner.locator('[data-choice="' + choice + '"]');
+    const { reply, sent } = await send(owner, '/code/consent', control);
+    check(sent.choice === choice && reply.complete === true && reply.push === true, 'explicit push decision');
+    await owner.locator('#result').waitFor();
+    check(!await owner.locator('#consent').isVisible(), 'completed owner form');
+  }
+
+  async function finish(client, allowed) {
+    step('validating push');
+    const { page } = client;
+    await state(page, 'ready');
+    await page.locator('#push-status').filter({ hasText: 'delivered' }).waitFor();
+    await page.locator('[data-action="continue"]:enabled').waitFor({ state: 'attached' });
+    await beforeContinuation(client, 'ready');
+    const ready = await client.status();
+    check(ready.push_finish.received && !ready.identity.owner && !ready.user_code && !ready.user_code_uri
+      && !await page.locator('#device-code').isVisible(), 'validated callback retires code before release');
+    const result = await signedContinuation(client, allowed, origin);
+    const { view, label, status, body } = result;
+    check(view.push_finish.received && view.push_finish.delivery === 'delivered', 'successful direct delivery');
+    if (allowed) {
+      check(status === 200 && view.identity.status === 'verified'
+        && view.identity.issuer === origin && view.identity.as_endpoint === origin + '/gnap'
+        && view.identity.subject.length > 0,
+        'verified identity after signed continuation');
+    } else {
+      check(status === 400 && body.error === 'user_denied' && view.tokens.length === 0
+        && view.identity.status === 'unavailable' && !view.identity.owner
+        && label.startsWith('No currently verified identity.') && !/River|Sky/.test(label),
+        'denial with no identity or token');
+    }
+    return result;
+  }
+
+  // Rust expires this interaction after the first successful lookup. Submit
+  // the same code again through the same form with its next valid ticket.
+  const expired = await start(plain);
+  const oldForm = await screen(expired.entry);
+  await lookup(oldForm, expired.code, true);
+  await oldForm.reload();
+  await lookup(oldForm, expired.code, false);
+  await oldForm.context().close();
+  await expired.page.context().close();
+
+  const first = await start(plain);
+  const second = await start(withUri);
+  check(first.code !== second.code, 'distinct live codes');
+  const left = await screen(first.entry);
+  const right = await screen(second.entry);
+  // Cross the screens. The code, not the creation order of the four
+  // contexts, determines which client gets each consent and callback.
+  await lookup(left, second.code, true);
+  await lookup(right, first.code, true);
+  await waiting(first);
+  await waiting(second);
+  await decide(left, 'allow-sky');
+  await state(second.page, 'ready');
+  await left.reload();
+  await lookup(left, second.code, false);
+  await waiting(first);
+  await decide(right, 'allow-river');
+  const river = await finish(first, true);
+  const sky = await finish(second, true);
+  // Check association after both approvals so two successes alone cannot pass.
+  for (const [result, name] of [[river, 'River'], [sky, 'Sky']]) {
+    const identity = result.view.identity;
+    check(identity.owner === name && result.label.startsWith('Fictional identity ' + name + ' · ' + identity.subject + ','),
+      'verified identity belongs to the chosen owner');
+  }
+  check(river.view.identity.subject !== sky.view.identity.subject, 'distinct verified subjects');
+
+  for (const action of [plain, withUri]) {
+    const client = await start(action);
+    const owner = await screen(client.entry);
+    await lookup(owner, client.code, true);
+    await decide(owner, 'deny');
+    await finish(client, false);
+  }
+  check(!unexpected, 'only expected browser URLs, no callback navigation');
+}
