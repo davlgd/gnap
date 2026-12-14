@@ -118,6 +118,8 @@ async function signedContinuation(session, allowed, origin) {
   ]);
   check(delivery.status() === 200, expected + ' continuation response');
   await state(page, expected);
+  check(await page.locator('#identity-consent').isHidden()
+    && await page.locator('#identity-approved').isVisible() === allowed, 'final identity notice');
   const view = await session.status();
   check(view.state === expected && view.identity_requested && !view.continuation_open
     && view.token_present === allowed, 'final grant state');

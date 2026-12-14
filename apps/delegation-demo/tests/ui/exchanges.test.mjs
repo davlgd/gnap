@@ -271,10 +271,13 @@ test('a closed approval keeps the callback receipt and follows queued delivery w
   assert.equal(button.textContent, 'Continuation closed');
   assert.equal(lab.nodes.get('#push-finish').hidden, false);
   assert.match(lab.nodes.get('#push-status').textContent, /validated.*delivered/);
+  assert.equal(lab.nodes.get('#identity-consent').hidden, true);
+  assert.equal(lab.nodes.get('#identity-approved').hidden, false);
   assert.equal(lab.timers.length, 1);
   const ongoing = page();
   ongoing.answer(0, { state: 'approved', continuation_open: true });
   await settle();
+  assert.equal(ongoing.nodes.get('#identity-approved').hidden, true);
   assert.equal(ongoing.nodes.get('[data-action="continue"]').disabled, false);
   assert.equal(ongoing.nodes.get('[data-action="continue"]').textContent, 'Poll without reissuing tokens');
 });

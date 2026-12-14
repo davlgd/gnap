@@ -84,7 +84,10 @@ function render(data) {
     : `Waiting for a valid callback. Sender delivery status: ${push.delivery}. An uncertain delivery does not undo consent or prove that the callback was lost.`;
   document.querySelector('#state').textContent = data.state || 'unknown';
   document.querySelector('#state').dataset.state = data.state || 'unknown';
-  document.querySelector('#identity-consent').hidden = closed || retired || !data.identity_requested;
+  document.querySelector('#identity-consent').hidden =
+    !data.identity_requested || !data.continuation_open || Boolean(push?.expired);
+  document.querySelector('#identity-approved').hidden =
+    !(data.identity_requested && continuationClosed && data.state === 'approved');
   const identityLive = data.identity?.status === 'verified' && data.identity.expires_at * 1000 > Date.now();
   document.querySelector('#identity').textContent = identityLive
     ? `Fictional identity ${['River', 'Sky'].includes(data.identity.owner) ? data.identity.owner + ' · ' : ''}${data.identity.subject}, stated by ${data.identity.issuer} through ${data.identity.as_endpoint}. Assertion expires at ${new Date(data.identity.expires_at * 1000).toISOString()}. Not a login or a resource token.`

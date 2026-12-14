@@ -51,6 +51,37 @@ test('identity is opt-in and consent is explicit without opening grant modificat
   assert.equal(renderSnapshot({state:'pending'}).get('#identity-consent').hidden, true);
 });
 
+for (const state of ['awaiting_callback', 'ready', 'denied', 'revoked']) {
+  test(`closed ${state} identity request retires consent without losing a push receipt`, () => {
+    const received = ['ready', 'denied'].includes(state);
+    const nodes = renderSnapshot({
+      state, continuation_open: false, identity_requested: true,
+      push_finish: received ? { received, expired: false, delivery: 'delivered' } : null,
+    });
+    assert.equal(nodes.get('#identity-consent').hidden, true);
+    assert.equal(nodes.get('#identity-approved').hidden, true);
+    assert.equal(nodes.get('#push-finish').hidden, !received);
+    if (received) assert.match(nodes.get('#push-status').textContent, /validated.*delivered/);
+  });
+}
+
+test('an approval notice requires both identity and a closed continuation', () => {
+  for (const [identity, open] of [[false, false], [true, true]]) {
+    const view = renderSnapshot({ state: 'approved', identity_requested: identity, continuation_open: open });
+    assert.equal(view.get('#identity-approved').hidden, true);
+  }
+});
+
+test('an expired code push no longer offers identity consent', () => {
+  const view = renderSnapshot({
+    state: 'awaiting_push', continuation_open: true, identity_requested: true,
+    push_finish: { received: false, expired: true, delivery: 'waiting_for_consent' },
+  });
+  assert.equal(view.get('#identity-consent').hidden, true);
+  assert.equal(view.get('#identity-approved').hidden, true);
+  assert.match(view.get('#push-status').textContent, /window expired/);
+});
+
 test('push waits locally without enabling continuation before a verified callback', () => {
   const timers = [];
   const nodes = renderSnapshot({state:'awaiting_push', continuation_open:true,
