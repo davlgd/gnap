@@ -88,11 +88,22 @@ pub fn worker(role: Role) -> Result<()> {
     match role {
         Role::As => {
             let server = authority::Server::new(&peers);
-            wire::serve(socket, tls, &own, |req| server.handle(req))
+            wire::serve(socket, tls, &own, |req| {
+                let drop_reply = peers.fixture == super::discovery::Fixture::DropReply
+                    && req.method == "POST"
+                    && req.header_value("signature").is_some()
+                    && (req.url == own.url("/introspect") || req.url == own.url("/resources"));
+                let response = server.handle(req);
+                if drop_reply && response.status == 200 {
+                    // Hyper closes the connection without sending a response.
+                    return Err("simulated reply loss");
+                }
+                Ok(response)
+            })
         }
         Role::Files | Role::Metadata => {
             let rs = resource::Service::new(&peers, role, driver);
-            wire::serve(socket, tls, &own, |req| rs.handle(req))
+            wire::serve(socket, tls, &own, |req| Ok(rs.handle(req)))
         }
     }
 }
