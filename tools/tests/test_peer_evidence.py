@@ -39,7 +39,8 @@ class PeerEvidenceTests(unittest.TestCase):
 
     def test_wrong_revision(self):
         self.report["peers"]["client"]["revision"] = "b" * 40
-        self.rejected()
+        with self.assertRaisesRegex(peers.EvidenceError, "differs.*revision"):
+            peers.verify(self.report, self.name, self.sha, self.env)
 
     def test_other_environment(self):
         self.report["environment"] = {"os": "other"}
@@ -107,11 +108,13 @@ class PeerEvidenceTests(unittest.TestCase):
         self.assertEqual(peers.replay(self.name), "unavailable")
 
     @patch.object(peers.subprocess, "run")
+    @patch.dict("os.environ", {"CARGO_TARGET_DIR": "shared", "CARGO_BUILD_BUILD_DIR": "shared"})
     def test_each_replay_builds_in_an_empty_directory(self, run):
         targets = []
 
         def observe(*args, **kwargs):
             target = Path(kwargs["env"]["CARGO_TARGET_DIR"]).resolve()
+            self.assertEqual(Path(kwargs["env"]["CARGO_BUILD_BUILD_DIR"]).resolve(), target)
             self.assertTrue(target.is_dir())
             self.assertFalse(target.is_relative_to(peers.ROOT))
             self.assertEqual(list(target.iterdir()), [])
@@ -125,6 +128,35 @@ class PeerEvidenceTests(unittest.TestCase):
             self.assertEqual(peers.replay(self.name), "failed")
         self.assertEqual(len(targets), 2)
         self.assertTrue(all(not path.exists() for path in targets))
+
+    def test_build_directory_creation_error(self):
+        with (patch.object(peers.tempfile, "TemporaryDirectory", side_effect=OSError),
+              patch.object(peers.subprocess, "run") as run,
+              self.assertRaisesRegex(peers.EvidenceError, "unable to create a temporary build directory")):
+            peers.replay(self.name)
+        run.assert_not_called()
+
+    def test_cleanup_error_preserves_result(self):
+        with (patch.object(peers.tempfile, "TemporaryDirectory") as directory,
+              patch.object(peers.subprocess, "run") as run):
+            directory.return_value.cleanup.side_effect = OSError("private path")
+            run.return_value.stdout = b"".join(peers.expected_lines(self.name))
+            for status, expected in ((0, "passed"), (1, "failed")):
+                run.return_value.returncode = status
+                with contextlib.redirect_stderr(io.StringIO()) as errors:
+                    self.assertEqual(peers.replay(self.name), expected)
+                self.assertEqual(errors.getvalue(), "Unable to remove the temporary build directory\n")
+
+    def test_environment_changes_before_output(self):
+        output = io.StringIO()
+        with (patch.object(peers, "checkout", return_value=self.sha),
+              patch.object(peers, "environment", side_effect=[self.env, dict(self.env, node="other")]),
+              patch.object(peers, "replay", return_value="passed"),
+              patch.object(sys, "argv", ["peer_evidence.py", self.name]),
+              contextlib.redirect_stdout(output),
+              self.assertRaisesRegex(peers.EvidenceError, "environment changed")):
+            peers.main()
+        self.assertEqual(output.getvalue(), "")
 
     def test_revision_changes_before_output(self):
         output = io.StringIO()
@@ -186,6 +218,17 @@ class CheckoutTests(unittest.TestCase):
         self.addCleanup(root.stop)
         self.assertTrue(peers.checkout())
 
+    def test_malformed_report_cli(self):
+        invalid = b"Invalid JSON or encoding in peer evidence\n"
+        for data, error in ((b"", invalid), (b"{", invalid), (b"\xff", invalid),
+                            (b"[" * 2000, invalid), (b"[]", b"expected a peer report\n")):
+            with self.subTest(data=data[:4]):
+                result = subprocess.run([sys.executable, "-B", self.source, "c1-rust-client", "--verify"],
+                                        cwd=self.root, capture_output=True, input=data, check=False)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(result.stderr, error)
+
     def test_dirty_checkout_cli(self):
         with self.source.open("a") as source:
             source.write("\n# local edit\n")
@@ -209,8 +252,9 @@ class CheckoutTests(unittest.TestCase):
                 file.unlink()
 
     def test_ignored_build_configuration(self):
-        (self.root / ".git/info/exclude").write_text(".cargo/\nrust-toolchain.toml\n")
-        for path in (".cargo/config.toml", "rust-toolchain.toml"):
+        (self.root / ".git/info/exclude").write_text(".cargo/\nrust-toolchain.toml\nbuild.rs\n")
+        for path in (".cargo/config.toml", "rust-toolchain.toml",
+                     "crates/gnap-client/build.rs", "apps/delegation-demo/build.rs"):
             with self.subTest(path=path):
                 file = self.root / path
                 file.parent.mkdir(parents=True, exist_ok=True)
