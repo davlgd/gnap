@@ -5,6 +5,7 @@ import copy
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -89,13 +90,40 @@ class ReviewIndex(unittest.TestCase):
             folder = Path(work) / "review"
             shutil.copytree(idx.ROOT / idx.REVIEW, folder)
             path = folder / name
-            before = path.read_text(encoding="utf-8")
+            before = path.read_text(encoding="utf-8") if path.exists() else ""
             after = change(before)
             self.assertNotEqual(before, after)
             path.write_text(after, encoding="utf-8")
             with patch.object(idx, "REVIEW", str(folder)):
                 with self.assertRaisesRegex(ledger.LedgerError, reason):
                     idx.checked()
+
+    def test_table_shape_and_review_inputs(self):
+        def cell(column, value):
+            def edit(text):
+                header, first, rest = text.split("\n", 2)
+                fields = first.split("\t")
+                position = header.split("\t").index(column)
+                if value is None:
+                    del fields[position]
+                else:
+                    fields[position] = value
+                return "\n".join((header, "\t".join(fields), rest))
+            return edit
+
+        for name, change, reason in [
+            ("150.tsv", lambda _: "stray\n", "Unexpected set of review tables"),
+            ("143.tsv", lambda s: s.splitlines()[0], "Missing records or wrong header"),
+            ("143.tsv", lambda s: s.replace("occurrence", "other", 1), "Missing records or wrong header"),
+            ("143.tsv", cell("limit", None), "Wrong column count in 143.tsv line 2"),
+            ("143.tsv", cell("limit", " "), "Missing value in 143.tsv line 2"),
+            ("143.tsv", cell("disposition", "undecided"), "Undecided applicability"),
+            ("143.tsv", cell("source", "absent-review-source.rs"), "Missing review source"),
+            ("143-cases.tsv", cell("path", "README.md"), "Bad test target"),
+            ("143-cases.tsv", cell("test", "no_such_review_test"), "Expected one test function"),
+        ]:
+            with self.subTest(name=name, reason=reason):
+                self.altered_table(name, change, reason)
 
     def test_a_raw_string_cannot_silently_end_the_reviewed_test(self):
         case = {"id": "sample", "test": "sample", "path": "crates/gnap-as/tests/example.rs",
@@ -151,6 +179,75 @@ class ReviewIndex(unittest.TestCase):
             with self.subTest(field=field), patch.object(idx, "build", return_value=changed):
                 with self.assertRaisesRegex(ledger.LedgerError, "Review 143 changed"):
                     idx.checked()
+
+
+class SourceBinding(unittest.TestCase):
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=self.root, text=True).strip()
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.git("init", "--quiet")
+        self.source = "docs/example.md"
+        self.review_file = idx.REVIEW + "/sample.tsv"
+        paths = {idx.BASELINE, self.review_file, self.source, "conformance/clauses.json",
+                 "tools/normative_index.py", "tools/normative_review.py",
+                 "tools/normative_profiles.py", "tools/peer_evidence.py"}
+        for path in paths:
+            file = self.root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"fixture\n")
+        self.git("add", "-f", ".")
+        self.git("commit", "-qm", "fixture")
+        self.enterContext(patch.object(review.sdk, "inputs", side_effect=lambda root: {
+            "revision": self.git("rev-parse", "HEAD"), "sources": {}}))
+        index = {"occurrences": {"marker": {"roles": {"AS": {"source": self.source}}}}}
+        self.enterContext(patch.object(idx, "checked", return_value=index))
+        self.index, self.inputs = review.snapshot(self.root)
+        self.assertEqual(self.inputs["sources"], dict.fromkeys(paths, ledger.digest(b"fixture\n")))
+
+    def test_modified_and_hidden_edits(self):
+        (self.root / self.review_file).write_bytes(b"edited\n")
+        with self.assertRaisesRegex(ledger.LedgerError, "Commit the review sources first"):
+            review.snapshot(self.root)
+        self.git("update-index", "--assume-unchanged", self.review_file)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        with self.assertRaisesRegex(ledger.LedgerError, "Uncommitted source " + self.review_file):
+            review.snapshot(self.root)
+
+    def test_missing_cited_input(self):
+        self.git("rm", "-q", self.source)
+        self.git("commit", "-qm", "omit cited guide")
+        with self.assertRaisesRegex(ledger.LedgerError, "Missing committed review input"):
+            review.snapshot(self.root)
+
+    def test_ignored_review_file(self):
+        (self.root / ".git/info/exclude").write_text("extra.tsv\n", encoding="utf-8")
+        (self.root / idx.REVIEW / "extra.tsv").write_bytes(b"ignored\n")
+        with self.assertRaisesRegex(ledger.LedgerError, "Missing committed review input"):
+            review.snapshot(self.root)
+
+    def test_changed_before_copy(self):
+        (self.root / self.source).write_bytes(b"edited\n")
+        with self.assertRaisesRegex(ledger.LedgerError, "Source changed while copying " + self.source):
+            review.run(self.root, self.index, self.inputs, {})
+
+    def test_changed_during_execution(self):
+        def change(index, source, target):
+            self.assertEqual((source / self.source).read_bytes(), b"fixture\n")
+            (self.root / self.source).write_bytes(b"new revision\n")
+            self.git("commit", "-qam", "new revision")
+            return {}
+
+        with (patch.object(review, "environment", return_value={}),
+              patch.object(review, "execute", side_effect=change),
+              self.assertRaisesRegex(ledger.LedgerError, "Review inputs changed during execution")):
+            review.run(self.root, self.index, self.inputs, {})
 
 
 class LocalObservation(unittest.TestCase):
