@@ -2,12 +2,20 @@
 use super::{Network, Role, now, wire::reply};
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport, sign_request};
 use gnap_crypto::Ed25519Signer;
+use gnap_rs::{AudiencePolicy, AuthorizationError, Authorizer, TokenInfo, TrustedAs};
+use gnap_types::{access::AccessItem, rs::ResourceServer};
 use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+};
 
 pub struct Service<'a> {
     peers: &'a Network,
     role: Role,
     signer: Ed25519Signer,
+    seen: RefCell<HashSet<String>>,
+    reference: RefCell<Option<String>>,
 }
 
 impl<'a> Service<'a> {
@@ -16,20 +24,76 @@ impl<'a> Service<'a> {
             peers,
             role,
             signer,
+            seen: Default::default(),
+            reference: Default::default(),
+        }
+    }
+
+    fn read(&self, request: &HttpRequest) -> HttpResponse {
+        let a = &self.peers.authority;
+        let trusted =
+            TrustedAs::new(a.url("/gnap"), a.url("/introspect")).expect("configured endpoints");
+        let identity = ResourceServer::ByReference(self.role.name().into());
+        let replay = |nonce: &str, _: u64| self.seen.borrow_mut().insert(nonce.to_owned());
+        let audience = AudiencePolicy::Exact(self.peers.endpoint(self.role).origin());
+        let right = AccessItem::Reference(
+            if request.method != "GET" {
+                "documents:write"
+            } else if super::settings().request_files_read {
+                Role::Files.right()
+            } else {
+                self.role.right()
+            }
+            .into(),
+        );
+        let insufficient = Cell::new(false);
+        let policy = |info: &TokenInfo<'_>| {
+            if !info.access.contains(&right) {
+                insufficient.set(true);
+                return Err(AuthorizationError::Denied);
+            }
+            Ok(())
+        };
+        let outcome = Authorizer::new(&trusted, &identity, a, &self.signer, &replay, &audience)
+            .authorize(request, std::slice::from_ref(&right), &policy, now);
+        match outcome {
+            Ok(_) if request.method == "GET" => reply(200, self.role.name().as_bytes()),
+            Ok(_) => reply(204, b""),
+            Err(AuthorizationError::Unavailable) => reply(503, b""),
+            Err(AuthorizationError::Denied)
+                if insufficient.get()
+                    || (request.method == "PUT"
+                        && request.header_value("authorization").is_some()) =>
+            {
+                reply(403, b"")
+            }
+            Err(AuthorizationError::Denied) => {
+                let detailed = super::settings().detailed
+                    && self.role == Role::Files
+                    && request.method == "GET"
+                    && request.header_value("authorization").is_none();
+                super::journey::challenge(
+                    self.peers,
+                    self.reference.borrow().as_deref().filter(|_| detailed),
+                )
+            }
         }
     }
 
     pub fn handle(&self, request: HttpRequest) -> HttpResponse {
         let own = self.peers.endpoint(self.role);
+        if matches!(request.method.as_str(), "GET" | "PUT") && request.url == own.resource() {
+            return self.read(&request);
+        }
         if request.method == "POST"
             && let Some(path) = request.url.strip_prefix(&own.origin())
         {
-            return super::registration::register(
-                &self.peers.authority,
-                self.role,
-                &self.signer,
-                path,
-            );
+            let response =
+                super::registration::register(&self.peers.authority, self.role, &self.signer, path);
+            if response.status == 200 {
+                *self.reference.borrow_mut() = String::from_utf8(response.body.clone()).ok();
+            }
+            return response;
         }
         if request.method != "GET" || request.url != own.url("/check") {
             return reply(404, b"");

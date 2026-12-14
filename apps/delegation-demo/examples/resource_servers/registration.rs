@@ -117,6 +117,11 @@ pub fn message(key: &Ed25519Signer, reference: &str) -> GrantRequest {
     .unwrap()
 }
 
+pub struct Grant<'k> {
+    pub session: Session<Endpoint, &'k Ed25519Signer>,
+    pub continuation: gnap_types::message::Continue,
+}
+
 impl Cluster {
     fn interact(&mut self, a: &Endpoint, pending: &Step) -> Result<()> {
         let r = pending.response();
@@ -161,18 +166,38 @@ impl Cluster {
         key: &'k Ed25519Signer,
         reference: &str,
         role: Role,
-    ) -> Result<Session<Endpoint, &'k Ed25519Signer>> {
+    ) -> Result<Grant<'k>> {
+        self.approve(key, reference, role, None)
+    }
+    pub fn approve<'k>(
+        &mut self,
+        key: &'k Ed25519Signer,
+        reference: &str,
+        role: Role,
+        challenge: Option<&gnap_client::challenge::ResourceChallenge>,
+    ) -> Result<Grant<'k>> {
         let a = self.peers.authority.clone();
         let mut session = Session::new(a.clone(), key, a.client_profile()?);
-        let pending = session
-            .start(&message(key, reference), now())
-            .map_err(|_| "grant failed")?;
+        let request = message(key, reference);
+        let pending = match challenge {
+            Some(parsed) => session.start_from_challenge(parsed, &request, now()),
+            None => session.start(&request, now()),
+        }
+        .map_err(|_| "grant failed")?;
         if !matches!(pending, Step::Pending(_)) || session.usable_tokens(now()).is_some() {
             return Err("expected pending grant");
         }
         self.interact(&a, &pending)?;
-        if !matches!(session.continue_grant(now()), Ok(Step::Approved(_))) {
+        let Ok(Step::Approved(approved)) = session.continue_grant(now()) else {
             return Err("consent refused");
+        };
+        let continuation = approved
+            .r#continue
+            .as_ref()
+            .ok_or("expected open grant")?
+            .clone();
+        if continuation.uri != a.url("/continue") {
+            return Err("unexpected approved continuation");
         }
         let tokens = session.usable_tokens(now()).ok_or("missing token")?;
         if tokens.len() != 1
@@ -189,7 +214,10 @@ impl Cluster {
         {
             return Err("incorrect rights or lifetime");
         }
-        Ok(session)
+        Ok(Grant {
+            session,
+            continuation,
+        })
     }
 }
 

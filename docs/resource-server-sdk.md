@@ -85,7 +85,9 @@ The [discovery checks](../apps/delegation-demo/examples/resource_servers/discove
 
 With [registration](../apps/delegation-demo/examples/resource_servers/registration.rs) enabled, Files registers `documents:read` and Metadata registers `metadata:read`. The test transport hides the first successful response from each caller. Signing the same request again with a fresh proof returns the same reference for that owner. The AS refuses a named token format, an attempt by Metadata to register the right of Files and a simulated loss of introspection eligibility for Files. After simulated consent, an unknown reference is refused and both original references yield exactly their registered rights.
 
-The supervisor advances a logical clock by the requested wait before continuation. TLS and process deadlines still use real time. The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. The inactive response establishes neither a successful resource read nor interoperability with an independent server.
+The [resource checks](../apps/delegation-demo/examples/resource_servers/access.rs) pair each HTTPS result with a fresh observation from the AS. This fixture adds the intended RS origin as `aud` to active responses and uses `AudiencePolicy::Exact`. Files verifies the request proof and requires `documents:read`. With that right removed, the answer stays active and Files returns HTTP 403. An incompatible issuer, malformed answer or simulated outage gives HTTP 503. At expiry the AS reports inactivity and Files returns HTTP 401.
+
+The supervisor advances a logical clock by the requested wait before continuation. TLS and process deadlines still use real time. The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. Interoperability with an independent server remains unverified.
 
 ## What it doesn't do
 

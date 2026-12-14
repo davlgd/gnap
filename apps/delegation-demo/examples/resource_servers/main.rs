@@ -1,6 +1,8 @@
 //! Run with cargo run --locked --example resource_servers from the lab.
+mod access;
 mod authority;
 mod discovery;
+mod journey;
 mod process;
 mod registration;
 mod resource;
@@ -65,11 +67,17 @@ impl Network {
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Settings {
     instant: u64,
+    request_files_read: bool,
     files_offline: bool,
+    detailed: bool,
+    answer: access::Answer,
 }
 static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     instant: 1000,
+    request_files_read: false,
     files_offline: false,
+    detailed: false,
+    answer: access::Answer::Active,
 });
 fn settings() -> Settings {
     *SETTINGS.lock().unwrap()
@@ -146,7 +154,9 @@ fn scenarios() -> Result<()> {
     cluster.shutdown()?;
     println!("PASS certificate isolation, failed startup, unavailable AS and shutdown");
     discovery::scenarios()?;
-    registration::scenarios()
+    registration::scenarios()?;
+    access::scenarios()?;
+    journey::scenarios()
 }
 
 fn main() -> Result<()> {
