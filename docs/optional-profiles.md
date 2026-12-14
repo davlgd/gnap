@@ -8,7 +8,7 @@ A deferred option needs an application that can meet the trust conditions in its
 
 | Option | Current consumer and runtime | Decision and activation condition |
 | --- | --- | --- |
-| Dynamic client identifiers | The lab accepts public keys by value. The [response type](../crates/gnap-types/src/message.rs) carries `instance_id`. The AS doesn't issue one. | Defer until a registration client can bind an identifier to the right issuer and key across requests. |
+| Dynamic client identifiers | The [lab](../apps/delegation-demo/src/lab.rs) registers its `httpsig` sessions by reference outside GNAP. Its `jws` and `jwsd` sessions and external clients send public keys by value. The [response type](../crates/gnap-types/src/message.rs) carries `instance_id`. The AS doesn't issue one. | Defer until a registration client can bind an identifier to the right issuer and key across requests. |
 | Native launch | The [interaction model](../crates/gnap-types/src/interact.rs) carries `app`. The browser lab has no native launcher. | Defer until a native client can trust the URI handler, open the exact URI and handle cancellation. |
 | RS management tokens | The [RS API](../crates/gnap-as/src/rs.rs) authenticates registered keys. Neither the lab nor the SDK issues a separate RS management credential. | Defer until an RS needs independent provisioning and retirement. [RFC 9767 §3.2](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.2) requires the issued token alongside RS authentication. |
 | Certificate keys | The [key model](../crates/gnap-types/src/key.rs) carries `cert` and `cert#S256`. The examples use public JWKs. | Defer until a consumer supplies certificate validation, trusted issuers and a binding from certificate to identity. |
