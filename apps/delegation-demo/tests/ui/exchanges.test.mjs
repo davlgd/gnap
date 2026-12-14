@@ -141,6 +141,7 @@ function page() {
   });
   const requests = [];
   const timers = [];
+  const cleared = new Set();
   const context = {
     document: {
       querySelector: selector => nodes.get(selector),
@@ -148,18 +149,64 @@ function page() {
       createElement: element,
     },
     fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })),
-    setTimeout: callback => { timers.push(callback); return timers.length; },
-    clearTimeout: () => {},
+    setTimeout: (callback, delay) => { timers.push(Object.assign(callback, { delay })); return timers.length; },
+    clearTimeout: id => cleared.add(id),
     location: { origin: 'https://demo.example', assign() {} },
   };
   runInNewContext(script, context, { timeout: 1000 });
   const answer = (index, data) => requests[index].resolve({ json: async () => data });
   const routes = () => text(nodes.get('#trace'));
-  return { nodes, requests, timers, answer, routes };
+  return { nodes, requests, timers, cleared, answer, routes };
 }
 
 const attempt = route => ({ ...known, request: { ...known.request, route } });
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('a new offer cancels the previous code expiry timer', async () => {
+  const lab = page();
+  const offer = code => ({
+    state: 'pending', continuation_open: true, code_expires_in: 60,
+    user_code_uri: { code, uri: 'https://demo.example/code' },
+  });
+  lab.answer(0, offer('ABCD2345'));
+  await settle();
+  assert.equal(lab.nodes.get('#user-code').textContent, 'ABCD2345');
+  assert.equal(lab.timers.length, 1);
+  assert.equal(lab.timers[0].delay, 60000);
+  assert.equal(lab.cleared.has(1), false);
+  const started = lab.nodes.get('[data-action="start-code"]').click();
+  assert.equal(lab.requests[1].url, '/api/start-code');
+  lab.answer(1, offer('WXYZ2345'));
+  await started;
+  assert.equal(lab.nodes.get('#user-code').textContent, 'WXYZ2345');
+  assert.equal(lab.cleared.has(1), true);
+  assert.equal(lab.timers.length, 2);
+  assert.equal(lab.timers[1].delay, 60000);
+  assert.equal(lab.cleared.has(2), false);
+});
+
+test('a late countdown response cannot restore an expired code', async () => {
+  const lab = page();
+  const pending = { state: 'pending', user_code: 'TEST2345', continuation_open: true };
+  lab.answer(0, { ...pending, code_expires_in: 2, continuation_wait_seconds: 3 });
+  await settle();
+  assert.equal(lab.nodes.get('#user-code').textContent, pending.user_code);
+  lab.timers.find(timer => timer.delay === 1000)();
+  lab.timers.find(timer => timer.delay === 2000)();
+  assert.deepEqual(lab.requests.slice(1).map(r => r.url), ['/api/status', '/api/status']);
+  assert.equal(lab.nodes.get('#device-code').hidden, true);
+
+  // The expiry refresh wins the race against the earlier countdown read.
+  lab.answer(2, { state: 'code_expired', continuation_open: true, code_expires_in: 0, continuation_wait_seconds: 1 });
+  await settle();
+  assert.equal(lab.nodes.get('#state').textContent, 'code_expired');
+  lab.answer(1, { ...pending, code_expires_in: 1, continuation_wait_seconds: 2 });
+  await settle();
+  assert.equal(lab.nodes.get('#user-code').textContent, '');
+  assert.equal(lab.nodes.get('#device-code').hidden, true);
+  assert.equal(lab.nodes.get('#state').textContent, 'code_expired');
+  assert.equal(lab.nodes.get('[data-action="continue"]').textContent, 'Continue in 1s');
+});
 
 test('a late status read from before a new start never shows the old grant', async () => {
   const lab = page();

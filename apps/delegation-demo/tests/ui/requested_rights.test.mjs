@@ -21,6 +21,7 @@ function renderSnapshot(data, timers) {
     return button;
   });
   const context = {
+    location: { origin: 'https://lab.test' },
     document: {
       querySelector(selector) {
         assert.ok(nodes.has(selector), `unknown selector: ${selector}`);
@@ -42,7 +43,7 @@ function renderSnapshot(data, timers) {
 }
 
 test('identity is opt-in and consent is explicit without opening grant modification', () => {
-  const nodes = renderSnapshot({state: 'pending', identity_requested: true});
+  const nodes = renderSnapshot({state: 'pending', identity_requested: true, continuation_open: true});
   assert.equal(nodes.get('#identity-consent').hidden, false);
   assert.equal(nodes.get('[data-action="approve"]').disabled, false);
   assert.equal(nodes.get('[data-action="start-identity"]').disabled, false);
@@ -106,15 +107,23 @@ for (const [name, mode, tokens, expected] of [
   });
 }
 
-for (const codes of [false, true]) {
-  test(`client consent controls ${codes ? 'refuse code interactions' : 'allow redirect interactions'}`, () => {
+for (const [mode, offer, address] of [
+  ['redirect', {}, ''],
+  ['user_code_uri', { user_code_uri: { uri: 'https://example.test/entry', code: 'ABCD2345' } }, 'https://example.test/entry'],
+  ['user_code', { user_code: 'ABCD2345' }, 'https://lab.test/code'],
+]) {
+  test(`client consent controls for ${mode}`, () => {
+    const codes = mode !== 'redirect';
     // Include a reports slot to exercise every consent control, independently
     // of the current start-code action's single-token selection.
     const nodes = renderSnapshot({
       state: 'pending', mode: 'multiple', continuation_open: true,
       requested_tokens: [{ label: 'reports', rights: ['reports:read'] }],
-      ...(codes ? { user_code_uri: { uri: 'https://example.test/code', code: 'ABCD2345' } } : {}),
+      ...offer,
     });
+    assert.equal(nodes.get('#device-code').hidden, !codes);
+    assert.equal(nodes.get('#code-uri').textContent, address);
+    assert.equal(nodes.get('#user-code').textContent, codes ? 'ABCD2345' : '');
     for (const action of ['approve', 'approve-reports', 'deny']) {
       assert.equal(nodes.get(`[data-action="${action}"]`).disabled, codes, action);
     }
@@ -122,3 +131,49 @@ for (const codes of [false, true]) {
     assert.equal(nodes.get('[data-action="revoke-grant"]').disabled, false);
   });
 }
+
+test('the client retires a displayed code at its deadline without waiting for a poll', () => {
+  const timers = [];
+  const nodes = renderSnapshot({
+    state: 'pending', continuation_open: true, user_code: 'ABCD2345', code_expires_in: 7,
+  }, timers);
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].delay, 7000);
+  timers[0].callback();
+  assert.equal(nodes.get('#device-code').hidden, true);
+  assert.equal(nodes.get('#user-code').textContent, '');
+  assert.equal(nodes.get('#code-uri').textContent, '');
+});
+
+for (const state of ['code_expired', 'code_closed']) {
+  test(`${state} cannot enable redirect consent`, () => {
+    const nodes = renderSnapshot({state, continuation_open: state === 'code_expired'});
+    assert.equal(nodes.get('#device-code').hidden, true);
+    for (const action of ['approve', 'approve-reports', 'deny']) {
+      assert.equal(nodes.get(`[data-action="${action}"]`).disabled, true, action);
+    }
+    // A decision may have been recorded just before expiry.
+    const button = nodes.get('[data-action="continue"]');
+    assert.equal(button.disabled, state === 'code_closed');
+    assert.equal(button.textContent, state === 'code_closed' ? 'Continuation closed' : 'Poll for the owner’s decision');
+  });
+}
+
+test('a pending redirect without continuation cannot offer consent', () => {
+  const view = renderSnapshot({
+    state: 'pending', continuation_open: false, mode: 'multiple',
+    requested_tokens: [{ label: 'reports', rights: ['reports:read'] }],
+  });
+  for (const action of ['approve', 'approve-reports', 'deny', 'continue']) {
+    assert.equal(view.get(`[data-action="${action}"]`).disabled, true, action);
+  }
+  assert.equal(view.get('[data-action="continue"]').textContent, 'Continuation closed');
+  const identity = renderSnapshot({ state: 'pending', continuation_open: false, identity_requested: true });
+  assert.equal(identity.get('#identity-consent').hidden, true);
+  const push = renderSnapshot({
+    state: 'pending', continuation_open: false,
+    push_finish: { expired: false, received: false, delivery: 'waiting_for_consent' },
+  });
+  assert.equal(push.get('#push-finish').hidden, true);
+  assert.equal(push.get('#push-status').textContent, '');
+});

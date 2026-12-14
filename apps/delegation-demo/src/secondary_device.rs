@@ -1,6 +1,60 @@
 //! A separate browser locates a synthetic grant and explicitly decides it.
 //! This is a no-finish polling consumer, not authenticated owner identity or C2.
 use super::*;
+use gnap_types::interact::{InteractResponse, UserCodeUri};
+
+/// The page's original action keeps the URI supplied by the AS. The other
+/// client knows the entry address in advance (§§4.1.2–4.1.3).
+pub(super) fn start_mode(action: &str) -> Option<&'static str> {
+    match action {
+        "start-user-code" => Some("user_code"),
+        "start-code" => Some("user_code_uri"),
+        _ => None,
+    }
+}
+
+pub(super) struct Offer {
+    pub(super) value: Code,
+    received: Instant,
+    expires_in: Option<u64>,
+}
+
+pub(super) enum Code {
+    Plain(String),
+    WithUri(UserCodeUri),
+}
+
+impl Offer {
+    pub(super) fn from_response(
+        mode: &str,
+        response: &InteractResponse,
+        received: Instant,
+    ) -> Result<Self, &'static str> {
+        let value = match (mode, &response.user_code, &response.user_code_uri) {
+            ("user_code", Some(code), None) => Code::Plain(code.clone()),
+            ("user_code_uri", None, Some(pair)) => Code::WithUri(pair.clone()),
+            _ => return Err("Missing or unexpected code offer"),
+        };
+        Ok(Self {
+            value,
+            received,
+            expires_in: response.expires_in,
+        })
+    }
+
+    pub(super) fn code(&self) -> &str {
+        match &self.value {
+            Code::Plain(code) => code,
+            Code::WithUri(pair) => &pair.code,
+        }
+    }
+
+    // Polls renew continuation, never the interaction's own deadline.
+    pub(super) fn remaining(&self) -> Option<u64> {
+        self.expires_in
+            .map(|life| life.saturating_sub(self.received.elapsed().as_secs()))
+    }
+}
 
 const OWNER_LIFETIME: Duration = Duration::from_secs(600);
 const MAX_OWNERS: usize = 64;
