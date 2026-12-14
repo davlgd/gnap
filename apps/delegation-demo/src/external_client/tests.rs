@@ -191,7 +191,7 @@ fn unsupported_modes_rights_and_callback_changes_never_reach_consent() {
     for start in [
         json!(["user_code_uri"]),
         json!(["redirect", "user_code"]),
-        json!([{"method":"redirect"}]),
+        json!([{"mode":"redirect"}]),
     ] {
         let mut body = original.clone();
         body["interact"]["start"] = start;
@@ -221,9 +221,8 @@ fn unsupported_modes_rights_and_callback_changes_never_reach_consent() {
     multiple["access_token"] = json!([{"label":"one","access":[FOLDER_READ]}]);
     cases.push(multiple);
     for body in cases {
-        let Ok(parsed) = serde_json::from_value::<GrantRequest>(body.clone()) else {
-            continue; // Invalid GNAP shapes are already rejected by the SDK parser.
-        };
+        let parsed = serde_json::from_value::<GrantRequest>(body.clone())
+            .expect("each profile refusal must reach admission");
         assert!(
             app.decisions
                 .lock()

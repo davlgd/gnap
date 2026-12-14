@@ -32,6 +32,7 @@ fn a_start_object_requires_one_string_mode() {
     for (input, message) in [
         (r#"{"method":"example"}"#, "the `mode` field is required"),
         (r#"{"mode":1}"#, "`mode`: expected a string"),
+        ("1", "a name or an object containing `mode`"),
         (
             r#"{"mode":"x","mode":"y"}"#,
             "a mode object repeats a field",
