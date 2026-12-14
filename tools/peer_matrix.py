@@ -99,6 +99,7 @@ def main():
 
 
 if __name__ == "__main__":
+    peers.install_exit_handlers()
     try:
         sys.exit(main())
     except peers.EvidenceError as error:

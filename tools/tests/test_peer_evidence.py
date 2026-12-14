@@ -3,6 +3,9 @@
 import contextlib
 import io
 import json
+import os
+import signal
+import time
 import tempfile
 import subprocess
 import shutil
@@ -230,7 +233,8 @@ class PeerEvidenceTests(unittest.TestCase):
         child = run.return_value.__enter__.return_value
         child.returncode = 1
         child.communicate.return_value = (b"", None)
-        self.assertEqual(peers.replay(self.name), "failed")
+        with patch.object(peers.os, "killpg", create=True):
+            self.assertEqual(peers.replay(self.name), "failed")
         self.assertEqual(run.call_args.kwargs.get("stdout"), subprocess.PIPE)
         self.assertFalse(run.call_args.kwargs.get("capture_output"))
         self.assertIsNone(run.call_args.kwargs.get("stderr"))
@@ -344,3 +348,83 @@ class CheckoutTests(unittest.TestCase):
         self.git("commit", "-qm", "link fixture")
         with self.assertRaisesRegex(peers.EvidenceError, "expected a regular source"):
             peers.checkout()
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix signal handling")
+    def test_signal_cleanup_in_both_commands(self):
+        matrix = self.source.with_name("peer_matrix.py")
+        shutil.copyfile(Path(peers.__file__).with_name("peer_matrix.py"), matrix)
+        adapter = self.source.parent / "interop" / "biscuit.py"
+        adapter.parent.mkdir()
+        adapter.write_text("import os, runpy\nrunpy.run_path(os.environ['TEST_DRIVER'])\n")
+        self.git("add", "tools")
+        self.git("commit", "-qm", "matrix fixture")
+        # Only the temporary command directory supplies the peer programs.
+        programs = self.root / "programs"
+        programs.mkdir()
+        for name in ("cargo", "rustc", "node"):
+            program = programs / name
+            program.write_text(
+                '#!/bin/sh\nif [ "$1" = "--version" ]; then echo fixture; exit 0; fi\n'
+                'exec "$TEST_PYTHON" "$TEST_DRIVER"\n'
+            )
+            program.chmod(0o700)
+        driver = programs / "driver.py"
+        driver.write_text(
+            "from pathlib import Path\nimport os, time\n"
+            "path = Path(os.environ['TMPDIR'])\n"
+            "(path / 'fixture').touch()\n"
+            "Path('starting').write_text(str(path))\n"
+            "Path('starting').rename('ready')\n"
+            "time.sleep(12)\n"
+        )
+        env = {**os.environ, "PATH": str(programs) + os.pathsep + os.environ["PATH"],
+               "TEST_PYTHON": sys.executable, "TEST_DRIVER": str(driver)}
+        hangup = signal.SIGTERM if signal.getsignal(signal.SIGHUP) == signal.SIG_IGN else signal.SIGHUP
+        for command, signum in (([self.source, "c1-rust-client"], signal.SIGTERM), ([matrix], hangup)):
+            ready = self.root / "ready"
+            with (self.subTest(command=command),
+                  subprocess.Popen([sys.executable, "-B", *command], cwd=self.root, env=env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) as runner):
+                deadline = time.monotonic() + 8
+                while not (ready.exists() and ready.stat().st_size):
+                    if runner.poll() is not None or time.monotonic() > deadline:
+                        runner.terminate()
+                        self.fail("comparison did not start")
+                    time.sleep(0.02)
+                directory = Path(ready.read_text())
+                ready.unlink()
+                self.assertTrue((directory / "fixture").is_file())
+                runner.send_signal(signum)
+                # The driver inherits stderr. A survivor would hold this pipe open.
+                output, _ = runner.communicate(timeout=4)
+                self.assertEqual(runner.returncode, 128 + signum)
+                self.assertEqual(output, b"")
+                self.assertFalse(directory.exists())
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix signal handling")
+    def test_ignored_hangup_stays_ignored(self):
+        with (patch.object(signal, "getsignal", return_value=signal.SIG_IGN),
+              patch.object(signal, "signal") as install):
+            peers.install_exit_handlers()
+        self.assertEqual([call.args[0] for call in install.call_args_list], [signal.SIGTERM])
+
+    @unittest.skipUnless(os.name == "posix", "requires a process group")
+    def test_driver_exit_stops_worker_without_stdout(self):
+        # The worker holds a separate pipe. Its EOF confirms that the group stopped.
+        driver = self.root / "driver.py"
+        driver.write_text(
+            "import subprocess, sys\n"
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(12)'], "
+            "stdout=subprocess.DEVNULL)\n"
+            "sys.exit(int(sys.argv[1]))\n"
+        )
+        for status in (0, 1):
+            with self.subTest(status=status):
+                code = ("from tools import peer_evidence as peers; import os, sys; "
+                        "result = peers.run_comparison(sys.argv[1:], env=os.environ); "
+                        "sys.exit(result.returncode)")
+                run = subprocess.run([sys.executable, "-B", "-c", code, sys.executable, driver, str(status)],
+                                     cwd=Path(peers.__file__).resolve().parents[1],
+                                     capture_output=True, timeout=5, check=False)
+                self.assertEqual(run.returncode, status)
+                self.assertEqual(run.stderr, b"")

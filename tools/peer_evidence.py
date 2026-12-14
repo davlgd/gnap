@@ -144,24 +144,36 @@ def expected_lines(name):
     return lines
 
 
+def install_exit_handlers():
+    """Let the CLI unwind comparison and temporary directory cleanup on Unix."""
+    if os.name != "posix":
+        return
+
+    def stop(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, stop)
+
+
 def run_comparison(command, *, env):
     # On Unix, a child of Cargo may still hold stdout after the driver exits.
     with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, env=env,
                           start_new_session=os.name == "posix") as process:
         try:
             output, _ = process.communicate(timeout=COMPARISON_TIMEOUT_SECONDS)
-        except BaseException:
+        finally:
+            # A driver can exit while workers still use the temporary directory.
             # The separate session cannot receive the terminal's interrupt.
-            # Reap the driver before replay removes its working files.
             if os.name == "posix":
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-            else:
+            elif process.returncode is None:
                 process.kill()
             process.wait()
-            raise
         return subprocess.CompletedProcess(command, process.returncode, output)
 
 
@@ -256,6 +268,7 @@ def main():
 
 
 if __name__ == "__main__":
+    install_exit_handlers()
     try:
         sys.exit(main())
     except EvidenceError as error:
