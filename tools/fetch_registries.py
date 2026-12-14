@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Fetch GNAP's 23 IANA registries and vendor them into registries/.
 
-Vendoring rather than downloading at build time keeps generation reproducible
-and offline, and a `git diff` shows exactly what IANA changed between updates.
-
-Usage: python3 tools/fetch_registries.py
+Run python3 tools/fetch_registries.py in a disposable checkout. This replaces
+the CSVs as each download completes. Compare the changes with git diff and
+follow docs/verification.md before updating any vendored data.
 """
 import sys
 import urllib.request
@@ -54,7 +53,7 @@ def main():
     seen = set(re.findall(r"gnap-[a-z0-9-]+", index))
     unknown = sorted(seen - set(REGISTRIES))
     if unknown:
-        print(f"WARNING: registries not listed in this script: {unknown}",
+        print(f"::warning::GNAP registries missing from the fetch list: {', '.join(unknown)}",
               file=sys.stderr)
 
     for name in REGISTRIES:
