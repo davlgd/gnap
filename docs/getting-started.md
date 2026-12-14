@@ -82,13 +82,13 @@ The crates are published on [crates.io](https://crates.io/crates/gnap-client), a
 
 ```toml
 [dependencies]
-gnap-client = "0.2"
-gnap-crypto = "0.2"
-gnap-types = "0.2"
+gnap-client = "0.5"
+gnap-crypto = "0.5"
+gnap-types = "0.5"
 serde_json = "1"
 ```
 
-The `gnap` crate gathers the same crates behind a feature per role: `gnap = { version = "0.2", features = ["client"] }` gives `gnap::client`, `gnap::crypto`, and `gnap::types`.
+The `gnap` crate gathers the same crates behind a feature per role: `gnap = { version = "0.5", features = ["client"] }` gives `gnap::client`, `gnap::crypto`, and `gnap::types`.
 
 ### Build a client
 
