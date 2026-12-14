@@ -1,5 +1,6 @@
-//! Children publish only their public identity on a private pipe. The parent
+//! Each child announces its public identity on a private pipe. The parent
 //! provisions peers before serving any request and owns each process handle.
+use super::delegation::{Action, Control, Driver, Report};
 use super::{Endpoint, Network, Result, Role, SETTINGS, Settings, authority, resource, wire};
 use gnap_crypto::Ed25519Signer;
 use std::{
@@ -14,6 +15,7 @@ use std::{
 #[path = "../../tests/support/tls.rs"]
 mod certificates;
 
+const CONTROL: Duration = Duration::from_secs(22);
 const STARTUP: Duration = Duration::from_secs(15);
 const STOP: Duration = Duration::from_secs(2);
 const FRAME: u64 = 32768;
@@ -57,11 +59,23 @@ pub fn worker(role: Role) -> Result<()> {
         std::process::exit(STALE_IDENTITY);
     }
     // Losing the supervisor also closes this pipe.
-    thread::spawn(|| {
+    let driver = Driver::new(signer);
+    let agent = driver.clone();
+    let config = peers.clone();
+    thread::spawn(move || {
         // The supervisor waits for each acknowledgement before writing again.
-        while let Ok(next) = receive::<Settings>(std::io::stdin()) {
-            *SETTINGS.lock().unwrap() = next;
-            if send(std::io::stdout(), &next).is_err() {
+        while let Ok(command) = receive::<Control>(std::io::stdin()) {
+            let report = match command {
+                Control::Configure(next) => {
+                    *SETTINGS.lock().unwrap() = next;
+                    Report::Configured(next)
+                }
+                Control::Exercise(action) if role != Role::As => agent
+                    .exercise(&config, role, action)
+                    .unwrap_or(Report::Failed),
+                _ => Report::Failed,
+            };
+            if send(std::io::stdout(), &report).is_err() {
                 break;
             }
         }
@@ -73,7 +87,7 @@ pub fn worker(role: Role) -> Result<()> {
             wire::serve(socket, tls, &own, |req| server.handle(req))
         }
         Role::Files | Role::Metadata => {
-            let rs = resource::Service::new(&peers, role, signer);
+            let rs = resource::Service::new(&peers, role, driver);
             wire::serve(socket, tls, &own, |req| rs.handle(req))
         }
     }
@@ -82,7 +96,7 @@ pub fn worker(role: Role) -> Result<()> {
 struct Process {
     child: Child,
     public: Endpoint,
-    replies: mpsc::Receiver<Settings>,
+    replies: mpsc::Receiver<Report>,
 }
 
 fn stop(child: &mut Child) -> Result<()> {
@@ -110,6 +124,13 @@ impl Drop for Process {
 }
 
 impl Process {
+    fn exchange(&mut self, control: Control) -> Result<Report> {
+        send(self.child.stdin.as_mut().ok_or("closed pipe")?, &control)?;
+        self.replies
+            .recv_timeout(CONTROL)
+            .map_err(|_| "missing worker response")
+    }
+
     fn start(role: Role) -> Result<Self> {
         let mut child = Command::new(std::env::current_exe().map_err(|_| "executable")?)
             .arg(role.name())
@@ -122,7 +143,7 @@ impl Process {
         let (ack, replies) = mpsc::channel();
         thread::spawn(move || {
             let _ = send.send(receive::<Endpoint>(&mut output));
-            while let Ok(state) = receive::<Settings>(&mut output) {
+            while let Ok(state) = receive::<Report>(&mut output) {
                 if ack.send(state).is_err() {
                     break;
                 }
@@ -194,6 +215,7 @@ impl Cluster {
         cluster.configure(|s| {
             s.files_offline = false;
             s.detailed = false;
+            s.issue = false;
             s.answer = super::access::Answer::Active;
         })?;
         Ok(cluster)
@@ -203,13 +225,21 @@ impl Cluster {
         let mut state = super::settings();
         change(&mut state);
         for p in [&mut self.authority, &mut self.files, &mut self.metadata] {
-            send(p.child.stdin.as_mut().ok_or("closed pipe")?, &state)?;
-            if p.replies.recv_timeout(STARTUP) != Ok(state) {
+            if !matches!(p.exchange(Control::Configure(state))?,Report::Configured(s) if s==state) {
                 return Err("settings not acknowledged");
             }
         }
         *SETTINGS.lock().unwrap() = state;
         Ok(())
+    }
+
+    pub fn exercise(&mut self, action: Action) -> Result<Report> {
+        let worker = if matches!(action, Action::Ineligible(_)) {
+            &mut self.metadata
+        } else {
+            &mut self.files
+        };
+        worker.exchange(Control::Exercise(action))
     }
 
     pub fn stop_authority(&mut self) -> Result<()> {
