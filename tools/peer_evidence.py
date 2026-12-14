@@ -8,10 +8,12 @@ import os
 from pathlib import Path
 import platform
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 
+COMPARISON_TIMEOUT_SECONDS = 570
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_FILES = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml", "mise.toml")
 INPUTS = (*BUILD_FILES, "crates", "apps", "tools", "vectors", "registries")
@@ -142,6 +144,24 @@ def expected_lines(name):
     return lines
 
 
+def run_comparison(command, *, env):
+    # On Unix, a child of Cargo may still hold stdout after the driver exits.
+    with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, env=env,
+                          start_new_session=os.name == "posix") as process:
+        try:
+            output, _ = process.communicate(timeout=COMPARISON_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                process.kill()
+            raise
+        return subprocess.CompletedProcess(command, process.returncode, output)
+
+
 def replay(name):
     suite = SUITES[name]
     # A restored timestamp can make Cargo reuse an older peer binary.
@@ -151,7 +171,10 @@ def replay(name):
         raise EvidenceError("unable to create a temporary build directory") from error
     try:
         env = {**os.environ, "CARGO_TARGET_DIR": directory.name, "CARGO_BUILD_BUILD_DIR": directory.name}
-        run = subprocess.run(suite.command, cwd=ROOT, stdout=subprocess.PIPE, check=False, env=env)
+        run = run_comparison(suite.command, env=env)
+    except subprocess.TimeoutExpired:
+        print(f"{name} exceeded {COMPARISON_TIMEOUT_SECONDS} seconds", file=sys.stderr)
+        return "failed"
     except OSError:
         return "unavailable"
     finally:

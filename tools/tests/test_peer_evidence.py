@@ -121,7 +121,7 @@ class PeerEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "required tool"):
             peers.verify(self.report, self.name, self.sha, report["environment"])
 
-    @patch.object(peers.subprocess, "run")
+    @patch.object(peers, "run_comparison")
     def test_transcript_and_exit_status(self, run):
         for name in peers.SUITES:
             lines = peers.expected_lines(name)
@@ -142,7 +142,7 @@ class PeerEvidenceTests(unittest.TestCase):
         run.side_effect = FileNotFoundError
         self.assertEqual(peers.replay(self.name), "unavailable")
 
-    @patch.object(peers.subprocess, "run")
+    @patch.object(peers, "run_comparison")
     @patch.dict("os.environ", {"CARGO_TARGET_DIR": "shared", "CARGO_BUILD_BUILD_DIR": "shared"})
     def test_each_replay_builds_in_an_empty_directory(self, run):
         targets = []
@@ -166,14 +166,14 @@ class PeerEvidenceTests(unittest.TestCase):
 
     def test_build_directory_creation_error(self):
         with (patch.object(peers.tempfile, "TemporaryDirectory", side_effect=OSError),
-              patch.object(peers.subprocess, "run") as run,
+              patch.object(peers, "run_comparison") as run,
               self.assertRaisesRegex(peers.EvidenceError, "unable to create a temporary build directory")):
             peers.replay(self.name)
         run.assert_not_called()
 
     def test_cleanup_error_preserves_result(self):
         with (patch.object(peers.tempfile, "TemporaryDirectory") as directory,
-              patch.object(peers.subprocess, "run") as run):
+              patch.object(peers, "run_comparison") as run):
             directory.return_value.cleanup.side_effect = OSError("private path")
             run.return_value.stdout = b"".join(peers.expected_lines(self.name))
             for status, expected in ((0, "passed"), (1, "failed")):
@@ -223,13 +223,17 @@ class PeerEvidenceTests(unittest.TestCase):
                         self.assertEqual(peers.main(), 0 if status == "passed" else 1)
                         self.assertIn(f"Outcome {status}.", errors.getvalue())
 
-    @patch.object(peers.subprocess, "run")
+    @patch.object(peers.subprocess, "Popen")
     def test_keep_diagnostics_off_the_report_channel(self, run):
-        run.return_value.returncode = 1
+        child = run.return_value.__enter__.return_value
+        child.returncode = 1
+        child.communicate.return_value = (b"", None)
         self.assertEqual(peers.replay(self.name), "failed")
         self.assertEqual(run.call_args.kwargs.get("stdout"), subprocess.PIPE)
         self.assertFalse(run.call_args.kwargs.get("capture_output"))
         self.assertIsNone(run.call_args.kwargs.get("stderr"))
+        self.assertEqual(run.call_args.kwargs["start_new_session"], peers.os.name == "posix")
+        child.communicate.assert_called_once_with(timeout=peers.COMPARISON_TIMEOUT_SECONDS)
 
 
 class CheckoutTests(unittest.TestCase):

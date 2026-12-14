@@ -3,8 +3,11 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -151,3 +154,96 @@ class MatrixTests(unittest.TestCase):
                     row = document["directions"][label]
                     self.assertEqual(row["status"], "passed" if name in usable else "unavailable")
                     self.assertEqual(bool(row["checks"]), name in usable)
+
+    def test_altered_matrix(self):
+        rows = self.document["directions"]
+        label = next(iter(rows))
+        mismatch = dict(self.records, jose=peers.record("jose", self.rev, "mismatch", self.env))
+        for name, changes in [
+            ("row", {"directions": {**rows, label: {"status": "passed", "checks": []}}}),
+            ("extra", {"directions": dict(rows, extra=rows[label])}),
+            ("gaps", {"unverified": []}),
+            ("contradiction", {"reports": mismatch}),
+            ("revision", {"revision": "b" * 40}),
+            ("schema", {"schema": "unknown"}),
+        ]:
+            with (self.subTest(name=name),
+                  self.assertRaisesRegex(peers.EvidenceError, "^missing or inconsistent direction$")):
+                coverage.verify(dict(self.document, **changes), self.rev, self.env)
+
+    def test_unknown_report(self):
+        for reports in (None, dict(self.records, other={})):
+            with self.assertRaisesRegex(peers.EvidenceError, "^unrecognized report$"):
+                coverage.matrix(reports, self.rev, self.env)
+        with self.assertRaisesRegex(peers.EvidenceError, "^expected a matrix$"):
+            coverage.verify([], self.rev, self.env)
+
+    def test_unmapped_comparison(self):
+        with (patch.dict(peers.SUITES, {"other": peers.SUITES["jose"]}),
+              self.assertRaisesRegex(peers.EvidenceError, "^comparison coverage changed$")):
+            coverage.matrix(self.records, self.rev, self.env)
+
+    def test_empty_direction(self):
+        with (patch.dict(coverage.DIRECTIONS, {"other": ("jose", "other")}),
+              self.assertRaisesRegex(peers.EvidenceError, "^no observations for expected direction$")):
+            coverage.matrix(self.records, self.rev, self.env)
+
+    @unittest.skipUnless(os.name == "posix", "the application comparison runs on Unix")
+    def test_biscuit_command_diagnostics(self):
+        failed = f"test {biscuit.TESTS[0]} ... FAILED"
+        location = "tests/processes/file_profile.rs:41:9"
+        with tempfile.TemporaryDirectory() as directory:
+            cargo = Path(directory) / "cargo"
+            for status, output, diagnostic in [
+                (101, f"{failed}\nthread 'case' (42) panicked at {location}:\nprivate value",
+                 f"{failed}\nBiscuit assertion at {location}\nBiscuit process tests exited with status 101"),
+                (1, "local process did not become ready",
+                 "local process did not become ready\nBiscuit process tests exited with status 1"),
+                (0, "running 0 tests", "Unexpected Biscuit test transcript after a successful exit"),
+            ]:
+                cargo.write_text(f"#!/bin/sh\ncat <<'END'\n{output}\nEND\nexit {status}\n")
+                cargo.chmod(0o700)
+                with self.subTest(status=status):
+                    run = subprocess.run([sys.executable, "-B", biscuit.__file__],
+                                         env={**os.environ, "PATH": directory + os.pathsep + os.defpath},
+                                         capture_output=True, text=True, check=False)
+                    self.assertEqual(run.returncode, 1)
+                    self.assertEqual(run.stdout, "")
+                    self.assertEqual(run.stderr, diagnostic + "\n")
+
+    @unittest.skipUnless(os.name == "posix", "requires a process group")
+    def test_deadline_preserves_other_comparisons(self):
+        output = io.StringIO()
+        errors = io.StringIO()
+        original = peers.run_comparison
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "group"
+            # The driver exits, but a second process keeps the output pipe open.
+            slow = ("import os,subprocess,sys; from pathlib import Path; "
+                    "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)']); "
+                    "Path(sys.argv[1]).write_text(str(os.getpgrp()))")
+
+            def execute(command, *, env):
+                name = next(key for key, suite in peers.SUITES.items() if suite.command == command)
+                self.assertIn(f"Checking {name}\n", errors.getvalue())
+                if name == "jose":
+                    return original((sys.executable, "-c", slow, str(marker)), env=env)
+                return subprocess.CompletedProcess(command, 0, b"".join(peers.expected_lines(name)))
+
+            with (patch.object(peers, "checkout", return_value=self.rev),
+                  patch.object(peers, "environment", return_value=self.env),
+                  patch.object(peers, "COMPARISON_TIMEOUT_SECONDS", 2),
+                  patch.object(peers, "run_comparison", side_effect=execute),
+                  patch.object(os, "killpg", wraps=os.killpg) as stop,
+                  patch.object(sys, "argv", ["peer_matrix.py"]),
+                  contextlib.redirect_stderr(errors), contextlib.redirect_stdout(output)):
+                self.assertEqual(coverage.main(), 1)
+            group = int(marker.read_text())
+            self.assertNotEqual(group, os.getpgrp())
+            stop.assert_called_once_with(group, peers.signal.SIGKILL)
+        self.assertIn("jose exceeded 2 seconds", errors.getvalue())
+        document = json.loads(output.getvalue())
+        self.assertFalse(coverage.verify(document, self.rev, self.env))
+        self.assertEqual(set(document["reports"]), set(peers.SUITES))
+        for name, report in document["reports"].items():
+            self.assertEqual(report["outcome"], "failed" if name == "jose" else "passed")

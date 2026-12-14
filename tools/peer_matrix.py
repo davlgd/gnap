@@ -79,6 +79,7 @@ def main():
     else:
         reports = {}
         for name in peers.SUITES:
+            print(f"Checking {name}", file=sys.stderr, flush=True)
             outcome = "unavailable" if not peers.available(name, env) else peers.replay(name)
             reports[name] = peers.record(name, revision, outcome, env)
             print(f"{name} {outcome}", file=sys.stderr)
