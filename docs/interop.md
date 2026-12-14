@@ -24,6 +24,8 @@ This project maintains every implementation in the table. Node.js peers use inde
 | Rust signer | Node.js verifier | [Six combinations](jose-interop.md#rust-signs-and-nodejs-verifies) with ordinary and linked proofs |
 | Rust client | Rust file service | [Two HTTP process tests](support-matrix.md#biscuit-file-decisions) for rights, retirement and outage |
 
+The Biscuit tests use the SDK client directly and exercise the client application's HTTP routes. The runner starts the Biscuit adapter with its own Python interpreter. The report records the Python version and uses `python3` in the command to keep local paths out of the report.
+
 Before starting each comparison, the runner prints its name to standard error. Each replay has 570 seconds for the build and the exchange. On Unix the runner stops the comparison's process group at the deadline, records a failure and continues with the remaining comparisons. The Files supervisor has its own nine-minute deadline.
 
 A peer disagreement can make the driver exit with a nonzero status. The matrix records this as `failed`, just as it does for a build error or a missed deadline. Read standard error for the cause. The status `mismatch` means that the driver exited with zero but printed an unexpected transcript.
@@ -38,16 +40,34 @@ We considered [SUNET Auth Server](https://github.com/SUNET/sunet-auth-server/blo
 
 The Rust client needs a separate C.2 AS. Rust Files needs an independent AS for registration, introspection and derivation. No third-party verifier has checked our Biscuit file policy or JOSE rotation fixtures. These gaps limit any claim of interoperability beyond the project.
 
-To try a separate C.1 AS, use the [pipe contract](../crates/gnap-client/examples/c1_peer.mjs) with the [Rust driver](../crates/gnap-client/examples/c1_peer.rs). The driver starts the bundled Node.js script. Point a copy of the driver at your adapter. Have the adapter send two PEM issuer public keys in SPKI format as a JSON array on the first line. Answer each subsequent JSON line with one line. The driver sends the initial request, simulated decision and continuation in order.
+## Connect a separate C.1 authorization server
 
-Run the adapter and AS on the driver's virtual clock in Unix seconds. The driver signs the grant at 1000, accepts the callback at 1005 and continues at 1010. Set `auth_time` to 1005, `iat` to 1010 and `exp` to 1070 on the ID Token. The driver accepts the assertion at 1069 and checks expiry at 1070 with no clock skew.
+Use the [pipe contract](../crates/gnap-client/examples/c1_peer.mjs) with the [Rust driver](../crates/gnap-client/examples/c1_peer.rs). The driver starts the bundled Node.js script. Point a copy of the driver at your adapter. On the first line, have the adapter send a JSON array with two distinct RSA public keys in SPKI PEM format, one per issuer. Use 2048 to 4096 bits per key. Answer each subsequent JSON line with one line.
 
-The decision selects the issuer by index. Use `https://one.example` for `issuer` 0 and `https://two.example` for 1. Set `iss` to that URL and sign with the corresponding PS256 key. Set both `sub` and the opaque subject identifier to the decision's `owner`.
+### Exchange messages
 
-Follow the [project conventions](subject-assertions.md#verify-from-a-client-session) for `aud` and `nonce`. Use the SHA-256 JWK thumbprint of the client's proof key as the audience and the client's `interact.finish.nonce` as the nonce.
+Keep the method, URL, headers and body bytes unchanged. Return each POST response as a JSON object with a numeric `status` and a JSON object in `body`.
 
-For `wrong-audience`, substitute the first client's thumbprint. For `wrong-nonce`, substitute a different nonce. Change only that claim before signing. For `deny`, return HTTP 400 with `user_denied` on continuation and omit the subject.
+Run the adapter and AS on the driver's virtual clock in Unix seconds. The driver repeats these steps for each of the seven cases.
+
+1. At 1000 the driver sends a grant request to `https://as.example/tx`. Return a pending grant with a redirect, a finish nonce and a continuation URI and token. Omit the subject and resource tokens. Keep `continue.wait` at 10 seconds or less. The default is 5. If present, `interact.expires_in` must exceed 5 seconds.
+2. The driver sends the redirect, owner, issuer index and decision. Return the callback URI as a JSON string. Use `https://client.example/finish` with `hash` and `interact_ref`. The client checks the SHA-256 interaction hash at 1005. At that point an interaction lifetime of 5 seconds has already expired.
+3. At 1010 the driver sends the continuation. A longer wait than 10 seconds would prevent this step. On approval, return one opaque identifier and one ID Token. On denial, return HTTP 400 with `user_denied` and omit the subject.
+
+For the interaction hash, join the client nonce, server nonce, interaction reference and grant request URL in that order. Use one LF between values and no trailing LF. Encode the SHA-256 digest as unpadded base64url.
+
+### Issue the ID Token
+
+The decision selects the issuer by index. Use `https://one.example` for `issuer` 0 and `https://two.example` for 1. Set `iss` to that URL and sign with the corresponding PS256 key. Use the [verification profile](subject-assertions.md#verification-profile) and omit `kid` from the ID Token header. The driver pins keys without an ID and rejects an assertion that names one.
+
+Set both `sub` and the opaque subject identifier to the decision's `owner`. Follow the [project conventions](subject-assertions.md#verify-from-a-client-session) for `aud` and `nonce`. Use the SHA-256 JWK thumbprint of the client's proof key as the audience and the client's `interact.finish.nonce` as the nonce.
+
+Set `auth_time` to 1005, `iat` to 1010 and `exp` to 1070. The driver accepts the assertion at 1069 and checks expiry at 1070 with no clock skew.
+
+For `wrong-audience`, substitute the first client's thumbprint. For `wrong-nonce`, substitute a different nonce. Change only that claim before signing.
+
+### Finish the run
 
 After the seventh case, the driver closes the adapter's standard input and waits for it to exit. Have the adapter stop its services and exit with status zero on end of input. The driver prints the final summary only after a successful exit.
 
-Keep the method, URL, headers and body bytes unchanged. Return the redirect URI for the decision and a status and JSON body for each POST. Preserve the seven cases and their expected outcomes. Record the external revision and owner separately. Follow the [fixture sharing rules](verification.md#record-a-peer-comparison) before sharing any inputs or results.
+Preserve the seven cases and their expected outcomes. Record the external revision and owner separately. Follow the [fixture sharing rules](verification.md#record-a-peer-comparison) before sharing any inputs or results.
