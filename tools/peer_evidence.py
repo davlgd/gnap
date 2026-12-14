@@ -63,7 +63,8 @@ def checkout():
 
     head = git("rev-parse", "HEAD").decode().strip()
     # Local excludes can hide build overrides even with all untracked files requested.
-    overrides = git("ls-files", "--others", "--", *BUILD_FILES)
+    overrides = git("ls-files", "--others", "--", *BUILD_FILES,
+                    ":(glob)crates/*/build.rs", ":(glob)apps/*/build.rs")
     if overrides or git("status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
         raise EvidenceError("commit the peer inputs before recording evidence")
     # Check raw bytes too. Index flags and filters can hide changes from status.
@@ -118,13 +119,21 @@ def expected_lines(name):
 
 def replay(name):
     suite = SUITES[name]
+    # A restored timestamp can make Cargo reuse an older peer binary.
     try:
-        # A restored timestamp can make Cargo reuse an older peer binary.
-        with tempfile.TemporaryDirectory(prefix="gnap-peer-") as target:
-            run = subprocess.run(suite.command, cwd=ROOT, stdout=subprocess.PIPE, check=False,
-                                 env={**os.environ, "CARGO_TARGET_DIR": target})
+        directory = tempfile.TemporaryDirectory(prefix="gnap-peer-")
+    except OSError as error:
+        raise EvidenceError("unable to create a temporary build directory") from error
+    try:
+        env = {**os.environ, "CARGO_TARGET_DIR": directory.name, "CARGO_BUILD_BUILD_DIR": directory.name}
+        run = subprocess.run(suite.command, cwd=ROOT, stdout=subprocess.PIPE, check=False, env=env)
     except OSError:
         return "unavailable"
+    finally:
+        try:
+            directory.cleanup()
+        except OSError:
+            print("Unable to remove the temporary build directory", file=sys.stderr)
     if run.returncode:
         return "failed"
     if run.stdout != b"".join(expected_lines(name)):
@@ -164,7 +173,7 @@ def verify(report, name, revision, env):
         raise EvidenceError("required tool unavailable")
     reference = record(name, revision, outcome, env)
     if report != reference:
-        raise EvidenceError("report differs from the selected comparison or environment")
+        raise EvidenceError("report differs from the selected comparison, revision or environment")
     return outcome == "passed"
 
 
@@ -182,6 +191,8 @@ def main():
         report = record(args.comparison, revision, outcome, env)
     if checkout() != revision:
         raise EvidenceError("checkout changed during the comparison")
+    if environment() != env:
+        raise EvidenceError("environment changed during the comparison")
     passed = verify(report, args.comparison, revision, env)
     if args.verify:
         print(f"Report matches this checkout. Outcome {report['outcome']}. "
