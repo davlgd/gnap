@@ -1,5 +1,5 @@
 //! HTTPS on one ephemeral loopback port per role. Handlers run serially.
-use super::{Endpoint, Result};
+use super::{Endpoint, Result, Role};
 use axum::body::{Body, to_bytes};
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport};
 use hyper::{Request, Response, body::Incoming, server::conn::http1, service::service_fn};
@@ -9,8 +9,11 @@ use tokio_rustls::TlsAcceptor;
 
 const BODY_LIMIT: usize = 8192;
 const CONNECT: Duration = Duration::from_secs(2);
-const REQUEST: Duration = Duration::from_secs(8);
-const CONNECTION: Duration = Duration::from_secs(12);
+// Leave each caller time to report an upstream timeout to its own caller.
+const AUTHORITY_REQUEST: Duration = Duration::from_secs(3);
+const METADATA_REQUEST: Duration = Duration::from_secs(8);
+const FILES_REQUEST: Duration = Duration::from_secs(16);
+const CONNECTION: Duration = Duration::from_secs(20);
 
 impl Endpoint {
     pub fn origin(&self) -> String {
@@ -62,7 +65,11 @@ impl HttpTransport for Endpoint {
             .redirect(reqwest::redirect::Policy::none())
             .tls_certs_only([cert])
             .connect_timeout(CONNECT)
-            .timeout(REQUEST)
+            .timeout(match self.role {
+                Role::As => AUTHORITY_REQUEST,
+                Role::Metadata => METADATA_REQUEST,
+                Role::Files => FILES_REQUEST,
+            })
             .build()
             .map_err(|_| "HTTPS client")?;
         let method =
