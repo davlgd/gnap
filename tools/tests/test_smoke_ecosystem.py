@@ -74,6 +74,15 @@ class DiscoveryProfileTests(unittest.TestCase):
             with self.subTest(field=name), self.assertRaisesRegex(AssertionError, "^Demo advertised " + reason + "$"):
                 self.observe(smoke.as_discovery, json.dumps({**self.client, name: value}).encode())
 
+    def test_client_discovery_keeps_the_configured_order(self):
+        for name, reason in [
+            ("key_proofs_supported", "unexpected proof capabilities"),
+            ("interaction_start_modes_supported", "unexpected interaction starts"),
+        ]:
+            reordered = {**self.client, name: self.client[name][::-1]}
+            with self.subTest(field=name), self.assertRaisesRegex(AssertionError, "^Demo advertised " + reason + "$"):
+                self.observe(smoke.as_discovery, json.dumps(reordered).encode())
+
     def test_rs_discovery_rejects_one_unconfigured_option(self):
         for name, value, reason in [
             ("key_proofs_supported", ["httpsig", "mtls"], "unsupported proofs"),
