@@ -206,9 +206,18 @@ fn add_new_proof_with_nonce(
     signer: &impl Signer,
     nonce: Option<String>,
 ) -> HttpRequest {
+    sign_replacement(request, signer, nonce, None)
+}
+
+fn sign_replacement(
+    request: HttpRequest,
+    signer: &impl Signer,
+    nonce: Option<String>,
+    omit_link: Option<&str>,
+) -> HttpRequest {
     let digest = request.combined_header_value("content-digest");
     let authorization = request.combined_header_value("authorization");
-    let components = vec![
+    let mut components = vec![
         Component::Method,
         Component::TargetUri,
         Component::ContentDigest,
@@ -222,6 +231,13 @@ fn add_new_proof_with_nonce(
             key: "sig1".into(),
         },
     ];
+    if let Some(omitted) = omit_link {
+        let count = components.len();
+        components.retain(|component| {
+            !matches!(component, Component::DictionaryMember { field, .. } if field == omitted)
+        });
+        assert_eq!(components.len(), count - 1);
+    }
     let message = Message {
         method: &request.method,
         target_uri: &request.url,
@@ -731,6 +747,27 @@ fn old_proof_with_nonce(token: &AccessToken, nonce: Option<String>) -> HttpReque
     request
         .header("Signature-Input", input)
         .header("Signature", signature)
+}
+
+#[test]
+fn each_missing_rotation_link_preserves_the_previous_binding() {
+    for link in ["signature", "signature-input"] {
+        let server = server(true, true);
+        let tokens = grant(&server);
+        let before = snapshot(&server, &tokens[0]);
+        let old = old_proof_with_nonce(&tokens[0], Some("old-proof".into()));
+        let nonce = Some("new-proof".to_owned());
+        let partial = sign_replacement(old.clone(), new_key(), nonce.clone(), Some(link));
+        assert_eq!(
+            error_code(&server.handle(&partial, NOW + 1)),
+            "invalid_rotation",
+            "{link}"
+        );
+        unchanged(&server, &tokens[0], &before);
+        // Keep the entire old proof and both nonces. Restore only the missing link.
+        let intact = add_new_proof_with_nonce(old, new_key(), nonce);
+        single(&server.handle(&intact, NOW + 1));
+    }
 }
 
 #[test]
