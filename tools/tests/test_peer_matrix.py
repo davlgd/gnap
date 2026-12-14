@@ -56,6 +56,23 @@ class MatrixTests(unittest.TestCase):
         self.assertFalse(peers.available("jose", env))
         self.assertFalse(peers.available("biscuit", dict(env, cargo=None)))
 
+    def test_biscuit_uses_recorded_python_and_both_clients(self):
+        with (patch.object(sys, "executable", "/local/python"),
+              patch.object(peers, "run_comparison") as run):
+            run.return_value.returncode = 0
+            run.return_value.stdout = b"".join(peers.expected_lines("biscuit"))
+            self.assertEqual(peers.replay("biscuit"), "passed")
+            self.assertEqual(run.call_args.args[0], ("/local/python", "-B", "tools/interop/biscuit.py"))
+            report = peers.record("biscuit", self.rev, "passed", self.env)
+        self.assertEqual(report["command"], ["python3", "-B", "tools/interop/biscuit.py"])
+        roles = report["peers"]
+        self.assertEqual(roles["client"]["implementation"], "gnap-client")
+        self.assertIn("client-application", roles)
+        self.assertEqual(roles["client-application"]["implementation"], "biscuit-files/client")
+        del roles["client-application"]
+        with self.assertRaisesRegex(peers.EvidenceError, "report differs"):
+            peers.verify(report, "biscuit", self.rev, self.env)
+
     def test_biscuit_transcript(self):
         lines = ["running 2 tests", *(f"test {name} ... ok" for name in biscuit.TESTS), "",
                  "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 9.40s"]
@@ -158,7 +175,7 @@ class MatrixTests(unittest.TestCase):
             return create(**kwargs)
 
         def execute(command, *, env):
-            name = next(key for key, suite in peers.SUITES.items() if suite.command == command)
+            name = next(key for key, suite in peers.SUITES.items() if suite.invocation() == command)
             return subprocess.CompletedProcess(command, 0, b"".join(peers.expected_lines(name)))
 
         with (patch.object(peers, "checkout", return_value=self.rev),
@@ -272,7 +289,7 @@ class MatrixTests(unittest.TestCase):
                     "Path(sys.argv[1]).write_text(str(os.getpgrp()))")
 
             def execute(command, *, env):
-                name = next(key for key, suite in peers.SUITES.items() if suite.command == command)
+                name = next(key for key, suite in peers.SUITES.items() if suite.invocation() == command)
                 self.assertIn(f"Checking {name}\n", errors.getvalue())
                 if name == "jose":
                     return original((sys.executable, "-c", slow, str(marker)), env=env)

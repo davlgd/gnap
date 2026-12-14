@@ -28,10 +28,17 @@ class Comparison:
     command: tuple[str, ...]
     cases: tuple[str, ...]
 
+    def invocation(self):
+        # Record a portable command without disclosing the local interpreter path.
+        if self.command[0] == "python3":
+            return (sys.executable, *self.command[1:])
+        return self.command
+
 
 SUITES = {
     "biscuit": Comparison(
-        {"client": "gnap-client", "as": "biscuit-files/as", "files": "biscuit-files/rs"},
+        {"client": "gnap-client", "client-application": "biscuit-files/client",
+         "as": "biscuit-files/as", "files": "biscuit-files/rs"},
         "local HTTP, status at the file service, separate local trust checks",
         "Biscuit file authority and restrictions, PS256 and live retirement",
         ("python3", "-B", "tools/interop/biscuit.py"),
@@ -228,7 +235,7 @@ def replay(name):
         # A stopped peer cannot remove its own temporary fixtures.
         env = {**os.environ, "CARGO_TARGET_DIR": directory.name, "CARGO_BUILD_BUILD_DIR": directory.name,
                "TMPDIR": directory.name, "TEMP": directory.name, "TMP": directory.name}
-        run = run_comparison(suite.command, env=env)
+        run = run_comparison(suite.invocation(), env=env)
     except subprocess.TimeoutExpired:
         print(f"{name} exceeded {COMPARISON_TIMEOUT_SECONDS} seconds", file=sys.stderr)
         return "failed"
