@@ -71,7 +71,9 @@ The 184 labels select 165 distinct Rust tests. The runner requires each selected
 
 The C.2 receiver observation combines finish and hash checks. Polling alone cannot supply it. The [browser checks](../../docs/verification.md#applications) exercise actual delivery separately. See the [interoperability matrix](../../docs/interop.md) for exchanges across implementations maintained by this project.
 
-The observation records the revision, input and index digests, platform, tool versions, case bindings and profile results. Verification compares canonical bytes on the same checkout and toolchain. It cannot authenticate a report, establish third-party interoperability or turn a local run into a published receipt. Run the [six SDK assertions and ledger](../../docs/verification.md#claims-about-the-rfcs) independently.
+The `execution` field retains the successful test harness output for each Cargo target, both validated JSON reports and the process exit codes. The RS test also emits the reference seen by the policy after proof verification and the active flag from that same exchange. The runner requires exactly one such observation. The `cases`, `links` and `profiles` fields annotate these results with the reviewed mappings.
+
+Verification reads those outputs again and checks the test names, findings and RS observation before comparing the digests, revision, platform and tool versions. It does not rerun or authenticate the execution. A matching local result cannot establish third-party interoperability or serve as a published receipt. Run the [six SDK assertions and ledger](../../docs/verification.md#claims-about-the-rfcs) independently.
 
 ## Maintain the index
 
