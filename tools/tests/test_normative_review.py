@@ -42,6 +42,25 @@ class ReviewIndex(unittest.TestCase):
                 self.assertIn(record["disposition"], idx.DECISIONS)
         self.assertIn("rs-authenticated", rows[RS]["roles"]["RS"]["cases"])
 
+    def test_published_case_links_and_historical_decisions(self):
+        rows = list(self.index["occurrences"].values())
+        report = (idx.ROOT / idx.REVIEW / "README.md").read_text(encoding="utf-8")
+        selected = [record for row in rows for record in row["roles"].values()
+                    if record["disposition"] == "selected"]
+        missing = sum(not record["cases"] for record in selected)
+        self.assertIn(f"Of the {len(selected)} selected decisions, {missing} have no Rust case link.", report)
+        former = [row for row in rows if row["historical_assessment"] == "Review"]
+        counts = Counter(record["disposition"] for row in former for record in row["roles"].values())
+        self.assertEqual(counts, {"selected": 8, "excluded": 10, "contract": 2, "design": 1, "divergence": 2})
+        self.assertIn(f"The {len(former)} former Review entries now have eight selected decisions, "
+                      "ten exclusions, two contracts, one design duty and two divergences.", report)
+        gaps = Counter((row["issue"], record["disposition"]) for row in rows
+                       if row["historical_assessment"] == "Gap" for record in row["roles"].values())
+        self.assertEqual(gaps, {(142, "excluded"): 6, (143, "excluded"): 2,
+                                (145, "selected"): 2, (148, "excluded"): 2})
+        self.assertIn("The twelve original Gap entries include six for dynamic client identifiers, "
+                      "two for native launch and two for RS credential issuance.", report)
+
     def test_published_topic_and_role_tables(self):
         rows = list(self.index["occurrences"].values())
         report = (idx.ROOT / idx.REVIEW / "README.md").read_text(encoding="utf-8").splitlines()
