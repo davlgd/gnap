@@ -89,8 +89,19 @@ async function compare(exchange) {
   check(same(denied, { ...active, access: [] }) && decide(denied, config, proof) === 'denied');
   check(decide(active, config, proof) === 'allowed');
   check(decide(active, config, changed) === 'proof');
-  const other = { ...active.key, jwk: { ...active.key.jwk, x: files.jwk.x } };
-  check(decide({ ...active, key: other }, config, proof) === 'proof');
+  // Apart from the first case, keep the same public key bytes.
+  const { jwk } = active.key;
+  for (const key of [
+    { ...active.key, jwk: { ...jwk, x: files.jwk.x } },
+    { ...active.key, proof: 'jwsd' },
+    { ...active.key, jwk: { ...jwk, kid: 'files' } },
+    { ...active.key, jwk: { ...jwk, alg: 'ES256' } },
+    { ...active.key, jwk: { ...jwk, kty: 'EC' } },
+    { ...active.key, jwk: { ...jwk, crv: 'X25519' } },
+    { ...active.key, jwk: { ...jwk, d: null } },
+  ]) {
+    check(decide({ ...active, key }, config, proof) === 'proof');
+  }
   pass();
 
   stage = 'files.audience';
@@ -144,6 +155,9 @@ async function run() {
   const worker = spawn('cargo', ['run', '--quiet', '--locked', '--manifest-path',
     'apps/delegation-demo/Cargo.toml', '--example', 'resource_servers', '--', 'peer'], {
     stdio: ['pipe', 'pipe', 'inherit'], timeout: buildAndRunMs,
+  });
+  worker.once('error', () => {
+    if (worker.pid === undefined) console.error('Unable to start Cargo');
   });
   const closed = once(worker, 'close').then(([code]) => code, () => null);
   worker.stdin.on('error', () => worker.kill());

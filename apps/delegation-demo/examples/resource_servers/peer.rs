@@ -89,18 +89,20 @@ pub fn run() -> Result<()> {
         &json!({"now":now(),"method":read.method,"url":read.url,"headers":read.headers}),
     )?;
 
-    for (fixture, expected) in [
-        (Answer::Active, Answer::Inactive),
-        (Answer::MissingRight, Answer::MissingRight),
-        (Answer::Active, Answer::Active),
-        (Answer::Offline, Answer::Offline),
-        (Answer::Active, Answer::Active),
+    let introspection = "files.introspection: AS observation";
+    let validation = "files.validation: AS observation";
+    for (fixture, expected, diagnostic) in [
+        (Answer::Active, Answer::Inactive, introspection),
+        (Answer::MissingRight, Answer::MissingRight, introspection),
+        (Answer::Active, Answer::Active, introspection),
+        (Answer::Offline, Answer::Offline, validation),
+        (Answer::Active, Answer::Active, validation),
     ] {
         let before = a.observation()?.0;
         cluster.configure(|s| s.answer = fixture)?;
         let response = relay(&a, "POST", "/introspect")?;
         if a.observation()? != (before + 1, Some(expected)) {
-            return Err("files.introspection: AS observation");
+            return Err(diagnostic);
         }
         respond(response)?;
     }
