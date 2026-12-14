@@ -22,7 +22,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-const MAX_CHILD: u64 = 60;
+pub const STALE_ACTIVE: &str = "retired child reported active";
+pub const MAX_CHILD: u64 = 60;
 const READ: &str = "metadata:read";
 const EXCESS: &str = "metadata:write";
 fn right(name: &str) -> AccessItem {
@@ -106,6 +107,8 @@ pub enum Action {
     SecondHop,
     Child(usize),
     WrongAudience,
+    RotateChild,
+    DeleteChild,
     Inspect,
     Lifetime(usize),
 }
@@ -231,6 +234,34 @@ impl Driver {
             Lifetime(i) => Ok(Report::Lifetime(
                 child(i)?.expires_in.ok_or("missing lifetime")?,
             )),
+            RotateChild | DeleteChild => {
+                let manage = child(0)?.manage.ok_or("child management")?;
+                let method = if matches!(action, RotateChild) {
+                    "POST"
+                } else {
+                    "DELETE"
+                };
+                let req = sign_request(
+                    HttpRequest::new(method, manage.uri),
+                    self.key.as_ref(),
+                    Some(&manage.access_token.value),
+                    now(),
+                )
+                .map_err(|_| "management proof")?;
+                let r = p.authority.send(req)?;
+                if method == "POST" {
+                    let grant = decode(&r)?;
+                    if r.status != 400
+                        || grant.error.map(|e| e.code) != Some(ErrorCode::InvalidRotation)
+                        || grant.access_token.is_some()
+                    {
+                        return Err("unexpected child rotation");
+                    }
+                } else if r.status != 204 || !r.body.is_empty() {
+                    return Err("unconfirmed child retirement");
+                }
+                Ok(Report::Checked(r.status))
+            }
             Inspect => Ok(Report::Binding(child(0)?.value)),
             Child(_) | WrongAudience => {
                 let (rs, index) = match action {
@@ -272,8 +303,20 @@ impl Cluster {
         let a = self.peers.authority.clone();
         let before = a.observation()?.0;
         let posts = a.posts()?;
-        self.exercise_status(action, status)?;
-        if a.observation()? != (before + 1, Some(answer)) || a.posts()? != posts + 1 {
+        let report = self.exercise(action)?;
+        let observed = a.observation()?;
+        if a.posts()? != posts + 1 {
+            return Err("unexpected downstream call count");
+        }
+        if answer == Answer::Inactive
+            && observed == (before + 1, Some(Answer::Stale))
+            && matches!(report, Report::Checked(200))
+        {
+            return Err(STALE_ACTIVE);
+        }
+        if observed != (before + 1, Some(answer))
+            || !matches!(report,Report::Checked(got) if got==status)
+        {
             return Err("unexpected downstream introspection");
         }
         Ok(())
@@ -338,8 +381,23 @@ pub fn scenarios() -> Result<()> {
     c.derive(&key, &parent, 201)?;
     c.lifetime(0, MAX_CHILD)?;
     c.counters([3, 1, 1, 1])?;
+    let a = c.peers.authority.clone();
+    let evaluations = || -> Result<usize> {
+        let r = a.get("/evaluations")?;
+        if r.status != 200 {
+            return Err("missing evaluation count");
+        }
+        serde_json::from_slice(&r.body).map_err(|_| "invalid evaluation count")
+    };
+    let before = evaluations()?;
     c.derived_read(Child(0), 200, Answer::Active)?;
+    if evaluations()? != before + 1 {
+        return Err("expected Metadata policy evaluation");
+    }
     c.derived_read(WrongAudience, 401, Answer::Inactive)?;
+    if evaluations()? != before + 1 {
+        return Err("wrong audience reached policy");
+    }
     let Report::Binding(value) = c.exercise(Inspect)? else {
         return Err("missing child binding");
     };

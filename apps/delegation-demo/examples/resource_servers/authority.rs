@@ -86,6 +86,8 @@ pub struct Server<'a> {
     nonces: MemoryStorage,
     sets: Rc<MemoryResourceSetStore>,
     posts: Cell<usize>,
+    deletes: Cell<[usize; 2]>,
+    evaluations: Cell<usize>,
     headers: super::journey::Headers,
     observations: super::access::Observations,
 }
@@ -120,6 +122,7 @@ impl IntrospectionPolicy for Server<'_> {
         record: &TokenRecord,
         _: Option<&[AccessItem]>,
     ) -> IntrospectionDecision {
+        self.evaluations.set(self.evaluations.get() + 1);
         let Some(access) = record.token.access.as_ref() else {
             return IntrospectionDecision::Inactive;
         };
@@ -164,6 +167,8 @@ impl<'a> Server<'a> {
             nonces: MemoryStorage::new(),
             sets,
             posts: Cell::new(0),
+            deletes: Default::default(),
+            evaluations: Cell::new(0),
             mapping: Default::default(),
             headers: Default::default(),
             observations: Default::default(),
@@ -173,6 +178,27 @@ impl<'a> Server<'a> {
     pub fn handle(&self, request: HttpRequest) -> HttpResponse {
         let a = &self.peers.authority;
         self.headers.observe(self.peers, &request);
+        if request.method == "GET" && request.url == a.url("/deletes") {
+            let [grants, tokens] = self.deletes.get();
+            return reply(
+                200,
+                &serde_json::to_vec(&[grants, tokens, self.server.storage().continuations()])
+                    .unwrap(),
+            );
+        }
+        if request.method == "GET" && request.url == a.url("/evaluations") {
+            return reply(200, self.evaluations.get().to_string().as_bytes());
+        }
+        if request.method == "DELETE" {
+            let mut calls = self.deletes.get();
+            if request.url == a.url("/continue") {
+                calls[0] += 1
+            }
+            if request.url.starts_with(&a.url("/token/")) {
+                calls[1] += 1
+            }
+            self.deletes.set(calls);
+        }
         if request.method == "GET" && request.url == a.url("/headers") {
             return self.headers.report();
         }
@@ -225,7 +251,7 @@ impl<'a> Server<'a> {
             }
             let response = api.handle(&request, now());
             if request.url == introspect {
-                return self.observations.record(response, self.peers);
+                return self.observations.record(&request, response, self.peers);
             }
             if request.url == a.url(WELL_KNOWN) && response.status == 200 {
                 return fixture.respond(a, false, response);

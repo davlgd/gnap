@@ -4,6 +4,7 @@ mod authority;
 mod delegation;
 mod discovery;
 mod journey;
+mod lifecycle;
 mod process;
 mod registration;
 mod resource;
@@ -142,7 +143,8 @@ fn scenarios() -> Result<()> {
     registration::scenarios()?;
     access::scenarios()?;
     journey::scenarios()?;
-    delegation::scenarios()
+    delegation::scenarios()?;
+    lifecycle::scenarios()
 }
 
 fn main() -> Result<()> {

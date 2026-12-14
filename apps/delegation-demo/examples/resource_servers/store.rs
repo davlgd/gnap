@@ -11,6 +11,11 @@ pub struct Store {
     inner: MemoryStorage,
     pub children: Cell<usize>,
 }
+impl Store {
+    pub fn continuations(&self) -> usize {
+        self.inner.len().expect("continuation count")
+    }
+}
 impl GrantStore for Store {
     fn create(&self, aggregate: GrantAggregate) -> Result<GrantSnapshot, StoreError> {
         self.inner.create(aggregate)
