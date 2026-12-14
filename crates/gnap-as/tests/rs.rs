@@ -91,6 +91,7 @@ impl Nonces for Counter {
     }
 }
 struct RsPolicy {
+    rs_reference: Cell<Option<String>>,
     calls: Cell<usize>,
     wrong_binding: bool,
     empty_disclosure: bool,
@@ -100,6 +101,7 @@ struct RsPolicy {
 impl RsPolicy {
     const fn new() -> Self {
         Self {
+            rs_reference: Cell::new(None),
             calls: Cell::new(0),
             wrong_binding: false,
             empty_disclosure: false,
@@ -111,10 +113,11 @@ impl RsPolicy {
 impl IntrospectionPolicy for RsPolicy {
     fn evaluate(
         &self,
-        _: &ResourceServer,
+        rs: &ResourceServer,
         token: &TokenRecord,
         access: Option<&[AccessItem]>,
     ) -> IntrospectionDecision {
+        self.rs_reference.set(rs.as_reference().map(str::to_owned));
         self.calls.set(self.calls.get() + 1);
         if let Some(decision) = &self.decision {
             return decision.clone();
@@ -265,12 +268,17 @@ fn rs_key_and_client_key_are_not_interchangeable_even_with_the_same_kid() {
     );
     assert_eq!(policy.calls.get(), 0);
     let request = query(value, resource_server(), 1_005);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&api.handle(&request, 1_005).body).unwrap()["active"],
-        true
-    );
+    let response: Value = serde_json::from_slice(&api.handle(&request, 1_005).body).unwrap();
+    let reference = policy.rs_reference.take();
+    assert_eq!(response["active"], true);
+    assert_eq!(reference.as_deref(), Some("files"));
     rs_error(api.handle(&request, 1_005), "invalid_resource_server");
     assert_eq!(policy.calls.get(), 1);
+    // The local review records only these two values from this synthetic exchange.
+    eprintln!(
+        "gnap-review-rs {}",
+        json!({"resource_server_seen_by_policy": reference, "active": response["active"]})
+    );
 }
 
 #[test]

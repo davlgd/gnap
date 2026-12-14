@@ -3100,7 +3100,41 @@ fn a_token_is_revoked_through_its_management_api() {
         None,
         1_030,
     );
-    assert_eq!(as_.handle(&again, 1_030).status, 400);
+    let repeated = as_.handle(&again, 1_030);
+    assert_eq!(repeated.status, 400);
+    let error: serde_json::Value = serde_json::from_slice(&repeated.body).unwrap();
+    assert_eq!(error["error"]["code"], "invalid_client");
+
+    // Expiry alone leaves the management binding available for a first DELETE.
+    let finite = lifetime_server(Some(20), true);
+    let clock = LifetimeDirect(&finite, Cell::new(1_000));
+    let mut session = Session::new(&clock, &signer, GRANT);
+    session.start(&request(), 1_000).unwrap();
+    let binding = session.usable_tokens(1_019).unwrap()[0]
+        .manage
+        .as_ref()
+        .unwrap();
+    let handle = binding.uri.rsplit('/').next().unwrap();
+    let record = finite.storage().get_token(handle).unwrap();
+    assert_eq!(record.expires_at(), Some(1_020));
+    let delete = |now| {
+        let request = signed_continuation(
+            &signer,
+            "DELETE",
+            &binding.uri,
+            binding.access_token.value.as_str(),
+            None,
+            now,
+        );
+        finite.handle(&request, now)
+    };
+    let expired = delete(1_021);
+    assert_eq!(expired.status, 204);
+    assert!(finite.storage().get_token(handle).is_none());
+    let retired = delete(1_022);
+    assert_eq!(retired.status, 400);
+    let retired_error: serde_json::Value = serde_json::from_slice(&retired.body).unwrap();
+    assert_eq!(retired_error, error);
 }
 
 /// GNAP-9635-§6.1.1-M08 — "If the AS does not allow rotation of the access
