@@ -4,7 +4,7 @@ use crate::{
         tests::hold_notification,
         transport::{Delivery, Destination},
     },
-    trace_session_tests::{lab, routes, start_with, status},
+    trace_session_tests::{lab, post, routes, start_with, status},
 };
 
 impl Receiver {
@@ -199,4 +199,149 @@ async fn the_callback_is_private_to_one_origin_session_and_window() {
     let ready = status(&router, &origin, Some(&second)).await;
     assert_eq!(ready["state"], "ready");
     assert_eq!(ready["push_finish"]["received"], true);
+}
+
+fn consent(app: &App, id: &str) -> multiple::Choice {
+    let choices = app.decisions.lock().unwrap();
+    let slot = choices
+        .push
+        .slots
+        .values()
+        .find(|slot| slot.client == id)
+        .unwrap();
+    assert!(slot.outbox.is_none());
+    let saved = &choices.grants[&slot.grant.unwrap()];
+    assert!(saved.interaction_reference.is_some());
+    saved.allowed.clone()
+}
+
+async fn after_wait(router: &Router, origin: &str, id: &str) {
+    let view = status(router, origin, Some(id)).await;
+    assert_eq!(routes(&view), ["grant"]);
+    assert_eq!(view["token_present"], false);
+    assert_eq!(view["continuation_open"], true);
+    let wait = view["continuation_wait_seconds"].as_u64().unwrap();
+    tokio::time::sleep(Duration::from_secs(wait)).await;
+    let refreshed = status(router, origin, Some(id)).await;
+    assert_eq!(refreshed["continuation_wait_seconds"], 0);
+    assert_eq!(refreshed["push_finish"], view["push_finish"]);
+    assert_eq!(routes(&refreshed), ["grant"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn losing_the_reply_does_not_repeat_consent_or_delivery() {
+    for (action, decision, lose_reply, delivery, state) in [
+        (
+            "approve",
+            multiple::Choice::All,
+            true,
+            "uncertain",
+            "approved",
+        ),
+        (
+            "deny",
+            multiple::Choice::Denied,
+            false,
+            "delivered",
+            "denied",
+        ),
+    ] {
+        let (app, router, origin) = lab(SESSION_LIFETIME).await;
+        let receiver = Receiver::listen(&app, lose_reply).await;
+        let id = start_with(&router, &origin, "start-push").await;
+        let initial = status(&router, &origin, Some(&id)).await;
+        assert_eq!(initial["push_finish"]["delivery"], "waiting_for_consent");
+        receiver.check_counts(0, 0);
+        let (code, pending) = post(&router, &origin, &id, action).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(pending["state"], "awaiting_push");
+        let view = settled(&router, &origin, &id).await;
+        assert_eq!(view["state"], "ready");
+        assert_eq!(view["push_finish"]["delivery"], delivery);
+        assert_eq!(view["push_finish"]["received"], true);
+        assert_eq!(consent(&app, &id), decision);
+        receiver.check_counts(1, 1);
+        let opposite = if action == "approve" {
+            "deny"
+        } else {
+            "approve"
+        };
+        let (code, refused) = post(&router, &origin, &id, opposite).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert_eq!(refused["error"], "Consent already completed");
+        assert_eq!(consent(&app, &id), decision);
+        after_wait(&router, &origin, &id).await;
+        let (code, result) = post(&router, &origin, &id, "continue").await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(result["state"], state);
+        assert_eq!(result["token_present"], action == "approve");
+        assert_eq!(result["continuation_open"], false);
+        assert_eq!(routes(&result), ["grant", "continue"]);
+        let request = &result["trace"]["attempts"][1]["request"];
+        assert_eq!(request["proof"], "httpsig");
+        assert_eq!(request["method"], "POST");
+        assert_eq!(request["gnap_authorization"], true);
+        assert!(
+            request["body"]["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["name"] == "interact_ref")
+        );
+        assert_eq!(
+            post(&router, &origin, &id, "continue").await.0,
+            StatusCode::BAD_REQUEST
+        );
+        let final_view = status(&router, &origin, Some(&id)).await;
+        assert_eq!(routes(&final_view), ["grant", "continue"]);
+        receiver.check_counts(1, 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn missing_or_invalid_push_never_enables_polling() {
+    let (app, router, origin) = lab(SESSION_LIFETIME).await;
+    let receiver = Receiver::start(&app).await;
+    let first = start_with(&router, &origin, "start-push").await;
+    let second = start_with(&router, &origin, "start-push").await;
+    // Refuse the delivery before the connector, but commit the decision.
+    let permits = app.push_outbound.available_permits().try_into().unwrap();
+    let full = app.push_outbound.try_acquire_many(permits).unwrap();
+    assert_eq!(
+        post(&router, &origin, &first, "approve").await.0,
+        StatusCode::OK
+    );
+    let refused = settled(&router, &origin, &first).await;
+    assert_eq!(refused["push_finish"]["delivery"], "refused_before_send");
+    drop(full);
+    receiver.check_counts(0, 0);
+    let mut job = hold_notification(&app, &second, "approve").await;
+    job.body = changed_hash(&job);
+    requeue(&app, &second, job);
+    kick(&app, &second);
+    let uncertain = settled(&router, &origin, &second).await;
+    assert_eq!(uncertain["push_finish"]["delivery"], "uncertain");
+    receiver.check_counts(1, 1);
+
+    for id in [&first, &second] {
+        assert_eq!(consent(&app, id), multiple::Choice::All);
+        let (code, refused) = post(&router, &origin, id, "deny").await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert_eq!(refused["error"], "Consent already completed");
+        after_wait(&router, &origin, id).await;
+        let (code, response) = post(&router, &origin, id, "continue").await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert!(
+            response["error"]
+                .as_str()
+                .unwrap()
+                .contains("interaction reference from the callback")
+        );
+        let view = status(&router, &origin, Some(id)).await;
+        assert_eq!(view["state"], "awaiting_push");
+        assert_eq!(view["push_finish"]["received"], false);
+        assert_eq!(routes(&view), ["grant"]);
+        assert_eq!(consent(&app, id), multiple::Choice::All);
+    }
+    receiver.check_counts(1, 1);
 }
