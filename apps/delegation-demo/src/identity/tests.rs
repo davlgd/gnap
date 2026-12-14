@@ -265,7 +265,7 @@ fn identity_release_requires_matching_consent_and_verified_consumer_context() {
 }
 
 #[test]
-fn local_http_worker_refuses_identity_before_creating_client_or_grant() {
+fn local_http_identity_refusal_leaves_no_client_grant_or_callback() {
     let app = crate::tests::test_app_at("http://127.0.0.1:8080");
     let clients_before = app.storage.lab.lock().unwrap().count();
     let storage = app.storage.clone();
