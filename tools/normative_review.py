@@ -196,8 +196,24 @@ def execute(index, source, target):
     return {"harnesses": harnesses, "reports": reports, "rs": observed}
 
 
+@contextmanager
+def workspace():
+    directory = tempfile.TemporaryDirectory()
+    try:
+        yield directory.name
+    except BaseException:
+        # A second failure during cleanup must not hide the failed batch.
+        try:
+            directory.cleanup()
+        except OSError as error:
+            print(f"Could not remove review workspace: {error}", file=sys.stderr)
+        raise
+    else:
+        directory.cleanup()
+
+
 def run(root, index, inputs, host):
-    with tempfile.TemporaryDirectory() as work:
+    with workspace() as work:
         source = Path(work) / "source"
         for path, digest in inputs["sources"].items():
             data = ledger.local_path(root, path).read_bytes()

@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 import sys
@@ -261,6 +262,24 @@ def harness(tests):
 
 
 class RunnerTests(unittest.TestCase):
+    def test_cleanup_keeps_the_primary_failure_and_reports_a_standalone_error(self):
+        cleanup = tempfile.TemporaryDirectory.cleanup
+
+        def fail_after_cleanup(directory):
+            cleanup(directory)
+            raise OSError("synthetic cleanup error")
+
+        failure = idx.ledger.LedgerError("c2: Cargo exceeded 600 seconds")
+        with (patch.object(tempfile.TemporaryDirectory, "cleanup", fail_after_cleanup),
+              patch.object(review, "environment", return_value={}),
+              patch.object(review, "execute", side_effect=[failure, {}]),
+              contextlib.redirect_stderr(io.StringIO()) as log):
+            with self.assertRaisesRegex(idx.ledger.LedgerError, "c2: Cargo exceeded 600 seconds"):
+                review.run(idx.ROOT, {}, {"sources": {}}, {})
+            self.assertIn("synthetic cleanup error", log.getvalue())
+            with self.assertRaisesRegex(OSError, "synthetic cleanup error"):
+                review.run(idx.ROOT, {}, {"sources": {}}, {})
+
     def test_execution_checks_cargo_and_both_profile_results(self):
         index = idx.checked()
         manifest = idx.ROOT / "crates/gnap-conformance/Cargo.toml"
