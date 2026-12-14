@@ -100,7 +100,7 @@ done
 cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers
 ```
 
-CI checks the [resource transcript](../tools/check_resource_servers.py) line by line. It requires readiness from all three roles, the expected decisions and every lifecycle scenario. The Rust assertions check the exchanges within each group. A missing, changed or extra line fails the job. The check prints only recognized lines.
+CI checks [the transcript](../tools/check_resource_servers.py) for readiness and scenario outcomes. Rust assertions check each exchange. Missing, changed or extra lines fail the job. The check prints only recognized lines.
 
 CI then starts the applications on the loopback interface and drives them with [`smoke_ecosystem.py`](../tools/smoke_ecosystem.py), [`smoke_lifecycle.py`](../tools/smoke_lifecycle.py), and [`smoke_biscuit.py`](../tools/smoke_biscuit.py). These scenarios use plain HTTP, so they don't exercise certificate validation.
 
