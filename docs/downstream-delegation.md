@@ -27,7 +27,7 @@ The reference store separately bounds retained derived grants to 256 across all 
 
 The lab's task maps a synthetic folder read to a metadata read at RS2. It doesn't authorize arbitrary URLs, arbitrary resource descriptions or an expansion to write access. The client, RS1 and RS2 use distinct keys. Their HTTP paths and AS are configured by the operator.
 
-Registering for introspection doesn't enable the requesting role in derivation. The lab admits only RS1 through the derivation resolver; RS2 is registered for introspection but can't request a child. For every admitted requester, the AS's client-key resolver must agree with its RS-key resolver, so the requester can manage the token it receives. A mismatch is refused before the parent value is read, with no grant created.
+Registering for introspection doesn't enable the requesting role in derivation. The lab admits only RS1 through the derivation resolver; RS2 is registered for introspection but can't request a child. For every admitted requester, the AS's client-key resolver must agree with its RS-key resolver, so the requester can manage the token it receives. The AS reads `existing_access_token` from the grant request. If the resolvers disagree, the AS rejects the request before looking up the parent token in storage. It creates no grant.
 
 Unknown, expired, revoked, bearer or wrongly addressed parent tokens, loops and negative policy decisions receive the same generic refusal. The response doesn't disclose whether a submitted value exists in the AS. This isn't a claim of constant-time processing.
 
