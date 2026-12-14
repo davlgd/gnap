@@ -3,15 +3,16 @@
 from collections import Counter
 import copy
 import json
+import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.tests.git_fixture import GitTestCase
 from tools import normative_index as idx, normative_review as review
 
 from tools.tests.test_normative_profiles import fixture, harness
@@ -181,18 +182,27 @@ class ReviewIndex(unittest.TestCase):
                     idx.checked()
 
 
-class SourceBinding(unittest.TestCase):
-    def git(self, *args):
-        return subprocess.check_output(
-            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
-            cwd=self.root, text=True).strip()
+class GitIsolation(unittest.TestCase):
+    def test_external_index_is_untouched(self):
+        parent = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        index = parent / "external-index"
+        with patch.dict(os.environ, GIT_INDEX_FILE=str(index)):
+            fixture = GitTestCase()
+            try:
+                fixture.setUp()
+                (fixture.root / "example").write_bytes(b"fixture\n")
+                fixture.git("add", "example")
+                self.assertEqual(fixture.git("ls-files"), "example")
+                self.assertTrue((fixture.root / ".git/index").is_file())
+                self.assertFalse(index.exists())
+            finally:
+                fixture.doCleanups()
+            self.assertEqual(os.environ["GIT_INDEX_FILE"], str(index))
 
+
+class SourceBinding(GitTestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name).resolve()
-        self.git("init", "--quiet")
+        super().setUp()
         self.source = "docs/example.md"
         self.review_file = idx.REVIEW + "/sample.tsv"
         paths = {idx.BASELINE, self.review_file, self.source, "conformance/clauses.json",

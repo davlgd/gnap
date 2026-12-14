@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.tests.git_fixture import GitTestCase
 from tools import peer_evidence as peers
 
 
@@ -274,17 +275,9 @@ class PeerEvidenceTests(unittest.TestCase):
                 self.assertFalse(Path(start.call_args.kwargs["env"]["TMPDIR"]).exists())
 
 
-class CheckoutTests(unittest.TestCase):
-    def git(self, *args):
-        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                        "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
-                       cwd=self.root, capture_output=True, check=True)
-
+class CheckoutTests(GitTestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name).resolve()
-        self.git("init", "--quiet")
+        super().setUp()
         self.source = self.root / "tools/peer_evidence.py"
         self.source.parent.mkdir()
         shutil.copyfile(peers.__file__, self.source)
