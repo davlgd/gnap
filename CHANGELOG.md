@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+The [resource server example](docs/resource-server-sdk.md#run-three-local-processes) runs an authorization server and two resource servers, Files and Metadata, in separate local HTTPS processes. It exercises discovery, resource registration, access challenges, token introspection and delegation from Files to Metadata.
+
+CI checks the example's transcript, including what happens to delegated access when the parent token expires, rotates or is revoked. All three servers use this SDK. The public SDK API is unchanged.
+
 ## 0.4.0
 
 `gnap-conformance c2 [--json]` and `gnap_conformance::cli::c2(started)` check both Secondary Device starts with push, approval and denial. The 72 findings cover the SDK client and authorization server in memory. Both `c1` and `c2` now check the returned token value against the server's store.
