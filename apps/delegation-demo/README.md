@@ -42,7 +42,7 @@ python3 tools/smoke_ecosystem.py --demo http://127.0.0.1:8080
 
 The smoke test expects an already running service and creates synthetic sessions. It drives real HTTP, consent/callback, denial, protected reads, token rotation/revocation, cross-browser isolation, callback replay and unsigned resource rejection. The ongoing-grant checks also exercise an approved poll, downscope, expansion with fresh consent, protected reads while consent is pending, and grant-wide revocation. The public browser output doesn't reveal tokens: unchanged value and issuance time after polling are verified by the SDK consumer tests, not inferred from the HTTP smoke output. Neither test suite is a third-party interoperability test.
 
-Listener tests require working IPv4 and IPv6 loopback interfaces. They check actual socket addresses and local HTTP reachability, including `localhost`; an unavailable interface is an explicit test-environment failure. The introspection composition test also starts a real loopback AS/RS router: it checks separate RS/client keys, both replay caches, rotation and revocation with fresh signatures, and a 503 resource response when the AS becomes unreachable.
+The push tests use OpenSSL 3 or later to create a temporary HTTPS certificate. Listener tests require working IPv4 and IPv6 loopback interfaces. They check actual socket addresses and local HTTP reachability, including `localhost`; an unavailable interface is an explicit test-environment failure. The introspection composition test also starts a real loopback AS/RS router: it checks separate RS/client keys, both replay caches, rotation and revocation with fresh signatures, and a 503 resource response when the AS becomes unreachable.
 
 ## Secondary-device flow
 
