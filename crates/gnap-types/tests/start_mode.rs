@@ -78,3 +78,26 @@ fn string_method_names_keep_their_encoding() {
     assert_eq!(to_value(owned).unwrap(), input);
     assert_eq!(to_value(borrowed).unwrap(), input);
 }
+
+#[test]
+fn a_local_name_type_can_select_its_own_field() {
+    use gnap_types::polymorphic::{MethodOrObject, NameField};
+
+    #[derive(serde::Serialize)]
+    struct CustomName(String);
+
+    impl From<String> for CustomName {
+        fn from(name: String) -> Self {
+            Self(name)
+        }
+    }
+
+    impl NameField for CustomName {
+        const FIELD: &'static str = "name";
+    }
+
+    let input = json!({"name":"example","method":"parameter","mode":7});
+    let object: MethodOrObject<CustomName> = from_value(input.clone()).unwrap();
+    assert_eq!(object.method().0, "example");
+    assert_eq!(to_value(object).unwrap(), input);
+}

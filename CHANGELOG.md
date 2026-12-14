@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-`gnap-types` reads and writes a detailed interaction start with the required `mode` field. Rename `method` to `mode` in stored start objects. String starts, proof methods and finish methods keep their wire formats.
+`gnap-types` reads and writes a detailed interaction start with the required `mode` field. String starts, proof methods and finish methods keep their wire formats.
+
+Rename `method` to `mode` only in start objects written by earlier SDK versions. If an extension already used `mode` as a parameter, agree on a new parameter name before migrating those objects.
 
 If you use `MethodOrObject<T>` with your own name type, implement `gnap_types::polymorphic::NameField` for it. Set `FIELD` to `"method"` to preserve the previous encoding. For a type from another crate, use a local wrapper. The crate provides implementations for `String` and `&str`.
 
