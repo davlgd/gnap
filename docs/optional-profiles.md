@@ -1,6 +1,6 @@
 # Optional GNAP mechanisms
 
-Use the [support matrix](support-matrix.md) for what you can run. The SDK and its bundled applications have no identified use case for enabling another option in this review. The [audit backlog](gnap-audit/backlog.md#qualify-optional-paths-when-needed) lists when to revisit them.
+Use the [support matrix](support-matrix.md) for what you can run. The SDK and its bundled applications have no identified use case for enabling another option in this review. The table below gives the conditions for each option. It also covers symmetric keys and durable access, which the [audit backlog](gnap-audit/backlog.md#qualify-optional-paths-when-needed) omits.
 
 ## Decisions by consumer
 
