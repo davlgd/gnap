@@ -1245,9 +1245,9 @@ fn run_worker(
                     })
                     .transpose()?;
                 let handle = if let Some(code) = &code {
-                    // Co-located bookkeeping for session cleanup and event
-                    // views only. A separate client uses the offered code/URI
-                    // and signed polling; it cannot call the AS resolver.
+                    // Only the lab can use the AS resolver for cleanup and
+                    // event views. A separate client polls or validates a push
+                    // callback and continues with its interaction reference.
                     server
                         .resolve_user_code(code.code(), now())
                         .map_err(|_| "Code lookup unavailable")?

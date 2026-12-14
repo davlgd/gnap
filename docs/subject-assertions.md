@@ -47,4 +47,8 @@ The [assertion tests](../crates/gnap-subject/tests/id_token.rs) cover issuance, 
 
 The [lab tests](../apps/delegation-demo/src/identity/tests.rs) use an in-memory transport to check consent and refusal, closed continuation, wrong recipients and impersonated keys, disclosure, and expiry.
 
-The [Chromium test](../apps/delegation-demo/README.md#test-identity-in-chromium) drives the consent page over loopback HTTPS. It checks that approval displays a verified identity and that refusal releases neither identity nor access. Both tests use the lab's own client and authorization server. Neither runs against a hosted deployment.
+The [code and push tests](../apps/delegation-demo/src/identity/tests/device.rs) check that the opaque identifier and signed subject both match the chosen owner. They exercise two client keys and two issuers in memory.
+
+The [Chromium tests](../apps/delegation-demo/README.md#test-identity-in-chromium) drive the consent pages over loopback HTTPS. Approval displays a verified identity and refusal releases neither identity nor access. The [`secondary_device_push` scenario](../apps/delegation-demo/tests/browser/secondary-device.mjs) crosses two live sessions and checks that each client session displays the right owner, River or Sky.
+
+All these lab tests use the project's own client and authorization server locally.
