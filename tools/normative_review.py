@@ -3,6 +3,7 @@
 import argparse
 import json
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 import platform
 import subprocess
@@ -138,6 +139,18 @@ def evidence(index, inputs, host, execution):
             "cases": cases, "profiles": scenarios}
 
 
+@contextmanager
+def diagnostics(run):
+    """Relay captured local test output on failure. Never echo verifier input."""
+    try:
+        yield
+    except ValueError:
+        for output in (run.stderr, run.stdout):
+            if output:
+                print(output.rstrip("\n"), file=sys.stderr)
+        raise
+
+
 def execute(index, source, target):
     harnesses = {}
     observed = None
@@ -151,16 +164,14 @@ def execute(index, source, target):
                               *flags, "--test-threads=1", *tests], cwd=source, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE if capture else None, text=True)
         result = {"exit": run.returncode, "stdout": run.stdout}
-        if capture and run.returncode:
-            # Keep Cargo diagnostics visible on failure, outside the JSON observation.
-            sys.stderr.write(run.stderr)
-        check_harness(key, tests, result)
+        with diagnostics(run):
+            check_harness(key, tests, result)
+            if capture:
+                lines = [line[len(RS_PREFIX):] for line in run.stderr.splitlines() if line.startswith(RS_PREFIX)]
+                require(len(lines) == 1, "Expected one RS observation")
+                observed = json.loads(lines[0], object_pairs_hook=profiles.unique)
+                rs_observation(index, observed)
         harnesses[key] = result
-        if capture:
-            lines = [line[len(RS_PREFIX):] for line in run.stderr.splitlines() if line.startswith(RS_PREFIX)]
-            require(len(lines) == 1, "Expected one RS observation")
-            observed = json.loads(lines[0], object_pairs_hook=profiles.unique)
-            rs_observation(index, observed)
 
     reports = {}
     version = tool_version(source)
@@ -169,7 +180,8 @@ def execute(index, source, target):
                               "-p", "gnap-conformance", "--", name, "--json"], cwd=source,
                              stdout=subprocess.PIPE, text=True, encoding="utf-8")
         reports[name] = {"exit": run.returncode, "stdout": run.stdout}
-        check_profile(index, name, version, reports[name])
+        with diagnostics(run):
+            check_profile(index, name, version, reports[name])
     return {"harnesses": harnesses, "reports": reports, "rs": observed}
 
 

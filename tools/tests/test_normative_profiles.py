@@ -289,8 +289,9 @@ class RunnerTests(unittest.TestCase):
             stdout = harness(tests)
             if fault == "failure":
                 stdout = stdout.replace(" ... ok", " ... FAILED", 1) + "\nsynthetic panic detail"
-            stderr = "synthetic build detail\n"
+            stderr = None
             if identity:
+                stderr = "synthetic build detail\n"
                 self.assertIn("--nocapture", args)
                 self.assertEqual(kwargs["stderr"], subprocess.PIPE)
                 if fault == "rs-build":
@@ -320,7 +321,9 @@ class RunnerTests(unittest.TestCase):
 
         with patch.object(subprocess, "run", side_effect=cargo), contextlib.redirect_stderr(io.StringIO()):
             fault = None
-            results = review.execute(index, idx.ROOT, target)
+            with contextlib.redirect_stderr(io.StringIO()) as log:
+                results = review.execute(index, idx.ROOT, target)
+            self.assertNotIn("synthetic build detail", log.getvalue())
             self.assertEqual(len(results["harnesses"]), len(expected) + 1)
             self.assertEqual(set(results["reports"]), {"c1", "c2"})
             self.assertEqual(results["rs"], {"resource_server_seen_by_policy": "files", "active": True})
@@ -332,8 +335,10 @@ class RunnerTests(unittest.TestCase):
                     review.execute(index, idx.ROOT, target)
             self.assertIn("synthetic build detail", log.getvalue())
             fault = "failure"
-            with self.assertRaises(idx.ledger.LedgerError) as error:
-                review.execute(index, idx.ROOT, target)
+            with contextlib.redirect_stderr(io.StringIO()) as log:
+                with self.assertRaises(idx.ledger.LedgerError) as error:
+                    review.execute(index, idx.ROOT, target)
+            self.assertIn("synthetic panic detail", log.getvalue())
             package, name = next(iter(expected))
             self.assertEqual(str(error.exception), f"{package}/{name}: FAILED {expected[package, name][0]}")
             for fault, reason in [
@@ -346,5 +351,12 @@ class RunnerTests(unittest.TestCase):
                 ("anonymous", "RS observation"), ("absent", "Expected one RS observation"),
                 ("duplicate", "Expected one RS observation"),
             ]:
-                with self.subTest(fault=fault), self.assertRaisesRegex(idx.ledger.LedgerError, reason):
-                    review.execute(index, idx.ROOT, target)
+                with self.subTest(fault=fault), contextlib.redirect_stderr(io.StringIO()) as log:
+                    with self.assertRaisesRegex(idx.ledger.LedgerError, reason):
+                        review.execute(index, idx.ROOT, target)
+                    if fault in ("anonymous", "absent", "duplicate"):
+                        self.assertIn("synthetic build detail", log.getvalue())
+                        self.assertEqual(log.getvalue().count(review.RS_PREFIX),
+                                         {"anonymous": 1, "absent": 0, "duplicate": 2}[fault])
+                    if fault == "second":
+                        self.assertIn("inconclusive", log.getvalue())
