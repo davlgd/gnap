@@ -2,6 +2,26 @@
 
 The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 9635 §§3.3.3–3.3.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.3). The [delegation lab](../apps/delegation-demo/README.md#secondary-device-flow) uses them through a code-entry page, separate owner sessions, explicit consent, and bounded attempts. Its code flow polls without a finish callback, on synthetic resources only, and doesn't authenticate the owner. Neither the SDK nor the lab claims the complete Secondary Device profile.
 
+## Compare the roles
+
+[Appendix C](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C) requires every [Secondary Device capability](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.2) for an authorization server (AS) claiming this profile. A client can use a working subset. For instance, the lab's polling client requests `user_code_uri` without a finish method.
+
+| Capability | Client | AS |
+| --- | --- | --- |
+| `user_code` | Uses a known entry address | Returns a code without an address |
+| `user_code_uri` | Reads the address from the offer | Returns the code and entry URI together |
+| `push` | Validates the callback before continuing | Sends the reference and hash to the registered URI |
+| `sha-256` | Checks the interaction hash | Binds both nonces, the reference and the grant endpoint |
+| `httpsig` | Sends the proof name without parameters | Verifies the signed requests |
+| `jwk` | Sends one public key with `alg` | Imports that key for proof verification |
+| `PS256` | Signs with the corresponding RSA key | Checks the signatures with the public key |
+| `opaque` | Checks the identifier against the chosen owner | Releases the identifier only on approval |
+| `id_token` | Verifies the assertion and its context | Issues the requested assertion only on approval |
+
+Read these rows as separate checks. The [SDK code tests](../crates/gnap-as/tests/user_codes.rs) exercise both starts with push in memory. The [lab push tests](../apps/delegation-demo/src/push_finish/tests.rs) use a redirect start and HTTP delivery. With push, even after the wait, a client needs a valid callback to continue. With polling, it can ask again when the wait ends.
+
+The [Web scenario](web-redirection.md#compare-the-roles) checks the hash, proof, key, signature and both identity formats with a redirect. The SDK follows [§7.1](support-matrix.md#public-keys-and-management-credentials) and sends a single `jwk` where Appendix C says `jwks`. The [identity profile](subject-assertions.md) uses the finish nonce, which the polling path lacks.
+
 ## Configure the authorization server
 
 `AuthorizationServer::with_user_code_uri("https://as.example/code")` enables both modes. The URI is stable: a code-only client knows it out of band, whereas a `user_code_uri` client receives the exact URI in the response. It isn't a template, and never contains the issued code. Your entry component serves a GET page at that address, since the SDK creates no HTTP route.
