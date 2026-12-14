@@ -36,7 +36,9 @@ Discovery lists `redirect` by default, and adds both code modes once you enable 
 
 Use the second-screen button for the URI mode. The lab sends `POST /api/start-code`. Read the code and address in `user_code_uri`. For a client that already knows the address, use `POST /api/start-user-code` instead. Read the string in `user_code` and open `/code` at the lab origin in another browser session.
 
-Both actions use the same origin and cookie rules. Keep the client's cookie for `POST /api/continue`. After approval, denial or grant revocation, the [route tests](../apps/delegation-demo/src/secondary_device/tests/polling.rs) check that neither a code nor a redirect appears in the result or later status reads.
+Both actions use the same origin and cookie rules. Keep the client's cookie for `POST /api/continue`. Only a poll tells the client what the owner decided. Until then, `GET /api/status` can still show the consumed code. Once the client receives approval, denial or confirmation of grant revocation, the response and later status reads show neither a code nor a redirect.
+
+The client counts `code_expires_in` in whole seconds remaining, rounded up from the original offer's receipt. A poll doesn't extend that deadline. At expiry, the view switches to `code_expired` and hides the code. While continuation stays open, you can still poll for an earlier decision. A terminal refusal that closes continuation without confirming the outcome leaves the code hidden and reports `code_closed`.
 
 ## Generate, resolve, and complete a code
 
@@ -70,7 +72,9 @@ A capable client should prefer `user_code_uri` over code-only operation and comm
 
 [SDK tests](../crates/gnap-as/tests/user_codes.rs) exercise both modes alone and together with redirect, followed by polling or parsed redirect/push callbacks. They cover normalization, expiry, renewal, maintenance, URI constraints and bounded code generation. [Storage regressions](../crates/gnap-as/tests/user_codes/storage.rs) force collisions immediately before creation and replacement, force both completion readers to reach compare-and-exchange, and check index failure, invalid candidates, adapter forwarding and revocation.
 
-These SDK exchanges use an in-memory transport. Separately, the [lab tests](../apps/delegation-demo/src/secondary_device/tests.rs) run the actual HTTP router and client worker with two independent HTTP sessions: one starts and polls, the other submits the code and chooses allow or deny. They verify a poll while consent is being read, then approval and a protected RS read, or final refusal. Other tests cover cookie separation, form tickets, attempt budgets, request size, origin checks and malformed/unknown/expired codes. Forced interleavings cover either side losing a concurrent storage write and a post-completion poll waiting until its consent decision has been published.
+These SDK exchanges use an in-memory transport. The [polling tests](../apps/delegation-demo/src/secondary_device/tests/polling.rs) use the lab's HTTP routes and separate owner sessions. They check each code mode alone, both decisions, expiry, attempt budgets and the loss of a revocation reply. After approval, they narrow the grant and request additional rights through a new redirect interaction.
+
+The [other lab tests](../apps/delegation-demo/src/secondary_device/tests.rs) drive the URI flow through a poll while the owner reads the request, then a protected resource read or refusal. They cover cookie separation, form tickets, request size, origin checks and malformed or unknown codes. Forced interleavings cover either side losing a concurrent storage write and a poll waiting for its consent decision.
 
 Those tests are local HTTP evidence. The [6 September validation](validation-2026-09-06.md) separately records two hosted HTTPS flows using independent cookie stores. Neither establishes automated rendering in two browser engines, a physical second device, a real owner authentication, or interoperability with an independent vendor.
 

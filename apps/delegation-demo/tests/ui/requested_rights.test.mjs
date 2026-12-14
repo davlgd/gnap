@@ -21,6 +21,7 @@ function renderSnapshot(data, timers) {
     return button;
   });
   const context = {
+    location: { origin: 'https://lab.test' },
     document: {
       querySelector(selector) {
         assert.ok(nodes.has(selector), `unknown selector: ${selector}`);
@@ -106,15 +107,23 @@ for (const [name, mode, tokens, expected] of [
   });
 }
 
-for (const codes of [false, true]) {
-  test(`client consent controls ${codes ? 'refuse code interactions' : 'allow redirect interactions'}`, () => {
+for (const [mode, offer, address] of [
+  ['redirect', {}, ''],
+  ['user_code_uri', { user_code_uri: { uri: 'https://example.test/entry', code: 'ABCD2345' } }, 'https://example.test/entry'],
+  ['user_code', { user_code: 'ABCD2345' }, 'https://lab.test/code'],
+]) {
+  test(`client consent controls for ${mode}`, () => {
+    const codes = mode !== 'redirect';
     // Include a reports slot to exercise every consent control, independently
     // of the current start-code action's single-token selection.
     const nodes = renderSnapshot({
       state: 'pending', mode: 'multiple', continuation_open: true,
       requested_tokens: [{ label: 'reports', rights: ['reports:read'] }],
-      ...(codes ? { user_code_uri: { uri: 'https://example.test/code', code: 'ABCD2345' } } : {}),
+      ...offer,
     });
+    assert.equal(nodes.get('#device-code').hidden, !codes);
+    assert.equal(nodes.get('#code-uri').textContent, address);
+    assert.equal(nodes.get('#user-code').textContent, codes ? 'ABCD2345' : '');
     for (const action of ['approve', 'approve-reports', 'deny']) {
       assert.equal(nodes.get(`[data-action="${action}"]`).disabled, codes, action);
     }
@@ -131,3 +140,28 @@ test('revocation stops the push and identity consent prompts', () => {
   assert.equal(view.get('#identity-consent').hidden, true);
   assert.equal(view.get('[data-action="continue"]').disabled, true);
 });
+
+test('the client retires a displayed code at its deadline without waiting for a poll', () => {
+  const timers = [];
+  const nodes = renderSnapshot({
+    state: 'pending', continuation_open: true, user_code: 'ABCD2345', code_expires_in: 7,
+  }, timers);
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].delay, 7000);
+  timers[0].callback();
+  assert.equal(nodes.get('#device-code').hidden, true);
+  assert.equal(nodes.get('#user-code').textContent, '');
+  assert.equal(nodes.get('#code-uri').textContent, '');
+});
+
+for (const state of ['code_expired', 'code_closed']) {
+  test(`${state} cannot enable redirect consent`, () => {
+    const nodes = renderSnapshot({state, continuation_open: state === 'code_expired'});
+    assert.equal(nodes.get('#device-code').hidden, true);
+    for (const action of ['approve', 'approve-reports', 'deny']) {
+      assert.equal(nodes.get(`[data-action="${action}"]`).disabled, true, action);
+    }
+    // A decision may have been recorded just before expiry.
+    assert.equal(nodes.get('[data-action="continue"]').disabled, state === 'code_closed');
+  });
+}

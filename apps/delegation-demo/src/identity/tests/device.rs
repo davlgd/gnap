@@ -64,9 +64,12 @@ fn exchange<'a>(
     let pending = client.start(&request, at.get()).unwrap();
     assert!(pending.response().subject.is_none());
     assert!(pending.response().access_token.is_none());
-    let offer =
-        secondary_device::Offer::from_response(mode, pending.response().interact.as_ref().unwrap())
-            .unwrap();
+    let offer = secondary_device::Offer::from_response(
+        mode,
+        pending.response().interact.as_ref().unwrap(),
+        std::time::Instant::now(),
+    )
+    .unwrap();
     let handle = app.server.resolve_user_code(offer.code(), now()).unwrap();
     let id = app
         .storage

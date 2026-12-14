@@ -92,7 +92,7 @@ fn scenario(app: App, origin: String) {
     }
 }
 
-async fn approve_and_return(router: &Router, origin: &str, id: &str) -> StatusCode {
+pub(super) async fn approve_and_return(router: &Router, origin: &str, id: &str) -> StatusCode {
     let (code, response) = post(router, origin, id, "approve").await;
     assert_eq!(code, StatusCode::OK);
     let path = response["redirect"]

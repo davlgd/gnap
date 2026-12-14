@@ -971,16 +971,23 @@ fn fresh_second(last: u64, clock: impl Fn() -> u64, budget: Duration) -> Option<
 
 fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
     let push_finish = push_finish::view(session.push.as_ref());
-    let (user_code, user_code_uri) = match &session.code {
-        _ if session.push.is_some()
-            && (push_finish["expired"] == true
-                || push_finish["delivery"] != "waiting_for_consent") =>
-        {
-            (None, None)
-        }
-        Some(secondary_device::Offer::Code(code)) => (Some(code), None),
-        Some(secondary_device::Offer::WithUri(pair)) => (None, Some(pair)),
-        None => (None, None),
+    let open = session.client.continuation().is_some();
+    let hide_push_code = session.push.is_some()
+        && (push_finish["expired"] == true || push_finish["delivery"] != "waiting_for_consent");
+    let code_expires_in = session
+        .code
+        .as_ref()
+        .filter(|_| open && !hide_push_code)
+        .and_then(secondary_device::Offer::remaining);
+    // Retain the code marker even when the offer is unusable. It must never
+    // turn into a redirect or enable consent in the client browser.
+    let (state, user_code, user_code_uri) = match session.code.as_ref().map(|offer| &offer.value) {
+        Some(_) if hide_push_code => (session.state, None, None),
+        Some(_) if !open => ("code_closed", None, None),
+        Some(_) if code_expires_in == Some(0) => ("code_expired", None, None),
+        Some(secondary_device::Code::Plain(code)) => (session.state, Some(code), None),
+        Some(secondary_device::Code::WithUri(pair)) => (session.state, None, Some(pair)),
+        None => (session.state, None, None),
     };
     let tokens = session.client.usable_tokens(now());
     let rights: Vec<_> = tokens
@@ -992,7 +999,7 @@ fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
         "push_finish": push_finish,
         "identity_requested": session.identity.is_some(),
         "identity": identity::view(session, now()),
-        "state": session.state,
+        "state": state,
         "mode": session.mode.name(),
         "events": session.events,
         "proof": {"method": session.proof.name(), "alg": gnap_crypto::proof::Signer::algorithm(&session.key)},
@@ -1010,7 +1017,8 @@ fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
         "user_code": user_code,
         "user_code_uri": user_code_uri,
         "interaction_uri": (session.state == "pending" && session.code.is_none()).then(|| format!("{origin}/interact/{}", session.handle)),
-        "continuation_open": session.client.continuation().is_some(),
+        "code_expires_in": code_expires_in,
+        "continuation_open": open,
         "continuation_wait_seconds": session.remaining_wait().unwrap_or(0),
     })
 }
@@ -1179,17 +1187,12 @@ fn run_worker(
                 };
                 let trace = trace::SharedTrace::default();
                 let recording = trace::Recording::new(&transport, origin.clone(), trace.clone());
-                let mut client = if let Some(start) = code_mode {
-                    let session = Session::new(recording, key.clone(), format!("{origin}/gnap"))
-                        .supporting(&[start]);
-                    if device_push {
-                        session.with_finish_timeout(FINISH_TIMEOUT)
-                    } else {
-                        session
-                    }
-                } else {
-                    client_session(recording, key.clone(), &origin)
-                };
+                let mut client = client_session(recording, key.clone(), &origin);
+                if let Some(start) = code_mode {
+                    // Offer only the code on the initial request. A later
+                    // expansion uses the usual redirect and finish timeout.
+                    client = client.supporting(&[start, "redirect"]);
+                }
                 let mode = if command.action == "start-multiple" {
                     multiple::Mode::Multiple
                 } else {
@@ -1231,7 +1234,13 @@ fn run_worker(
                     .as_ref()
                     .ok_or("AS did not request consent")?;
                 let code = code_mode
-                    .map(|start| secondary_device::Offer::from_response(start, interaction))
+                    .map(|start| {
+                        secondary_device::Offer::from_response(
+                            start,
+                            interaction,
+                            continuation_received,
+                        )
+                    })
                     .transpose()?;
                 let handle = if let Some(code) = &code {
                     // Co-located bookkeeping for session cleanup and event
