@@ -2,6 +2,7 @@
 
 from collections import Counter
 import copy
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -11,6 +12,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import normative_index as idx, normative_review as review
+
+from tools.tests.test_normative_profiles import fixture, harness
 
 ledger = idx.ledger
 SHARED = "rfc9635:section-appendix.c.1-1:bcp14-1"
@@ -120,9 +123,17 @@ class LocalObservation(unittest.TestCase):
         cls.index = idx.checked()
         cls.inputs = {"revision": "fixture", "sources": {"example": "digest"}}
         cls.host = {"system": "fixture"}
-        cls.tests = review.targets(cls.index)
-        cls.profiles = {name: review.profiles.observations(cls.index, name) for name in review.COMMANDS}
-        cls.sample = review.evidence(cls.index, cls.inputs, cls.host, cls.tests, cls.profiles)
+        reports = {}
+        for command in review.COMMANDS:
+            report = fixture(command)
+            report["version"] = review.tool_version(idx.ROOT)
+            reports[command] = {"exit": 0, "stdout": json.dumps(report)}
+        execution = {
+            "harnesses": {f"{package}/{target}": {"exit": 0, "stdout": harness(names)}
+                          for (package, target), names in review.targets(cls.index).items()},
+            "reports": reports, "rs": {"authenticated_resource_server": "files", "active": True},
+        }
+        cls.sample = review.evidence(cls.index, cls.inputs, cls.host, execution)
 
     def verify(self, raw):
         review.verify(self.index, self.inputs, self.host, raw)
@@ -142,12 +153,42 @@ class LocalObservation(unittest.TestCase):
 
     def test_active_response_requires_authenticated_identity(self):
         sample = copy.deepcopy(self.sample)
-        fixture = sample["cases"]["rs-authenticated"]["fixture"]
-        self.assertEqual(fixture.pop("authenticated_resource_server"), "files")
-        self.assertIs(fixture["active"], True)
-        self.reject(sample)
-        fixture["authenticated_resource_server"] = "reports"
-        self.reject(sample)
+        observed = sample["execution"]["rs"]
+        self.assertEqual(observed.pop("authenticated_resource_server"), "files")
+        self.assertIs(observed["active"], True)
+        self.reject_even_with_fresh_digest(sample, "RS observation")
+        observed["authenticated_resource_server"] = "reports"
+        self.reject_even_with_fresh_digest(sample, "Wrong RS identity")
+        observed.update(authenticated_resource_server="files", active=1)
+        self.reject_even_with_fresh_digest(sample, "inactive response")
+
+    def reject_even_with_fresh_digest(self, sample, reason):
+        sample["execution_sha256"] = idx.fingerprint(sample["execution"])
+        with self.assertRaisesRegex(ledger.LedgerError, reason):
+            self.verify(ledger.canonical(sample).encode())
+
+    def test_the_index_alone_is_insufficient(self):
+        with self.assertRaisesRegex(ledger.LedgerError, "execution"):
+            review.evidence(self.index, self.inputs, self.host, review.targets(self.index))
+        index = copy.deepcopy(self.index)
+        del index["cases"]["rs-authenticated"]
+        with self.assertRaisesRegex(ledger.LedgerError, "misattributed rs-authenticated"):
+            review.evidence(index, self.inputs, self.host, self.sample["execution"])
+
+    def test_verify_rechecks_actual_results(self):
+        sample = copy.deepcopy(self.sample)
+        item = next(iter(sample["execution"]["harnesses"].values()))
+        item["stdout"] = item["stdout"].replace(" ... ok", " ... FAILED", 1)
+        self.reject_even_with_fresh_digest(sample, "FAILED")
+        sample = copy.deepcopy(self.sample)
+        item = sample["execution"]["reports"]["c2"]
+        report = json.loads(item["stdout"])
+        report["findings"].pop()
+        item["stdout"] = json.dumps(report)
+        self.reject_even_with_fresh_digest(sample, "c2: missing findings")
+        sample = copy.deepcopy(self.sample)
+        sample["execution"]["reports"]["c1"]["exit"] = 1
+        self.reject_even_with_fresh_digest(sample, "nonzero exit")
 
     def test_passing_cases_cannot_cover_a_missing_role_or_receiver(self):
         sample = copy.deepcopy(self.sample)
@@ -167,8 +208,7 @@ class LocalObservation(unittest.TestCase):
         sample = copy.deepcopy(self.sample)
         sample["links"][RS]["RS"].remove("rs-authenticated")
         self.reject(sample)
-        for tests in ({}, dict(list(self.tests.items())[1:])):
-            with self.assertRaisesRegex(ledger.LedgerError, "SDK observations"):
-                review.evidence(self.index, self.inputs, self.host, tests, self.profiles)
-        with self.assertRaisesRegex(ledger.LedgerError, "profile observations"):
-            review.evidence(self.index, self.inputs, self.host, self.tests, {})
+        for key, reason in (("harnesses", "SDK observations"), ("reports", "profile observations")):
+            sample = copy.deepcopy(self.sample)
+            sample["execution"][key].popitem()
+            self.reject_even_with_fresh_digest(sample, reason)

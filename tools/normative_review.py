@@ -1,6 +1,7 @@
 """Replay the reviewed SDK cases and compare a local, canonical observation."""
 
 import argparse
+import json
 from collections import defaultdict
 from pathlib import Path
 import platform
@@ -60,51 +61,100 @@ def targets(index):
     return {target: sorted(names) for target, names in sorted(tests.items())}
 
 
-def evidence(index, inputs, host, results, scenarios):
-    """A label can be a control shared by several roles. It never passes an entire row."""
-    require(results == targets(index), "Unexpected SDK observations")
-    require(scenarios == {name: profiles.observations(index, name) for name in COMMANDS},
-            "Incomplete profile observations")
-    cases = {}
-    for key, case in index["cases"].items():
-        cases[key] = {"test": "/".join(case[k] for k in ("package", "target", "test")),
-                      "outcome": "passed", "assertion_sha256": idx.fingerprint(case)}
-    # This identity comes from the fixed query and key controls in the reviewed test.
-    # It cannot be inferred merely from a successful introspection response.
-    cases["rs-authenticated"]["fixture"] = {"authenticated_resource_server": "files", "active": True}
+RS_LABEL = "rs-authenticated"
+RS_TEST = "rs_key_and_client_key_are_not_interchangeable_even_with_the_same_kid"
+RS_PREFIX = "gnap-review-rs "
+
+
+def rs_observation(index, observed):
+    case = index["cases"].get(RS_LABEL, {})
+    require((case.get("package"), case.get("target"), case.get("test")) == ("gnap-as", "rs", RS_TEST),
+            "Missing or misattributed rs-authenticated case")
+    ledger.fields(observed, {"authenticated_resource_server", "active"}, "RS observation")
+    require(observed["active"] is True and observed["authenticated_resource_server"] == "files",
+            "Wrong RS identity or inactive response")
+
+
+def check_harness(key, tests, result):
+    ledger.fields(result, {"exit", "stdout"}, "Rust test output")
+    require(isinstance(result["stdout"], str), "Missing Rust test output")
+    try:
+        sdk.check_output(tests, result)
+    except ledger.LedgerError as error:
+        # Print only reviewed names from harness status lines, never panic text.
+        lines = result["stdout"].strip().splitlines()[1:len(tests) + 1]
+        failed = [test for test in tests if f"test {test} ... FAILED" in lines]
+        reason = "FAILED " + ", ".join(failed) if failed else str(error)
+        raise ledger.LedgerError(f"{key}: {reason}") from error
+
+
+def tool_version(source):
+    manifest = source / "crates/gnap-conformance/Cargo.toml"
+    return tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["version"]
+
+
+def check_profile(index, command, version, result):
+    ledger.fields(result, {"exit", "stdout"}, "Appendix C result")
+    require(isinstance(result["stdout"], str) and result["stdout"], f"{command}: no report")
+    # The CLI returns nonzero for failed and inconclusive findings. Identify the finding first.
+    profile = profiles.validate(index, command, version, result["stdout"].encode())
+    require(type(result["exit"]) is int and result["exit"] == 0, f"{command}: nonzero exit")
+    return profile
+
+
+def evidence(index, inputs, host, execution):
+    """Validate the run outputs before attaching reviewed case and role annotations."""
+    ledger.fields(execution, {"harnesses", "reports", "rs"}, "execution")
+    rs_observation(index, execution["rs"])
+    expected = {f"{package}/{target}": tests for (package, target), tests in targets(index).items()}
+    ledger.fields(execution["harnesses"], set(expected), "SDK observations")
+    for key, names in expected.items():
+        check_harness(key, names, execution["harnesses"][key])
+    ledger.fields(execution["reports"], set(COMMANDS), "profile observations")
+    version = tool_version(idx.ROOT)
+    scenarios = {name: check_profile(index, name, version, execution["reports"][name]) for name in COMMANDS}
+    cases = {key: {"test": "/".join(case[k] for k in ("package", "target", "test")),
+                   "assertion_sha256": idx.fingerprint(case)} for key, case in index["cases"].items()}
     links = {key: {role: record["cases"] for role, record in row["roles"].items()}
              for key, row in index["occurrences"].items()}
     return {"schema": "gnap-review-observation/1", "scope": "local SDK tests and in-memory Appendix C",
             "revision": inputs["revision"], "sources_sha256": idx.fingerprint(inputs["sources"]),
             "environment": host, "index_sha256": idx.fingerprint(index), "links": links,
+            "execution": execution, "execution_sha256": idx.fingerprint(execution),
             "cases": cases, "profiles": scenarios}
 
 
 def execute(index, source, target):
-    results = {}
+    harnesses = {}
+    observed = None
     for (package, name), tests in targets(index).items():
-        print(f"Checking {package}/{name} ({len(tests)})", file=sys.stderr, flush=True)
+        key = f"{package}/{name}"
+        print(f"Checking {key} ({len(tests)})", file=sys.stderr, flush=True)
         selection = ["--lib"] if name == "lib" else ["--test", name]
+        capture = key == "gnap-as/rs"
+        flags = ["--nocapture"] if capture else []
         run = subprocess.run(["cargo", "test", "--locked", "--target-dir", str(target),
                               "-p", package, *selection, "--", "--exact", "--format", "pretty",
-                              "--test-threads=1", *tests], cwd=source, stdout=subprocess.PIPE, text=True)
-        try:
-            sdk.check_output(tests, {"exit": run.returncode, "stdout": run.stdout})
-        except ledger.LedgerError as error:
-            # Print only reviewed names from harness status lines, never panic text.
-            lines = run.stdout.strip().splitlines()[1:len(tests) + 1]
-            failed = [test for test in tests if f"test {test} ... FAILED" in lines]
-            reason = "FAILED " + ", ".join(failed) if failed else str(error)
-            raise ledger.LedgerError(f"{package}/{name}: {reason}") from error
-        results[package, name] = tests
-    manifest = source / "crates/gnap-conformance/Cargo.toml"
-    version = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["version"]
-    scenarios = {}
+                              *flags, "--test-threads=1", *tests], cwd=source, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE if capture else None, text=True)
+        result = {"exit": run.returncode, "stdout": run.stdout}
+        check_harness(key, tests, result)
+        harnesses[key] = result
+        if capture:
+            lines = [line[len(RS_PREFIX):] for line in run.stderr.splitlines() if line.startswith(RS_PREFIX)]
+            require(len(lines) == 1, "Expected one RS observation")
+            observed = json.loads(lines[0], object_pairs_hook=profiles.unique)
+            rs_observation(index, observed)
+
+    reports = {}
+    version = tool_version(source)
     for name in COMMANDS:
-        raw = subprocess.check_output(["cargo", "run", "--quiet", "--locked", "--target-dir", str(target),
-                                       "-p", "gnap-conformance", "--", name, "--json"], cwd=source)
-        scenarios[name] = profiles.validate(index, name, version, raw)
-    return results, scenarios
+        run = subprocess.run(["cargo", "run", "--quiet", "--locked", "--target-dir", str(target),
+                              "-p", "gnap-conformance", "--", name, "--json"], cwd=source,
+                             stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        reports[name] = {"exit": run.returncode, "stdout": run.stdout}
+        check_profile(index, name, version, reports[name])
+    return {"harnesses": harnesses, "reports": reports, "rs": observed}
 
 
 def run(root, index, inputs, host):
@@ -117,15 +167,19 @@ def run(root, index, inputs, host):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
         require(environment(source) == host, "Build toolchain differs in isolated copy")
-        results, scenarios = execute(index, source, Path(work) / "target")
+        execution = execute(index, source, Path(work) / "target")
     require(snapshot(root) == (index, inputs), "Review inputs changed during execution")
-    return evidence(index, inputs, host, results, scenarios)
+    return evidence(index, inputs, host, execution)
 
 
 def verify(index, inputs, host, raw):
-    scenarios = {name: profiles.observations(index, name) for name in COMMANDS}
-    expected = evidence(index, inputs, host, targets(index), scenarios)
-    require(raw == ledger.canonical(expected).encode(), "Missing, stale or inconsistent local observation")
+    try:
+        report = json.loads(raw.decode("utf-8"), object_pairs_hook=profiles.unique)
+        require(isinstance(report, dict), "Expected an observation")
+        expected = evidence(index, inputs, host, report.get("execution"))
+        require(raw == ledger.canonical(expected).encode(), "Checkout, annotations or digest mismatch")
+    except (ValueError, RecursionError) as error:
+        raise ledger.LedgerError(f"Missing, stale or inconsistent local observation: {error}") from error
 
 
 def main():
@@ -140,7 +194,8 @@ def main():
     else:
         verify(index, inputs, host, sys.stdin.buffer.read())
         count = sum(map(len, targets(index).values()))
-        print(f'{inputs["revision"]} matches {count} SDK tests and the C.1 and C.2 observations')
+        print(f'{inputs["revision"]} matches {count} SDK tests and the C.1 and C.2 observations. '
+              'Execution was not authenticated or replayed.')
 
 
 if __name__ == "__main__":

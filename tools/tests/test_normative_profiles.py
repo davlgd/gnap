@@ -251,6 +251,15 @@ class ProfileTests(unittest.TestCase):
                 profiles.validate(self.index, "c1", "test-version", damaged)
 
 
+def harness(tests):
+    count = len(tests)
+    lines = [f"running {count} test" + ("s" if count != 1 else "")]
+    lines.extend(f"test {test} ... ok" for test in tests)
+    lines.extend(["", f"test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; "
+                  "0 filtered out; finished in 0.01s"])
+    return "\n".join(lines)
+
+
 class RunnerTests(unittest.TestCase):
     def test_execution_checks_cargo_and_both_profile_results(self):
         index = idx.checked()
@@ -260,46 +269,64 @@ class RunnerTests(unittest.TestCase):
         target = idx.ROOT / "target"
 
         def cargo(args, **kwargs):
+            if args[:2] == ["cargo", "run"]:
+                return report(args)
             self.assertEqual(args[:2], ["cargo", "test"])
             package = args[args.index("-p") + 1]
             name = "lib" if "--lib" in args else args[args.index("--test") + 1]
             tests = args[args.index("--test-threads=1") + 1:]
             self.assertEqual(tests, expected[package, name])
             self.assertIn("--exact", args)
-            count = len(tests)
             if fault == "name":
                 tests[0] = "different_test"
-            lines = [f"running {count} test" + ("s" if count != 1 else "")]
-            lines.extend(f"test {test} ... ok" for test in tests)
-            lines.extend(["", f"test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; "
-                          "0 filtered out; finished in 0.01s"])
+            stdout = harness(tests)
             if fault == "failure":
-                lines[1] = f"test {tests[0]} ... FAILED"
-                lines.append("synthetic panic detail")
-            return subprocess.CompletedProcess(args, int(fault in ("exit", "failure")), "\n".join(lines))
+                stdout = stdout.replace(" ... ok", " ... FAILED", 1) + "\nsynthetic panic detail"
+            stderr = "synthetic build detail\n"
+            if package == "gnap-as" and name == "rs":
+                self.assertIn("--nocapture", args)
+                self.assertEqual(kwargs["stderr"], subprocess.PIPE)
+                rs = {"authenticated_resource_server": "files", "active": True}
+                if fault == "anonymous":
+                    del rs["authenticated_resource_server"]
+                if fault != "absent":
+                    stderr += (review.RS_PREFIX + json.dumps(rs) + "\n") * (2 if fault == "duplicate" else 1)
+            return subprocess.CompletedProcess(args, int(fault in ("exit", "failure")), stdout, stderr)
 
-        def report(args, **kwargs):
-            self.assertEqual(args[:2], ["cargo", "run"])
+        def report(args):
             command = args[-2]
             value = fixture(command)
             value["version"] = version
+            code = 0
             if fault == command:
                 value["findings"].pop()
-            return json.dumps(value).encode()
+            if fault in ("failed", "inconclusive", "nonzero"):
+                code = 2 if fault == "inconclusive" else 1
+                if fault != "nonzero":
+                    value["findings"][0]["outcome"] = fault
+            return subprocess.CompletedProcess(args, code, "" if fault == "empty" else json.dumps(value))
 
-        with patch.object(subprocess, "run", side_effect=cargo), \
-                patch.object(subprocess, "check_output", side_effect=report), \
-                contextlib.redirect_stderr(io.StringIO()):
+        with patch.object(subprocess, "run", side_effect=cargo), contextlib.redirect_stderr(io.StringIO()):
             fault = None
-            results, scenarios = review.execute(index, idx.ROOT, target)
-            self.assertEqual(results, expected)
-            self.assertEqual(set(scenarios), {"c1", "c2"})
+            results = review.execute(index, idx.ROOT, target)
+            self.assertEqual(len(results["harnesses"]), len(expected))
+            self.assertEqual(set(results["reports"]), {"c1", "c2"})
+            self.assertEqual(results["rs"], {"authenticated_resource_server": "files", "active": True})
+            self.assertNotIn("synthetic build detail", json.dumps(results))
+            self.assertIn("0.01s", json.dumps(results))
             fault = "failure"
             with self.assertRaises(idx.ledger.LedgerError) as error:
                 review.execute(index, idx.ROOT, target)
             package, name = next(iter(expected))
             self.assertEqual(str(error.exception), f"{package}/{name}: FAILED {expected[package, name][0]}")
-            for fault, reason in [("exit", "Cargo failed"), ("name", "Wrong or missing SDK tests"),
-                                  ("c1", "c1: missing findings"), ("c2", "c2: missing findings")]:
+            for fault, reason in [
+                ("exit", "Cargo failed"), ("name", "Wrong or missing SDK tests"),
+                ("c1", "c1: missing findings"), ("c2", "c2: missing findings"),
+                ("failed", "c1-allow-client-start: expected passed"),
+                ("inconclusive", "c1-allow-client-start: expected passed"),
+                ("nonzero", "c1: nonzero exit"), ("empty", "c1: no report"),
+                ("anonymous", "RS observation"), ("absent", "Expected one RS observation"),
+                ("duplicate", "Expected one RS observation"),
+            ]:
                 with self.subTest(fault=fault), self.assertRaisesRegex(idx.ledger.LedgerError, reason):
                     review.execute(index, idx.ROOT, target)
