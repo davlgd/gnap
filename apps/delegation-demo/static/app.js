@@ -11,7 +11,8 @@ let codeExpiryTimer;
 let busy = false;
 let generation = 0;
 function refreshStatus(apply) {
-  const mine = generation;
+  // A newer refresh supersedes a countdown read that could restore an expired code.
+  const mine = ++generation;
   const current = () => !busy && mine === generation;
   fetch('/api/status', {credentials: 'same-origin'})
     .then(r => r.json())
