@@ -163,6 +163,7 @@ jobs:
         run: |
           python3 -B tools/normative_index.py check
           result=$(mktemp)
+          trap 'if [ "$?" -ne 0 ]; then cat "$result"; fi' EXIT
           python3 -B tools/normative_review.py run > "$result"
           python3 -B tools/normative_review.py verify < "$result"
 
