@@ -266,7 +266,8 @@ pub(super) fn complete_device(
     Ok(reference)
 }
 
-/// Called after a worker reply, with no worker or registry lock held during I/O.
+/// Called after a worker reply or a decision on the code-entry page.
+/// No worker, owner-entry or registry lock is held during I/O.
 pub(super) fn kick(app: &App, client: &str) {
     let job = app.decisions.lock().ok().and_then(|mut choices| {
         let slot = choices
