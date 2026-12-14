@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,14 @@ SUITES = {
             "client-1 bob issuer-1 deny",
         ),
     ),
+    "files-node-rs": Comparison(
+        {"client": "gnap-client", "as": "gnap-as", "files": "rs/files.mjs", "metadata": "gnap-rs"},
+        "Files over pipes, AS and Metadata over local HTTPS",
+        "Ed25519 httpsig, registered reference, opaque bound tokens, one hop",
+        ("node", "tools/interop/rs/run.mjs"),
+        ("files.discovery", "as.registration", "client.challenge", "files.introspection",
+         "files.audience", "files.validation", "as.derivation", "metadata.read"),
+    ),
 }
 
 
@@ -85,16 +94,28 @@ def checkout():
 
 
 def environment():
-    def version(program):
+    def version(program, flag="--version"):
         try:
             return subprocess.check_output(
-                (program, "--version"), cwd=ROOT, stderr=subprocess.DEVNULL, text=True
+                (program, flag), cwd=ROOT, stderr=subprocess.DEVNULL, text=True
             ).strip() or None
         except (OSError, subprocess.SubprocessError):
             return None
 
     return {"os": platform.system(), "arch": platform.machine(), "python": platform.python_version(),
-            "node": version("node"), "rust": version("rustc"), "cargo": version("cargo")}
+            "node": version("node"), "rust": version("rustc"), "cargo": version("cargo"),
+            "openssl": version("openssl", "version")}
+
+
+def available(name, env):
+    if not env.get("rust") or not env.get("cargo"):
+        return False
+    if not env.get("node"):
+        return False
+    if name == "files-node-rs":
+        match = re.match(r"OpenSSL ([0-9]+)\.", env.get("openssl") or "")
+        return bool(match and int(match[1]) >= 3)
+    return True
 
 
 def expected_lines(name):
@@ -156,7 +177,7 @@ def verify(report, name, revision, env):
     outcome = report.get("outcome")
     if outcome not in ("passed", "failed", "unsupported", "unavailable", "mismatch"):
         raise EvidenceError("unknown outcome")
-    if None in env.values() and outcome != "unavailable":
+    if not available(name, env) and outcome != "unavailable":
         raise EvidenceError("required tool unavailable")
     reference = record(name, revision, outcome, env)
     if report != reference:
@@ -174,7 +195,7 @@ def main():
     if args.verify:
         report = json.load(sys.stdin, object_pairs_hook=unique_fields)
     else:
-        outcome = "unavailable" if None in env.values() else replay(args.comparison)
+        outcome = "unavailable" if not available(args.comparison, env) else replay(args.comparison)
         report = record(args.comparison, revision, outcome, env)
     if checkout() != revision:
         raise EvidenceError("checkout changed during the comparison")

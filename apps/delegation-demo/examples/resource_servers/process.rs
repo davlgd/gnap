@@ -22,7 +22,7 @@ const STOP: Duration = Duration::from_secs(2);
 const FRAME: u64 = 32768;
 const STALE_IDENTITY: i32 = 42;
 
-fn receive<T: serde::de::DeserializeOwned>(reader: impl Read) -> Result<T> {
+pub(super) fn receive<T: serde::de::DeserializeOwned>(reader: impl Read) -> Result<T> {
     let mut line = String::new();
     BufReader::new(reader.take(FRAME))
         .read_line(&mut line)
@@ -33,7 +33,7 @@ fn receive<T: serde::de::DeserializeOwned>(reader: impl Read) -> Result<T> {
     serde_json::from_str(&line).map_err(|_| "invalid pipe frame")
 }
 
-fn send(mut pipe: impl Write, data: &impl serde::Serialize) -> Result<()> {
+pub(super) fn send(mut pipe: impl Write, data: &impl serde::Serialize) -> Result<()> {
     let mut frame = serde_json::to_vec(data).map_err(|_| "pipe encoding")?;
     frame.push(b'\n');
     if frame.len() as u64 > FRAME {
@@ -260,6 +260,7 @@ impl Cluster {
             s.request_files_read = false;
             s.detailed = false;
             s.issue = false;
+            s.no_derivation = false;
             s.answer = super::access::Answer::Active;
         })?;
         Ok(cluster)

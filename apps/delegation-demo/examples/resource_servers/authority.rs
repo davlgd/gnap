@@ -272,6 +272,9 @@ impl<'a> Server<'a> {
         if request.method == "GET" && request.url == a.url("/derivations") {
             return self.mapping.report(self.server.storage());
         }
+        if super::settings().no_derivation {
+            return self.server.handle(&request, now());
+        }
         let response = self.server.handle_grant_with_derivation(
             &request,
             self,

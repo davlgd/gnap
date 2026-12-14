@@ -17,7 +17,7 @@ from tools import peer_evidence as peers
 
 class PeerEvidenceTests(unittest.TestCase):
     def setUp(self):
-        self.env = {"os": "test"}
+        self.env = {"os": "test", "node": "v26", "rust": "rustc", "cargo": "cargo"}
         self.name = "c1-rust-client"
         self.sha = "a" * 40
         self.report = peers.record(self.name, self.sha, "passed", self.env)
@@ -69,6 +69,41 @@ class PeerEvidenceTests(unittest.TestCase):
             self.assertEqual(record["outcome"], status)
             self.assertFalse(peers.verify(record, self.name, self.sha, self.env))
             self.assertEqual(record["observed"], [])
+
+    def test_each_shared_tool_is_required(self):
+        complete = dict(self.env, openssl="OpenSSL 3.0.0")
+        for name in ("c1-rust-client", "files-node-rs"):
+            self.assertTrue(peers.available(name, complete))
+            for tool in ("node", "rust", "cargo"):
+                with self.subTest(name=name, tool=tool):
+                    self.assertFalse(peers.available(name, dict(complete, **{tool: None})))
+
+    def test_only_files_needs_openssl(self):
+        for version, supported in ((None, False), ("LibreSSL 3.3.6", False),
+                                   ("OpenSSL 1.1.1", False), ("OpenSSL 3.0.0", True)):
+            env = dict(self.env, openssl=version)
+            for name in ("files-node-rs", "c1-rust-client"):
+                usable = name != "files-node-rs" or supported
+                output = io.StringIO()
+                with (self.subTest(name=name, version=version),
+                      patch.object(peers, "checkout", return_value=self.sha),
+                      patch.object(peers, "environment", return_value=env),
+                      patch.object(peers, "replay", return_value="passed") as replay,
+                      patch.object(sys, "argv", ["peer_evidence.py", name]),
+                      contextlib.redirect_stdout(output)):
+                    self.assertEqual(peers.available(name, env), usable)
+                    self.assertEqual(peers.main(), 0 if usable else 1)
+                    report = json.loads(output.getvalue())
+                    self.assertEqual(report["environment"]["openssl"], version)
+                    self.assertEqual(report["outcome"], "passed" if usable else "unavailable")
+                    self.assertEqual(peers.verify(report, name, self.sha, env), usable)
+                    if usable:
+                        replay.assert_called_once_with(name)
+                    else:
+                        replay.assert_not_called()
+                        claimed = peers.record(name, self.sha, "passed", env)
+                        with self.assertRaisesRegex(peers.EvidenceError, "required tool"):
+                            peers.verify(claimed, name, self.sha, env)
 
     def test_missing_tool_reports_unavailable(self):
         output = io.StringIO()

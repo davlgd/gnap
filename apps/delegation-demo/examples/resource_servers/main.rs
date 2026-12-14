@@ -5,6 +5,7 @@ mod delegation;
 mod discovery;
 mod journey;
 mod lifecycle;
+mod peer;
 mod process;
 mod registration;
 mod resource;
@@ -74,6 +75,7 @@ struct Settings {
     files_offline: bool,
     detailed: bool,
     issue: bool,
+    no_derivation: bool,
     answer: access::Answer,
 }
 static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
@@ -82,6 +84,7 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     files_offline: false,
     detailed: false,
     issue: false,
+    no_derivation: false,
     answer: access::Answer::Active,
 });
 fn settings() -> Settings {
@@ -179,6 +182,7 @@ fn main() -> Result<()> {
     }));
     match std::env::args().nth(1).as_deref() {
         None => scenarios(),
+        Some("peer") => peer::run(),
         Some("as") => process::worker(Role::As),
         Some("files") => process::worker(Role::Files),
         Some("metadata") => process::worker(Role::Metadata),

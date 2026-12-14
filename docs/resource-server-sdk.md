@@ -93,6 +93,33 @@ The supervisor advances a logical clock before continuation. TLS and process dea
 
 The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. Interoperability with an independent server remains unverified.
 
+## Compare Files with the Node peer
+
+From the repository root, run the [Node comparison](../tools/interop/rs/run.mjs) with the same prerequisites and Node.js. The command starts fresh local processes.
+
+```bash
+node tools/interop/rs/run.mjs
+```
+
+[Node](../tools/interop/rs/files.mjs) implements the Files role and generates its own Ed25519 key. The Rust client, AS and Metadata share the SDK. The [supervisor](../apps/delegation-demo/examples/resource_servers/peer.rs) relays Node's requests to the AS and Metadata over local HTTPS. The Rust Files listener supplies only its origin. The challenge and signed client read travel through private pipes.
+
+The comparison uses synthetic consent and one client read. Node checks the same presentation against several answers, without a replay store. Each passing stage prints one line. A failure names the role and stage without disclosing messages or keys.
+
+| Stage | Expected observations |
+| --- | --- |
+| `files.discovery` | Accept the pinned endpoints and refuse a different introspection URL. |
+| `as.registration` | Register `documents:read` and refuse `metadata:read` for Files. |
+| `client.challenge` | Resolve the registered reference and reject another path before a grant POST. |
+| `files.introspection` | Separate inactivity, missing rights, a different proof key and an authorized read. |
+| `files.audience` | Change only the expected audience and refuse the same active answer. |
+| `files.validation` | Observe HTTP 503, confirm recovery and classify six altered answers as unavailable. |
+| `as.derivation` | Distinguish a disabled handler from a denied write and a granted metadata read. |
+| `metadata.read` | Observe an active child under both keys. Only its holder gets the resource. |
+
+Files changes one field at a time in a local copy of the active response. It checks the activity flag, issuer, issue time, expiry, flags and access array. These fixed expectations describe this fixture. The AS sends the original response.
+
+The base AS handler returns `invalid_request` for a derivation request in this fixture. With derivation enabled, policy refuses `metadata:write` with `request_denied`. You can't infer an arbitrary AS's capabilities from those error codes alone. This project maintains both implementations.
+
 ## What it doesn't do
 
 The crate doesn't introspect Biscuit tokens, register a resource server, derive downstream tokens, choose an authorization server from an untrusted request, or provide a complete production service. The delegation lab enforces stricter limits on top of it: its own rights and durations, and no additional claims. [RFC 9767 §§3.1–3.3](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.1) and [RFC 9635 §§7.2–7.3.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.2) give the protocol rules behind this profile.
