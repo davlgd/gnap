@@ -269,6 +269,11 @@ class RunnerTests(unittest.TestCase):
         target = idx.ROOT / "target"
 
         def cargo(args, **kwargs):
+            self.assertEqual(kwargs["timeout"], 600)
+            self.assertEqual(kwargs["cwd"], idx.ROOT)
+            self.assertEqual(kwargs["encoding"], "utf-8")
+            if fault == "timeout-" + (args[-2] if args[1] == "run" else "test"):
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"], output=b"partial output")
             if args[:2] == ["cargo", "run"]:
                 return report(args)
             self.assertEqual(args[:2], ["cargo", "test"])
@@ -319,7 +324,7 @@ class RunnerTests(unittest.TestCase):
                     value["findings"][0]["outcome"] = fault
             return subprocess.CompletedProcess(args, code, "" if fault == "empty" else json.dumps(value))
 
-        with patch.object(subprocess, "run", side_effect=cargo), contextlib.redirect_stderr(io.StringIO()):
+        with patch.object(review.peers, "run_process", side_effect=cargo), contextlib.redirect_stderr(io.StringIO()):
             fault = None
             with contextlib.redirect_stderr(io.StringIO()) as log:
                 results = review.execute(index, idx.ROOT, target)
@@ -342,6 +347,9 @@ class RunnerTests(unittest.TestCase):
             package, name = next(iter(expected))
             self.assertEqual(str(error.exception), f"{package}/{name}: FAILED {expected[package, name][0]}")
             for fault, reason in [
+                ("timeout-test", f"{package}/{name}: Cargo exceeded 600 seconds"),
+                ("timeout-c1", "c1: Cargo exceeded 600 seconds"),
+                ("timeout-c2", "c2: Cargo exceeded 600 seconds"),
                 ("exit", "Cargo failed"), ("name", "Wrong or missing SDK tests"),
                 ("c1", "c1: missing findings"), ("c2", "c2: missing findings"),
                 ("failed", "c1-allow-client-start: expected passed"),
@@ -360,3 +368,5 @@ class RunnerTests(unittest.TestCase):
                                          {"anonymous": 1, "absent": 0, "duplicate": 2}[fault])
                     if fault == "second":
                         self.assertIn('"outcome": "inconclusive"', log.getvalue())
+                    if fault.startswith("timeout-"):
+                        self.assertIn("partial output", log.getvalue())

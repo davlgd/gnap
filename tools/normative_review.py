@@ -14,9 +14,11 @@ import tomllib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import conformance_ledger as ledger, normative_index as idx
 from tools import normative_profiles as profiles, sdk_evidence as sdk
+from tools import peer_evidence as peers
 
 require = ledger.require
 COMMANDS = ("c1", "c2")
+CARGO_TIMEOUT_SECONDS = 600
 
 
 def snapshot(root):
@@ -26,7 +28,7 @@ def snapshot(root):
     sources = data["sources"]
     index = idx.checked(root)
     extra = {idx.BASELINE, idx.REVIEW, "conformance/clauses.json", "tools/normative_index.py",
-             "tools/normative_review.py", "tools/normative_profiles.py"}
+             "tools/normative_review.py", "tools/normative_profiles.py", "tools/peer_evidence.py"}
     extra.update(record["source"] for row in index["occurrences"].values()
                  for record in row["roles"].values() if record["source"] not in sources)
 
@@ -151,6 +153,17 @@ def diagnostics(run):
         raise
 
 
+def cargo(key, args, source, capture=False):
+    try:
+        return peers.run_process(args, cwd=source, timeout=CARGO_TIMEOUT_SECONDS,
+                                 stderr=subprocess.PIPE if capture else None, encoding="utf-8")
+    except subprocess.TimeoutExpired as error:
+        for output in (error.stderr, error.stdout):
+            if output:
+                print(output.decode("utf-8", errors="replace"), file=sys.stderr)
+        raise ledger.LedgerError(f"{key}: Cargo exceeded {CARGO_TIMEOUT_SECONDS} seconds") from error
+
+
 def execute(index, source, target):
     harnesses = {}
     observed = None
@@ -159,10 +172,9 @@ def execute(index, source, target):
         selection = ["--lib"] if name == "lib" else ["--test", name]
         capture = key == RS_HARNESS
         flags = ["--nocapture"] if capture else []
-        run = subprocess.run(["cargo", "test", "--locked", "--target-dir", str(target),
-                              "-p", package, *selection, "--", "--exact", "--format", "pretty",
-                              *flags, "--test-threads=1", *tests], cwd=source, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE if capture else None, text=True)
+        run = cargo(key, ["cargo", "test", "--locked", "--target-dir", str(target),
+                          "-p", package, *selection, "--", "--exact", "--format", "pretty",
+                          *flags, "--test-threads=1", *tests], source, capture)
         result = {"exit": run.returncode, "stdout": run.stdout}
         with diagnostics(run):
             check_harness(key, tests, result)
@@ -176,9 +188,8 @@ def execute(index, source, target):
     reports = {}
     version = tool_version(source)
     for name in COMMANDS:
-        run = subprocess.run(["cargo", "run", "--quiet", "--locked", "--target-dir", str(target),
-                              "-p", "gnap-conformance", "--", name, "--json"], cwd=source,
-                             stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        run = cargo(name, ["cargo", "run", "--quiet", "--locked", "--target-dir", str(target),
+                           "-p", "gnap-conformance", "--", name, "--json"], source)
         reports[name] = {"exit": run.returncode, "stdout": run.stdout}
         with diagnostics(run):
             check_profile(index, name, version, reports[name])
@@ -218,6 +229,7 @@ def main():
     index, inputs = snapshot(root)
     host = environment(root)
     if args.command == "run":
+        peers.install_exit_handlers()
         sys.stdout.buffer.write(ledger.canonical(run(root, index, inputs, host)).encode())
     else:
         verify(index, inputs, host, sys.stdin.buffer.read())
