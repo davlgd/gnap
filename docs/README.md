@@ -39,6 +39,8 @@ The [0.2.2 GNAP audit](gnap-audit/README.md) maps RFC requirements to roles, eng
 
 The [support matrix](support-matrix.md) lists each capability with its state and limits. The [evidence ledger](../conformance/README.md) keeps the RFC source text and maps reviewed observations to it; its [report](../conformance/REPORT.md) is not a conformance score.
 
+Read [optional mechanisms](optional-profiles.md) to decide when to consider mTLS, JWT access tokens or SAML. The guide lists the trust conditions for each option and checks the capabilities the lab advertises.
+
 ## Dated records
 
 These records describe what was observed at one revision and date. They stay unchanged where they were published, and they don't guarantee that a hosted deployment still behaves the same way, or that another implementation interoperates with it.
