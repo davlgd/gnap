@@ -1,6 +1,6 @@
 # Check Web-Based Redirection
 
-Use three checks for different parts of [RFC 9635 Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1). The CLI runs the SDK client and authorization server (AS). Chromium exercises the delegation lab. A Node.js test server computes the protocol messages independently for the Rust client. All three checks run locally with synthetic consent.
+Use local checks for different parts of [RFC 9635 Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1). The CLI runs the SDK client and authorization server (AS). Chromium exercises the delegation lab. Node.js peers exercise each Rust role separately. All these checks use synthetic consent.
 
 ## Read the CLI report
 
@@ -56,6 +56,20 @@ The [Node.js peer](verification.md#local-web-redirection-peer) checks the Rust c
 cargo run --locked -p gnap-client --example c1_peer
 ```
 
-This project maintains both implementations. The reverse direction and exchanges with third-party software remain open.
+## Check the Rust AS with a Node.js client
 
-Use the [peer report](verification.md#record-a-peer-comparison) to record the Rust client run with its revision and environment. Keep these observations separate from the [six SDK cases](../conformance/README.md#local-sdk-assertions) and historical discovery captures. None of these checks establishes production readiness, hosted behavior or full profile conformance.
+Run the [Node.js client](../tools/interop/identity/client.mjs) from the repository root. It starts the [Rust AS](../apps/delegation-demo/examples/identity_peer/main.rs) over private pipes. It checks redirect and [both code starts](secondary-device-interaction.md#check-a-separate-push-receiver) with identity alone.
+
+```bash
+node tools/interop/identity/client.mjs
+```
+
+Look for `PASS c1-allow` and `PASS c1-deny` among six lines. For each grant the client creates a fresh RSA key and signs both POSTs with PS256. It checks the redirect URI and computes the callback hash independently. A digest for another grant endpoint or a crossed reference blocks continuation. The original callback still works once.
+
+Only the signed continuation reveals the decision. The client expects HTTP 200 with a subject on approval or HTTP 400 with `user_denied` on refusal. It compares each result with the stored grant state. The AS checks that neither path leaves a continuation or issues an access token.
+
+The client pins the issuer key before sending any grant. It verifies the PS256 assertion and checks the signed subject and opaque identifier against the synthetic owner. It tries a different key, issuer, audience and nonce separately. A virtual clock checks the last valid second and expiry.
+
+This project maintains both implementations. The client checks altered values locally and sends only valid signed requests to the AS. The [SDK tests](../crates/gnap-as/tests/interop.rs) separately check that the AS refuses an unknown interaction reference. This comparison uses pipes and leaves browsers, HTTP transport and third-party software unverified.
+
+Use the [peer report](verification.md#record-a-peer-comparison) with `c1-rust-client` for the Rust client or `identity-node-client` for the Node.js client. Each report records the revision and environment. Keep these observations separate from the [six SDK cases](../conformance/README.md#local-sdk-assertions) and historical discovery captures. None of these checks establishes production readiness, hosted behavior or full profile conformance.

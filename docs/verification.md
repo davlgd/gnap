@@ -71,6 +71,8 @@ An unavailable runner, unsupported comparison, failed process or transcript mism
 
 For an external fixture, record its source, immutable revision, license and redistribution terms before importing it. Keep the notice and digest with the synthetic inputs. For a live peer, obtain the owner's approval for the endpoint, operations and data sharing first. Agree on trust anchors and cleanup. Add a separate adapter and expected cases for each direction you can observe.
 
+Use `identity-node-client` in both commands to compare the [Node.js client](web-redirection.md#check-the-rust-as-with-a-nodejs-client) with the Rust AS. Check two C.1 outcomes and four [C.2 push outcomes](secondary-device-interaction.md#check-a-separate-push-receiver). Cargo and the AS send diagnostics to standard error.
+
 ## Minimum supported Rust version
 
 ```bash
