@@ -85,6 +85,7 @@ fn checked<T, E>(result: Result<T, E>, stage: &'static str) -> T {
 }
 
 fn compare(method: JwsMethod, old: &dyn JwkSigner, new: &dyn JwkSigner) {
+    eprintln!("Checking {} {}", method.name(), old.algorithm());
     let mut child = Command::new("node")
         .arg(PEER)
         .stdin(Stdio::piped())
