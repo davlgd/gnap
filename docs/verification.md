@@ -55,6 +55,22 @@ Seven exchanges cover two synthetic owners, two clients and two issuers. They in
 
 This project maintains both sides. The peer accepts one signature serialization and uses the [local trust conventions](subject-assertions.md). This checks the Rust client against a separate implementation in one direction. It leaves the reverse direction, third-party peers, browser navigation and HTTPS untested by this example.
 
+### Record a peer comparison
+
+Run the [comparison tool](../tools/peer_evidence.py) on a committed checkout. Keep the report outside the source tree. Use the same checkout and tool versions to check it.
+
+```bash
+report=$(mktemp)
+python3 -B tools/peer_evidence.py c1-rust-client > "$report"
+python3 -B tools/peer_evidence.py c1-rust-client --verify < "$report"
+```
+
+The `gnap-peer/1` report lists each role, implementation, owner and revision. It records the environment, command, policy and observation boundary. Each case names a synthetic input and the decision or condition the peers check. A pass requires the exact sequence and a successful exit. The tool discards raw output and records no keys or wire messages.
+
+An unavailable runner, unsupported comparison, failed process or transcript mismatch gives no passing observations. A missing executable means unavailable. Reserve unsupported for an explicitly excluded capability. Verification compares the record with the local contract. It cannot authenticate the author or prove execution. Rerun the comparison to reproduce it.
+
+For an external fixture, record its source, immutable revision, license and redistribution terms before importing it. Keep the notice and digest with the synthetic inputs. For a live peer, obtain the owner's approval for the endpoint, operations and data sharing first. Agree on trust anchors and cleanup. Add a separate adapter and expected cases for each direction you can observe.
+
 ## Minimum supported Rust version
 
 ```bash
