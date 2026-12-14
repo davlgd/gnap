@@ -3,6 +3,7 @@
 from email.message import Message
 import importlib.util
 import io
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -20,6 +21,88 @@ class Response(io.BytesIO):
     def __init__(self, body):
         super().__init__(body)
         self.headers = Message()
+
+
+class DiscoveryProfileTests(unittest.TestCase):
+    base = "https://demo.example"
+    client = {
+        "grant_request_endpoint": base + "/gnap",
+        "interaction_start_modes_supported": ["redirect", "user_code", "user_code_uri"],
+        "key_proofs_supported": ["httpsig", "jws", "jwsd"],
+        "key_rotation_supported": False,
+    }
+    resource = {
+        "grant_request_endpoint": base + "/gnap",
+        "introspection_endpoint": base + "/introspect",
+        "resource_registration_endpoint": base + "/register-resources",
+        "key_proofs_supported": ["httpsig"],
+    }
+
+    @staticmethod
+    def response(raw):
+        response = Response(raw)
+        response.headers["Content-Type"] = "application/json"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def observe(self, check, raw):
+        opener = Mock()
+        opener.open.return_value = self.response(raw)
+        outcomes = []
+        check(opener, self.base, outcomes)
+        request = opener.open.call_args.args[0]
+        self.assertEqual(len(outcomes), 1)
+        self.assertEqual(outcomes[0]["status"], "pass")
+        return request.get_method(), request.full_url, outcomes[0]["check"]
+
+    def test_exact_profiles_are_checked_on_distinct_routes(self):
+        self.assertEqual(self.observe(smoke.as_discovery, json.dumps(self.client).encode()),
+                         ("OPTIONS", self.base + "/gnap", "as-options-discovery"))
+        self.assertEqual(self.observe(smoke.rs_discovery, json.dumps(self.resource).encode()),
+                         ("GET", self.base + "/.well-known/gnap-as-rs", "rs-facing-discovery"))
+
+    def test_client_discovery_rejects_one_unconfigured_option(self):
+        for name, value, reason in [
+            ("key_proofs_supported", [*self.client["key_proofs_supported"], "mtls"], "unexpected proof capabilities"),
+            ("interaction_start_modes_supported", [*self.client["interaction_start_modes_supported"], "app"],
+             "unexpected interaction starts"),
+            ("key_rotation_supported", True, "unsupported key rotation"),
+            ("key_rotation_supported", 0, "unsupported key rotation"),
+            ("assertion_formats_supported", ["saml2"], "unexpected discovery fields"),
+            ("synthetic-private-field", "synthetic-private-value", "unexpected discovery fields"),
+        ]:
+            with self.subTest(field=name), self.assertRaisesRegex(AssertionError, "^Demo advertised " + reason + "$"):
+                self.observe(smoke.as_discovery, json.dumps({**self.client, name: value}).encode())
+
+    def test_rs_discovery_rejects_one_unconfigured_option(self):
+        for name, value, reason in [
+            ("key_proofs_supported", ["httpsig", "mtls"], "unsupported proofs"),
+            ("key_proofs_supported", ["httpsig", "jws"], "unsupported proofs"),
+            ("token_formats_supported", ["jwt-signed"], "a named token format"),
+            ("token_formats_supported", ["jwt-encrypted"], "a named token format"),
+            ("token_formats_supported", ["biscuit"], "a named token format"),
+            ("interaction_start_modes_supported", ["redirect"], "unexpected fields"),
+        ]:
+            with self.subTest(field=name, option=value), self.assertRaisesRegex(
+                AssertionError, "^RS-facing discovery advertised " + reason + "$"
+            ):
+                self.observe(smoke.rs_discovery, json.dumps({**self.resource, name: value}).encode())
+
+    def test_duplicate_field_cannot_hide_a_claim(self):
+        for body, earlier in [(self.client, []), (self.resource, ["as-options-discovery"])]:
+            raw = b'{"key_proofs_supported":["mtls"],' + json.dumps(body).encode()[1:]
+            replies = [self.response(b"{}")]
+            if earlier:
+                replies.append(self.response(json.dumps(self.client).encode()))
+            replies.append(self.response(raw))
+            browser = Mock()
+            browser.open.side_effect = [*replies, AssertionError("Smoke continued after ambiguous metadata")]
+            outcomes = []
+            with self.subTest(earlier=earlier), patch.object(smoke, "client", return_value=browser):
+                with self.assertRaisesRegex(AssertionError, "^Discovery repeated a JSON field$"):
+                    smoke.demo(self.base, outcomes)
+                self.assertEqual([entry["check"] for entry in outcomes], earlier)
+                self.assertEqual(browser.open.call_count, len(replies))
 
 
 class PushSmokeTests(unittest.TestCase):
