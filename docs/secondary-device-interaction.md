@@ -1,10 +1,10 @@
 # Human codes for secondary-device interaction
 
-The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 9635 §§3.3.3–3.3.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.3). The [delegation lab](../apps/delegation-demo/README.md#secondary-device-flow) uses `user_code_uri` through a code-entry page, separate owner sessions, explicit consent, and bounded attempts. Its code flow polls without a finish callback, on synthetic resources only, and doesn't authenticate the owner. Neither the SDK nor the lab claims the complete Secondary Device profile.
+The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 9635 §§3.3.3–3.3.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.3). In the [delegation lab](../apps/delegation-demo/README.md#secondary-device-flow), you can poll for a decision or combine either code with push and identity. The lab uses synthetic resources and separate browser sessions. It doesn't authenticate the owner.
 
 ## Compare the roles
 
-[Appendix C](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C) requires every [Secondary Device capability](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.2) for an authorization server (AS) claiming this profile. A client can use a working subset. For instance, the lab's polling client requests `user_code_uri` without a finish method.
+[Appendix C](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C) requires every [Secondary Device capability](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.2) for an authorization server (AS) claiming this profile. A client can use a working subset. For instance, the lab's polling page requests `user_code_uri` without a finish method.
 
 | Capability | Client | AS |
 | --- | --- | --- |
@@ -31,6 +31,14 @@ The [AS engine](../crates/gnap-as/src/server/interaction.rs) returns the request
 This profile accepts an absolute HTTPS URI, or HTTP on an explicit loopback host, up to 256 bytes. Query strings, fragments, percent encoding and `@` are refused. These are deliberately narrower adapter choices, not GNAP's complete URI rules. Prefer a URI that people can type: the RFC recommends 20 characters or fewer. A loopback URI is only usable on the browser's own machine, not as the address of another device on the network.
 
 Discovery lists `redirect` by default, and adds both code modes once you enable them. These are engine capabilities, not evidence that a deployment's pages or push callbacks are reachable. A grant response includes only modes the client offered; when both code modes are offered, they carry the same code. An offered redirect also remains available, with a separate opaque handle.
+
+## Try each polling mode
+
+Use the second-screen button for the URI mode. The lab sends `POST /api/start-code`. Read the code and address in `user_code_uri`. For a client that already knows the address, use `POST /api/start-user-code` instead. Read the string in `user_code` and open `/code` at the lab origin in another browser session.
+
+Both actions use the same origin and cookie rules. Keep the client's cookie for `POST /api/continue`. Only a poll tells the client what the owner decided. Until then, `GET /api/status` can still show the consumed code. Once the client receives approval, denial or confirmation of grant revocation, the response and later status reads show neither a code nor a redirect.
+
+The client counts `code_expires_in` in whole seconds remaining, rounded up from the original offer's receipt. A poll doesn't extend that deadline. At expiry, the view switches to `code_expired` and hides the code. While continuation stays open, you can still poll for an earlier decision. A terminal refusal that closes continuation without confirming the outcome leaves the code hidden and reports `code_closed`.
 
 ## Generate, resolve, and complete a code
 
@@ -64,8 +72,18 @@ A capable client should prefer `user_code_uri` over code-only operation and comm
 
 [SDK tests](../crates/gnap-as/tests/user_codes.rs) exercise both modes alone and together with redirect, followed by polling or parsed redirect/push callbacks. They cover normalization, expiry, renewal, maintenance, URI constraints and bounded code generation. [Storage regressions](../crates/gnap-as/tests/user_codes/storage.rs) force collisions immediately before creation and replacement, force both completion readers to reach compare-and-exchange, and check index failure, invalid candidates, adapter forwarding and revocation.
 
-These SDK exchanges use an in-memory transport. Separately, the [lab tests](../apps/delegation-demo/src/secondary_device/tests.rs) run the actual HTTP router and client worker with two independent HTTP sessions: one starts and polls, the other submits the code and chooses allow or deny. They verify a poll while consent is being read, then approval and a protected RS read, or final refusal. Other tests cover cookie separation, form tickets, attempt budgets, request size, origin checks and malformed/unknown/expired codes. Forced interleavings cover either side losing a concurrent storage write and a post-completion poll waiting until its consent decision has been published.
+These SDK exchanges use an in-memory transport. The [polling tests](../apps/delegation-demo/src/secondary_device/tests/polling.rs) use the lab's HTTP routes and separate owner sessions. They check each code mode alone, both decisions, expiry, attempt budgets and the loss of a revocation reply. After approval, they narrow the grant and request additional rights through a new redirect interaction.
+
+The [other lab tests](../apps/delegation-demo/src/secondary_device/tests.rs) drive the URI flow through a poll while the owner reads the request, then a protected resource read or refusal. They cover cookie separation, form tickets, request size, origin checks and malformed or unknown codes. Forced interleavings cover either side losing a concurrent storage write and a poll waiting for its consent decision.
 
 Those tests are local HTTP evidence. The [6 September validation](validation-2026-09-06.md) separately records two hosted HTTPS flows using independent cookie stores. Neither establishes automated rendering in two browser engines, a physical second device, a real owner authentication, or interoperability with an independent vendor.
 
-The complete Secondary Device profile also requires the `push` finish method and `id_token` assertions. The lab implements them in separate scenarios, [push finish](push-finish.md) after a redirect start and [identity assertions](subject-assertions.md), but no scenario combines them with a code.
+## Combine codes, push and identity
+
+On HTTPS, choose **Known address** for `user_code` or **Address from server** for `user_code_uri`. Open the displayed address in another browser profile and enter the code. Review the rights, then choose River or Sky to share that fictional identity, or deny the request. The entry page never navigates to the client.
+
+The lab registers a [push callback](push-finish.md) before the request. Complete the interaction and callback within five minutes. The ten-minute code lifetime alone doesn't keep the callback open. The first screen refreshes its local status. Once the client accepts the callback and the wait ends, continue to learn the result.
+
+The [Chromium test](../apps/delegation-demo/tests/browser/secondary-device.mjs) exercises both decisions for both starts over local HTTPS. It crosses the forms of two live grants, checks consumed and expired codes and compares each identity with the selected owner. A [separate receiver](../apps/delegation-demo/src/push_finish/https.rs) runs on another test origin. In a deployment, the lab registers a same-origin receiver.
+
+The [identity tests](../apps/delegation-demo/src/identity/tests/device.rs) use two issuers and two client proof keys in memory. The lab maps its own opaque identifiers to the signed subject. That convention belongs to this application. The two browser contexts share the lab's client key. Neither exercise uses a physical second device or an independent implementation.

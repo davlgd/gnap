@@ -148,7 +148,7 @@ function page() {
       createElement: element,
     },
     fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })),
-    setTimeout: callback => { timers.push(callback); return timers.length; },
+    setTimeout: (callback, delay) => { timers.push(Object.assign(callback, { delay })); return timers.length; },
     clearTimeout: () => {},
     location: { origin: 'https://demo.example', assign() {} },
   };
@@ -160,6 +160,29 @@ function page() {
 
 const attempt = route => ({ ...known, request: { ...known.request, route } });
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('a late countdown response cannot restore an expired code', async () => {
+  const lab = page();
+  const pending = { state: 'pending', user_code: 'TEST2345', continuation_open: true };
+  lab.answer(0, { ...pending, code_expires_in: 2, continuation_wait_seconds: 3 });
+  await settle();
+  assert.equal(lab.nodes.get('#user-code').textContent, pending.user_code);
+  lab.timers.find(timer => timer.delay === 1000)();
+  lab.timers.find(timer => timer.delay === 2000)();
+  assert.deepEqual(lab.requests.slice(1).map(r => r.url), ['/api/status', '/api/status']);
+  assert.equal(lab.nodes.get('#device-code').hidden, true);
+
+  // The expiry refresh wins the race against the earlier countdown read.
+  lab.answer(2, { state: 'code_expired', continuation_open: true, code_expires_in: 0, continuation_wait_seconds: 1 });
+  await settle();
+  assert.equal(lab.nodes.get('#state').textContent, 'code_expired');
+  lab.answer(1, { ...pending, code_expires_in: 1, continuation_wait_seconds: 2 });
+  await settle();
+  assert.equal(lab.nodes.get('#user-code').textContent, '');
+  assert.equal(lab.nodes.get('#device-code').hidden, true);
+  assert.equal(lab.nodes.get('#state').textContent, 'code_expired');
+  assert.equal(lab.nodes.get('[data-action="continue"]').textContent, 'Continue in 1s');
+});
 
 test('a late status read from before a new start never shows the old grant', async () => {
   const lab = page();

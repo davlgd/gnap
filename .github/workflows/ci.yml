@@ -204,9 +204,12 @@ jobs:
           npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
           node tests/browser/node_modules/playwright-core/cli.js install chromium --only-shell
           cargo clippy --locked --all-targets --features browser-tests -- -D warnings
-          cargo test --locked --features browser-tests -- identity::tests::browser::identity_redirect --exact --color never \
-            | tee "$RUNNER_TEMP/gnap-identity.log"
-          grep -Fx 'test identity::tests::browser::identity_redirect ... ok' "$RUNNER_TEMP/gnap-identity.log"
+          for test in identity_redirect secondary_device_push; do
+            name="identity::tests::browser::$test"
+            cargo test --locked --features browser-tests -- "$name" --exact --color never \
+              | tee "$RUNNER_TEMP/gnap-$test.log"
+            grep -Fx "test $name ... ok" "$RUNNER_TEMP/gnap-$test.log"
+          done
 
       - name: Exercise actual HTTP applications
         shell: bash

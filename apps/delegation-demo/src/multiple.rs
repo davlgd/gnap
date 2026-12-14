@@ -30,8 +30,8 @@ impl Mode {
 pub(super) fn is_start(action: &str) -> bool {
     matches!(
         action,
-        "start" | "start-multiple" | "start-code" | "start-identity" | "start-push"
-    )
+        "start" | "start-multiple" | "start-identity" | "start-push"
+    ) || secondary_device::start_mode(action).is_some()
 }
 
 /// What the resource owner chose for a pending request.

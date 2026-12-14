@@ -306,3 +306,4 @@ fn local_http_worker_refuses_identity_before_creating_client_or_grant() {
 
 #[cfg(feature = "browser-tests")]
 mod browser;
+mod device;

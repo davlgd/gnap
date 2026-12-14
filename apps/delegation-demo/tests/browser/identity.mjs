@@ -14,11 +14,16 @@ const sha256Chars = 43;
 
 // Startup errors may carry OpenSSL output. Never print the exception.
 function tlsFrontEnd() {
+  stage = 'checking for OpenSSL 3 or later';
+  const options = { stdio: ['ignore', 'pipe', 'ignore'], timeout: certificateMs, killSignal: 'SIGKILL' };
+  const major = /^OpenSSL ([0-9]+)\./.exec(execFileSync('openssl', ['version'], options).toString('utf8'));
+  check(major && Number(major[1]) >= 3, stage);
+  stage = 'TLS setup';
   const pem = execFileSync('openssl', [
     'req', '-newkey', 'rsa:' + rsaBits, '-nodes', '-x509', '-days', '1', '-subj', '/CN=127.0.0.1',
     '-addext', 'subjectAltName=IP:127.0.0.1', '-addext', 'basicConstraints=critical,CA:FALSE',
     '-out', '-', '-keyout', '-',
-  ], { stdio: ['ignore', 'pipe', 'ignore'], timeout: certificateMs, killSignal: 'SIGKILL' });
+  ], options);
   const cert = new X509Certificate(pem);
   const pin = createHash('sha256').update(cert.publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
   const proxy = createServer({ cert: cert.toString(), key: pem }, (req, res) => {
@@ -103,7 +108,7 @@ async function refused(session, url, reason, expected = 'awaiting_callback') {
   await beforeContinuation(session, expected);
 }
 
-async function complete(session, allowed, origin) {
+async function signedContinuation(session, allowed, origin) {
   const { page } = session;
   const expected = allowed ? 'approved' : 'denied';
   stage = 'signed continuation for ' + expected;
@@ -124,6 +129,11 @@ async function complete(session, allowed, origin) {
   const { body, status } = attempts[1].outcome;
   check(has(body, 'subject') === allowed && has(body, 'access_token') === allowed, 'consent controls release');
   const label = await page.locator('#identity').innerText();
+  return { view, label, status, body };
+}
+
+async function complete(session, allowed, origin) {
+  const { view, label, status, body } = await signedContinuation(session, allowed, origin);
   if (allowed) {
     check(status === 200 && view.identity.status === 'verified'
       && view.identity.issuer === origin && view.identity.as_endpoint === origin + '/gnap'
@@ -172,8 +182,18 @@ try {
   stage = 'starting browser';
   // The exception applies only to this run's generated public key.
   browser = await chromium.launch({ args: ['--ignore-certificate-errors-spki-list=' + pin] });
-  await run(browser, 'https://' + loopback + ':' + port);
-  console.log('approved and denied');
+  const origin = 'https://' + loopback + ':' + port;
+  if (process.argv[3] === 'secondary-device') {
+    const { secondaryDevice } = await import('./secondary-device.mjs');
+    await secondaryDevice(browser, origin, {
+      check, button, state, beforeContinuation, signedContinuation,
+      step: name => { stage = name; },
+    });
+    console.log('both code starts approved and denied');
+  } else {
+    await run(browser, origin);
+    console.log('approved and denied');
+  }
 } catch {
   console.error('Browser check failed during ' + stage);
   process.exitCode = 1;
