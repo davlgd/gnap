@@ -103,7 +103,7 @@ fn the_code_uri_must_be_the_agreed_one_without_extra_members() {
 
 #[test]
 fn only_one_canonical_code_may_be_offered() {
-    let changes: [fn(&mut HttpResponse); 3] = [
+    let changes: [fn(&mut HttpResponse); 4] = [
         |reply| {
             change(reply, |data| {
                 if let Some(interact) = data.get_mut("interact") {
@@ -135,6 +135,19 @@ fn only_one_canonical_code_may_be_offered() {
             change(reply, |data| {
                 if let Some(interact) = data.get_mut("interact") {
                     interact["redirect"] = json!("https://as.example/PRIVATE_SENTINEL");
+                }
+            });
+        },
+        |reply| {
+            change(reply, |data| {
+                if let Some(interact) = data.get_mut("interact") {
+                    // Both forms resolve the same grant. Only the extra mode is wrong.
+                    if let Some(code) = interact.get("user_code") {
+                        interact["user_code_uri"] =
+                            json!({"code":code,"uri":"https://as.example/code"});
+                    } else {
+                        interact["user_code"] = interact["user_code_uri"]["code"].clone();
+                    }
                 }
             });
         },
@@ -221,7 +234,7 @@ fn accepting_an_altered_or_replayed_push_is_a_client_failure() {
 }
 
 #[test]
-fn an_assertion_from_the_other_approval_does_not_identify_this_owner() {
+fn an_assertion_signed_for_the_other_start_fails_verification() {
     thread_local! {
         static FIRST: RefCell<Option<Value>> = const { RefCell::new(None) };
     }
