@@ -1,6 +1,42 @@
 //! A separate browser locates a synthetic grant and explicitly decides it.
 //! This is a no-finish polling consumer, not authenticated owner identity or C2.
 use super::*;
+use gnap_types::interact::{InteractResponse, UserCodeUri};
+
+/// The page's original action keeps the URI supplied by the AS. The other
+/// client knows the entry address in advance (§§4.1.2–4.1.3).
+pub(super) fn start_mode(action: &str) -> Option<&'static str> {
+    match action {
+        "start-user-code" => Some("user_code"),
+        "start-code" => Some("user_code_uri"),
+        _ => None,
+    }
+}
+
+pub(super) enum Offer {
+    Code(String),
+    WithUri(UserCodeUri),
+}
+
+impl Offer {
+    pub(super) fn from_response(
+        mode: &str,
+        response: &InteractResponse,
+    ) -> Result<Self, &'static str> {
+        match (mode, &response.user_code, &response.user_code_uri) {
+            ("user_code", Some(code), None) => Ok(Self::Code(code.clone())),
+            ("user_code_uri", None, Some(pair)) => Ok(Self::WithUri(pair.clone())),
+            _ => Err("Missing or unexpected code offer"),
+        }
+    }
+
+    pub(super) fn code(&self) -> &str {
+        match self {
+            Self::Code(code) => code,
+            Self::WithUri(pair) => &pair.code,
+        }
+    }
+}
 
 const OWNER_LIFETIME: Duration = Duration::from_secs(600);
 const MAX_OWNERS: usize = 64;

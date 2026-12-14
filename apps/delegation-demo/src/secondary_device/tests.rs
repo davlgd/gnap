@@ -724,3 +724,5 @@ async fn two_independent_http_sessions_decide_then_poll_and_read_the_resource() 
         .await
         .unwrap();
 }
+
+mod polling;

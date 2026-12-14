@@ -745,7 +745,7 @@ struct BrowserSession<'a> {
     trace: trace::SharedTrace,
     grant_id: GrantId,
     handle: String,
-    code: Option<gnap_types::interact::UserCodeUri>,
+    code: Option<secondary_device::Offer>,
     born: Instant,
     operations: usize,
     state: &'static str,
@@ -968,6 +968,11 @@ fn fresh_second(last: u64, clock: impl Fn() -> u64, budget: Duration) -> Option<
 
 fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
     let push_finish = push_finish::view(session.push.as_ref());
+    let (user_code, user_code_uri) = match &session.code {
+        Some(secondary_device::Offer::Code(code)) => (Some(code), None),
+        Some(secondary_device::Offer::WithUri(pair)) => (None, Some(pair)),
+        None => (None, None),
+    };
     let tokens = session.client.usable_tokens(now());
     let rights: Vec<_> = tokens
         .iter()
@@ -993,8 +998,9 @@ fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
         "retired_token_label": session.retired.as_ref().and_then(|retired| retired.label.clone()),
         "folder": session.folder,
         "last_resource_status": session.last_resource_status,
-        "user_code_uri": session.code,
-        "interaction_uri": session.code.is_none().then(|| format!("{origin}/interact/{}", session.handle)),
+        "user_code": user_code,
+        "user_code_uri": user_code_uri,
+        "interaction_uri": (session.state == "pending" && session.code.is_none()).then(|| format!("{origin}/interact/{}", session.handle)),
         "continuation_open": session.client.continuation().is_some(),
         "continuation_wait_seconds": session.remaining_wait().unwrap_or(0),
     })
@@ -1149,7 +1155,7 @@ fn run_worker(
                     }
                     .map_err(|_| "Demo busy: retry later")?;
                 }
-                let codes = command.action == "start-code";
+                let code_mode = secondary_device::start_mode(&command.action);
                 let push = if command.action == "start-push" {
                     Some(
                         decisions
@@ -1163,9 +1169,9 @@ fn run_worker(
                 };
                 let trace = trace::SharedTrace::default();
                 let recording = trace::Recording::new(&transport, origin.clone(), trace.clone());
-                let mut client = if codes {
+                let mut client = if let Some(start) = code_mode {
                     Session::new(recording, key.clone(), format!("{origin}/gnap"))
-                        .supporting(&["user_code_uri"])
+                        .supporting(&[start])
                 } else {
                     client_session(recording, key.clone(), &origin)
                 };
@@ -1178,8 +1184,8 @@ fn run_worker(
                     multiple::Mode::Single => json!({"access": [&references.both]}),
                     multiple::Mode::Multiple => multiple::lot(&references, true),
                 };
-                let interact = if codes {
-                    json!({"start":["user_code_uri"]})
+                let interact = if let Some(start) = code_mode {
+                    json!({"start":[start]})
                 } else if let Some(push) = &push {
                     json!({"start":["redirect"], "finish":{"method":"push", "uri":push.uri, "nonce":fresh_nonce().map_err(|_| "Interaction randomness unavailable")?}})
                 } else {
@@ -1209,13 +1215,15 @@ fn run_worker(
                     .interact
                     .as_ref()
                     .ok_or("AS did not request consent")?;
-                let code = interaction.user_code_uri.clone();
+                let code = code_mode
+                    .map(|start| secondary_device::Offer::from_response(start, interaction))
+                    .transpose()?;
                 let handle = if let Some(code) = &code {
                     // Co-located bookkeeping for session cleanup and event
                     // views only. A separate client uses the offered code/URI
                     // and signed polling; it cannot call the AS resolver.
                     server
-                        .resolve_user_code(&code.code, now())
+                        .resolve_user_code(code.code(), now())
                         .map_err(|_| "Code lookup unavailable")?
                 } else {
                     interaction
@@ -1473,6 +1481,7 @@ fn run_worker(
                         .map_err(|error| error.grant_action("revocation"))?;
                     session.retired = retiring;
                     session.state = "grant_revoked";
+                    session.code = None;
                     session.folder = None;
                     session.events.push("Signed DELETE on continuation revoked the grant and all its tokens atomically (204).".into());
                 }
@@ -1784,30 +1793,26 @@ async fn action(
             .into_response();
     }
     let action = uri.path().trim_start_matches("/api/");
-    if ![
-        "start",
-        "start-code",
-        "approve",
-        "deny",
-        "continue",
-        "rotate",
-        "revoke",
-        "read",
-        "check-retired",
-        "downscope",
-        "expand",
-        "read-archive",
-        "read-metadata",
-        "revoke-grant",
-        "start-multiple",
-        "start-identity",
-        "start-push",
-        "approve-reports",
-        "read-reports",
-        "rotate-reports",
-        "revoke-reports",
-    ]
-    .contains(&action)
+    if !multiple::is_start(action)
+        && ![
+            "approve",
+            "deny",
+            "continue",
+            "rotate",
+            "revoke",
+            "read",
+            "check-retired",
+            "downscope",
+            "expand",
+            "read-archive",
+            "read-metadata",
+            "revoke-grant",
+            "approve-reports",
+            "read-reports",
+            "rotate-reports",
+            "revoke-reports",
+        ]
+        .contains(&action)
     {
         return StatusCode::NOT_FOUND.into_response();
     }

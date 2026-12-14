@@ -89,7 +89,7 @@ pub(super) async fn timed_lab(
     served_lab(lifetime, reach, interaction_time, |router| router).await
 }
 
-async fn served_lab(
+pub(super) async fn served_lab(
     lifetime: Duration,
     reach: Option<String>,
     interaction_time: impl Fn() -> u64 + Send + 'static,
