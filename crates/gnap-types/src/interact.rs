@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// A start mode, named or detailed (§2.5.1).
+///
+/// The object form uses `mode` for the name and preserves extension parameters.
+/// The four start modes defined in RFC 9635 use the string form.
 pub type StartMode = MethodOrObject<InteractionStartMode>;
 
 /// What the client can do to drive interaction (§2.5).
