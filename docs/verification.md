@@ -89,7 +89,7 @@ To keep a private SDK receipt, run `python3 -B tools/sdk_evidence.py` without an
 
 ## Applications
 
-Each application is a separate workspace with its own lockfile and tested toolchain, documented in its guide. The delegation lab needs OpenSSL 3 or later on `PATH` for the [HTTPS push tests](push-finish.md#check-delivery-on-a-second-origin). Check `openssl version` before running the suite. Biscuit files needs Rust 1.98 and Unix, because its key files rely on Unix permission modes.
+Each application is a separate workspace with its own lockfile and tested toolchain, documented in its guide. The delegation lab needs OpenSSL 3 or later on `PATH` for the [HTTPS push tests](push-finish.md#check-delivery-on-a-second-origin) and the [three-process example](resource-server-sdk.md#run-three-local-processes). Check `openssl version` before running the suite. Biscuit files needs Rust 1.98 and Unix, because its key files rely on Unix permission modes.
 
 ```bash
 node --test apps/ui/tests/*.test.mjs apps/conformance-web/tests/ui/*.test.mjs apps/delegation-demo/tests/ui/*.test.mjs apps/biscuit-files/tests/ui/*.test.mjs
@@ -97,6 +97,7 @@ for app in delegation-demo conformance-web biscuit-files; do
   cargo clippy --manifest-path "apps/$app/Cargo.toml" --all-targets --locked -- -D warnings
   cargo test --manifest-path "apps/$app/Cargo.toml" --locked
 done
+cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers
 ```
 
 CI then starts the applications on the loopback interface and drives them with [`smoke_ecosystem.py`](../tools/smoke_ecosystem.py), [`smoke_lifecycle.py`](../tools/smoke_lifecycle.py), and [`smoke_biscuit.py`](../tools/smoke_biscuit.py). These scenarios use plain HTTP, so they don't exercise certificate validation.
