@@ -111,6 +111,8 @@ Run `python3 -B tools/sdk_evidence.py --export` with committed sources to exerci
 
 To keep a private SDK receipt, run `python3 -B tools/sdk_evidence.py` without an option. It runs the same tests and prints the path of a new receipt. Pass that path to `python3 -B tools/sdk_evidence.py --verify` on the same revision. The [SDK receipt](../conformance/README.md#local-sdk-assertions) records a local observation and cannot support claims in `evidence.json`.
 
+The [review by role](../conformance/review/README.md) reconciles the 611 normative occurrences with individual decisions. Run `python3 -B tools/normative_index.py check` to validate the tables. The separate replay runs the selected Rust cases and the in-memory C.1 and C.2 scenarios against committed sources.
+
 ## Applications
 
 Each application is a separate workspace with its own lockfile and tested toolchain, documented in its guide. The delegation lab needs OpenSSL 3 or later on `PATH` for the [HTTPS push tests](push-finish.md#check-delivery-on-a-second-origin) and the [three-process example](resource-server-sdk.md#run-three-local-processes). Check `openssl version` before running the suite. Biscuit files needs Rust 1.98 and Unix, because its key files rely on Unix permission modes.

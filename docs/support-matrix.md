@@ -2,6 +2,8 @@
 
 This page lists what the libraries and applications support, how far, and the tests that show it. Use it to check whether a capability you need is available before you integrate, and to find its limits. It's a capability inventory, not a conformance score: no row claims that a whole RFC section, an interoperability profile, or production readiness is complete.
 
+The [review by role](../conformance/review/README.md) lists conditions, decisions and limits for each normative occurrence. Use it to distinguish executable checks from procedures for integrators and to find exceptions to recommendations.
+
 ## How to read it
 
 The **RFC condition** column says when GNAP requires a capability. *C1/C2 required* marks a capability that the Web-Based Redirection or Secondary Device profile of [RFC 9635 Appendix C](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C) requires. *Conditional* means the rules of the cited section apply once you use that message, endpoint, or format, without an obligation to implement every option. A *deployment responsibility* is left to your deployment by the protocol, without exempting it from security checks.
