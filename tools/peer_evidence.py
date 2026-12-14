@@ -23,6 +23,14 @@ class Comparison:
 
 
 SUITES = {
+    "identity-node-client": Comparison(
+        {"client": "identity/client.mjs", "as": "gnap-as"},
+        "local pipes, simulated consent, identity only, direct finish",
+        "C.1 redirect and both C.2 starts with push, httpsig PS256, pinned issuer",
+        ("node", "tools/interop/identity/client.mjs"),
+        ("c1-allow", "c1-deny", "c2-user_code-allow", "c2-user_code-deny",
+         "c2-user_code_uri-allow", "c2-user_code_uri-deny"),
+    ),
     "c1-rust-client": Comparison(
         {"client": "gnap-client", "as": "c1_peer.mjs"},
         "local pipes, simulated decision, identity only",

@@ -209,6 +209,14 @@ jobs:
           cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers
           cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers |
             python3 -B tools/check_resource_servers.py
+      - name: Verify the identity-node-client comparison
+        timeout-minutes: 10
+        run: |
+          report=$(mktemp)
+          python3 -B tools/peer_evidence.py identity-node-client > "$report"
+          python3 -B tools/peer_evidence.py identity-node-client --verify < "$report"
+          cat "$report"
+
       - name: Exercise identity consent and callbacks in Chromium
         shell: bash
         timeout-minutes: 6
