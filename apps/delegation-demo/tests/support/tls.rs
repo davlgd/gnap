@@ -1,5 +1,11 @@
 //! A fresh certificate and private key for one test listener.
-use std::{process::Command, sync::Arc};
+use std::{
+    io::Read,
+    process::{Command, Stdio},
+    sync::{Arc, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
 use tokio_rustls::{
     TlsAcceptor,
     rustls::{
@@ -19,42 +25,78 @@ pub(super) fn supports_piped_pem(version: &[u8]) -> bool {
         .is_some_and(|major| major >= 3)
 }
 
+// Both calls must fit the fixture startup budget, including the pipe read.
+const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
+const OUTPUT_LIMIT: u64 = 8192;
+
+fn openssl(args: &[&str]) -> Vec<u8> {
+    let mut child = Command::new("openssl")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("OpenSSL 3 or later");
+    let deadline = Instant::now() + TOOL_TIMEOUT;
+    let mut pipe = child.stdout.take().unwrap().take(OUTPUT_LIMIT + 1);
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = tx.send(pipe.read_to_end(&mut bytes).map(|_| bytes));
+    });
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                assert!(status.success(), "OpenSSL failed");
+                let bytes = rx
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .expect("OpenSSL output deadline")
+                    .expect("OpenSSL output");
+                assert!(
+                    bytes.len() as u64 <= OUTPUT_LIMIT,
+                    "unexpected OpenSSL output"
+                );
+                return bytes;
+            }
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                child.wait().expect("reap OpenSSL");
+                panic!("OpenSSL did not finish in time");
+            }
+        }
+    }
+}
+
 pub(super) fn ephemeral(subject_alt_name: &'static str) -> (TlsAcceptor, CertificateDer<'static>) {
     // Check the implementation before relying on "-" for both output streams.
-    let version = Command::new("openssl")
-        .arg("version")
-        .output()
-        .expect("OpenSSL 3 or later");
+    let version = openssl(&["version"]);
     assert!(
-        version.status.success() && supports_piped_pem(&version.stdout),
+        supports_piped_pem(&version),
         "the local HTTPS tests require OpenSSL 3 or later"
     );
     // OpenSSL writes the ephemeral key and leaf only to a private pipe.
-    let output = Command::new("openssl")
-        .args([
-            "req",
-            "-newkey",
-            KEY_BITS,
-            "-nodes",
-            "-x509",
-            "-days",
-            "1",
-            "-subj",
-            "/CN=Local callback test",
-            "-addext",
-            subject_alt_name,
-            "-addext",
-            "basicConstraints=critical,CA:FALSE",
-            "-out",
-            "-",
-            "-keyout",
-            "-",
-        ])
-        .output()
-        .expect("OpenSSL 3 or later");
-    assert!(output.status.success(), "certificate generation failed");
-    let cert = CertificateDer::from_pem_slice(&output.stdout).unwrap();
-    let key = PrivateKeyDer::from_pem_slice(&output.stdout).unwrap();
+    let output = openssl(&[
+        "req",
+        "-newkey",
+        KEY_BITS,
+        "-nodes",
+        "-x509",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=Local GNAP test",
+        "-addext",
+        subject_alt_name,
+        "-addext",
+        "basicConstraints=critical,CA:FALSE",
+        "-out",
+        "-",
+        "-keyout",
+        "-",
+    ]);
+    let cert = CertificateDer::from_pem_slice(&output).unwrap();
+    let key = PrivateKeyDer::from_pem_slice(&output).unwrap();
     let config = ServerConfig::builder_with_provider(
         tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().into(),
     )
