@@ -336,11 +336,14 @@ jobs:
         # Once the data is fetched, a generator failure on it is a real failure
         if: steps.fetch.outcome == 'success'
         run: python3 tools/generate_registry.py
-      - name: Report any drift
-        # Not a failure: IANA moving is news, not a bug. The diff says what
-        # changed and the generated file is ready to commit.
+      - name: Report upstream registry changes
+        if: steps.fetch.outcome == 'success'
         run: |
-          if ! git diff --quiet; then
-            echo "::warning::The IANA registries have changed since they were vendored."
-            git --no-pager diff --stat
+          if ! git diff --quiet -- registries/ crates/gnap-registry/src/generated.rs; then
+            if python3 -B tools/check_registry.py; then
+              echo "::notice::IANA records match the RFCs. Review formatting, order and generated differences."
+            else
+              echo "::warning::Fetched IANA data failed the RFC comparison. See the registry diagnostics above."
+            fi
+            git --no-pager diff --stat -- registries/ crates/gnap-registry/src/generated.rs
           fi
