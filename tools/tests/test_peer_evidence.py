@@ -17,7 +17,7 @@ from tools import peer_evidence as peers
 
 class PeerEvidenceTests(unittest.TestCase):
     def setUp(self):
-        self.env = {"os": "test"}
+        self.env = {"os": "test", "node": "v26", "rust": "rustc", "cargo": "cargo"}
         self.name = "c1-rust-client"
         self.sha = "a" * 40
         self.report = peers.record(self.name, self.sha, "passed", self.env)
@@ -59,6 +59,13 @@ class PeerEvidenceTests(unittest.TestCase):
             self.assertEqual(record["outcome"], status)
             self.assertFalse(peers.verify(record, self.name, self.sha, self.env))
             self.assertEqual(record["observed"], [])
+
+    def test_only_files_needs_openssl(self):
+        for version in (None, "LibreSSL 3.3.6", "OpenSSL 1.1.1"):
+            env = dict(self.env, openssl=version)
+            self.assertFalse(peers.available("files-node-rs", env))
+            self.assertTrue(peers.available("c1-rust-client", env))
+        self.assertTrue(peers.available("files-node-rs", dict(self.env, openssl="OpenSSL 3.0.0")))
 
     def test_missing_tool_reports_unavailable(self):
         output = io.StringIO()

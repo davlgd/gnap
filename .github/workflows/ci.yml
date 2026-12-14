@@ -202,6 +202,14 @@ jobs:
             cargo test --manifest-path "apps/$app/Cargo.toml" --locked
             cargo build --manifest-path "apps/$app/Cargo.toml" --locked
           done
+      - name: Verify the files-node-rs comparison
+        timeout-minutes: 10
+        run: |
+          report=$(mktemp)
+          trap 'cat "$report"' EXIT
+          python3 -B tools/peer_evidence.py files-node-rs > "$report"
+          python3 -B tools/peer_evidence.py files-node-rs --verify < "$report"
+
       - name: Exercise the AS and two resource servers over local HTTPS
         shell: bash
         timeout-minutes: 3
