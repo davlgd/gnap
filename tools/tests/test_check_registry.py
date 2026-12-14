@@ -100,6 +100,16 @@ class RegistryTests(unittest.TestCase):
                 self.assertEqual(str(caught.exception),
                                  f"example: {value!r} maps to invalid variant {variant!r}")
 
+    def test_blank_record_fails_even_when_the_generated_names_match(self):
+        stem = "gnap-access-token-flags"
+        path = self.csv / f"{stem}.csv"
+        self.assertEqual(registry.check(), (23, 110))
+        self.write(path.name, [*self.read(path.name), []])
+        self.assertEqual(registry.generate_registry.entries(stem), ["bearer", "durable"])
+        with self.assertRaises(ValueError) as caught:
+            registry.check()
+        self.assertEqual(str(caught.exception), f"{path.name}:4: unexpected ()")
+
     def test_inventory_and_order(self):
         name = "gnap-error-codes.csv"
         header, *rows = self.read(name)
