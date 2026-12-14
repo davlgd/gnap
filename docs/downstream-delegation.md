@@ -41,6 +41,18 @@ RS1 may delete a derived token through its token-management endpoint using the a
 
 These guarantees concern AS state transitions. They don't make a network response atomic with a later revocation: an introspection decision can race a subsequent change. Each protected call performs a fresh check; no positive introspection result is cached.
 
+## Follow a grant across processes
+
+Run the [three-process example](resource-server-sdk.md#run-three-local-processes) for a separate, synthetic deployment. Files checks the signed document read before requesting a child at the grant endpoint. It signs the `existing_access_token` request with its own key. Metadata checks that binding through introspection and accepts the read from Files. The original client can't use the child with its own key.
+
+This [test policy](../apps/delegation-demo/examples/resource_servers/delegation.rs) admits both servers as requesters so the AS can distinguish authentication from eligibility. Only Files can turn `documents:read` into `metadata:read`. The test counts policy calls, approvals and committed children separately. When Metadata presents the same parent, the policy refuses the request, the parent revision stays unchanged and the store creates no child.
+
+The [lifecycle scenarios](../apps/delegation-demo/examples/resource_servers/lifecycle.rs) start with a parent and two children. Children live for 60 seconds or the remaining parent lifetime, whichever is shorter. Parent expiry, value rotation, token revocation and grant revocation each retire both children. After rotation, the replacement value works. Deleting one child leaves its sibling and parent usable. Fresh reads verify each result.
+
+An introspection outage returns HTTP 503. Reads succeed again after recovery. In a separate control, the AS substitutes an earlier active answer after confirming child deletion. Metadata accepts it, but the supervisor detects the discrepancy. Normal introspection then confirms inactivity. Only the test supervisor can compare this observation with the confirmed lifecycle operation.
+
+The supervisor sets the clock and drives the test cases over private pipes. Negative controls pass synthetic token values over those pipes to check eligibility, parent and requested rights, and the original client's proof. The signing keys stay in their respective processes. Protocol requests use HTTPS on loopback.
+
 ## Evidence and remaining limits
 
 [SDK tests](../crates/gnap-as/tests/derivation.rs) cover parent retirement, concurrent creation, exact key binding, uniform refusals and storage bounds. [Lab tests](../apps/delegation-demo/src/derivation_tests.rs) send actual HTTP requests through client, RS1, AS and RS2, including cross-audience, wrong-key and replay refusals, finite lifetimes and parent rotation/revocation. The [acceptance script](../tools/smoke_ecosystem.py) also drives the visible metadata action. [Imported-message tests](../apps/conformance-web/tests/derivation_imports.rs) check selected JSON rules, but can't establish these authenticated state or policy properties.

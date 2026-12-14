@@ -1,11 +1,14 @@
 //! Run with cargo run --locked --example resource_servers from the lab.
 mod access;
 mod authority;
+mod delegation;
 mod discovery;
 mod journey;
+mod lifecycle;
 mod process;
 mod registration;
 mod resource;
+mod store;
 mod wire;
 
 use process::Cluster;
@@ -70,6 +73,7 @@ struct Settings {
     request_files_read: bool,
     files_offline: bool,
     detailed: bool,
+    issue: bool,
     answer: access::Answer,
 }
 static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
@@ -77,6 +81,7 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     request_files_read: false,
     files_offline: false,
     detailed: false,
+    issue: false,
     answer: access::Answer::Active,
 });
 fn settings() -> Settings {
@@ -156,7 +161,9 @@ fn scenarios() -> Result<()> {
     discovery::scenarios()?;
     registration::scenarios()?;
     access::scenarios()?;
-    journey::scenarios()
+    journey::scenarios()?;
+    delegation::scenarios()?;
+    lifecycle::scenarios()
 }
 
 fn main() -> Result<()> {

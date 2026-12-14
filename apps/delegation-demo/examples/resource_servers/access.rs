@@ -18,11 +18,14 @@ pub enum Answer {
     OtherIssuer,
     Malformed,
     Offline,
+    Capture,
+    Stale,
 }
 
 #[derive(Default)]
 pub struct Observations {
     last: Cell<(usize, Option<Answer>)>,
+    captured: Cell<Option<(TokenValue, HttpResponse)>>,
 }
 
 impl Observations {
@@ -30,17 +33,39 @@ impl Observations {
         reply(200, &serde_json::to_vec(&self.last.get()).unwrap())
     }
 
-    pub fn record(&self, mut response: HttpResponse, p: &Network) -> HttpResponse {
+    pub fn record(
+        &self,
+        request: &HttpRequest,
+        mut response: HttpResponse,
+        p: &Network,
+    ) -> HttpResponse {
         use Answer::*;
         if response.status != 200 || !response.has_json_content_type() {
             return response;
         }
         let mut body: Value = serde_json::from_slice(&response.body).expect("AS introspection");
+        let presented = || {
+            serde_json::from_slice::<gnap_types::rs::IntrospectionRequest>(
+                request.body.as_deref().unwrap(),
+            )
+            .expect("validated introspection")
+            .access_token
+        };
         let answer = if settings().answer == Offline {
             response = reply(503, b"");
             Offline
         } else if body == json!({"active":false}) {
-            Inactive
+            if settings().answer == Stale {
+                let (value, earlier) = self
+                    .captured
+                    .take()
+                    .expect("expected earlier active answer");
+                assert_eq!(presented(), value);
+                response = earlier;
+                Stale
+            } else {
+                Inactive
+            }
         } else {
             // The test deployment adds an explicit audience to SDK active responses.
             assert_eq!(body["active"], true);
@@ -68,6 +93,9 @@ impl Observations {
             } else if body["aud"] != rs.origin() {
                 OtherAudience
             } else {
+                if settings().answer == Capture {
+                    self.captured.set(Some((presented(), response.clone())))
+                }
                 Active
             }
         };

@@ -62,21 +62,32 @@ impl Policy for Consent {
     }
 }
 
-struct Rules;
+struct Rules<'a>(&'a Network);
 
-impl KeyResolver for Rules {
+impl KeyResolver for Rules<'_> {
     fn resolve(&self, client: &Client) -> Option<Box<dyn Verifier>> {
-        let jwk = client.as_value()?.key.as_value()?.jwk.as_ref()?;
+        let jwk = match client.as_reference() {
+            Some(id) => {
+                &[&self.0.files, &self.0.metadata]
+                    .into_iter()
+                    .find(|peer| peer.role.name() == id)?
+                    .jwk
+            }
+            None => client.as_value()?.key.as_value()?.jwk.as_ref()?,
+        };
         Some(Box::new(gnap_crypto::PublicKey::for_httpsig(jwk).ok()?))
     }
 }
 
 pub struct Server<'a> {
     peers: &'a Network,
-    server: AuthorizationServer<Consent, Rules, MemoryStorage, OsNonces>,
+    server: AuthorizationServer<Consent, Rules<'a>, super::store::Store, OsNonces>,
+    mapping: super::delegation::Mapping,
     nonces: MemoryStorage,
     sets: Rc<MemoryResourceSetStore>,
     posts: Cell<usize>,
+    deletes: Cell<[usize; 2]>,
+    evaluations: Cell<usize>,
     headers: super::journey::Headers,
     observations: super::access::Observations,
 }
@@ -111,6 +122,7 @@ impl IntrospectionPolicy for Server<'_> {
         record: &TokenRecord,
         requested: Option<&[AccessItem]>,
     ) -> IntrospectionDecision {
+        self.evaluations.set(self.evaluations.get() + 1);
         let Some(access) = record.token.access.as_ref() else {
             return IntrospectionDecision::Inactive;
         };
@@ -156,14 +168,17 @@ impl<'a> Server<'a> {
             peers,
             server: AuthorizationServer::new(
                 Consent(sets.clone()),
-                Rules,
-                MemoryStorage::new(),
+                Rules(peers),
+                Default::default(),
                 OsNonces,
                 endpoints,
             ),
             nonces: MemoryStorage::new(),
             sets,
             posts: Cell::new(0),
+            deletes: Default::default(),
+            evaluations: Cell::new(0),
+            mapping: Default::default(),
             headers: Default::default(),
             observations: Default::default(),
         }
@@ -172,6 +187,27 @@ impl<'a> Server<'a> {
     pub fn handle(&self, request: HttpRequest) -> HttpResponse {
         let a = &self.peers.authority;
         self.headers.observe(self.peers, &request);
+        if request.method == "GET" && request.url == a.url("/deletes") {
+            let [grants, tokens] = self.deletes.get();
+            return reply(
+                200,
+                &serde_json::to_vec(&[grants, tokens, self.server.storage().continuations()])
+                    .unwrap(),
+            );
+        }
+        if request.method == "GET" && request.url == a.url("/evaluations") {
+            return reply(200, self.evaluations.get().to_string().as_bytes());
+        }
+        if request.method == "DELETE" {
+            let mut calls = self.deletes.get();
+            if request.url == a.url("/continue") {
+                calls[0] += 1
+            }
+            if request.url.starts_with(&a.url("/token/")) {
+                calls[1] += 1
+            }
+            self.deletes.set(calls);
+        }
         if request.method == "GET" && request.url == a.url("/headers") {
             return self.headers.report();
         }
@@ -226,14 +262,25 @@ impl<'a> Server<'a> {
             }
             let response = api.handle(&request, now());
             if request.url == introspect {
-                return self.observations.record(response, self.peers);
+                return self.observations.record(&request, response, self.peers);
             }
             if request.url == a.url(WELL_KNOWN) && response.status == 200 {
                 return fixture.respond(a, false, response);
             }
             return response;
         }
-        let response = self.server.handle(&request, now());
+        if request.method == "GET" && request.url == a.url("/derivations") {
+            return self.mapping.report(self.server.storage());
+        }
+        let response = self.server.handle_grant_with_derivation(
+            &request,
+            self,
+            &self.mapping,
+            &self.nonces,
+            &now,
+        );
+        self.mapping.check_parent(self.server.storage());
+
         if request.method == "OPTIONS" && response.status == 200 {
             return fixture.respond(a, true, response);
         }
