@@ -86,6 +86,15 @@ pub(super) async fn timed_lab(
     reach: Option<String>,
     interaction_time: impl Fn() -> u64 + Send + 'static,
 ) -> (App, Router, String, GeneratedKeys) {
+    served_lab(lifetime, reach, interaction_time, |router| router).await
+}
+
+async fn served_lab(
+    lifetime: Duration,
+    reach: Option<String>,
+    interaction_time: impl Fn() -> u64 + Send + 'static,
+    serve: impl FnOnce(Router) -> Router,
+) -> (App, Router, String, GeneratedKeys) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let mut app = tests::test_app_at(&origin);
@@ -127,7 +136,7 @@ pub(super) async fn timed_lab(
         )
     });
     let router = application_router(app.clone(), CanonicalOrigin::parse(&origin).unwrap());
-    let served = router.clone();
+    let served = serve(router.clone());
     tokio::spawn(async move { axum::serve(listener, served).await.unwrap() });
     (app, router, origin, keys)
 }
@@ -217,19 +226,29 @@ fn extend_server_wait(app: &App) {
 }
 
 async fn ready_session() -> (App, Router, String, String) {
-    let (app, router, origin) = lab(SESSION_LIFETIME).await;
+    ready_at(now).await
+}
+
+async fn ready_at(clock: impl Fn() -> u64 + Send + 'static) -> (App, Router, String, String) {
+    let (app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, clock).await;
     let id = start(&router, &origin).await;
-    let finish = dispatch(&app, id.clone(), "approve".into()).await.unwrap();
+    approve_and_callback(&app, &id).await;
+    (app, router, origin, id)
+}
+
+async fn approve_and_callback(app: &App, id: &str) {
+    let finish = dispatch(app, id.to_owned(), "approve".into())
+        .await
+        .unwrap();
     let ready = dispatch(
-        &app,
-        id.clone(),
+        app,
+        id.to_owned(),
         format!("callback:{}", finish["redirect"].as_str().unwrap()),
     )
     .await
     .unwrap();
     assert_eq!(ready["state"], "ready");
     assert_eq!(ready["continuation_open"], true);
-    (app, router, origin, id)
 }
 
 /// A refusal the grant survives, such as `too_fast`, reaches the browser as
@@ -238,6 +257,14 @@ async fn ready_session() -> (App, Router, String, String) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_too_fast_continuation_is_an_error_not_an_approval() {
     let (app, router, origin, id) = ready_session().await;
+    let ready = status(&router, &origin, Some(&id)).await;
+    assert!(
+        ready["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e.as_str().unwrap().contains("once the AS wait has elapsed"))
+    );
     extend_server_wait(&app);
     let wait =
         |view: Value| Duration::from_secs(view["continuation_wait_seconds"].as_u64().unwrap());
@@ -270,9 +297,14 @@ async fn a_local_refusal_does_not_restart_the_continuation_wait() {
     // This avoids racing the deadline to provoke a local refusal.
     let (code, refused) = post(&router, &origin, &id, "continue").await;
     assert_eq!(code, StatusCode::BAD_REQUEST, "{refused}");
-    assert!(refused["error"].as_str().unwrap().contains("callback"));
     let view = status(&router, &origin, Some(&id)).await;
     assert_eq!(routes(&view), ["grant"]);
+    let error = refused["error"].as_str().unwrap();
+    assert!(error.contains("callback"), "{error}");
+    assert!(
+        error.starts_with("Grant continuation refused locally. The client sent no request."),
+        "{error}"
+    );
     assert_eq!(view["continuation_open"], true);
     assert_eq!(view["continuation_wait_seconds"], 0);
 }
@@ -301,12 +333,32 @@ async fn terminal_poll_refusal_closes_continuation() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn terminal_modification_refusal_closes_continuation_but_keeps_rights() {
-    let (app, router, origin, id) = ready_session().await;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let offset = Arc::new(AtomicU64::new(0));
+    let clock = offset.clone();
+    let (app, router, origin, id) = ready_at(move || now() + clock.load(Ordering::SeqCst)).await;
     tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
     let (code, approved) = post(&router, &origin, &id, "continue").await;
     assert_eq!(code, StatusCode::OK, "{approved}");
     assert_eq!(approved["state"], "approved");
     assert_eq!(approved["continuation_open"], true);
+
+    // The approval replaces the first offer. The browser sees a new wait,
+    // and an immediate PATCH must stay local.
+    assert!(approved["continuation_wait_seconds"].as_u64().unwrap() > 0);
+    // Advance only the PATCH timestamp past the SDK's Unix-time guard,
+    // leaving the monotonic receipt clock and the AS clock untouched.
+    offset.store(10, Ordering::SeqCst);
+    let (early, refused) = post(&router, &origin, &id, "downscope").await;
+    offset.store(0, Ordering::SeqCst);
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(
+        routes(&view),
+        ["grant", "continue"],
+        "early PATCH reached the AS"
+    );
+    assert_local_wait(early, &refused);
+    assert_eq!(view["state"], "approved");
 
     // On an approved grant the AS returns too_fast without a new continuation.
     extend_server_wait(&app);
@@ -321,6 +373,268 @@ async fn terminal_modification_refusal_closes_continuation_but_keeps_rights() {
     assert_eq!(view["rights"], approved["rights"]);
     assert_eq!(view["token_present"], true);
     assert!(refused["error"].as_str().unwrap().contains("too_fast"));
+}
+
+// Let the AS commit the change, then replace its successful reply on the wire.
+async fn replace_continuation_reply(
+    method: Method,
+) -> (App, Router, String, String, mpsc::Receiver<StatusCode>) {
+    let (sent, applied) = mpsc::channel();
+    let (app, router, origin, _) = served_lab(SESSION_LIFETIME, None, now, |router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: Request, next: Next| {
+                let replace = request.uri().path() == "/continue" && request.method() == method;
+                let poll = method == Method::POST;
+                let sent = sent.clone();
+                async move {
+                    let response = next.run(request).await;
+                    if !replace {
+                        return response;
+                    }
+                    sent.send(response.status()).unwrap();
+                    if poll {
+                        // One byte beyond the demo transport's 64 KiB response limit.
+                        vec![b'x'; 64 * 1024 + 1].into_response()
+                    } else if response.status() == StatusCode::NO_CONTENT {
+                        (
+                            [(axum::http::header::CONTENT_TYPE, "application/json")],
+                            "{",
+                        )
+                            .into_response()
+                    } else {
+                        StatusCode::NO_CONTENT.into_response()
+                    }
+                }
+            },
+        ))
+    })
+    .await;
+    let id = start(&router, &origin).await;
+    approve_and_callback(&app, &id).await;
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    (app, router, origin, id, applied)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unusable_post_reply_leaves_continuation_unconfirmed() {
+    let (app, router, origin, id, applied) = replace_continuation_reply(Method::POST).await;
+    let (code, result) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{result}");
+    assert_eq!(applied.try_recv().unwrap(), StatusCode::OK);
+    assert_eq!(only_grant(&app).aggregate.tokens.len(), 1);
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&view), ["grant", "continue"]);
+    assert_eq!(
+        view["trace"]["attempts"][1]["outcome"]["kind"],
+        "no_response"
+    );
+    assert_eq!(view["state"], "ready");
+    assert_eq!(view["token_present"], false);
+    assert_eq!(view["continuation_open"], true);
+    assert_eq!(view["continuation_wait_seconds"], 0);
+    assert_eq!(
+        result["error"],
+        "Grant continuation was not confirmed. The AS may have applied it. A transport error interrupted the exchange."
+    );
+}
+
+async fn unusable_grant_reply(action: &str, method: Method) -> Value {
+    let (app, router, origin, id, applied) = replace_continuation_reply(method).await;
+    let (code, approved) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::OK, "{approved}");
+    assert_eq!(approved["state"], "approved");
+    let before = only_grant(&app);
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, result) = post(&router, &origin, &id, action).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{result}");
+    let after = app.storage.lookup(GrantSelector::Id(before.id)).unwrap();
+    assert_eq!(before.aggregate.tokens.len(), 1);
+    if action == "revoke-grant" {
+        assert_eq!(applied.try_recv().unwrap(), StatusCode::NO_CONTENT);
+        // Lookup purges revoked grants from the demo store.
+        assert!(after.is_none());
+    } else {
+        assert_eq!(applied.try_recv().unwrap(), StatusCode::OK);
+        let after = after.unwrap();
+        assert_ne!(before.revision, after.revision);
+        assert_eq!(after.aggregate.tokens.len(), 1);
+        let original = &before.aggregate.tokens.values().next().unwrap().token;
+        let replacement = &after.aggregate.tokens.values().next().unwrap().token;
+        assert!(original.value != replacement.value);
+        assert_ne!(original.access, replacement.access);
+    }
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&view), ["grant", "continue", "continue"]);
+    assert_eq!(view["state"], "approved");
+    assert_eq!(view["rights"], approved["rights"]);
+    assert_eq!(view["continuation_open"], true);
+    // No new offer was committed, so the elapsed wait stays elapsed.
+    assert_eq!(view["continuation_wait_seconds"], 0);
+    result
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unusable_delete_reply_leaves_revocation_unconfirmed() {
+    let result = unusable_grant_reply("revoke-grant", Method::DELETE).await;
+    assert_eq!(
+        result["error"],
+        "Grant revocation was not confirmed. The AS may have applied it. The client could not parse the response."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unusable_patch_reply_leaves_modification_unconfirmed() {
+    let result = unusable_grant_reply("downscope", Method::PATCH).await;
+    assert_eq!(
+        result["error"],
+        "Grant modification was not confirmed. The AS may have applied it. The response did not meet protocol requirements."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sdk_refuses_repeat_revocation_locally() {
+    let (app, router, origin) = lab(SESSION_LIFETIME).await;
+    let id = start(&router, &origin).await;
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, revoked) = post(&router, &origin, &id, "revoke-grant").await;
+    assert_eq!(code, StatusCode::OK, "{revoked}");
+    assert_eq!(revoked["state"], "grant_revoked");
+    assert_eq!(revoked["continuation_open"], false);
+    assert_eq!(routes(&revoked), ["grant", "continue"]);
+
+    let (code, refused) = post(&router, &origin, &id, "revoke-grant").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{refused}");
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&view), ["grant", "continue"]);
+    assert_eq!(view["state"], "grant_revoked");
+    let error = refused["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("Grant revocation refused locally. The client sent no request."),
+        "{error}"
+    );
+    assert!(error.contains("offered no continuation"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sdk_refuses_stale_patch_time_locally() {
+    // POST uses the current time. Give PATCH the old start time even after
+    // the monotonic wait on the replacement offer has elapsed.
+    let start_time = now();
+    let (app, router, origin, id) = ready_at(move || start_time).await;
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, approved) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::OK, "{approved}");
+    assert_eq!(approved["state"], "approved");
+    let wait = announced_wait(&app, &id).await;
+    assert!(wait > 0);
+    tokio::time::sleep(Duration::from_secs(wait)).await;
+    assert_eq!(announced_wait(&app, &id).await, 0);
+
+    let (code, refused) = post(&router, &origin, &id, "downscope").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{refused}");
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&view), ["grant", "continue"]);
+    assert_eq!(view["continuation_wait_seconds"], 0);
+    assert_eq!(view["rights"], approved["rights"]);
+    let error = refused["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("Grant modification refused locally. The client sent no request."),
+        "{error}"
+    );
+    assert!(error.contains("wait period has not elapsed"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn time_in_transit_does_not_shorten_either_offer() {
+    // Delay only the response after the real AS has handled the request.
+    let (sent, delivered) = mpsc::channel();
+    let (app, router, origin, _) = served_lab(SESSION_LIFETIME, None, now, |router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: Request, next: Next| {
+                let sent = sent.clone();
+                async move {
+                    let path = request.uri().path().to_owned();
+                    let response = next.run(request).await;
+                    if matches!(path.as_str(), "/gnap" | "/continue") {
+                        let held = Instant::now();
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        sent.send((path, held.elapsed())).unwrap();
+                    }
+                    response
+                }
+            },
+        ))
+    })
+    .await;
+    let check_offer = |path: &str, view: &Value| {
+        let (route, held) = delivered.try_recv().unwrap();
+        assert_eq!(route, path);
+        assert!(held >= Duration::from_secs(2));
+        let wait = view["continuation_wait_seconds"].as_u64().unwrap();
+        // Both offers announce five seconds. Allow a second for scheduling.
+        assert!(
+            (4..=5).contains(&wait),
+            "{path} offered {wait} seconds after delivery"
+        );
+    };
+
+    let id = start(&router, &origin).await;
+    let pending = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&pending), ["grant"]);
+    check_offer("/gnap", &pending);
+    approve_and_callback(&app, &id).await;
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, approved) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::OK, "{approved}");
+    assert_eq!(approved["state"], "approved");
+    assert_eq!(routes(&approved), ["grant", "continue"]);
+    check_offer("/continue", &approved);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn redirect_wait_survives_a_backdated_start() {
+    check_backdated_start("start").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_wait_survives_a_backdated_start() {
+    check_backdated_start("start-code").await;
+}
+
+fn assert_local_wait(code: StatusCode, refused: &Value) {
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused["error"],
+        "The continuation wait since receipt has not elapsed. The client sent no request."
+    );
+}
+
+async fn check_backdated_start(action: &str) {
+    // Backdate only the SDK timestamp so its Unix-time guard cannot mask an early send.
+    let (_app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, || now() - 10).await;
+    let id = start_with(&router, &origin, action).await;
+    let view = status(&router, &origin, Some(&id)).await;
+    let wait = view["continuation_wait_seconds"].as_u64().unwrap();
+    assert!(wait > 0);
+    assert_eq!(routes(&view), ["grant"]);
+    if action == "start-code" {
+        let (code, refused) = post(&router, &origin, &id, "continue").await;
+        assert_eq!(
+            routes(&status(&router, &origin, Some(&id)).await),
+            ["grant"],
+            "early poll reached the AS"
+        );
+        assert_local_wait(code, &refused);
+    }
+    let (early, refused) = post(&router, &origin, &id, "revoke-grant").await;
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(routes(&view), ["grant"], "early revocation reached the AS");
+    assert_local_wait(early, &refused);
+    tokio::time::sleep(Duration::from_secs(wait)).await;
+    let (code, revoked) = post(&router, &origin, &id, "revoke-grant").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(revoked["state"], "grant_revoked");
+    assert_eq!(routes(&revoked), ["grant", "continue"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

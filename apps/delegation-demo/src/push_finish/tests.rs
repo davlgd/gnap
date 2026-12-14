@@ -51,6 +51,36 @@ fn push_policy_requires_the_registered_client_and_exact_selected_shape() {
     assert!(registry.bind(&registration, GrantId(2)).is_err());
 }
 
+async fn assert_push_requires_callback(app: &App, id: &str, before: &Value) {
+    // Let both time guards expire. Only the missing callback should prevent polling.
+    let wait = before["continuation_wait_seconds"].as_u64().unwrap();
+    tokio::time::sleep(Duration::from_secs(wait)).await;
+    let result = dispatch(app, id.to_owned(), "continue".into()).await;
+    let after = dispatch(app, id.to_owned(), "status".into()).await.unwrap();
+    assert_eq!(
+        crate::trace_session_tests::routes(&after),
+        ["grant"],
+        "{id} polled without a callback"
+    );
+    assert_eq!(after["continuation_open"], true);
+    assert_eq!(after["continuation_wait_seconds"], 0);
+    assert_eq!(after["state"], before["state"]);
+    assert_eq!(after["push_finish"]["received"], false);
+    assert_eq!(
+        after["push_finish"]["delivery"],
+        before["push_finish"]["delivery"]
+    );
+    let error = result.unwrap_err();
+    assert!(
+        error.contains("The client sent no request."),
+        "{id} {error}"
+    );
+    assert!(
+        error.contains("interaction reference from the callback"),
+        "{id} {error}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn real_push_approves_denies_and_rejects_invalid_replayed_and_expired_callbacks() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -125,11 +155,7 @@ async fn real_push_approves_denies_and_rejects_invalid_replayed_and_expired_call
         .unwrap();
     assert_eq!(start["state"], "pending");
     assert!(!start.to_string().contains("push-callback"));
-    assert!(
-        dispatch(&app, "allow".into(), "continue".into())
-            .await
-            .is_err()
-    );
+    assert_push_requires_callback(&app, "allow", &start).await;
     let (uri, grant) = {
         let choices = app.decisions.lock().unwrap();
         let slot = choices
@@ -190,6 +216,9 @@ async fn real_push_approves_denies_and_rejects_invalid_replayed_and_expired_call
     .unwrap();
     assert_eq!(ready["state"], "ready");
     assert_eq!(ready["push_finish"]["received"], true);
+    assert!(ready["events"].as_array().unwrap().iter().any(|event| {
+        event == "Client received an HTTP push and validated its interaction hash. Continue once the AS wait has elapsed."
+    }));
     tokio::time::sleep(Duration::from_secs(
         ready["continuation_wait_seconds"].as_u64().unwrap(),
     ))
@@ -317,11 +346,7 @@ async fn real_push_approves_denies_and_rejects_invalid_replayed_and_expired_call
         .unwrap();
     assert_eq!(failed["push_finish"]["delivery"], "refused_before_send");
     assert_eq!(failed["push_finish"]["received"], false);
-    assert!(
-        dispatch(&app, "capacity".into(), "continue".into())
-            .await
-            .is_err()
-    );
+    assert_push_requires_callback(&app, "capacity", &failed).await;
     {
         let choices = app.decisions.lock().unwrap();
         let slot = choices

@@ -722,10 +722,10 @@ enum WorkerCommand {
     Browser(Command),
     Push(push_finish::Incoming),
 }
-/// When the continuation a response offers may be called, counted from
-/// `received`: §3.1 makes an absent `wait` mean five seconds.
-fn continuation_deadline(offer: Option<&Continue>, received: u64) -> Option<u64> {
-    offer.map(|c| received.saturating_add(c.effective_wait()))
+/// Subtract whole elapsed seconds so a positive fraction always rounds up.
+/// The browser and the worker use the same receipt time for all three verbs.
+fn continuation_wait(offer: Option<&Continue>, elapsed: Duration) -> Option<u64> {
+    offer.map(|c| c.effective_wait().saturating_sub(elapsed.as_secs()))
 }
 
 type LabClient<'a> = Session<trace::Recording<&'a Network>, lab::LabSigner<'a>>;
@@ -753,8 +753,8 @@ struct BrowserSession<'a> {
     /// The token retired last, with the label it was managed under.
     retired: Option<multiple::Retired>,
     folder: Option<Value>,
-    /// Earliest retry time, or None when the AS closed continuation.
-    next_continuation: Option<u64>,
+    /// Monotonic receipt time of the last committed grant response.
+    continuation_received: Instant,
     requested_rights: Vec<AccessItem>,
     /// What the current request asks for, slot by slot, as consent shows it.
     requested: Vec<multiple::Slot>,
@@ -763,18 +763,69 @@ struct BrowserSession<'a> {
     mode: multiple::Mode,
 }
 
+/// A local countdown is distinct from an error returned by the SDK.
+enum ContinuationFailure {
+    Waiting,
+    Client(ClientError),
+}
+
+impl ContinuationFailure {
+    fn grant_action(self, action: &str) -> String {
+        // Use fixed descriptions here. Transport and decoding diagnostics
+        // can contain private endpoints or text taken from the response.
+        let unconfirmed = |cause: &str| {
+            format!("Grant {action} was not confirmed. The AS may have applied it. {cause}")
+        };
+        match self {
+            Self::Waiting => WAIT_MESSAGE.to_owned(),
+            Self::Client(ClientError::Server(error)) => {
+                format!("AS refused grant {action} with {}", error.code.as_str())
+            }
+            Self::Client(ClientError::Usage(reason)) => {
+                format!("Grant {action} refused locally. The client sent no request. {reason}")
+            }
+            Self::Client(ClientError::Signing(_)) => format!(
+                "Grant {action} failed locally. The client could not sign the request and sent nothing."
+            ),
+            Self::Client(ClientError::Transport(_)) => {
+                unconfirmed("A transport error interrupted the exchange.")
+            }
+            Self::Client(ClientError::Parse(_)) => {
+                unconfirmed("The client could not parse the response.")
+            }
+            Self::Client(ClientError::Protocol(_)) => {
+                unconfirmed("The response did not meet protocol requirements.")
+            }
+            Self::Client(_) => unconfirmed("The client could not verify the outcome."),
+        }
+    }
+}
+
+const WAIT_MESSAGE: &str =
+    "The continuation wait since receipt has not elapsed. The client sent no request.";
+
 impl<'a> BrowserSession<'a> {
+    fn remaining_wait(&self) -> Option<u64> {
+        continuation_wait(
+            self.client.continuation(),
+            self.continuation_received.elapsed(),
+        )
+    }
+
     fn call_continuation<T>(
         &mut self,
         call: impl FnOnce(&mut LabClient<'a>) -> Result<T, ClientError>,
-    ) -> Result<T, ClientError> {
+    ) -> Result<T, ContinuationFailure> {
+        if self.remaining_wait().is_some_and(|seconds| seconds > 0) {
+            return Err(ContinuationFailure::Waiting);
+        }
         let result = call(&mut self.client);
         // The SDK commits valid GNAP refusals as well as successes. Other
         // failures preserve the previous offer and must not restart its wait.
         if matches!(result, Ok(_) | Err(ClientError::Server(_))) {
-            self.next_continuation = continuation_deadline(self.client.continuation(), now());
+            self.continuation_received = Instant::now();
         }
-        result
+        result.map_err(ContinuationFailure::Client)
     }
 
     fn received(
@@ -944,8 +995,8 @@ fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
         "last_resource_status": session.last_resource_status,
         "user_code_uri": session.code,
         "interaction_uri": session.code.is_none().then(|| format!("{origin}/interact/{}", session.handle)),
-        "continuation_open": session.next_continuation.is_some(),
-        "continuation_wait_seconds": session.next_continuation.map_or(0, |at| at.saturating_sub(now())),
+        "continuation_open": session.client.continuation().is_some(),
+        "continuation_wait_seconds": session.remaining_wait().unwrap_or(0),
     })
 }
 
@@ -1152,6 +1203,7 @@ fn run_worker(
                 let step = client
                     .start(&grant, interaction_time())
                     .map_err(|e| e.to_string())?;
+                let continuation_received = Instant::now();
                 let interaction = step
                     .response()
                     .interact
@@ -1208,10 +1260,7 @@ fn run_worker(
                         requested: multiple::requested(mode, true),
                         last_resource_status: None,
                         mode,
-                        next_continuation: continuation_deadline(
-                            step.response().r#continue.as_ref(),
-                            now(),
-                        ),
+                        continuation_received,
                     },
                 );
             }
@@ -1291,7 +1340,7 @@ fn run_worker(
                         .accept_callback(&callback, interaction_time())
                         .map_err(|e| e.to_string())?;
                     session.state = "ready";
-                    session.events.push("Client validated the interaction callback hash; continuation is now available.".into());
+                    session.events.push("Client validated the interaction callback hash. Continue once the AS wait has elapsed.".into());
                 }
                 "continue" => {
                     let before =
@@ -1300,7 +1349,7 @@ fn run_worker(
                         .call_continuation(|client| client.continue_grant(now()))
                     {
                         Ok(step) => step,
-                        Err(ClientError::Server(error))
+                        Err(ContinuationFailure::Client(ClientError::Server(error)))
                             if error.code == gnap_registry::ErrorCode::UserDenied =>
                         {
                             session.state = "denied";
@@ -1308,7 +1357,7 @@ fn run_worker(
                             session.events.push("AS refused the request and closed continuation. Any previously issued tokens keep their own lifecycle; refusal is not revocation.".into());
                             return Ok(browser_view(session, &origin));
                         }
-                        Err(error) => return Err(error.to_string()),
+                        Err(error) => return Err(error.grant_action("continuation")),
                     };
                     // §5-M11 — a refusal the grant survives, such as `too_fast`,
                     // comes with a new continuation and its own wait. Nothing
@@ -1327,7 +1376,7 @@ fn run_worker(
                 }
                 "downscope" | "expand" => {
                     if !matches!(session.state, "approved" | "revoked")
-                        || session.next_continuation.is_none()
+                        || session.client.continuation().is_none()
                     {
                         return Err("An open approved grant is required for this change".into());
                     }
@@ -1347,13 +1396,7 @@ fn run_worker(
                         .call_continuation(|client| {
                             client.modify_grant(&changes, interaction_time())
                         })
-                        .map_err(|error| match error {
-                            ClientError::Server(error) => format!(
-                                "AS refused grant modification with {}",
-                                error.code.as_str()
-                            ),
-                            _ => "Grant modification refused or AS unavailable".to_owned(),
-                        })?;
+                        .map_err(|error| error.grant_action("modification"))?;
                     if let gnap_client::Step::Recoverable(response) = &step {
                         let code = response
                             .error
@@ -1425,17 +1468,9 @@ fn run_worker(
                 "revoke-grant" => {
                     let retiring =
                         multiple::primary(session.client.usable_tokens(now()), session.mode);
-                    if let Err(error) =
-                        session.call_continuation(|client| client.revoke_grant(now()))
-                    {
-                        if let ClientError::Server(error) = error {
-                            return Err(format!(
-                                "AS refused grant revocation with {}",
-                                error.code.as_str()
-                            ));
-                        }
-                        return Err("Grant revocation refused or AS unavailable".into());
-                    }
+                    session
+                        .call_continuation(|client| client.revoke_grant(now()))
+                        .map_err(|error| error.grant_action("revocation"))?;
                     session.retired = retiring;
                     session.state = "grant_revoked";
                     session.folder = None;
@@ -2341,24 +2376,58 @@ mod tests {
     }
 
     #[test]
+    fn transport_failure_does_not_claim_a_refusal_or_non_delivery() {
+        let failure = ContinuationFailure::Client(ClientError::Transport("private URL".into()));
+        assert_eq!(
+            failure.grant_action("revocation"),
+            "Grant revocation was not confirmed. The AS may have applied it. A transport error interrupted the exchange."
+        );
+    }
+
+    #[test]
+    fn signing_failure_precedes_delivery() {
+        let failure = ContinuationFailure::Client(ClientError::Signing(
+            gnap_crypto::ProofError::Signing("private detail".into()),
+        ));
+        assert_eq!(
+            failure.grant_action("modification"),
+            "Grant modification failed locally. The client could not sign the request and sent nothing."
+        );
+    }
+
+    #[test]
     fn an_absent_continuation_wait_is_five_seconds() {
-        let deadline = |body: Value| {
+        let remaining = |body: Value, elapsed: Duration| {
             let response =
                 serde_json::from_value::<gnap_types::message::GrantResponse>(body).unwrap();
-            continuation_deadline(response.r#continue.as_ref(), 100)
+            continuation_wait(response.r#continue.as_ref(), elapsed)
         };
-        let offered = |wait: Value| {
+        let offered = |wait: Value, elapsed: Duration| {
             let mut continuation =
                 json!({"uri": "https://demo.example/continue", "access_token": {"value": "c"}});
             if !wait.is_null() {
                 continuation["wait"] = wait;
             }
-            deadline(json!({"continue": continuation}))
+            remaining(json!({"continue": continuation}), elapsed)
         };
-        assert_eq!(offered(Value::Null), Some(105));
-        assert_eq!(offered(json!(30)), Some(130));
-        assert_eq!(offered(json!(0)), Some(100));
-        assert_eq!(deadline(json!({})), None);
+        assert_eq!(offered(Value::Null, Duration::ZERO), Some(5));
+        assert_eq!(offered(json!(30), Duration::ZERO), Some(30));
+        assert_eq!(offered(json!(0), Duration::ZERO), Some(0));
+        assert_eq!(remaining(json!({}), Duration::ZERO), None);
+        let deadline = Duration::from_secs(5);
+        assert_eq!(
+            offered(Value::Null, deadline - Duration::from_nanos(1)),
+            Some(1)
+        );
+        assert_eq!(offered(Value::Null, deadline), Some(0));
+        assert_eq!(
+            offered(Value::Null, deadline + Duration::from_secs(1)),
+            Some(0)
+        );
+        assert_eq!(
+            offered(json!(u64::MAX), Duration::from_secs(1)),
+            Some(u64::MAX - 1)
+        );
     }
 
     #[test]

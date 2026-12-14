@@ -261,7 +261,7 @@ pub(super) fn process(
             .map_err(|_| StatusCode::BAD_REQUEST)?;
         status.received = true;
         session.state = "ready";
-        session.events.push("Client received an HTTP push and validated its interaction hash. Signed continuation is now available after the AS wait period.".into());
+        session.events.push("Client received an HTTP push and validated its interaction hash. Continue once the AS wait has elapsed.".into());
         Ok(())
     })();
     let _ = incoming.reply.send(result);
