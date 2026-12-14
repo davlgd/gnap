@@ -140,6 +140,8 @@ The [introspection tests](../crates/gnap-as/tests/rs.rs) compare structured and 
 
 ### Local RFC 9767 coverage by role
 
+The [Node.js Files comparison](resource-server-sdk.md#compare-files-with-the-node-peer) checks discovery, registration, challenges, introspection and derivation against Rust peers. The client, AS and Metadata share the SDK. Files uses pipes and a Rust relay for HTTPS. This project maintains both implementations.
+
 [Run the process example](resource-server-sdk.md#run-three-local-processes) with three ephemeral HTTPS origins. The supervisor also plays the client. Each server holds its own keys and only the AS has grant storage. The example uses opaque, key-bound reference tokens with Ed25519 HTTP signatures. The AS advertises no named token format.
 
 | Caller             | Endpoint                         | Selected checks in this deployment                                                                                                                                      |

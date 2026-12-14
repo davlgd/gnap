@@ -49,7 +49,7 @@ pub fn challenge(p: &Network, reference: Option<&str>) -> HttpResponse {
     r
 }
 
-fn follow<'k>(
+pub(super) fn follow<'k>(
     c: &mut Cluster,
     key: &'k Ed25519Signer,
     response: &HttpResponse,
