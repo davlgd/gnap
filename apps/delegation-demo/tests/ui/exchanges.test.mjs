@@ -141,6 +141,7 @@ function page() {
   });
   const requests = [];
   const timers = [];
+  const cleared = new Set();
   const context = {
     document: {
       querySelector: selector => nodes.get(selector),
@@ -149,17 +150,40 @@ function page() {
     },
     fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })),
     setTimeout: (callback, delay) => { timers.push(Object.assign(callback, { delay })); return timers.length; },
-    clearTimeout: () => {},
+    clearTimeout: id => cleared.add(id),
     location: { origin: 'https://demo.example', assign() {} },
   };
   runInNewContext(script, context, { timeout: 1000 });
   const answer = (index, data) => requests[index].resolve({ json: async () => data });
   const routes = () => text(nodes.get('#trace'));
-  return { nodes, requests, timers, answer, routes };
+  return { nodes, requests, timers, cleared, answer, routes };
 }
 
 const attempt = route => ({ ...known, request: { ...known.request, route } });
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('a new offer cancels the previous code expiry timer', async () => {
+  const lab = page();
+  const offer = code => ({
+    state: 'pending', continuation_open: true, code_expires_in: 60,
+    user_code_uri: { code, uri: 'https://demo.example/code' },
+  });
+  lab.answer(0, offer('ABCD2345'));
+  await settle();
+  assert.equal(lab.nodes.get('#user-code').textContent, 'ABCD2345');
+  assert.equal(lab.timers.length, 1);
+  assert.equal(lab.timers[0].delay, 60000);
+  assert.equal(lab.cleared.has(1), false);
+  const started = lab.nodes.get('[data-action="start-code"]').click();
+  assert.equal(lab.requests[1].url, '/api/start-code');
+  lab.answer(1, offer('WXYZ2345'));
+  await started;
+  assert.equal(lab.nodes.get('#user-code').textContent, 'WXYZ2345');
+  assert.equal(lab.cleared.has(1), true);
+  assert.equal(lab.timers.length, 2);
+  assert.equal(lab.timers[1].delay, 60000);
+  assert.equal(lab.cleared.has(2), false);
+});
 
 test('a late countdown response cannot restore an expired code', async () => {
   const lab = page();
