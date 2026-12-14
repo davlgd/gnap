@@ -149,47 +149,58 @@ def variants(stem, names):
         seen[variant] = name
 
 
+def check_records(path, header, rows):
+    name = path.name
+    # Order varies (unknown_user and unknown_interaction). Consume each
+    # row once so duplicate names with distinct types remain significant.
+    missing = rows.copy()
+    names = {}
+    differences = []
+    with path.open(encoding="utf-8", newline="") as stream:
+        reader = csv.reader(stream, strict=True)
+        observed = tuple(next(reader, []))
+        if observed != header:
+            raise ValueError(f"1: expected header {header!r}, found {observed!r}")
+        for row in reader:
+            if row:
+                names[row[0]] = None
+            entry = (*row[:-1], reference(row[-1])) if row else ()
+            if missing.pop(entry, None) is None:
+                differences.append(f"{reader.line_num}: unexpected {tuple(row)!r}")
+    for entry, source in missing.items():
+        differences.append(f"missing {entry!r} from {source}")
+    if differences:
+        raise ValueError("\n".join(differences))
+    stem = name.removesuffix(".csv")
+    if generate_registry.entries(stem) != list(names):
+        raise ValueError("generator must preserve distinct names in CSV order")
+    if stem in ENUMS:
+        variants(stem, names)
+
+
 def check():
     expected = registries(ROOT)
     projection(expected)
     directory = ROOT / "registries"
     inventory(directory, {path.name for path in directory.glob("*.csv")}, expected.keys())
 
+    differences = []
     total = 0
     for name, (header, rows) in expected.items():
-        # Order varies (unknown_user and unknown_interaction). Consume each
-        # row once so duplicate names with distinct types remain significant.
-        missing = rows.copy()
-        names = {}
-        differences = []
-        with (directory / name).open(encoding="utf-8", newline="") as stream:
-            reader = csv.reader(stream, strict=True)
-            observed = tuple(next(reader, []))
-            if observed != header:
-                raise ValueError(f"{name}:1: expected header {header!r}, found {observed!r}")
-            for row in reader:
-                if row:
-                    names[row[0]] = None
-                entry = (*row[:-1], reference(row[-1])) if row else ()
-                if missing.pop(entry, None) is None:
-                    differences.append(f"{name}:{reader.line_num}: unexpected {tuple(row)!r}")
-        for entry, source in missing.items():
-            differences.append(f"{name}: missing {entry!r} from {source}")
-        if differences:
-            raise ValueError("\n".join(differences))
-        stem = name.removesuffix(".csv")
-        if generate_registry.entries(stem) != list(names):
-            raise ValueError(f"{name}: generator must preserve distinct names in CSV order")
-        if stem in ENUMS:
-            variants(stem, names)
+        try:
+            check_records(directory / name, header, rows)
+        except (OSError, ValueError, csv.Error) as error:
+            differences.extend(f"{name}:{message}" for message in str(error).splitlines())
         total += len(rows)
+    if differences:
+        raise ValueError("\n".join(differences))
     return len(expected), total
 
 
 def main():
     try:
         count, total = check()
-    except (OSError, ValueError, ET.ParseError, csv.Error) as error:
+    except (OSError, ValueError, ET.ParseError) as error:
         print(error, file=sys.stderr)
         return 1
     print(f"Checked {count} IANA registries ({total} rows) against RFC 9635 and RFC 9767 XML")

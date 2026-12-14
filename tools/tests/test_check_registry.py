@@ -93,17 +93,64 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected .*'access_token', 'array of objects'.*Section 2.1.1"):
             registry.check()
 
+    def cli(self):
+        script = self.root / "tools" / "check_registry.py"
+        script.parent.mkdir(exist_ok=True)
+        for module in (registry, registry.ledger, registry.fetch_registries, registry.generate_registry):
+            shutil.copyfile(module.__file__, script.parent / Path(module.__file__).name)
+        return subprocess.run([sys.executable, "-B", str(script)], text=True, capture_output=True)
+
+    def test_cli_reports_success(self):
+        run = self.cli()
+        self.assertEqual(run.returncode, 0)
+        self.assertEqual(run.stderr, "")
+        self.assertEqual(run.stdout, "Checked 23 IANA registries (110 rows) against RFC 9635 and RFC 9767 XML\n")
+
+    def test_cli_reports_errors_across_files_in_one_run(self):
+        broken = "gnap-token-formats.csv"
+        (self.csv / broken).write_text('"unterminated', encoding="utf-8")
+        for name in ("gnap-key-formats.csv", "gnap-grant-request-parameters.csv"):
+            rows = self.read(name)
+            rows[1][0] = "unknown-name"
+            self.write(name, rows)
+        run = self.cli()
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stdout, "")
+        self.assertIn(f"{broken}:unexpected end of data", run.stderr)
+        self.assertIn("gnap-key-formats.csv:2: unexpected ('unknown-name'", run.stderr)
+        self.assertIn("gnap-grant-request-parameters.csv:2: unexpected ('unknown-name'", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+
+    def test_cli_reports_unreadable_input(self):
+        path = self.csv / "gnap-key-formats.csv"
+        path.rename(self.root / "saved")
+        path.mkdir()
+        run = self.cli()
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stdout, "")
+        self.assertIn(path.name, run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+
+    def test_cli_reports_malformed_xml_after_digest_check(self):
+        path = self.sources / "rfc9635.xml"
+        path.write_bytes(b"<rfc>")
+        lock = json.loads(self.lock.read_text(encoding="utf-8"))
+        item = next(d for d in lock["documents"] if d["rfc"] == "9635")
+        item["sha256"] = registry.ledger.digest(path.read_bytes())
+        self.lock.write_text(json.dumps(lock), encoding="utf-8")
+        run = self.cli()
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stdout, "")
+        self.assertIn("no element found", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+
     def test_type_change_in_existing_registry_has_a_precise_cli_diagnostic(self):
         name = "gnap-grant-request-parameters.csv"
         rows = self.read(name)
         self.assertEqual(rows[-1][:2], ["existing_access_token", "string"])
         rows[-1][1] = "object"
         self.write(name, rows)
-        script = self.root / "tools" / "check_registry.py"
-        script.parent.mkdir()
-        for module in (registry, registry.ledger, registry.fetch_registries, registry.generate_registry):
-            shutil.copyfile(module.__file__, script.parent / Path(module.__file__).name)
-        run = subprocess.run([sys.executable, "-B", str(script)], text=True, capture_output=True)
+        run = self.cli()
         self.assertEqual(run.returncode, 1)
         self.assertEqual(run.stdout, "")
         self.assertIn(f"{name}:11: unexpected ('existing_access_token', 'object'", run.stderr)
