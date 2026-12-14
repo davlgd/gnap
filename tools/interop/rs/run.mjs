@@ -1,11 +1,12 @@
-// Run from the repository root. Only fixed stage names leave the private pipes.
+// Run from the repository root. The peer prints stage names and inherits child diagnostics.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { isDeepStrictEqual as same } from 'node:util';
 import { decide, discover, downstream, filesPeer, presentation, read } from './files.mjs';
 
-const buildAndRunMs = 600_000;
+// Leave time for the enclosing CI step to record a failure.
+const buildAndRunMs = 540_000;
 const childLifetime = 60;
 let stage = 'supervisor.start';
 function check(ok) {
@@ -76,6 +77,13 @@ async function compare(exchange) {
   check(outage.status === 503 && outage.body === '');
   const recovered = json(await introspect(proof.token));
   check(same(recovered, active) && decide(recovered, config, proof) === 'allowed');
+  // Only the local copy changes. The AS returned a usable answer.
+  for (const change of [
+    { active: 'yes' }, { iss: grant + '/other' }, { iat: now - 1 },
+    { exp: active.exp + 1 }, { flags: ['bearer'] }, { access: read },
+  ]) {
+    check(decide({ ...active, ...change }, config, proof) === 'unavailable');
+  }
   pass();
 
   stage = 'as.derivation';
@@ -109,7 +117,7 @@ async function compare(exchange) {
 async function run() {
   const worker = spawn('cargo', ['run', '--quiet', '--locked', '--manifest-path',
     'apps/delegation-demo/Cargo.toml', '--example', 'resource_servers', '--', 'peer'], {
-    stdio: ['pipe', 'pipe', 'ignore'], timeout: buildAndRunMs,
+    stdio: ['pipe', 'pipe', 'inherit'], timeout: buildAndRunMs,
   });
   const closed = once(worker, 'close').then(([code]) => code, () => null);
   worker.stdin.on('error', () => worker.kill());

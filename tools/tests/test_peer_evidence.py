@@ -70,6 +70,14 @@ class PeerEvidenceTests(unittest.TestCase):
             self.assertFalse(peers.verify(record, self.name, self.sha, self.env))
             self.assertEqual(record["observed"], [])
 
+    def test_each_shared_tool_is_required(self):
+        complete = dict(self.env, openssl="OpenSSL 3.0.0")
+        for name in ("c1-rust-client", "files-node-rs"):
+            self.assertTrue(peers.available(name, complete))
+            for tool in ("node", "rust", "cargo"):
+                with self.subTest(name=name, tool=tool):
+                    self.assertFalse(peers.available(name, dict(complete, **{tool: None})))
+
     def test_only_files_needs_openssl(self):
         for version in (None, "LibreSSL 3.3.6", "OpenSSL 1.1.1"):
             env = dict(self.env, openssl=version)
