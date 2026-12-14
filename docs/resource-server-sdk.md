@@ -87,6 +87,8 @@ With [registration](../apps/delegation-demo/examples/resource_servers/registrati
 
 The [resource checks](../apps/delegation-demo/examples/resource_servers/access.rs) pair each HTTPS result with a fresh observation from the AS. This fixture adds the intended RS origin as `aud` to active responses and uses `AudiencePolicy::Exact`. Files verifies the request proof and requires `documents:read`. With that right removed, the answer stays active and Files returns HTTP 403. An incompatible issuer, malformed answer or simulated outage gives HTTP 503. At expiry the AS reports inactivity and Files returns HTTP 401.
 
+The [delegation scenarios](downstream-delegation.md#follow-a-grant-across-processes) follow a child token from Files to Metadata and check when it stops working. The private pipes also carry test commands and synthetic token values for these checks. Each signing key stays in its own process.
+
 The supervisor advances a logical clock by the requested wait before continuation. TLS and process deadlines still use real time. The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. Interoperability with an independent server remains unverified.
 
 ## What it doesn't do
