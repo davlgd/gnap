@@ -1,6 +1,7 @@
 """Replay project peers and check a redacted report against this checkout."""
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -8,10 +9,12 @@ import os
 from pathlib import Path
 import platform
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 
+COMPARISON_TIMEOUT_SECONDS = 570
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_FILES = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml", "mise.toml")
 INPUTS = (*BUILD_FILES, "crates", "apps", "tools", "vectors", "registries")
@@ -25,8 +28,32 @@ class Comparison:
     command: tuple[str, ...]
     cases: tuple[str, ...]
 
+    def invocation(self):
+        # Record a portable command without disclosing the local interpreter path.
+        if self.command[0] == "python3":
+            return (sys.executable, *self.command[1:])
+        return self.command
+
 
 SUITES = {
+    "biscuit": Comparison(
+        {"client": "gnap-client", "client-application": "biscuit-files/client",
+         "as": "biscuit-files/as", "files": "biscuit-files/rs"},
+        "local HTTP, status at the file service, separate local trust checks",
+        "Biscuit file authority and restrictions, PS256 and live retirement",
+        ("python3", "-B", "tools/interop/biscuit.py"),
+        ("file-rights-and-retirement", "live-authority-outage"),
+    ),
+    "jose": Comparison(
+        {"rust-signer": "gnap-crypto", "rust-verifier": "gnap-as and gnap-crypto",
+         "node-signer": "jose/peer.mjs", "node-verifier": "jose/peer.mjs"},
+        "local pipes, synthetic read grant, ordinary proofs and same-algorithm rotation",
+        "JWS and detached JWS, exact request bytes, ephemeral public keys",
+        ("cargo", "run", "--quiet", "--locked", "--manifest-path",
+         "apps/delegation-demo/Cargo.toml", "--example", "jose_peer"),
+        tuple(f"{method} {alg} {direction}" for method in ("jws", "jwsd")
+              for alg in ("RS256", "ES256", "EdDSA") for direction in ("node-to-rust", "rust-to-node")),
+    ),
     "identity-node-client": Comparison(
         {"client": "identity/client.mjs", "as": "gnap-as"},
         "local pipes, simulated consent, identity only, direct finish",
@@ -110,7 +137,7 @@ def environment():
 def available(name, env):
     if not env.get("rust") or not env.get("cargo"):
         return False
-    if not env.get("node"):
+    if name != "biscuit" and not env.get("node"):
         return False
     if name == "files-node-rs":
         match = re.match(r"OpenSSL ([0-9]+)\.", env.get("openssl") or "")
@@ -125,16 +152,93 @@ def expected_lines(name):
     return lines
 
 
+class ExitSignals:
+    """The CLI owns one comparison at a time on the main thread."""
+
+    def __init__(self):
+        self.pending = None
+        self.deferred = False
+
+    def stop(self, signum, _frame):
+        if self.pending is None:
+            self.pending = signum
+            self.check()
+
+    def check(self):
+        if self.pending is not None and not self.deferred:
+            raise SystemExit(128 + self.pending)
+
+    @contextmanager
+    def defer(self, enabled):
+        previous = self.deferred
+        try:
+            self.deferred = enabled
+            self.check()
+            yield
+        finally:
+            self.deferred = previous
+            self.check()
+
+
+exits = ExitSignals()
+
+
+def install_exit_handlers():
+    """Let the CLI unwind comparison and temporary directory cleanup on Unix."""
+    if os.name != "posix":
+        return
+
+    signal.signal(signal.SIGTERM, exits.stop)
+    for signum in (signal.SIGHUP, signal.SIGINT):
+        if signal.getsignal(signum) != signal.SIG_IGN:
+            signal.signal(signum, exits.stop)
+
+
+@exits.defer(True)
+def run_comparison(command, *, env):
+    # On Unix, a child of Cargo may still hold stdout after the driver exits.
+    with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, env=env,
+                          start_new_session=os.name == "posix") as process:
+        try:
+            # Only interrupt the long wait. At this point the cleanup below
+            # owns the child, including when a signal arrived during startup.
+            with exits.defer(False):
+                output, _ = process.communicate(timeout=COMPARISON_TIMEOUT_SECONDS)
+        finally:
+            # A driver can exit while workers still use the temporary directory.
+            # The separate session cannot receive the terminal's interrupt.
+            if os.name == "posix":
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                except PermissionError:
+                    # Preserve the outcome when a finished group cannot be signalled.
+                    if process.poll() is None:
+                        process.kill()
+            elif process.returncode is None:
+                process.kill()
+            process.wait()
+        return subprocess.CompletedProcess(command, process.returncode, output)
+
+
+@exits.defer(True)
 def replay(name):
     suite = SUITES[name]
     # A restored timestamp can make Cargo reuse an older peer binary.
     try:
         directory = tempfile.TemporaryDirectory(prefix="gnap-peer-")
-    except OSError as error:
-        raise EvidenceError("unable to create a temporary build directory") from error
+    except OSError:
+        print("Unable to create a temporary build directory", file=sys.stderr)
+        return "unavailable"
     try:
-        env = {**os.environ, "CARGO_TARGET_DIR": directory.name, "CARGO_BUILD_BUILD_DIR": directory.name}
-        run = subprocess.run(suite.command, cwd=ROOT, stdout=subprocess.PIPE, check=False, env=env)
+        # A stopped peer cannot remove its own temporary fixtures.
+        env = {**os.environ, "CARGO_TARGET_DIR": directory.name, "CARGO_BUILD_BUILD_DIR": directory.name,
+               "TMPDIR": directory.name, "TEMP": directory.name, "TMP": directory.name}
+        run = run_comparison(suite.invocation(), env=env)
+    except subprocess.TimeoutExpired:
+        print(f"{name} exceeded {COMPARISON_TIMEOUT_SECONDS} seconds", file=sys.stderr)
+        return "failed"
     except OSError:
         return "unavailable"
     finally:
@@ -211,6 +315,7 @@ def main():
 
 
 if __name__ == "__main__":
+    install_exit_handlers()
     try:
         sys.exit(main())
     except EvidenceError as error:

@@ -202,14 +202,6 @@ jobs:
             cargo test --manifest-path "apps/$app/Cargo.toml" --locked
             cargo build --manifest-path "apps/$app/Cargo.toml" --locked
           done
-      - name: Verify the files-node-rs comparison
-        timeout-minutes: 10
-        run: |
-          report=$(mktemp)
-          trap 'cat "$report"' EXIT
-          python3 -B tools/peer_evidence.py files-node-rs > "$report"
-          python3 -B tools/peer_evidence.py files-node-rs --verify < "$report"
-
       - name: Exercise the AS and two resource servers over local HTTPS
         shell: bash
         timeout-minutes: 3
@@ -218,13 +210,14 @@ jobs:
           cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers
           cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers |
             python3 -B tools/check_resource_servers.py
-      - name: Verify the identity-node-client comparison
-        timeout-minutes: 10
+      - name: Verify the local interoperability matrix
+        # Allow all five comparisons to reach their own deadlines and record outcomes.
+        timeout-minutes: 55
         run: |
           report=$(mktemp)
           trap 'cat "$report"' EXIT
-          python3 -B tools/peer_evidence.py identity-node-client > "$report"
-          python3 -B tools/peer_evidence.py identity-node-client --verify < "$report"
+          python3 -B tools/peer_matrix.py > "$report"
+          python3 -B tools/peer_matrix.py --verify < "$report"
 
       - name: Exercise identity consent and callbacks in Chromium
         shell: bash
@@ -241,19 +234,6 @@ jobs:
               | tee "$RUNNER_TEMP/gnap-$test.log"
             grep -Fx "test $name ... ok" "$RUNNER_TEMP/gnap-$test.log"
           done
-
-      - name: Compare JOSE proofs in both directions
-        timeout-minutes: 10
-        shell: bash
-        run: |
-          report=$(mktemp)
-          cargo run --quiet --locked --manifest-path apps/delegation-demo/Cargo.toml --example jose_peer | tee "$report"
-          for method in jws jwsd; do
-            for alg in RS256 ES256 EdDSA; do
-              echo "PASS $method $alg node-to-rust"
-              echo "PASS $method $alg rust-to-node"
-            done
-          done | diff -u - "$report"
 
       - name: Exercise actual HTTP applications
         shell: bash

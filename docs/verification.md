@@ -57,7 +57,9 @@ This project maintains both sides. The peer accepts one signature serialization 
 
 ### Record a peer comparison
 
-Use a committed checkout for the [comparison tool](../tools/peer_evidence.py). Save the report outside the source tree. Verify it with the same checkout and tool versions. The verifier prints the recorded outcome to standard error. Each replay gives Cargo a fresh directory for build and target files. The tool checks the revision and tool versions before and after the comparison. It checks root build files and application and crate build scripts even when Git ignores them. It relies on your local toolchain and environment.
+For one comparison, run the [comparison tool](../tools/peer_evidence.py) on a committed checkout. Keep the report outside the source tree. Use the same checkout and tool versions for verification. Run the [interoperability matrix](interop.md) for all comparisons, including the file service. The verifier prints the recorded outcome to standard error.
+
+Each replay gives Cargo a fresh directory for build and target files. The tool checks the revision and tool versions before and after the comparison. It checks root build files and crate and application build scripts even when Git ignores them. You still need a trusted local toolchain and environment.
 
 ```bash
 report=$(mktemp)
@@ -65,7 +67,9 @@ python3 -B tools/peer_evidence.py c1-rust-client > "$report"
 python3 -B tools/peer_evidence.py c1-rust-client --verify < "$report"
 ```
 
-The `gnap-peer/1` report lists each role, implementation, owner and revision. It records the environment, command, policy and observation boundary. Each case names a synthetic input and the decision or condition the peers check. A pass requires the exact sequence and a successful exit. Diagnostics go to standard error. The report excludes raw output, keys and wire messages.
+The `gnap-peer/1` report lists each role, implementation, owner and revision. It records the environment, command, policy and observation boundary. A pass requires the exact sequence and a successful exit. Diagnostics go to standard error. The report excludes raw output, keys and wire messages.
+
+The case labels depend on the comparison. The Rust client names the participants and expected outcome. The Node.js client names the flow, start where relevant and decision. Each `files-node-rs` label names a stage. The [stage table](resource-server-sdk.md#compare-files-with-the-node-peer) lists its expected observations. JOSE labels give the method, algorithm and direction. Biscuit labels identify the [two HTTP tests](support-matrix.md#biscuit-file-decisions).
 
 An unavailable runner, unsupported comparison, failed process or transcript mismatch gives no passing observations. A missing required program means unavailable. For `files-node-rs`, check the report's `openssl` field. Files requires OpenSSL 3 or later. LibreSSL and earlier OpenSSL versions also give `unavailable`. The C.1 comparison runs without OpenSSL.
 
@@ -128,6 +132,8 @@ cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example re
 Run the [peer comparison commands](#record-a-peer-comparison) with `files-node-rs` in place of `c1-rust-client`. Check the [eight stages](resource-server-sdk.md#compare-files-with-the-node-peer) with OpenSSL 3 or later and the Node.js version in [mise.toml](../mise.toml).
 
 CI checks [the transcript](../tools/check_resource_servers.py) for readiness and scenario outcomes. Rust assertions check each exchange. The checker prints each recognized line immediately and rejects missing, changed or extra lines. With `pipefail`, a failure in either program fails the command.
+
+Run the [matrix](interop.md) for all five comparisons. Use `jose` or `biscuit` for individual reports.
 
 Run the [JOSE comparison](jose-interop.md) with the Node.js version in [mise.toml](../mise.toml). Check the exit status and all twelve results for the two directions.
 
