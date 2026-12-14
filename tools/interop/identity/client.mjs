@@ -23,7 +23,7 @@ const pss = key => ({ key, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength 
 const fields = (object, ...names) => equal(Object.keys(object).sort(), names.sort());
 const opaque = s => typeof s === 'string' && /^[\w-]+$/.test(s);
 
-// Only constant stage names can reach stderr, even if a parser throws.
+// This client prints fixed stage names. Cargo and the AS report their own errors.
 class Failure extends Error {}
 function check(ok, stage) {
   if (!ok) throw new Failure(stage);
@@ -192,12 +192,12 @@ async function collect(exchange, { approved, denied }, pin) {
 
 async function run() {
   const server = spawn('cargo', ['run', '--quiet', '--locked', '--manifest-path',
-    'apps/delegation-demo/Cargo.toml', '--example', 'identity_peer']);
+    'apps/delegation-demo/Cargo.toml', '--example', 'identity_peer'],
+    { stdio: ['pipe', 'pipe', 'inherit'] });
   const done = new Promise(resolve => {
     server.once('error', () => resolve(false));
     server.once('close', code => resolve(code === 0));
   });
-  server.stderr.resume();
   const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
   const read = async () => {
     const line = await lines.next();
