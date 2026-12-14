@@ -42,6 +42,26 @@ fn push_policy_requires_the_registered_client_and_exact_selected_shape() {
     let mut subject = request.clone();
     subject.subject = Some(serde_json::from_value(identity::request()).unwrap());
     assert!(!acceptable_request(&subject, &registry, None));
+    for mode in ["user_code", "user_code_uri"] {
+        let mut device = subject.clone();
+        device.interact.as_mut().unwrap().start = serde_json::from_value(json!([mode])).unwrap();
+        assert!(acceptable_request(&device, &registry, None), "{mode}");
+
+        let mut anonymous = device.clone();
+        anonymous.subject = None;
+        assert!(
+            !acceptable_request(&anonymous, &registry, None),
+            "{mode} without a subject"
+        );
+
+        // Keep the code first so only the number of start modes disqualifies it.
+        device.interact.as_mut().unwrap().start =
+            serde_json::from_value(json!([mode, "redirect"])).unwrap();
+        assert!(
+            !acceptable_request(&device, &registry, None),
+            "{mode} plus redirect"
+        );
+    }
     assert!(!acceptable_request(&request, &Registry::default(), None));
     assert!(!acceptable_request(&request, &registry, Some(GrantId(1))));
     registry.bind(&registration, GrantId(1)).unwrap();

@@ -28,7 +28,7 @@ Refreshing `/api/status` only reads local client state. It never substitutes AS 
 
 ## Check delivery on a second origin
 
-The [HTTPS tests](../apps/delegation-demo/src/push_finish/https/tests.rs) start a separate callback listener on a temporary loopback port. A test connector trusts only that listener's certificate. The deployment transport still refuses the same HTTPS loopback destination. Both roles use the lab's own implementation.
+The [HTTPS tests](../apps/delegation-demo/src/push_finish/https/tests.rs) start a separate callback listener on a temporary loopback port. A test connector trusts only that listener's certificate. With an IP address in the URL, the deployment transport refuses the same HTTPS loopback destination. A separate test pins `callback.example` to the listener. Its certificate covers only that name, which the sender keeps for TLS and the HTTP authority. Both roles use the lab's own implementation.
 
 The tests compare the consent decision, the sender's delivery status and the client's receipt. One case drops the reply after receipt. The client can then continue even though the sender reports uncertainty. Another case changes the proposed destination while keeping the registration intact. No request leaves the sender.
 

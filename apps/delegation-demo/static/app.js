@@ -2,7 +2,8 @@
 const error = document.querySelector('#error');
 let identityExpiryTimer;
 let statusTimer;
-let waitingForStatus = false;
+let refreshState = 'idle';
+let renderedView = 0;
 let codeExpiryTimer;
 // One action runs at a time: the commands are locked until it settles, so two
 // starts can never race their session cookies. A status read, from a timer,
@@ -17,22 +18,44 @@ function scheduleStatus(apply) {
     if (mine === generation) refreshStatus(apply);
   }, 1000);
 }
-function refreshStatus(apply) {
+async function refreshStatus(apply) {
   // A newer refresh supersedes a countdown read that could restore an expired code.
   const mine = ++generation;
   const current = () => !busy && mine === generation;
-  const failed = message => {
+  const failed = (message, temporary) => {
     if (!current()) return;
     error.textContent = message;
-    // Retry a waiting view's status read, never the action that led here.
-    if (waitingForStatus) scheduleStatus(apply);
+    if (!temporary) refreshState = 'stopped';
+    if (refreshState === 'waiting') scheduleStatus(apply);
   };
-  fetch('/api/status', {credentials: 'same-origin'})
-    .then(r => r.json())
-    .then(view => {
-      if (view.error) failed(view.error);
-      else if (current()) apply(view);
-    }, e => failed(e.message));
+  let response;
+  try {
+    response = await fetch('/api/status', {credentials: 'same-origin'});
+  } catch (e) {
+    failed(e.message, true);
+    return;
+  }
+  let view;
+  try {
+    view = await response.json();
+  } catch (e) {
+    // A transfer can fail after the headers arrived. A malformed document
+    // is a different failure. A terminal HTTP status takes precedence.
+    if (response.status === 200 && e?.name === 'TypeError') {
+      failed(e.message, true);
+      return;
+    }
+  }
+  if (!current()) return;
+  if (response.status === 410) {
+    // Drop the lost grant even if this read was recovering a failed action.
+    render({state: 'new', events: []});
+    error.textContent = view?.error || 'Session missing or expired; start again';
+  } else if (response.status !== 200 || view?.error || typeof view?.state !== 'string') {
+    failed(view?.error || 'Could not read the session status.', response.status === 503);
+  } else {
+    apply(view);
+  }
 }
 function displayCode(code, uri) {
   document.querySelector('#device-code').hidden = !code;
@@ -42,6 +65,8 @@ function displayCode(code, uri) {
 function render(data) {
   if (data.error) { error.textContent = data.error; return; }
   error.textContent = '';
+  // Expiry callbacks belong to the displayed view, even across slow reads.
+  const mine = ++renderedView;
   if (identityExpiryTimer !== undefined) clearTimeout(identityExpiryTimer);
   if (statusTimer !== undefined) clearTimeout(statusTimer);
   const closed = data.state === 'grant_revoked' || data.state === 'code_closed';
@@ -74,8 +99,9 @@ function render(data) {
   if (codeExpiryTimer !== undefined) clearTimeout(codeExpiryTimer);
   if (codes && data.code_expires_in > 0) {
     codeExpiryTimer = setTimeout(() => {
+      if (mine !== renderedView) return;
       displayCode('', '');
-      refreshStatus(render);
+      if (refreshState !== 'stopped') refreshStatus(render);
     }, data.code_expires_in * 1000);
   }
   const wait = data.continuation_wait_seconds || 0;
@@ -98,11 +124,15 @@ function render(data) {
   const proof = data.proof && Object.hasOwn(PROOF_NAMES, data.proof.method) ? data.proof : null;
   document.querySelector('#proof').textContent = proof ? `${PROOF_NAMES[proof.method]}, ${Object.hasOwn(PROOF_ALGS, proof.alg) ? PROOF_ALGS[proof.alg] : 'Unknown'}` : 'None yet';
   if (push?.expired) for (const action of ['approve', 'deny']) document.querySelector(`[data-action="${action}"]`).disabled = true;
-  if (identityLive) identityExpiryTimer = setTimeout(() => { document.querySelector('#identity').textContent = 'The displayed assertion has expired. Refresh the status to verify again.'; }, data.identity.expires_at * 1000 - Date.now());
+  if (identityLive) identityExpiryTimer = setTimeout(() => {
+    if (mine !== renderedView) return;
+    document.querySelector('#identity').textContent = 'The displayed assertion has expired. Refresh the status to verify again.';
+  }, data.identity.expires_at * 1000 - Date.now());
   // This refreshes only this client's view. It never polls GNAP continuation.
-  waitingForStatus = data.state === 'starting' || (data.continuation_open && wait > 0)
+  const waiting = data.state === 'starting' || (data.continuation_open && wait > 0)
     || (push && !push.expired && (data.state === 'awaiting_push' || push.delivery === 'queued'));
-  if (waitingForStatus) scheduleStatus(render);
+  refreshState = waiting ? 'waiting' : 'idle';
+  if (waiting) scheduleStatus(render);
 }
 const actionButtons = [...document.querySelectorAll('[data-action]')];
 for (const button of actionButtons) button.addEventListener('click', async () => {
