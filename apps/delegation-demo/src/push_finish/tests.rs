@@ -404,7 +404,7 @@ async fn real_push_approves_denies_and_rejects_invalid_replayed_and_expired_call
 }
 
 /// Take the SDK's exact notification before the automatic sender runs.
-async fn hold_notification(app: &App, id: &str, action: &str) -> Notification {
+pub(super) async fn hold_notification(app: &App, id: &str, action: &str) -> Notification {
     let (reply, received) = tokio::sync::oneshot::channel();
     app.commands
         .send(WorkerCommand::Browser(Command {
