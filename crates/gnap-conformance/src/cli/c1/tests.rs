@@ -1,3 +1,5 @@
+mod secondary;
+
 use super::*;
 
 fn keys() -> &'static (Ps256Signer, Ps256Signer) {
@@ -1656,6 +1658,7 @@ fn the_approved_token_is_bound_and_expires() {
         });
     }
     let edits: &[fn(&mut HttpResponse)] = &[
+        |r| token(r, "value", json!("different")),
         |r| token(r, "expires_in", json!(0)),
         |r| token(r, "expires_in", json!(LIFETIME - 1)),
         |r| token(r, "expires_in", json!(LIFETIME + 1)),

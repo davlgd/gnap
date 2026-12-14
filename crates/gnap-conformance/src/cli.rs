@@ -6,7 +6,7 @@
 //! selection, documented one by one with the clause they rely on.
 
 mod c1;
-pub use c1::c1;
+pub use c1::{c1, c2};
 
 use crate::{Check, Status, discovery, probe};
 use gnap_client::{HttpRequest, HttpTransport};
@@ -25,11 +25,11 @@ pub enum Outcome {
     /// The observed behaviour departs from what the check expects.
     Failed,
     /// The check couldn't decide, for example because the exchange failed.
-    /// [`c1()`] also uses this outcome for steps it never reaches.
+    /// [`c1()`] and [`c2()`] also use this outcome for steps they never reach.
     Inconclusive,
     /// A prerequisite was missing and the check did not run.
     /// The `lifecycle` command uses this outcome for steps it never reaches.
-    /// [`c1()`] uses [`Self::Inconclusive`] for those steps.
+    /// [`c1()`] and [`c2()`] use [`Self::Inconclusive`] for those steps.
     Skipped,
     /// The check doesn't apply to this target or scenario.
     NotApplicable,
@@ -88,9 +88,9 @@ pub struct Report {
     pub tool: &'static str,
     /// The tool's version.
     pub version: &'static str,
-    /// The command that ran: `c1`, `discover`, `probe`, or `lifecycle`.
+    /// The command that ran: `c1`, `c2`, `discover`, `probe`, or `lifecycle`.
     pub command: &'static str,
-    /// An endpoint without credentials or `local-sdk-in-memory` for `c1`.
+    /// An endpoint without credentials or `local-sdk-in-memory` for `c1` and `c2`.
     pub target: String,
     /// The time the command started, in seconds since the Unix epoch.
     pub started: u64,

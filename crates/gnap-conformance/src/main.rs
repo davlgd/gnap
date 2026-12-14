@@ -1,6 +1,6 @@
 //! `gnap-conformance`: selected GNAP checks against a server, from a terminal.
 //!
-//! The C.1 command runs in memory. Network commands use this crate's
+//! The C.1 and C.2 commands run in memory. Network commands use this crate's
 //! bounded transport. The report goes to standard output as text or JSON.
 //! If a check fails, the command exits
 //! with 1. If none fails, it exits with 2 when any check is inconclusive or
@@ -15,9 +15,11 @@ use std::sync::Arc;
 const USAGE: &str = "\
 Usage: gnap-conformance <command> <grant-endpoint> [options]
        gnap-conformance c1 [--json]
+       gnap-conformance c2 [--json]
 
 Commands:
   c1         check Web redirection with local SDK roles, approval and denial (no network)
+  c2         check both Secondary Device starts and push with local SDK roles (no network)
   discover   send OPTIONS to the grant endpoint and check its discovery document (RFC 9635 §9)
   probe      send a malformed initial grant request and check the refusal (RFC 9635 §3.6)
   lifecycle  run one grant with a generated key: request, interaction by polling, token
@@ -175,14 +177,15 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
             Argument::Other => positional.push(argument),
         }
     }
-    if positional.first().is_some_and(|command| command == "c1") {
+    if let Some(command @ ("c1" | "c2")) = positional.first().map(String::as_str) {
         if positional.len() != 1 || local || options.is_some() {
-            return Err("c1 runs locally and accepts only --json".into());
+            return Err(format!("{command} runs locally and accepts only --json"));
         }
-        return print_report(&cli::c1(unix_time()), json);
+        let local_check = if command == "c1" { cli::c1 } else { cli::c2 };
+        return print_report(&local_check(unix_time()), json);
     }
     let [command, endpoint] = positional.as_slice() else {
-        return Err("use c1 without an endpoint or supply one grant endpoint for discover, probe or lifecycle".into());
+        return Err("use c1 or c2 without an endpoint or supply one grant endpoint for discover, probe or lifecycle".into());
     };
     let (method, check): (&'static str, Command) = match command.as_str() {
         "lifecycle" => return lifecycle(endpoint, &options.unwrap_or_default(), local, json),
