@@ -1,0 +1,219 @@
+"""Exercise the offline comparison on isolated copies of the real inputs."""
+
+import csv
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools import check_registry as registry
+
+
+class RegistryTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.csv = self.root / "registries"
+        self.sources = self.root / "conformance" / "sources"
+        self.original = registry.ROOT
+        shutil.copytree(self.original / "registries", self.csv)
+        shutil.copytree(self.original / "conformance" / "sources", self.sources)
+        self.lock = self.sources.parent / "sources.lock.json"
+        shutil.copyfile(self.original / "conformance" / self.lock.name, self.lock)
+        self.enterContext(patch.object(registry, "ROOT", self.root))
+        self.enterContext(patch.object(registry.generate_registry, "CSV_DIR", self.csv))
+
+    def pin_test_copy(self, source, doc):
+        doc.write(source, encoding="utf-8")
+        lock = json.loads(self.lock.read_text(encoding="utf-8"))
+        item = next(d for d in lock["documents"] if source.name == Path(d["path"]).name)
+        item["sha256"] = registry.ledger.digest(source.read_bytes())
+        self.lock.write_text(json.dumps(lock), encoding="utf-8")
+
+    def read(self, name):
+        with (self.csv / name).open(encoding="utf-8", newline="") as stream:
+            return list(csv.reader(stream))
+
+    def write(self, name, rows):
+        with (self.csv / name).open("w", encoding="utf-8", newline="") as stream:
+            csv.writer(stream).writerows(rows)
+
+    def test_inventory_and_order(self):
+        name = "gnap-error-codes.csv"
+        header, *rows = self.read(name)
+        self.write(name, [header, *reversed(rows)])
+        self.assertEqual(registry.check(), (23, 110))
+
+    def test_inventory_reports_missing_and_unexpected_files(self):
+        (self.csv / "gnap-error-codes.csv").rename(self.csv / "other.csv")
+        with self.assertRaisesRegex(ValueError, "missing .*gnap-error-codes.csv.*unexpected .*other.csv"):
+            registry.check()
+
+    def test_all_registries_use_exact_wire_names(self):
+        names = sorted(self.csv.glob("*.csv"))
+        self.assertEqual(len(names), 23)
+        for path in names:
+            with self.subTest(name=path.name):
+                rows = self.read(path.name)
+                rows[1][0] += " "
+                self.write(path.name, rows)
+                with self.assertRaisesRegex(ValueError, f"{path.name}:2: unexpected"):
+                    registry.check()
+                shutil.copyfile(self.original / "registries" / path.name, path)
+
+    def test_same_name_and_distinct_types_are_separate_records(self):
+        name = "gnap-key-proofing-methods.csv"
+        original = self.read(name)
+        self.assertEqual([row[:2] for row in original[1:3]], [["httpsig", "string"], ["httpsig", "object"]])
+        for rows in (original[:2] + original[3:], original[:2] + [original[1]] + original[3:]):
+            with self.subTest(rows=rows):
+                self.write(name, rows)
+                with self.assertRaisesRegex(ValueError, "missing .*'httpsig', 'object'.*RFC 9635 §10.16.2"):
+                    registry.check()
+
+    def test_duplicate_row_is_not_a_second_registration(self):
+        name = "gnap-key-formats.csv"
+        rows = self.read(name)
+        self.write(name, rows + [rows[1]])
+        with self.assertRaisesRegex(ValueError, "unexpected .*'jwk'"):
+            registry.check()
+
+    def test_type_stays_with_its_source_section(self):
+        name = "gnap-grant-request-parameters.csv"
+        rows = self.read(name)
+        rows[1][1], rows[2][1] = rows[2][1], rows[1][1]
+        self.write(name, rows)
+        with self.assertRaisesRegex(ValueError, "unexpected .*'access_token', 'array of objects'.*Section 2.1.1"):
+            registry.check()
+
+    def test_type_change_in_existing_registry_has_a_precise_cli_diagnostic(self):
+        name = "gnap-grant-request-parameters.csv"
+        rows = self.read(name)
+        self.assertEqual(rows[-1][:2], ["existing_access_token", "string"])
+        rows[-1][1] = "object"
+        self.write(name, rows)
+        script = self.root / "tools" / "check_registry.py"
+        script.parent.mkdir()
+        for module in (registry, registry.ledger, registry.fetch_registries, registry.generate_registry):
+            shutil.copyfile(module.__file__, script.parent / Path(module.__file__).name)
+        run = subprocess.run([sys.executable, "-B", str(script)], text=True, capture_output=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stdout, "")
+        self.assertIn(f"{name}:11: unexpected ('existing_access_token', 'object'", run.stderr)
+        self.assertIn("missing ('existing_access_token', 'string'", run.stderr)
+        self.assertIn("from RFC 9767 §5.2", run.stderr)
+
+    def test_exact_registry_type_even_when_prose_uses_a_different_order(self):
+        name = "gnap-resource-set-registration-request-parameters.csv"
+        rows = self.read(name)
+        self.assertEqual(rows[1][:2], ["access", "array of strings/objects"])
+        rows[1][1] = "array of objects/strings"  # RFC 9767 §3.4
+        self.write(name, rows)
+        with self.assertRaisesRegex(ValueError, "missing .*'array of strings/objects'.*RFC 9767 §5.6.2"):
+            registry.check()
+
+    def test_header_and_width_are_checked(self):
+        name = "gnap-client-instance-fields.csv"
+        original = self.read(name)
+        self.write(name, [["Name", "type", "Reference"], *original[1:]])
+        with self.assertRaisesRegex(ValueError, "expected header"):
+            registry.check()
+        self.write(name, [*original[:-1], original[-1] + [""]])
+        with self.assertRaisesRegex(ValueError, "unexpected .*'display'"):
+            registry.check()
+
+    def test_xml_supplies_both_the_table_and_the_additional_definition(self):
+        for number, path in [(9635, ".//table[@pn='table-1']/tbody/tr/td[2]"),
+                             (9767, ".//section[@pn='section-5.2']/dl/dd[2]")]:
+            with self.subTest(number=number):
+                source = self.sources / f"rfc{number}.xml"
+                doc = ET.parse(source)
+                doc.find(path).text = "new type"
+                self.pin_test_copy(source, doc)
+                with self.assertRaisesRegex(ValueError, f"missing .*'new type'.*RFC {number} §"):
+                    registry.check()
+                shutil.copyfile(self.original / "conformance" / "sources" / source.name, source)
+                shutil.copyfile(self.original / "conformance" / self.lock.name, self.lock)
+
+    def test_a_missing_xml_table_is_a_failure(self):
+        source = self.sources / "rfc9767.xml"
+        doc = ET.parse(source)
+        doc.find(".//table[@pn='table-7']").tag = "missing"
+        self.pin_test_copy(source, doc)
+        with self.assertRaisesRegex(ValueError, "RFC 9767 §5.9.2 Table 7: expected one"):
+            registry.check()
+
+    def test_digest_checked_before_parsing_either_document(self):
+        for name in ("rfc9635.xml", "rfc9767.xml"):
+            with self.subTest(name=name):
+                source = self.sources / name
+                source.write_text("invalid XML", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, f"Source hash mismatch: .*{name}"):
+                    registry.check()
+                shutil.copyfile(self.original / "conformance" / "sources" / name, source)
+
+    def test_only_the_two_iana_citation_styles_are_equivalent(self):
+        flags = "gnap-access-token-flags.csv"
+        tokens = "gnap-token-formats.csv"
+        rows = self.read(flags)
+        formats = self.read(tokens)
+        for bearer, durable, jwt in [
+            ("[RFC9635, Sections 2.1.1 and 3.2.1]", "[RFC9635, Section 3.2.1]", "[RFC7519]"),
+            ("[RFC 9635, Section 2.1.1, 3.2.1]", "[RFC 9635, Section 3.2.1]", "[RFC 7519]"),
+        ]:
+            rows[1][-1], rows[2][-1], formats[1][-1] = bearer, durable, jwt
+            self.write(flags, rows)
+            self.write(tokens, formats)
+            self.assertEqual(registry.check(), (23, 110))
+        for value in ("[RFC 9635, Section 2.1.1]", "[RFC 9635, Sections 2.1.1 and 3.2.1]",
+                      "[RFC 9635, Section 2.1.1, 3.2.2]", "[RFC  9635, Section 2.1.1, 3.2.1]"):
+            with self.subTest(value=value):
+                rows[1][-1] = value
+                self.write(flags, rows)
+                with self.assertRaisesRegex(ValueError, "missing .*'bearer'"):
+                    registry.check()
+
+    def test_fetcher_inventory_is_complete_and_unique(self):
+        fetch = registry.fetch_registries
+        items = fetch.REGISTRIES
+        for changed in (items[:-1], items + ["other"], items + items[:1]):
+            with self.subTest(changed=changed), patch.object(fetch, "REGISTRIES", changed):
+                with self.assertRaisesRegex(ValueError, "fetch_registries.REGISTRIES"):
+                    registry.check()
+
+    def test_generator_projection_is_independent_of_fetch_inventory(self):
+        gen = registry.generate_registry
+        values = gen.VALUE_REGISTRIES.copy()
+        fields = gen.FIELD_REGISTRIES.copy()
+        fields["gnap-key-formats"] = values.pop("gnap-key-formats")
+        with patch.object(gen, "VALUE_REGISTRIES", values), patch.object(gen, "FIELD_REGISTRIES", fields):
+            with self.assertRaisesRegex(ValueError, "enums: missing .*gnap-key-formats"):
+                registry.check()
+        with patch.object(gen, "FIELD_REGISTRIES", {}):
+            with self.assertRaisesRegex(ValueError, "field names: missing .*gnap-grant-request-parameters"):
+                registry.check()
+
+    def test_generator_cannot_drop_names(self):
+        with patch.object(registry.generate_registry, "entries", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "preserve distinct names"):
+                registry.check()
+
+    def test_public_identifiers_must_be_distinct(self):
+        fields = registry.generate_registry.FIELD_REGISTRIES
+        with patch.dict(fields, {"gnap-client-instance-fields": fields["gnap-grant-request-parameters"]}):
+            with self.assertRaisesRegex(ValueError, "Rust identifier GRANT_REQUEST_PARAMETERS shared by"):
+                registry.check()
+
+    def test_enum_variants_cannot_collide_with_each_other_or_the_fallback(self):
+        for collision in ("Same", "Unregistered"):
+            with self.subTest(collision=collision), patch.object(
+                    registry.generate_registry, "variant", return_value=collision):
+                with self.assertRaisesRegex(ValueError, f"maps to {collision}, already used"):
+                    registry.check()

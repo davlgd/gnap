@@ -320,6 +320,8 @@ jobs:
           persist-credentials: false
       - name: Install the registry formatter
         run: rustup toolchain install stable --profile minimal --component rustfmt
+      - name: Compare all vendored columns with the RFC tables
+        run: python3 -B tools/check_registry.py
       - name: Reproduce the vendored registry artifact
         run: |
           python3 tools/generate_registry.py
