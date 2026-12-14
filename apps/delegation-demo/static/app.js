@@ -73,7 +73,9 @@ function render(data) {
   if (identityExpiryTimer !== undefined) clearTimeout(identityExpiryTimer);
   if (statusTimer !== undefined) clearTimeout(statusTimer);
   const closed = data.state === 'grant_revoked' || data.state === 'code_closed';
-  const push = closed ? null : data.push_finish;
+  const continuationClosed = data.continuation_open === false;
+  const retired = continuationClosed && ['pending', 'awaiting_push'].includes(data.state);
+  const push = closed || (retired && !data.push_finish?.received) ? null : data.push_finish;
   document.querySelector('#push-finish').hidden = !push;
   document.querySelector('#push-status').textContent = !push ? '' : push.received
     ? `The client validated the HTTP callback. Sender delivery status: ${push.delivery}.`
@@ -82,7 +84,7 @@ function render(data) {
     : `Waiting for a valid callback. Sender delivery status: ${push.delivery}. An uncertain delivery does not undo consent or prove that the callback was lost.`;
   document.querySelector('#state').textContent = data.state || 'unknown';
   document.querySelector('#state').dataset.state = data.state || 'unknown';
-  document.querySelector('#identity-consent').hidden = closed || !data.identity_requested;
+  document.querySelector('#identity-consent').hidden = closed || retired || !data.identity_requested;
   const identityLive = data.identity?.status === 'verified' && data.identity.expires_at * 1000 > Date.now();
   document.querySelector('#identity').textContent = identityLive
     ? `Fictional identity ${['River', 'Sky'].includes(data.identity.owner) ? data.identity.owner + ' · ' : ''}${data.identity.subject}, stated by ${data.identity.issuer} through ${data.identity.as_endpoint}. Assertion expires at ${new Date(data.identity.expires_at * 1000).toISOString()}. Not a login or a resource token.`
@@ -110,7 +112,11 @@ function render(data) {
   const wait = data.continuation_wait_seconds || 0;
   const pollCode = !push && ((codes && data.state === 'pending') || data.state === 'code_expired');
   const continuable = data.continuation_open && (['ready', 'approved', 'revoked'].includes(data.state) || pollCode);
-  document.querySelector('[data-action="continue"]').textContent = continuable && wait > 0 ? `Continue in ${wait}s` : data.state === 'approved' ? 'Poll without reissuing tokens' : pollCode ? 'Poll for the owner’s decision' : 'Continue after callback';
+  document.querySelector('[data-action="continue"]').textContent =
+    continuationClosed ? 'Continuation closed'
+    : continuable && wait > 0 ? `Continue in ${wait}s`
+    : data.state === 'approved' ? 'Poll without reissuing tokens'
+    : pollCode ? 'Poll for the owner’s decision' : 'Continue after callback';
   const changeable = ['approved', 'revoked'].includes(data.state) && data.continuation_open && wait === 0;
   // Cancellation also applies before approval; unlike changing rights, it only needs live continuation and an elapsed wait.
   const lot = data.mode === 'multiple';
@@ -120,12 +126,6 @@ function render(data) {
   const complete = lot ? has('documents') && has('reports') && (data.rights || []).includes('synthetic-archive:read') : (data.rights || []).includes('synthetic-archive:read');
   const startable = !['starting', 'failed'].includes(data.state);
   const canDecide = data.continuation_open && data.state === 'pending' && !codes;
-  if (data.state === 'code_closed' || (data.state === 'pending' && !data.continuation_open)) {
-    document.querySelector('[data-action="continue"]').textContent = 'Continuation closed';
-    document.querySelector('#identity-consent').hidden = true;
-    document.querySelector('#push-finish').hidden = true;
-    document.querySelector('#push-status').textContent = '';
-  }
   const enabled = {start: startable, 'start-identity': startable, 'start-multiple': startable, 'start-code': startable, approve: canDecide, 'approve-reports': canDecide && lot && (data.requested_tokens || []).some(t => t.label === 'reports'), deny: canDecide, continue: continuable && wait === 0, read: documents, 'read-archive': documents, 'read-metadata': documents, 'read-reports': reports, rotate: documents, revoke: documents, 'rotate-reports': reports, 'revoke-reports': reports, 'revoke-grant': data.continuation_open && wait === 0, downscope: changeable && (lot ? (reports || (data.rights || []).includes('synthetic-archive:read')) : (data.rights || []).length > 1), expand: changeable && !complete, 'check-retired':data.retired_token_present};
   for (const button of document.querySelectorAll('[data-action]')) button.disabled = !enabled[button.dataset.action];
   document.querySelector('[data-action="start-push"]').disabled = !startable;
@@ -139,8 +139,10 @@ function render(data) {
     document.querySelector('#identity').textContent = 'The displayed assertion has expired. Refresh the status to verify again.';
   }, data.identity.expires_at * 1000 - Date.now());
   // This refreshes only this client's view. It never polls GNAP continuation.
+  const awaitingCallback = data.continuation_open && (data.state === 'awaiting_push'
+    || (data.state === 'pending' && push?.delivery === 'waiting_for_consent'));
   const waiting = data.state === 'starting' || (data.continuation_open && wait > 0)
-    || (push && !push.expired && (data.state === 'awaiting_push' || push.delivery === 'queued'));
+    || (push && !push.expired && (awaitingCallback || push.delivery === 'queued'));
   refreshState = waiting ? 'waiting' : 'idle';
   if (waiting) scheduleStatus();
 }
