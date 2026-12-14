@@ -1,12 +1,14 @@
 //! Run with cargo run --locked --example resource_servers from the lab.
 mod authority;
+mod discovery;
 mod process;
+mod registration;
 mod resource;
 mod wire;
 
 use process::Cluster;
 use serde::{Deserialize, Serialize};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -17,6 +19,14 @@ enum Role {
     Metadata,
 }
 impl Role {
+    fn right(self) -> &'static str {
+        match self {
+            Self::Files => "documents:read",
+            Self::Metadata => "metadata:read",
+            Self::As => unreachable!("no AS resource"),
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::As => "as",
@@ -36,6 +46,7 @@ struct Endpoint {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Network {
+    fixture: discovery::Fixture,
     authority: Endpoint,
     files: Endpoint,
     metadata: Endpoint,
@@ -50,11 +61,21 @@ impl Network {
     }
 }
 
+// Logical protocol time is independent of TLS and process deadlines.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Settings {
+    instant: u64,
+    files_offline: bool,
+}
+static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
+    instant: 1000,
+    files_offline: false,
+});
+fn settings() -> Settings {
+    *SETTINGS.lock().unwrap()
+}
 fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
+    settings().instant
 }
 
 fn check(peer: &Endpoint) -> Result<()> {
@@ -81,7 +102,12 @@ fn scenarios() -> Result<()> {
     if refusal.status != 400 || refusal.body != b"invalid_resource_server" {
         return Err("expected RS identity refusal");
     }
+    let registration = mismatch.peers.files.post("/register")?;
+    if registration.status != 400 || registration.body != b"invalid_resource_server" {
+        return Err("expected registration identity refusal");
+    }
     check(&mismatch.peers.metadata)?;
+    mismatch.peers.metadata.register("/register")?;
     mismatch.shutdown()?;
     println!("PASS RS1 refused under another key, RS2 accepted by the same AS");
 
@@ -108,13 +134,19 @@ fn scenarios() -> Result<()> {
         return Err("expected a connection failure");
     }
     for rs in [&cluster.peers.files, &cluster.peers.metadata] {
-        if rs.get("/check")?.status != 503 {
+        for path in ["/check", "/unknown"] {
+            if rs.post(path)?.status != 404 {
+                return Err("unknown POST depends on discovery");
+            }
+        }
+        if rs.get("/check")?.status != 503 || rs.post("/register")?.status != 503 {
             return Err("unavailable AS expected");
         }
     }
     cluster.shutdown()?;
     println!("PASS certificate isolation, failed startup, unavailable AS and shutdown");
-    Ok(())
+    discovery::scenarios()?;
+    registration::scenarios()
 }
 
 fn main() -> Result<()> {

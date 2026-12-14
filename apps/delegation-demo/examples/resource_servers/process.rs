@@ -1,6 +1,7 @@
-//! Children publish only their public identity on a private pipe. The parent
-//! provisions peers before serving any request and owns each process handle.
-use super::{Endpoint, Network, Result, Role, authority, resource, wire};
+//! Children announce their public identity on a private pipe and acknowledge
+//! clock and policy updates. The parent provisions peers before serving any
+//! request and owns each process handle.
+use super::{Endpoint, Network, Result, Role, SETTINGS, Settings, authority, resource, wire};
 use gnap_crypto::Ed25519Signer;
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -58,18 +59,34 @@ pub fn worker(role: Role) -> Result<()> {
     }
     // Losing the supervisor also closes this pipe.
     thread::spawn(|| {
-        let mut byte = [0];
-        let _ = std::io::stdin().read(&mut byte);
+        // The supervisor waits for each acknowledgement before writing again.
+        while let Ok(next) = receive::<Settings>(std::io::stdin()) {
+            *SETTINGS.lock().unwrap() = next;
+            if send(std::io::stdout(), &next).is_err() {
+                break;
+            }
+        }
         std::process::exit(0);
     });
     match role {
         Role::As => {
             let server = authority::Server::new(&peers);
-            wire::serve(socket, tls, &own, |req| server.handle(req))
+            wire::serve(socket, tls, &own, |req| {
+                let drop_reply = peers.fixture == super::discovery::Fixture::DropReply
+                    && req.method == "POST"
+                    && req.header_value("signature").is_some()
+                    && (req.url == own.url("/introspect") || req.url == own.url("/resources"));
+                let response = server.handle(req);
+                if drop_reply && response.status == 200 {
+                    // Hyper closes the connection without sending a response.
+                    return Err("simulated reply loss");
+                }
+                Ok(response)
+            })
         }
         Role::Files | Role::Metadata => {
             let rs = resource::Service::new(&peers, role, signer);
-            wire::serve(socket, tls, &own, |req| rs.handle(req))
+            wire::serve(socket, tls, &own, |req| Ok(rs.handle(req)))
         }
     }
 }
@@ -77,6 +94,7 @@ pub fn worker(role: Role) -> Result<()> {
 struct Process {
     child: Child,
     public: Endpoint,
+    replies: mpsc::Receiver<Settings>,
 }
 
 fn stop(child: &mut Child) -> Result<()> {
@@ -111,13 +129,23 @@ impl Process {
             .stdout(Stdio::piped())
             .spawn()
             .map_err(|_| "child spawn")?;
-        let output = child.stdout.take().expect("piped output");
+        let mut output = child.stdout.take().expect("piped output");
         let (send, recv) = mpsc::channel();
+        let (ack, replies) = mpsc::channel();
         thread::spawn(move || {
-            let _ = send.send(receive::<Endpoint>(output));
+            let _ = send.send(receive::<Endpoint>(&mut output));
+            while let Ok(state) = receive::<Settings>(&mut output) {
+                if ack.send(state).is_err() {
+                    break;
+                }
+            }
         });
         match recv.recv_timeout(STARTUP) {
-            Ok(Ok(public)) if public.role == role => Ok(Self { child, public }),
+            Ok(Ok(public)) if public.role == role => Ok(Self {
+                child,
+                public,
+                replies,
+            }),
             _ => {
                 let _ = stop(&mut child);
                 Err("child failed before startup")
@@ -148,6 +176,7 @@ impl Cluster {
         let mut files = Process::start(Role::Files)?;
         let mut metadata = Process::start(Role::Metadata)?;
         let peers = Network {
+            fixture: super::discovery::Fixture::Standard,
             authority: authority.public.clone(),
             files: files.public.clone(),
             metadata: metadata.public.clone(),
@@ -168,12 +197,27 @@ impl Cluster {
         authority.provision(&trusted)?;
         files.provision(&peers)?;
         metadata.provision(&peers)?;
-        Ok(Self {
+        let mut cluster = Self {
             peers,
             authority,
             files,
             metadata,
-        })
+        };
+        cluster.configure(|s| s.files_offline = false)?;
+        Ok(cluster)
+    }
+
+    pub fn configure(&mut self, change: impl FnOnce(&mut Settings)) -> Result<()> {
+        let mut state = super::settings();
+        change(&mut state);
+        for p in [&mut self.authority, &mut self.files, &mut self.metadata] {
+            send(p.child.stdin.as_mut().ok_or("closed pipe")?, &state)?;
+            if p.replies.recv_timeout(STARTUP) != Ok(state) {
+                return Err("settings not acknowledged");
+            }
+        }
+        *SETTINGS.lock().unwrap() = state;
+        Ok(())
     }
 
     pub fn stop_authority(&mut self) -> Result<()> {

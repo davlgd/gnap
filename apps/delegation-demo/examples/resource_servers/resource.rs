@@ -20,13 +20,32 @@ impl<'a> Service<'a> {
     }
 
     pub fn handle(&self, request: HttpRequest) -> HttpResponse {
-        if request.method != "GET" || request.url != self.peers.endpoint(self.role).url("/check") {
+        let own = self.peers.endpoint(self.role);
+        if request.method == "POST"
+            && let Some(path) = request.url.strip_prefix(&own.origin())
+        {
+            return super::registration::register(
+                &self.peers.authority,
+                self.role,
+                &self.signer,
+                path,
+            );
+        }
+        if request.method != "GET" || request.url != own.url("/check") {
             return reply(404, b"");
         }
+        let a = &self.peers.authority;
+        let profile = match a.rs_profile() {
+            Ok(p) => p,
+            Err(reason) => return super::wire::upstream_failure(reason),
+        };
         // The AS authenticates the RS before answering about this absent value.
         let body = json!({"resource_server":self.role.name(),"access_token":"synthetic-absent","proof":"httpsig"});
-        let req = HttpRequest::new("POST", self.peers.authority.url("/introspect"))
-            .json_body(serde_json::to_vec(&body).unwrap());
+        let req = HttpRequest::new(
+            "POST",
+            profile.introspection_endpoint.expect("validated endpoint"),
+        )
+        .json_body(serde_json::to_vec(&body).unwrap());
         let signed = sign_request(req, &self.signer, None, now()).expect("sign introspection");
         match self.peers.authority.send(signed) {
             Ok(r)
@@ -46,7 +65,7 @@ impl<'a> Service<'a> {
                 reply(400, b"invalid_resource_server")
             }
             Ok(_) => reply(502, b""),
-            Err(_) => reply(503, b""),
+            Err(reason) => super::wire::upstream_failure(reason),
         }
     }
 }

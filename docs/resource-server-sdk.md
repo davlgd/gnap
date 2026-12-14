@@ -77,11 +77,15 @@ cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example res
 
 The supervisor starts an AS and two resource servers, Files (RS1) and Metadata (RS2). Each binds its own ephemeral HTTPS port on IPv4 loopback and generates its own keys. The supervisor distributes public identities through private pipes and checks each role over HTTPS. Only the AS holds grant storage.
 
-The initial `/check` route tests the link from each RS to the AS. It signs the introspection request directly with `gnap-client`. This route skips discovery and doesn't use `gnap-rs` or verify a client's proof. To protect a resource, use `Authorizer` as described above.
+The initial `/check` route tests the link from each RS to the AS. It signs the introspection request directly with `gnap-client`. It checks the RS discovery document but doesn't use `gnap-rs` or verify a client's proof. To protect a resource, use `Authorizer` as described above.
 
 Each RS signs an introspection request for an absent synthetic token. The AS authenticates the RS and returns `active: false`. In a separate set of processes, changing only the public key for Files produces `invalid_resource_server`. Metadata still succeeds. The supervisor tests a certificate mismatch, a failed replacement and AS loss, then waits for its children to exit.
 
-The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. The inactive response establishes neither a successful resource read nor interoperability with an independent server.
+The [discovery checks](../apps/delegation-demo/examples/resource_servers/discovery.rs) compare client OPTIONS with the RS document at `/.well-known/gnap-as-rs`. Both name the grant endpoint and support HTTP signatures. The client follows a redirect to a pending interaction. Each RS checks the introspection and registration addresses against its configuration. A conflicting address or incompatible profile stops the exchange before any protected request.
+
+With [registration](../apps/delegation-demo/examples/resource_servers/registration.rs) enabled, Files registers `documents:read` and Metadata registers `metadata:read`. The test transport hides the first successful response from each caller. Signing the same request again with a fresh proof returns the same reference for that owner. The AS refuses a named token format, an attempt by Metadata to register the right of Files and a simulated loss of introspection eligibility for Files. After simulated consent, an unknown reference is refused and both original references yield exactly their registered rights.
+
+The supervisor advances a logical clock by the requested wait before continuation. TLS and process deadlines still use real time. The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. The inactive response establishes neither a successful resource read nor interoperability with an independent server.
 
 ## What it doesn't do
 
