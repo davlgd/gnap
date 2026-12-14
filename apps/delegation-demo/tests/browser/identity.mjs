@@ -103,7 +103,7 @@ async function refused(session, url, reason, expected = 'awaiting_callback') {
   await beforeContinuation(session, expected);
 }
 
-async function complete(session, allowed, origin) {
+async function signedContinuation(session, allowed, origin) {
   const { page } = session;
   const expected = allowed ? 'approved' : 'denied';
   stage = 'signed continuation for ' + expected;
@@ -124,6 +124,11 @@ async function complete(session, allowed, origin) {
   const { body, status } = attempts[1].outcome;
   check(has(body, 'subject') === allowed && has(body, 'access_token') === allowed, 'consent controls release');
   const label = await page.locator('#identity').innerText();
+  return { view, label, status, body };
+}
+
+async function complete(session, allowed, origin) {
+  const { view, label, status, body } = await signedContinuation(session, allowed, origin);
   if (allowed) {
     check(status === 200 && view.identity.status === 'verified'
       && view.identity.issuer === origin && view.identity.as_endpoint === origin + '/gnap'
@@ -172,8 +177,18 @@ try {
   stage = 'starting browser';
   // The exception applies only to this run's generated public key.
   browser = await chromium.launch({ args: ['--ignore-certificate-errors-spki-list=' + pin] });
-  await run(browser, 'https://' + loopback + ':' + port);
-  console.log('approved and denied');
+  const origin = 'https://' + loopback + ':' + port;
+  if (process.argv[3] === 'secondary-device') {
+    const { secondaryDevice } = await import('./secondary-device.mjs');
+    await secondaryDevice(browser, origin, {
+      check, button, state, beforeContinuation, signedContinuation,
+      step: name => { stage = name; },
+    });
+    console.log('both code starts approved and denied');
+  } else {
+    await run(browser, origin);
+    console.log('approved and denied');
+  }
 } catch {
   console.error('Browser check failed during ' + stage);
   process.exitCode = 1;
