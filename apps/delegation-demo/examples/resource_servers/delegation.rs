@@ -114,6 +114,7 @@ pub enum Action {
     Excessive(TokenValue),
     SecondHop,
     Child(usize),
+    OtherKey,
     WrongAudience,
     RotateChild,
     DeleteChild,
@@ -269,12 +270,25 @@ impl Driver {
                 Ok(Report::Checked(r.status))
             }
             Inspect => Ok(Report::Binding(child(0)?.value)),
-            Child(_) | WrongAudience => {
+            Child(_) | OtherKey | WrongAudience => {
                 let (rs, index) = match action {
                     Child(i) => (&p.metadata, i),
+                    OtherKey => (&p.metadata, 0),
                     _ => (&p.files, 0),
                 };
-                let r = rs.send(rs.signed(self.key.as_ref(), &child(index)?.value)?)?;
+                let alternate;
+                let signer = if matches!(action, OtherKey) {
+                    // Keep the identifier fixed while varying only the key.
+                    alternate = Ed25519Signer::generate(role.name()).map_err(|_| "test key")?;
+                    let public = alternate.public_jwk().map_err(|_| "test public key")?;
+                    if public["kid"] != p.files.jwk["kid"] || public["x"] == p.files.jwk["x"] {
+                        return Err("expected distinct keys with the same identifier");
+                    }
+                    &alternate
+                } else {
+                    self.key.as_ref()
+                };
+                let r = rs.send(rs.signed(signer, &child(index)?.value)?)?;
                 if r.body
                     != if r.status == 200 {
                         rs.role.name().as_bytes()
@@ -430,6 +444,8 @@ pub fn scenarios() -> Result<()> {
     let rs = &c.peers.metadata;
     c.peers
         .expect(rs, rs.signed(&key, &value)?, 401, Answer::Active)?;
+    c.derived_read(OtherKey, 401, Answer::Active)?;
+    c.derived_read(Child(0), 200, Answer::Active)?;
     c.exercise_status(SecondHop, 400)?;
     c.counters([3, 1, 1, 1, 0])?;
     c.configure(|s| s.instant += MAX_CHILD - 1)?;
