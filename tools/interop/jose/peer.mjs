@@ -60,7 +60,7 @@ function verifyRust({ alg, method, previous, replacement, ordinary, rotation, si
   const fields = { alg, htm: 'POST', uri, created: NOW, ath: encode(digest(token)) };
   const seen = new Set();
 
-  function accept(wire, rotate, { changes, content = expected, wrongKey } = {}) {
+  function accept(wire, rotate, { changes, innerChanges, content = expected, wrongKey } = {}) {
     const attached = method === 'jws';
     check(attached ? wire.detached === null : wire.body === expected, 'placement');
     const compact = attached ? wire.body : wire.detached;
@@ -70,7 +70,7 @@ function verifyRust({ alg, method, previous, replacement, ordinary, rotation, si
     const other = rotate ? previous : replacement;
     let bytes = readProof(compact, wrongKey === 'outer' ? other : key, outer, ids);
     if (rotate) {
-      const inner = { ...fields, kid: previous.kid, typ: 'gnap-binding-rotation-' + method };
+      const inner = { ...fields, ...innerChanges, kid: previous.kid, typ: 'gnap-binding-rotation-' + method };
       check(bytes.length > SHA256_BYTES && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(bytes.toString()), 'compact');
       bytes = readProof(bytes.toString(), wrongKey === 'inner' ? replacement : previous, inner, ids);
     }
@@ -95,7 +95,9 @@ function verifyRust({ alg, method, previous, replacement, ordinary, rotation, si
       { uri: uri.replace('%2F', '%2f') }, { htm: 'PUT' }, { ath: encode(digest(token + 'x')) },
       { created: NOW + 1 },
     ]) {
-      refuse(Object.keys(changes)[0], () => accept(wire, rotate, { changes }));
+      const field = Object.keys(changes)[0];
+      refuse(field, () => accept(wire, rotate, { changes }));
+      if (rotate) refuse(field, () => accept(wire, true, { innerChanges: changes }));
     }
     refuse('signature', () => accept(wire, rotate, { wrongKey: 'outer' }));
     if (rotate) refuse('signature', () => accept(wire, rotate, { wrongKey: 'inner' }));
@@ -118,11 +120,11 @@ function generate(alg, kid) {
   return { jwk: sorted, privateKey };
 }
 
-function compact(key, typ, target, bytes, access) {
+function compact(key, typ, target, bytes, access, changes = {}) {
   const { alg, kid } = key.jwk;
   const fields = { typ, alg, kid, htm: 'POST', uri: target, created: NOW };
   if (access) fields.ath = encode(digest(access));
-  const input = encode(JSON.stringify(fields)) + '.' + encode(bytes);
+  const input = encode(JSON.stringify({ ...fields, ...changes })) + '.' + encode(bytes);
   return input + '.' + encode(sign(hash(alg), Buffer.from(input), options(key.privateKey)));
 }
 
@@ -151,7 +153,8 @@ async function run() {
   const { target, access } = await read();
   const body = binding(method, next.jwk);
   const ordinary = (key, bytes) => compact(key, typ, target, bytes, access);
-  const inner = content => compact(old, 'gnap-binding-rotation-' + method, target, payload(method, content), access);
+  const inner = (content, changes) => compact(old, 'gnap-binding-rotation-' + method,
+    target, payload(method, content), access, changes);
   const wrap = proof => ordinary(next, proof);
   const linked = inner(body);
   const changed = body.trimEnd();
@@ -164,6 +167,11 @@ async function run() {
     replacementOnly: place(body, ordinary(next, payload(method, body))),
     switched: place(mismatch, wrap(inner(mismatch))),
     changed: method === 'jws' ? place(changed, wrap(parts.join('.'))) : place(changed, wrap(linked)),
+    // Only the inner header differs. The replacement key signs each complete proof.
+    innerHeaders: [
+      { uri: target + '?extra=1' }, { htm: 'PUT' },
+      { ath: encode(digest(access + 'x')) }, { created: NOW + 1 },
+    ].map(fields => place(body, wrap(inner(body, fields)))),
     rotation: place(body, wrap(linked)),
   }));
   lines.close();

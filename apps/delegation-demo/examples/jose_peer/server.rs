@@ -61,6 +61,7 @@ struct Changes {
     replacement_only: Wire,
     switched: Wire,
     changed: Wire,
+    inner_headers: [Wire; 4],
     rotation: Wire,
 }
 
@@ -99,6 +100,7 @@ fn check_proofs(
     singles: [&HttpRequest; 2],
     rotation: &HttpRequest,
     changed: &HttpRequest,
+    inner_headers: [HttpRequest; 4],
 ) {
     let previous = checked(PublicKey::for_jws(keys.0), "previous key");
     let replacement = checked(PublicKey::for_jws(keys.1), "replacement key");
@@ -158,6 +160,13 @@ fn check_proofs(
             matches!(result, Err(VerifyError::Rejected(s)) if s.contains("signature doesn't verify")),
             "expected {layer} signature refusal"
         );
+        assert!(cache.is_empty());
+    }
+    for (wire, field) in inner_headers
+        .iter()
+        .zip(["JWS uri", "JWS htm", "JWS ath", "JWS created"])
+    {
+        reject(signed(wire), field);
         assert!(cache.is_empty());
     }
     let other_uri = format!("{}?extra=1", rotation.url);
@@ -250,6 +259,7 @@ pub(super) fn exercise(
         [&previous_only, &replacement_only],
         &rotation,
         &changed,
+        changes.inner_headers.map(request),
     );
 
     let snapshot = |value: &str| {
