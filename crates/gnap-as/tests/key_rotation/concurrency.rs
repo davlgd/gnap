@@ -59,6 +59,82 @@ impl RotationNonceStore for PausedKeyChange {
     }
 }
 
+fn paused(
+    server: &Server,
+    entered: mpsc::SyncSender<gnap_types::token::TokenValue>,
+    resume: mpsc::Receiver<()>,
+) -> AuthorizationServer<Approve, Keys, PausedKeyChange, Counted> {
+    AuthorizationServer::new(
+        Approve {
+            key_rotation: true,
+            value_rotation: true,
+        },
+        Keys,
+        PausedKeyChange {
+            base: Arc::clone(server.storage()),
+            entered,
+            resume: Mutex::new(resume),
+        },
+        // Separate deterministic credentials, disjoint from the initial grant.
+        Counted(Cell::new(1_000)),
+        Endpoints {
+            grant: GRANT.into(),
+            continuation: "https://as.example/continue".into(),
+            interaction: "https://as.example/interact".into(),
+            token_management: "https://as.example/manage".into(),
+        },
+    )
+    .with_key_rotation(true)
+}
+
+#[test]
+fn a_failed_key_change_write_preserves_the_original_binding_and_sibling() {
+    let server = server(true, true);
+    let tokens = grant(&server);
+    assert_eq!(tokens.len(), 2);
+    assert_ne!(tokens[0].value, tokens[1].value);
+    let before = snapshot(&server, &tokens[0]);
+    assert_eq!(before.aggregate.tokens.len(), 2);
+    let request = || rotate_request(&tokens[0], &presented(new_key()), None);
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+    let (resume_tx, resume_rx) = mpsc::sync_channel(1);
+    let waiting = paused(&server, entered_tx, resume_rx);
+    // Disconnect before the call so compare_exchange returns Unavailable.
+    drop(resume_tx);
+    let refused = waiting.handle(&request(), NOW + 1);
+    let candidate = entered_rx
+        .try_recv()
+        .expect("key change reached compare_exchange");
+    assert_eq!(refused.status, 503);
+    assert!(refused.has_no_store());
+    assert_eq!(refused.body, Vec::<u8>::new());
+    for (index, token) in tokens.iter().enumerate() {
+        assert_eq!(
+            server
+                .storage()
+                .lookup(GrantSelector::AccessToken(token.value.as_str()))
+                .unwrap()
+                .map(|saved| saved.id),
+            Some(before.id),
+            "access token index {index}"
+        );
+    }
+    unchanged(&server, &tokens[0], &before);
+    assert!(
+        server
+            .storage()
+            .lookup(GrantSelector::AccessToken(candidate.as_str()))
+            .unwrap()
+            .is_none()
+    );
+
+    let rotated = single(&server.handle(&request(), NOW + 1));
+    assert_eq!(
+        rotated.key,
+        Some(Key::ByValue(Box::new(presented(new_key()))))
+    );
+}
+
 #[test]
 fn a_proven_key_change_cannot_restore_a_concurrently_revoked_token() {
     let server = server(true, true);
@@ -88,27 +164,7 @@ fn a_proven_key_change_cannot_restore_a_concurrently_revoked_token() {
     .unwrap();
     let (entered_tx, entered_rx) = mpsc::sync_channel(1);
     let (resume_tx, resume_rx) = mpsc::sync_channel(1);
-    let waiting = AuthorizationServer::new(
-        Approve {
-            key_rotation: true,
-            value_rotation: true,
-        },
-        Keys,
-        PausedKeyChange {
-            base: Arc::clone(server.storage()),
-            entered: entered_tx,
-            resume: Mutex::new(resume_rx),
-        },
-        // Separate deterministic credentials, disjoint from the initial grant.
-        Counted(Cell::new(1_000)),
-        Endpoints {
-            grant: GRANT.into(),
-            continuation: "https://as.example/continue".into(),
-            interaction: "https://as.example/interact".into(),
-            token_management: "https://as.example/manage".into(),
-        },
-    )
-    .with_key_rotation(true);
+    let waiting = paused(&server, entered_tx, resume_rx);
     let (entered, released, deletion, rotation) = std::thread::scope(|scope| {
         let pending = scope.spawn(move || waiting.handle(&request, NOW + 1));
         let entered = entered_rx.recv_timeout(WAIT);
