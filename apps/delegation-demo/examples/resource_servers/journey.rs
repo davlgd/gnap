@@ -90,16 +90,25 @@ fn first(c: &mut Cluster, key: &Ed25519Signer, detailed: bool) -> Result<()> {
         let metadata = &c.peers.metadata;
         metadata.register("/register")?;
         let posts = a.posts()?;
-        let unsupported = metadata.send(HttpRequest::new("PUT", metadata.resource()))?;
-        if unsupported.status != 404
-            || !unsupported.body.is_empty()
-            || unsupported
-                .header_values("www-authenticate")
-                .next()
-                .is_some()
-            || a.posts()? != posts
-        {
-            return Err("unexpected Metadata write route");
+        let unsigned = HttpRequest::new("PUT", metadata.resource());
+        let absent =
+            gnap_types::token::TokenValue::new("synthetic-absent").map_err(|_| "test value")?;
+        let signed = sign_request(unsigned.clone(), key, Some(&absent), now())
+            .map_err(|_| "Metadata write proof")?;
+        for request in [signed, unsigned] {
+            let unsupported = metadata.send(request)?;
+            if a.posts()? != posts {
+                return Err("unsupported write reached the AS");
+            }
+            if unsupported.status != 404
+                || !unsupported.body.is_empty()
+                || unsupported
+                    .header_values("www-authenticate")
+                    .next()
+                    .is_some()
+            {
+                return Err("unexpected Metadata write route");
+            }
         }
         for (method, peer) in [("PUT", &files), ("GET", metadata)] {
             let r = peer.send(HttpRequest::new(method, peer.resource()))?;
