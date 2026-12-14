@@ -142,6 +142,13 @@ pub fn scenarios() -> Result<()> {
     use Answer::*;
     let mut cluster = Cluster::start(|_| {})?;
     let key = Ed25519Signer::generate("reader").map_err(|_| "client key")?;
+    let metadata = cluster.peers.metadata.register("/register")?;
+    let metadata_grant = cluster.consent(&key, &metadata, Role::Metadata)?;
+    let metadata_value = &metadata_grant
+        .session
+        .usable_tokens(now())
+        .ok_or("no metadata access")?[0]
+        .value;
     let reference = cluster.peers.files.register("/register")?;
     let grant = cluster.consent(&key, &reference, Role::Files)?;
     let token = grant.session.usable_tokens(now()).ok_or("no access")?[0].clone();
@@ -155,6 +162,13 @@ pub fn scenarios() -> Result<()> {
     p.expect(&rs, read()?, 200, Active)?;
     let other = Ed25519Signer::generate("reader").map_err(|_| "second client key")?;
     p.expect(&rs, rs.signed(&other, value)?, 401, Active)?;
+    p.expect(
+        &p.metadata,
+        p.metadata.signed(&key, metadata_value)?,
+        200,
+        Active,
+    )?;
+    p.expect(&rs, rs.signed(&key, metadata_value)?, 401, Inactive)?;
     p.expect(&p.metadata, p.metadata.signed(&key, value)?, 401, Inactive)?;
     let mut another_target = p.metadata.signed(&key, value)?;
     another_target.url = rs.resource();

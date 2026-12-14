@@ -58,7 +58,13 @@ impl<'a> Service<'a> {
             Ok(_) if request.method == "GET" => reply(200, self.role.name().as_bytes()),
             Ok(_) => reply(204, b""),
             Err(AuthorizationError::Unavailable) => reply(503, b""),
-            Err(AuthorizationError::Denied) if insufficient.get() => reply(403, b""),
+            Err(AuthorizationError::Denied)
+                if insufficient.get()
+                    || (request.method == "PUT"
+                        && request.header_value("authorization").is_some()) =>
+            {
+                reply(403, b"")
+            }
             Err(AuthorizationError::Denied) => {
                 let detailed = super::settings().detailed
                     && self.role == Role::Files

@@ -109,11 +109,14 @@ impl IntrospectionPolicy for Server<'_> {
         &self,
         rs: &ResourceServer,
         record: &TokenRecord,
-        _: Option<&[AccessItem]>,
+        requested: Option<&[AccessItem]>,
     ) -> IntrospectionDecision {
         let Some(access) = record.token.access.as_ref() else {
             return IntrospectionDecision::Inactive;
         };
+        if requested.is_some_and(|rights| rights.iter().any(|right| !access.contains(right))) {
+            return IntrospectionDecision::Inactive;
+        }
         if ![Role::Files, Role::Metadata].iter().any(|role| {
             rs.as_reference() == Some(role.name())
                 && access == &[AccessItem::Reference(role.right().into())]
