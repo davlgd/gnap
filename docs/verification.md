@@ -41,6 +41,10 @@ cargo run -p gnap-crypto --example sign --locked
 echo '{"client":"example-client"}' | cargo run -p gnap-types --example lint --locked -- request
 ```
 
+### Secondary Device in memory
+
+Run [the local C.2 scenario](../crates/gnap-conformance/README.md#exercise-secondary-device-locally). Expect 72 distinct results across two starts, two decisions and two roles. The [binary tests](../crates/gnap-conformance/tests/cli.rs) compare the text and JSON views. Check HTTP delivery and the browser separately.
+
 ### Local Web redirection peer
 
 Use the Node.js version in [mise.toml](../mise.toml) for `c1_peer`. The [Rust client](../crates/gnap-client/examples/c1_peer.rs) exchanges messages over pipes with a [Node.js test AS](../crates/gnap-client/examples/c1_peer.mjs). Both processes generate temporary keys. The harness pins two issuer keys before the first request. The simulated owner chooses a response after the initial grant request.

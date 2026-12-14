@@ -32,7 +32,7 @@ fn usage_errors_exit_with_two_before_any_network() {
             assert_eq!(
                 error.lines().next(),
                 Some(
-                    "gnap-conformance: use c1 without an endpoint or supply one grant endpoint for discover, probe or lifecycle"
+                    "gnap-conformance: use c1 or c2 without an endpoint or supply one grant endpoint for discover, probe or lifecycle"
                 ),
                 "{arguments:?}"
             );
@@ -481,91 +481,139 @@ fn the_profile_reports_requested_reads_even_when_the_grant_exchange_fails() {
 
 #[test]
 fn c1_accepts_no_endpoint_or_network_or_lifecycle_option() {
+    refuse_unrelated_options("c1");
+}
+
+#[test]
+fn c2_accepts_no_endpoint_or_network_or_lifecycle_option() {
+    refuse_unrelated_options("c2");
+}
+
+fn refuse_unrelated_options(profile: &str) {
     for args in [
         vec!["https://as.example/PRIVATE_SENTINEL"],
         vec!["--allow-loopback-http"],
         vec!["--access=PRIVATE_SENTINEL"],
         vec!["--wait", "120"],
         vec!["--alg", "PS256"],
+        vec!["--proof", "httpsig"],
         vec!["--rotate-key"],
         vec!["--resource", "https://rs.example/PRIVATE_SENTINEL"],
     ] {
-        let output = cli().args(["c1", "--json"]).args(args).output().unwrap();
+        let output = cli().args([profile, "--json"]).args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty(), "a usage error printed a report");
         let error = String::from_utf8_lossy(&output.stderr);
-        assert!(error.contains("c1 runs locally and accepts only --json"));
+        assert!(error.contains(&format!("{profile} runs locally and accepts only --json")));
         assert!(!error.contains("PRIVATE_SENTINEL"));
     }
 }
 
 #[test]
 fn c1_reports_both_outcomes_for_both_roles() {
-    let output = cli().args(["c1", "--json"]).output().unwrap();
+    check_local_profile("c1", &["c1"], "appendix-C.1");
+}
+
+#[test]
+fn c2_reports_each_start_and_outcome_for_both_roles() {
+    check_local_profile("c2", &["c2-user_code", "c2-user_code_uri"], "appendix-C.2");
+}
+
+fn check_local_profile(command: &str, prefixes: &[&str], appendix: &str) {
+    use std::fmt::Write as _;
+
+    let output = cli().args([command, "--json"]).output().unwrap();
     assert!(output.stderr.is_empty(), "unexpected diagnostic");
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["schema"], "gnap-conformance/1");
-    assert_eq!(report["command"], "c1");
+    assert_eq!(report["command"], command);
     assert_eq!(report["target"], "local-sdk-in-memory");
     assert!(report.get("profile").is_none());
-    assert!(
-        report["scope"]
-            .as_str()
-            .unwrap()
-            .contains("No browser, network, independent peer")
-    );
+    let scope = report["scope"].as_str().unwrap();
+    assert!(scope.contains("No browser, network, independent peer"));
     let findings = report["findings"].as_array().unwrap();
-    assert_eq!(findings.len(), 36);
-    let failures = findings
-        .iter()
-        .filter(|f| f["outcome"] == "failed")
-        .map(|f| &f["id"])
-        .collect::<Vec<_>>();
-    assert!(failures.is_empty(), "failed criteria: {failures:?}");
-    for case in ["allow", "deny"] {
-        for role in ["as", "client"] {
-            for feature in [
-                "start", "finish", "sha256", "httpsig", "jwk", "ps256", "opaque", "id-token",
-                "decision",
-            ] {
-                let id = format!("c1-{case}-{role}-{feature}");
-                let finding = findings
-                    .iter()
-                    .find(|f| f["id"] == id)
-                    .expect("missing check");
-                assert_eq!(finding["outcome"], "passed", "{id}");
-                let clause = match (feature, case) {
-                    ("decision", "allow") => "section-3.2.1",
-                    ("decision", "deny") => "section-3.6",
-                    _ => "appendix-C.1",
-                };
-                assert_eq!(
-                    finding["reference"],
-                    format!("https://www.rfc-editor.org/rfc/rfc9635.html#{clause}"),
-                    "{id}"
-                );
-                assert_ne!(finding["detail"].as_str().unwrap(), "");
-                assert_eq!(finding.as_object().unwrap().len(), 4);
+    let count = prefixes.len() * 36;
+    assert_eq!(findings.len(), count);
+    // Exact size plus every distinct expected ID rules out duplication,
+    // substitution, missing results, and vacuous success.
+    for prefix in prefixes {
+        for case in ["allow", "deny"] {
+            for role in ["as", "client"] {
+                for feature in [
+                    "start", "finish", "sha256", "httpsig", "jwk", "ps256", "opaque", "id-token",
+                    "decision",
+                ] {
+                    let id = format!("{prefix}-{case}-{role}-{feature}");
+                    let finding = findings
+                        .iter()
+                        .find(|f| f["id"] == id)
+                        .unwrap_or_else(|| panic!("missing check {id}"));
+                    assert_eq!(finding["outcome"], "passed", "{id}");
+                    let clause = match (feature, case) {
+                        ("decision", "allow") => "section-3.2.1",
+                        ("decision", "deny") => "section-3.6",
+                        _ => appendix,
+                    };
+                    assert_eq!(
+                        finding["reference"],
+                        format!("https://www.rfc-editor.org/rfc/rfc9635.html#{clause}"),
+                        "{id}"
+                    );
+                    let detail = finding["detail"].as_str().unwrap();
+                    assert!(!detail.is_empty(), "{id}");
+                    if role == "client" && feature == "start" {
+                        assert!(detail.contains("without extra fields"), "{id}: {detail}");
+                    }
+                    if command == "c2" {
+                        assert!(!detail.contains("redirect"), "{id}: {detail}");
+                        if feature == "finish" {
+                            assert!(detail.contains("push"), "{id}: {detail}");
+                            if role == "as" {
+                                assert!(
+                                    detail.contains("only the hash and the interaction reference"),
+                                    "{id}: {detail}"
+                                );
+                            }
+                        }
+                    }
+                    assert_eq!(finding.as_object().unwrap().len(), 4);
+                }
             }
         }
     }
-    assert_eq!(report["summary"]["passed"], 36);
+    assert_eq!(
+        report["summary"],
+        serde_json::json!({"passed":count,"failed":0,"inconclusive":0,"skipped":0,"not_applicable":0})
+    );
     assert_eq!(output.status.code(), Some(0));
     // Compare fresh runs in both formats. No per-run credentials or identity
     // values belong in a finding or in the target.
-    let text = cli().arg("c1").output().unwrap();
+    let text = cli().arg(command).output().unwrap();
     assert_eq!(text.status.code(), Some(0));
     assert!(text.stderr.is_empty(), "unexpected diagnostic");
     let text = String::from_utf8(text.stdout).unwrap();
-    assert!(text.contains("36 passed, 0 failed, 0 inconclusive"));
+    let mut expected = format!("{command} local-sdk-in-memory — {scope}\n\n");
     for finding in findings {
-        assert!(text.contains(finding["id"].as_str().unwrap()));
-        assert!(text.contains(finding["detail"].as_str().unwrap()));
+        writeln!(
+            expected,
+            "PASS  {}\n      {}\n      {}",
+            finding["id"].as_str().unwrap(),
+            finding["detail"].as_str().unwrap(),
+            finding["reference"].as_str().unwrap()
+        )
+        .unwrap();
     }
+    writeln!(
+        expected,
+        "\n{count} passed, 0 failed, 0 inconclusive, 0 skipped, 0 not applicable"
+    )
+    .unwrap();
+    assert!(text == expected, "text and JSON reports differ");
     for stream in [&text, &String::from_utf8(output.stdout).unwrap()] {
         for private in [
             "https://client.example",
             "https://as.example",
+            "second-issuer.example",
             "eyJ",
             "GNAP ",
             "interact_ref",
