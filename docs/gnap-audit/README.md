@@ -125,7 +125,7 @@ All roles use this SDK. The [profile notes](../support-matrix.md#starting-at-a-p
 | Subject | `opaque` | `opaque` | Check two owners, two clients and cross-session isolation. |
 | Assertion | `id_token` | `id_token` | Check issuer, audience, freshness, nonce and consent. |
 
-The [identity profile](../subject-assertions.md) uses local conventions for audience and nonce. The lab has a synthetic owner. Its [code flows](../secondary-device-interaction.md) and [push delivery](../push-finish.md) run separately. Cross-origin delivery, durable identity and independent interoperability remain separate checks.
+The [identity profile](../subject-assertions.md) uses local conventions for audience and nonce. The lab has a synthetic owner. Its [code flows](../secondary-device-interaction.md) and [push delivery](../push-finish.md) run separately. The [second HTTPS origin](../push-finish.md#check-delivery-on-a-second-origin) runs only in local tests. A deployment sends only to its own origin. Hosted delivery, durable identity and independent interoperability remain open.
 
 ## Security and privacy review
 

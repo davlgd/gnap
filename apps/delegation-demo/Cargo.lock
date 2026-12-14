@@ -603,10 +603,13 @@ dependencies = [
  "gnap-rs",
  "gnap-subject",
  "gnap-types",
+ "hyper",
+ "hyper-util",
  "reqwest",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-rustls",
  "tower",
 ]
 

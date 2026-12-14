@@ -2,6 +2,8 @@
 //! Notification delivery never rolls back consent or enables AS polling.
 use super::*;
 
+#[cfg(test)]
+pub(crate) mod https;
 pub(super) mod transport;
 
 const CALLBACK_WINDOW: Duration = Duration::from_secs(300);
@@ -10,6 +12,8 @@ const CALLBACKS_PER_MINUTE: usize = 60;
 
 #[derive(Default)]
 pub(super) struct Registry {
+    #[cfg(test)]
+    receiver: Option<https::Endpoint>,
     slots: HashMap<String, Slot>,
     attempts: VecDeque<Instant>,
 }
@@ -55,6 +59,11 @@ impl Registry {
         if self.slots.contains_key(&id) {
             return Err("Push callback registration collision".into());
         }
+        #[cfg(test)]
+        let origin = self
+            .receiver
+            .as_ref()
+            .map_or(origin, https::Endpoint::origin);
         let registration = Registration {
             uri: format!("{origin}/push-callback/{id}"),
             id: id.clone(),
@@ -192,13 +201,18 @@ pub(super) fn complete(
 /// Called after a worker reply, with no worker or registry lock held during I/O.
 pub(super) fn kick(app: &App, client: &str) {
     let job = app.decisions.lock().ok().and_then(|mut choices| {
-        choices
+        let slot = choices
             .push
             .slots
             .values_mut()
-            .find(|slot| slot.client == client)?
-            .outbox
-            .take()
+            .find(|slot| slot.client == client)?;
+        let job = slot.outbox.take()?;
+        // Never send to a different registration, even on the same origin.
+        if slot.registration.uri != job.uri {
+            job.status.lock().unwrap().delivery = Some(transport::Delivery::RefusedBeforeSend);
+            return None;
+        }
+        Some(job)
     });
     let Some(job) = job else {
         return;
@@ -208,9 +222,16 @@ pub(super) fn kick(app: &App, client: &str) {
         return;
     };
     let origin = app.origin.clone();
+    #[cfg(test)]
+    let receiver = app.decisions.lock().unwrap().push.receiver.clone();
     tokio::spawn(async move {
         let _permit = permit;
-        let delivery = transport::send(&origin, &job.uri, job.body).await;
+        let target = transport::Destination::Deployment(&origin);
+        #[cfg(test)]
+        let target = receiver
+            .as_ref()
+            .map_or(target, transport::Destination::Pinned);
+        let delivery = target.send(&job.uri, job.body).await;
         job.status.lock().unwrap().delivery = Some(delivery);
     });
 }
@@ -301,6 +322,9 @@ pub(super) async fn receive(
         let Some(slot) = choices.push.slots.get(id) else {
             return error(StatusCode::NOT_FOUND);
         };
+        if slot.registration.uri != format!("{}{}", app.origin, uri.path()) {
+            return error(StatusCode::NOT_FOUND);
+        }
         let status = slot.registration.status.lock().unwrap();
         if status.received || status.created.elapsed() >= CALLBACK_WINDOW || slot.grant.is_none() {
             return error(StatusCode::NOT_FOUND);
