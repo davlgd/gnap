@@ -28,20 +28,20 @@ fn receive<T: serde::de::DeserializeOwned>(reader: impl Read) -> Result<T> {
         .read_line(&mut line)
         .map_err(|_| "pipe read")?;
     if !line.ends_with('\n') {
-        return Err("missing startup frame");
+        return Err("missing pipe frame");
     }
-    serde_json::from_str(&line).map_err(|_| "invalid startup frame")
+    serde_json::from_str(&line).map_err(|_| "invalid pipe frame")
 }
 
 fn send(mut pipe: impl Write, data: &impl serde::Serialize) -> Result<()> {
-    let mut frame = serde_json::to_vec(data).map_err(|_| "startup encoding")?;
+    let mut frame = serde_json::to_vec(data).map_err(|_| "pipe encoding")?;
     frame.push(b'\n');
     if frame.len() as u64 > FRAME {
-        return Err("startup frame too large");
+        return Err("pipe frame too large");
     }
     pipe.write_all(&frame)
         .and_then(|_| pipe.flush())
-        .map_err(|_| "startup write")
+        .map_err(|_| "pipe write")
 }
 
 pub fn worker(role: Role) -> Result<()> {
