@@ -75,7 +75,7 @@ function render(data) {
   const closed = data.state === 'grant_revoked' || data.state === 'code_closed';
   const continuationClosed = data.continuation_open === false;
   const retired = continuationClosed && ['pending', 'awaiting_push'].includes(data.state);
-  const push = closed || (retired && !data.push_finish?.received) ? null : data.push_finish;
+  const push = closed || retired ? null : data.push_finish;
   document.querySelector('#push-finish').hidden = !push;
   document.querySelector('#push-status').textContent = !push ? '' : push.received
     ? `The client validated the HTTP callback. Sender delivery status: ${push.delivery}.`
