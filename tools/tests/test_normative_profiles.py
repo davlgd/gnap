@@ -286,6 +286,8 @@ class RunnerTests(unittest.TestCase):
             if package == "gnap-as" and name == "rs":
                 self.assertIn("--nocapture", args)
                 self.assertEqual(kwargs["stderr"], subprocess.PIPE)
+                if fault == "rs-build":
+                    return subprocess.CompletedProcess(args, 101, "", stderr)
                 rs = {"authenticated_resource_server": "files", "active": True}
                 if fault == "anonymous":
                     del rs["authenticated_resource_server"]
@@ -300,6 +302,9 @@ class RunnerTests(unittest.TestCase):
             code = 0
             if fault == command:
                 value["findings"].pop()
+            if fault == "second" and command == "c2":
+                code = 2
+                value["findings"][0]["outcome"] = "inconclusive"
             if fault in ("failed", "inconclusive", "nonzero"):
                 code = 2 if fault == "inconclusive" else 1
                 if fault != "nonzero":
@@ -314,6 +319,11 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(results["rs"], {"authenticated_resource_server": "files", "active": True})
             self.assertNotIn("synthetic build detail", json.dumps(results))
             self.assertIn("0.01s", json.dumps(results))
+            fault = "rs-build"
+            with contextlib.redirect_stderr(io.StringIO()) as log:
+                with self.assertRaisesRegex(idx.ledger.LedgerError, "gnap-as/rs: Cargo failed"):
+                    review.execute(index, idx.ROOT, target)
+            self.assertIn("synthetic build detail", log.getvalue())
             fault = "failure"
             with self.assertRaises(idx.ledger.LedgerError) as error:
                 review.execute(index, idx.ROOT, target)
@@ -324,6 +334,7 @@ class RunnerTests(unittest.TestCase):
                 ("c1", "c1: missing findings"), ("c2", "c2: missing findings"),
                 ("failed", "c1-allow-client-start: expected passed"),
                 ("inconclusive", "c1-allow-client-start: expected passed"),
+                ("second", "c2-user_code-allow-client-start: expected passed"),
                 ("nonzero", "c1: nonzero exit"), ("empty", "c1: no report"),
                 ("anonymous", "RS observation"), ("absent", "Expected one RS observation"),
                 ("duplicate", "Expected one RS observation"),

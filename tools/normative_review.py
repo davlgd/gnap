@@ -138,6 +138,9 @@ def execute(index, source, target):
                               *flags, "--test-threads=1", *tests], cwd=source, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE if capture else None, text=True)
         result = {"exit": run.returncode, "stdout": run.stdout}
+        if capture and run.returncode:
+            # Keep Cargo diagnostics visible on failure, outside the JSON observation.
+            sys.stderr.write(run.stderr)
         check_harness(key, tests, result)
         harnesses[key] = result
         if capture:
