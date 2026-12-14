@@ -91,3 +91,13 @@ The lab registers a [push callback](push-finish.md) before the request. Complete
 The [Chromium test](../apps/delegation-demo/tests/browser/secondary-device.mjs) exercises both decisions for both starts over local HTTPS. It crosses the forms of two live grants, checks consumed and expired codes and compares each identity with the selected owner. A [separate receiver](../apps/delegation-demo/src/push_finish/https.rs) runs on another test origin. In a deployment, the lab registers a same-origin receiver.
 
 The [identity tests](../apps/delegation-demo/src/identity/tests/device.rs) use two issuers and two client proof keys in memory. The lab maps its own opaque identifiers to the signed subject. That convention belongs to this application. The two browser contexts share the lab's client key. Neither exercise uses a physical second device or an independent implementation.
+
+## Check a separate push receiver
+
+Run the [Node.js client](web-redirection.md#check-the-rust-as-with-a-nodejs-client) against the Rust AS. Look for an `allow` and a `deny` result for each of `c2-user_code` and `c2-user_code_uri`. All six grants use distinct keys, callback addresses and finish nonces.
+
+The client checks the exact offer for each start. The Rust AS resolves the returned code and compares it with the stored value. The client receives the AS push URI and JSON body over a pipe. It checks the destination, computes the hash and refuses a reference from the other grant or a digest for another endpoint.
+
+The receiver checks its five-minute window on copies of the pending session. The callback works one second before expiry and fails at expiry. On the original session, only a valid callback enables the signed continuation. The client checks the AS decision and identity as in the redirect exchange.
+
+These results cover a separately written client and receiver maintained by this project. The [Chromium test](#combine-codes-push-and-identity) checks HTTPS delivery separately. This peer neither polls nor uses a physical second device.
