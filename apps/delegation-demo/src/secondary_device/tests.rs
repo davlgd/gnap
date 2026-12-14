@@ -726,3 +726,42 @@ async fn two_independent_http_sessions_decide_then_poll_and_read_the_resource() 
 }
 
 mod polling;
+
+#[test]
+fn the_offer_requires_exactly_the_requested_code_mode() {
+    let code = "ABCD2345";
+    let plain = InteractResponse {
+        user_code: Some(code.into()),
+        ..Default::default()
+    };
+    let pair = InteractResponse {
+        user_code_uri: Some(UserCodeUri {
+            code: code.into(),
+            uri: "https://as.example/code".into(),
+        }),
+        ..Default::default()
+    };
+    let both = InteractResponse {
+        user_code: plain.user_code.clone(),
+        ..pair.clone()
+    };
+    let received = Instant::now();
+    for (mode, matching, other) in [
+        ("user_code", &plain, &pair),
+        ("user_code_uri", &pair, &plain),
+    ] {
+        assert_eq!(
+            Offer::from_response(mode, matching, received)
+                .unwrap()
+                .code(),
+            code
+        );
+        for invalid in [&InteractResponse::default(), other, &both] {
+            assert_eq!(
+                Offer::from_response(mode, invalid, received).err(),
+                Some("Missing or unexpected code offer"),
+                "{mode}: {invalid:?}"
+            );
+        }
+    }
+}
