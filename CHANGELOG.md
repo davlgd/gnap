@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 `gnap-conformance c1 [--json]` and `gnap_conformance::cli::c1(started)` check Web redirection with both SDK roles in memory. The report covers approval and denial on `local-sdk-in-memory`. Existing commands keep their endpoint arguments.
 
