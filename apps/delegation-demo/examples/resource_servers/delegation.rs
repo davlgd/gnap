@@ -22,6 +22,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+pub const DENIED: &str = "derivation denied";
 pub const STALE_ACTIVE: &str = "retired child reported active";
 pub const MAX_CHILD: u64 = 60;
 const READ: &str = "metadata:read";
@@ -82,11 +83,18 @@ impl Mapping {
             assert!(!parent.aggregate.revoked);
         }
     }
-    pub fn report(&self, children: usize) -> HttpResponse {
+    pub fn report(&self, store: &Store) -> HttpResponse {
         let [files, metadata] = self.calls.get();
         super::wire::reply(
             200,
-            &serde_json::to_vec(&[files, metadata, self.approvals.get(), children]).unwrap(),
+            &serde_json::to_vec(&[
+                files,
+                metadata,
+                self.approvals.get(),
+                store.children.get(),
+                store.limits.get(),
+            ])
+            .unwrap(),
         )
     }
 }
@@ -161,6 +169,9 @@ impl Driver {
         let parent = TokenValue::new(raw).map_err(|_| "parent presentation")?;
         let r = self.request(&p.authority, Role::Files, &parent, READ)?;
         let grant = decode(&r)?;
+        if refused(&r, &grant) {
+            return Err(DENIED);
+        }
         if r.status != 200
             || grant.error.is_some()
             || grant.r#continue.is_some()
@@ -206,12 +217,7 @@ impl Driver {
     fn denied(&self, p: &Network, role: Role, value: &TokenValue, access: &str) -> Result<Report> {
         let response = self.request(&p.authority, role, value, access)?;
         let grant = decode(&response)?;
-        if response.status != 400
-            || grant.error.map(|e| e.code) != Some(ErrorCode::RequestDenied)
-            || grant.access_token.is_some()
-            || grant.r#continue.is_some()
-            || grant.interact.is_some()
-        {
+        if !refused(&response, &grant) {
             return Err("expected derivation refusal");
         }
         Ok(Report::Checked(400))
@@ -284,6 +290,20 @@ impl Driver {
     }
 }
 
+fn refused(response: &HttpResponse, grant: &GrantResponse) -> bool {
+    response.status == 400
+        && grant
+            .error
+            .as_ref()
+            .is_some_and(|e| e.code == ErrorCode::RequestDenied)
+        && grant.access_token.is_none()
+        && grant.r#continue.is_none()
+        && grant.interact.is_none()
+        && grant.subject.is_none()
+        && grant.instance_id.is_none()
+        && grant.extra.is_empty()
+}
+
 fn decode(response: &HttpResponse) -> Result<GrantResponse> {
     if !response.has_json_content_type() {
         return Err("grant media type");
@@ -329,9 +349,9 @@ impl Cluster {
         Ok(())
     }
 
-    fn counters(&self, expected: [usize; 4]) -> Result<()> {
+    fn counters(&self, expected: [usize; 5]) -> Result<()> {
         let r = self.peers.authority.get("/derivations")?;
-        if r.status != 200 || serde_json::from_slice::<[usize; 4]>(&r.body).ok() != Some(expected) {
+        if r.status != 200 || serde_json::from_slice::<[usize; 5]>(&r.body).ok() != Some(expected) {
             return Err("unexpected mapping or issuance");
         }
         Ok(())
@@ -342,8 +362,14 @@ impl Cluster {
         let p = &self.peers;
         let before = p.authority.observation()?.0;
         let r = p.files.send(p.files.signed(key, parent)?)?;
+        // A transport or decoding error also gives 502, with no error code.
+        let expected: &[u8] = if status == 502 {
+            b"request_denied"
+        } else {
+            b""
+        };
         if r.status != status
-            || !r.body.is_empty()
+            || r.body != expected
             || p.authority.observation()? != (before + 1, Some(Answer::Active))
         {
             return Err("unexpected parent authorization or derivation");
@@ -363,11 +389,11 @@ pub fn scenarios() -> Result<()> {
         .clone();
     let other = Ed25519Signer::generate("reader").map_err(|_| "other key")?;
     c.derive(&other, &parent, 401)?;
-    c.counters([0, 0, 0, 0])?;
+    c.counters([0, 0, 0, 0, 0])?;
     c.exercise_status(Ineligible(parent.clone()), 400)?;
-    c.counters([0, 1, 0, 0])?;
+    c.counters([0, 1, 0, 0, 0])?;
     c.exercise_status(Excessive(parent.clone()), 400)?;
-    c.counters([1, 1, 0, 0])?;
+    c.counters([1, 1, 0, 0, 0])?;
     let metadata = c.peers.metadata.register("/register")?;
     let foreign = c.consent(&key, &metadata, Role::Metadata)?;
     let other_parent = foreign
@@ -377,10 +403,10 @@ pub fn scenarios() -> Result<()> {
         .value
         .clone();
     c.exercise_status(OtherParent(other_parent), 400)?;
-    c.counters([2, 1, 0, 0])?;
+    c.counters([2, 1, 0, 0, 0])?;
     c.derive(&key, &parent, 201)?;
     c.lifetime(0, MAX_CHILD)?;
-    c.counters([3, 1, 1, 1])?;
+    c.counters([3, 1, 1, 1, 0])?;
     let a = c.peers.authority.clone();
     let evaluations = || -> Result<usize> {
         let r = a.get("/evaluations")?;
@@ -405,7 +431,7 @@ pub fn scenarios() -> Result<()> {
     c.peers
         .expect(rs, rs.signed(&key, &value)?, 401, Answer::Active)?;
     c.exercise_status(SecondHop, 400)?;
-    c.counters([3, 1, 1, 1])?;
+    c.counters([3, 1, 1, 1, 0])?;
     c.configure(|s| s.instant += MAX_CHILD - 1)?;
     c.derived_read(Child(0), 200, Answer::Active)?;
     c.configure(|s| s.instant += 1)?;
@@ -413,6 +439,15 @@ pub fn scenarios() -> Result<()> {
     let files = &c.peers.files;
     c.peers
         .expect(files, files.signed(&key, &parent)?, 200, Answer::Active)?;
+    // Child zero has expired. Only live children consume the store budget.
+    const LIVE: usize = gnap_as::derivation::MAX_DERIVED_CHILDREN;
+    for _ in 0..LIVE {
+        c.derive(&key, &parent, 201)?;
+    }
+    c.counters([3 + LIVE, 1, 1 + LIVE, 1 + LIVE, 0])?;
+    c.derive(&key, &parent, 502)?;
+    c.counters([4 + LIVE, 1, 2 + LIVE, 1 + LIVE, 1])?;
+    c.derived_read(Child(LIVE), 200, Answer::Active)?;
     c.shutdown()?;
     println!(
         "PASS signed Files delegation, parent eligibility, Metadata binding, one hop and child lifetime"

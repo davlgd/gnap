@@ -71,6 +71,7 @@ impl<'a> Service<'a> {
             {
                 match self.driver.issue(self.peers, request) {
                     Ok(()) => reply(201, b""),
+                    Err(super::delegation::DENIED) => reply(502, b"request_denied"),
                     Err(reason) => {
                         eprintln!("{} derivation: {reason}", self.role.name());
                         reply(502, b"")

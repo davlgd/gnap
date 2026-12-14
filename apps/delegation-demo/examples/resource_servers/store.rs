@@ -10,6 +10,7 @@ use std::cell::Cell;
 pub struct Store {
     inner: MemoryStorage,
     pub children: Cell<usize>,
+    pub limits: Cell<usize>,
 }
 impl Store {
     pub fn continuations(&self) -> usize {
@@ -51,7 +52,12 @@ impl DerivedGrantStore for Store {
     ) -> Result<GrantSnapshot, StoreError> {
         let committed = self
             .inner
-            .create_derived(parent, revision, value, child, clock)?;
+            .create_derived(parent, revision, value, child, clock)
+            .inspect_err(|error| {
+                if matches!(error, StoreError::DerivationLimit) {
+                    self.limits.set(self.limits.get() + 1);
+                }
+            })?;
         self.children.set(self.children.get() + 1);
         Ok(committed)
     }
