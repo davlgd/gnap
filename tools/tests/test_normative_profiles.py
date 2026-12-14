@@ -288,6 +288,9 @@ class RunnerTests(unittest.TestCase):
         target = idx.ROOT / "target"
 
         def cargo(args, **kwargs):
+            if fault == "deadline" and args[-2] == "c2":
+                self.assertEqual(kwargs["timeout"], 3)
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"last diagnostic")
             self.assertEqual(kwargs["timeout"], 600)
             self.assertEqual(kwargs["cwd"], idx.ROOT)
             self.assertEqual(kwargs["encoding"], "utf-8")
@@ -353,6 +356,20 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(results["rs"], {"resource_server_seen_by_policy": "files", "active": True})
             self.assertNotIn("synthetic build detail", json.dumps(results))
             self.assertIn("0.01s", json.dumps(results))
+            fault = "deadline"
+            # Both profiles share the deadline set before the first Rust batch.
+            times = [100] * (len(expected) + 3) + [1597]
+            with (patch.object(review, "monotonic", side_effect=times),
+                  contextlib.redirect_stderr(io.StringIO()) as log):
+                with self.assertRaisesRegex(idx.ledger.LedgerError, "c2: replay exceeded 1500 seconds"):
+                    review.execute(index, idx.ROOT, target)
+                self.assertIn("last diagnostic", log.getvalue())
+            first = "/".join(next(iter(expected)))
+            with (patch.object(review, "monotonic", side_effect=[100, 1600]),
+                  patch.object(review.peers, "run_process") as process,
+                  self.assertRaisesRegex(idx.ledger.LedgerError, f"{first}: replay exceeded 1500 seconds")):
+                review.execute(index, idx.ROOT, target)
+            process.assert_not_called()
             fault = "rs-build"
             with contextlib.redirect_stderr(io.StringIO()) as log:
                 with self.assertRaisesRegex(idx.ledger.LedgerError, "gnap-as/rs#identity: Cargo failed"):

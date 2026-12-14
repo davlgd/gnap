@@ -9,6 +9,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+from time import monotonic
 import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -19,6 +20,7 @@ from tools import peer_evidence as peers
 require = ledger.require
 COMMANDS = ("c1", "c2")
 CARGO_TIMEOUT_SECONDS = 600
+REPLAY_TIMEOUT_SECONDS = 25 * 60
 
 
 def snapshot(root):
@@ -153,18 +155,25 @@ def diagnostics(run):
         raise
 
 
-def cargo(key, args, source, capture=False):
+def cargo(key, args, source, deadline, capture=False):
+    remaining = deadline - monotonic()
+    expired = f"{key}: replay exceeded {REPLAY_TIMEOUT_SECONDS} seconds"
+    require(remaining > 0, expired)
+    timeout = min(CARGO_TIMEOUT_SECONDS, remaining)
     try:
-        return peers.run_process(args, cwd=source, timeout=CARGO_TIMEOUT_SECONDS,
+        return peers.run_process(args, cwd=source, timeout=timeout,
                                  stderr=subprocess.PIPE if capture else None, encoding="utf-8")
     except subprocess.TimeoutExpired as error:
         for output in (error.stderr, error.stdout):
             if output:
                 print(output.decode("utf-8", errors="replace"), file=sys.stderr)
+        if remaining <= CARGO_TIMEOUT_SECONDS:
+            raise ledger.LedgerError(expired) from error
         raise ledger.LedgerError(f"{key}: Cargo exceeded {CARGO_TIMEOUT_SECONDS} seconds") from error
 
 
 def execute(index, source, target):
+    deadline = monotonic() + REPLAY_TIMEOUT_SECONDS
     harnesses = {}
     observed = None
     for key, package, name, tests in batches(index):
@@ -174,7 +183,7 @@ def execute(index, source, target):
         flags = ["--nocapture"] if capture else []
         run = cargo(key, ["cargo", "test", "--locked", "--target-dir", str(target),
                           "-p", package, *selection, "--", "--exact", "--format", "pretty",
-                          *flags, "--test-threads=1", *tests], source, capture)
+                          *flags, "--test-threads=1", *tests], source, deadline, capture)
         result = {"exit": run.returncode, "stdout": run.stdout}
         with diagnostics(run):
             check_harness(key, tests, result)
@@ -189,7 +198,7 @@ def execute(index, source, target):
     version = tool_version(source)
     for name in COMMANDS:
         run = cargo(name, ["cargo", "run", "--quiet", "--locked", "--target-dir", str(target),
-                           "-p", "gnap-conformance", "--", name, "--json"], source)
+                           "-p", "gnap-conformance", "--", name, "--json"], source, deadline)
         reports[name] = {"exit": run.returncode, "stdout": run.stdout}
         with diagnostics(run):
             check_profile(index, name, version, reports[name])
