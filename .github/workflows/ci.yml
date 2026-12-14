@@ -91,10 +91,17 @@ jobs:
         with:
           install_args: node
 
+      - name: Replay and verify the Rust client against the Node.js AS
+        timeout-minutes: 10
+        run: |
+          report=$(mktemp)
+          trap 'cat "$report"' EXIT
+          python3 -B tools/peer_evidence.py c1-rust-client > "$report"
+          python3 -B tools/peer_evidence.py c1-rust-client --verify < "$report"
+
       - name: Run the examples
         # They are documentation as much as code, so they must keep working.
         run: |
-          cargo run -p gnap-client --example c1_peer --locked
           cargo run -p gnap-as --example flow
           cargo test -p gnap-as --example jwk_client --locked
           cargo run -p gnap-as --example jwk_client --locked

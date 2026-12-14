@@ -1,0 +1,192 @@
+"""Replay project peers and check a redacted report against this checkout."""
+
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD_FILES = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml", "mise.toml")
+INPUTS = (*BUILD_FILES, "crates", "apps", "tools", "vectors", "registries")
+
+
+@dataclass(frozen=True)
+class Comparison:
+    roles: dict[str, str]
+    boundary: str
+    policy: str
+    command: tuple[str, ...]
+    cases: tuple[str, ...]
+
+
+SUITES = {
+    "c1-rust-client": Comparison(
+        {"client": "gnap-client", "as": "c1_peer.mjs"},
+        "local pipes, simulated decision, identity only",
+        "redirect, httpsig PS256, pinned issuers, opaque ID and id_token",
+        ("cargo", "run", "--quiet", "--locked", "-p", "gnap-client", "--example", "c1_peer"),
+        (
+            "client-1 alice issuer-1 allow",
+            "client-1 bob issuer-1 allow",
+            "client-2 alice issuer-1 allow",
+            "client-2 alice issuer-2 allow",
+            "client-2 alice issuer-2 wrong-audience",
+            "client-2 alice issuer-2 wrong-nonce",
+            "client-1 bob issuer-1 deny",
+        ),
+    ),
+}
+
+
+class EvidenceError(ValueError):
+    """Fixed diagnostic safe to print without quoting private input."""
+
+
+def checkout():
+    def git(*args):
+        return subprocess.check_output(("git", "--no-replace-objects", *args), cwd=ROOT, stderr=subprocess.DEVNULL)
+
+    head = git("rev-parse", "HEAD").decode().strip()
+    # Local excludes can hide build overrides even with all untracked files requested.
+    overrides = git("ls-files", "--others", "--", *BUILD_FILES,
+                    ":(glob)crates/*/build.rs", ":(glob)apps/*/build.rs")
+    if overrides or git("status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
+        raise EvidenceError("commit the peer inputs before recording evidence")
+    # Check raw bytes too. Index flags and filters can hide changes from status.
+    tree = git("ls-tree", "-r", "-z", head, "--", *INPUTS)
+    if not tree:
+        raise EvidenceError("missing peer inputs")
+    for entry in tree.rstrip(b"\0").split(b"\0"):
+        meta, path = entry.split(b"\t", 1)
+        mode, kind, digest = meta.split()
+        file = ROOT / path.decode()
+        if mode not in (b"100644", b"100755") or kind != b"blob" or file.is_symlink():
+            raise EvidenceError("expected a regular source file")
+        data = file.read_bytes()
+        algorithm = "sha1" if len(digest) == 40 else "sha256"
+        blob = hashlib.new(algorithm, f"blob {len(data)}\0".encode() + data)
+        if blob.hexdigest().encode() != digest:
+            raise EvidenceError("peer input differs from revision")
+    return head
+
+
+def environment():
+    def version(program):
+        try:
+            return subprocess.check_output(
+                (program, "--version"), cwd=ROOT, stderr=subprocess.DEVNULL, text=True
+            ).strip() or None
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    return {"os": platform.system(), "arch": platform.machine(), "python": platform.python_version(),
+            "node": version("node"), "rust": version("rustc"), "cargo": version("cargo")}
+
+
+def expected_lines(name):
+    lines = [f"PASS {case}\n".encode() for case in SUITES[name].cases]
+    if name == "c1-rust-client":
+        lines.append(b"Rust client / local Node.js AS: 7 synthetic exchanges passed\n")
+    return lines
+
+
+def replay(name):
+    suite = SUITES[name]
+    # A restored timestamp can make Cargo reuse an older peer binary.
+    try:
+        directory = tempfile.TemporaryDirectory(prefix="gnap-peer-")
+    except OSError as error:
+        raise EvidenceError("unable to create a temporary build directory") from error
+    try:
+        env = {**os.environ, "CARGO_TARGET_DIR": directory.name, "CARGO_BUILD_BUILD_DIR": directory.name}
+        run = subprocess.run(suite.command, cwd=ROOT, stdout=subprocess.PIPE, check=False, env=env)
+    except OSError:
+        return "unavailable"
+    finally:
+        try:
+            directory.cleanup()
+        except OSError:
+            print("Unable to remove the temporary build directory", file=sys.stderr)
+    if run.returncode:
+        return "failed"
+    if run.stdout != b"".join(expected_lines(name)):
+        return "mismatch"
+    return "passed"
+
+
+def record(name, revision, outcome, env):
+    suite = SUITES[name]
+    return {
+        "schema": "gnap-peer/1", "comparison": name,
+        "peers": {role: {"implementation": impl, "owner": "davlgd/gnap", "revision": revision}
+                  for role, impl in suite.roles.items()},
+        "environment": env, "boundary": suite.boundary, "policy": suite.policy,
+        "inputs": "project synthetic fixtures, ephemeral keys", "command": list(suite.command),
+        "expected": list(suite.cases), "outcome": outcome,
+        "observed": list(suite.cases) if outcome == "passed" else [],
+    }
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise EvidenceError("duplicate report field")
+        result[key] = value
+    return result
+
+
+def verify(report, name, revision, env):
+    if not isinstance(report, dict):
+        raise EvidenceError("expected a peer report")
+    outcome = report.get("outcome")
+    if outcome not in ("passed", "failed", "unsupported", "unavailable", "mismatch"):
+        raise EvidenceError("unknown outcome")
+    if None in env.values() and outcome != "unavailable":
+        raise EvidenceError("required tool unavailable")
+    reference = record(name, revision, outcome, env)
+    if report != reference:
+        raise EvidenceError("report differs from the selected comparison, revision or environment")
+    return outcome == "passed"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("comparison", choices=SUITES)
+    parser.add_argument("--verify", action="store_true", help="check a report on stdin")
+    args = parser.parse_args()
+    revision = checkout()
+    env = environment()
+    if args.verify:
+        report = json.load(sys.stdin, object_pairs_hook=unique_fields)
+    else:
+        outcome = "unavailable" if None in env.values() else replay(args.comparison)
+        report = record(args.comparison, revision, outcome, env)
+    if checkout() != revision:
+        raise EvidenceError("checkout changed during the comparison")
+    if environment() != env:
+        raise EvidenceError("environment changed during the comparison")
+    passed = verify(report, args.comparison, revision, env)
+    if args.verify:
+        print(f"Report matches this checkout. Outcome {report['outcome']}. "
+              "Execution was not authenticated.", file=sys.stderr)
+    else:
+        print(json.dumps(report, sort_keys=True))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except EvidenceError as error:
+        sys.exit(str(error))
+    except (ValueError, RecursionError):
+        sys.exit("Invalid JSON or encoding in peer evidence")
+    except (OSError, subprocess.SubprocessError):
+        sys.exit("Unable to read the checkout or start a required tool")
