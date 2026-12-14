@@ -116,7 +116,9 @@ The [introspection tests](../crates/gnap-as/tests/rs.rs) compare structured and 
 
 ### Starting at a protected resource
 
-The [local journey](../crates/gnap-conformance/tests/rs_first.rs) uses two simulated HTTPS origins. The RS signs a resource set registration with its own key. The AS resolves the resulting reference during simulated consent and issues a finite-lived, key-bound token. The RS permits a read and refuses a write. A fresh proof with the revoked token fails on the next read.
+The [in-process test](../crates/gnap-conformance/tests/rs_first.rs) uses two simulated HTTPS origins. The [process example](../apps/delegation-demo/examples/resource_servers/journey.rs) runs the journey over [local HTTPS](resource-server-sdk.md#run-three-local-processes). The RS signs a resource set registration with its own key. The AS resolves the resulting reference during simulated consent and issues a finite-lived, key-bound token. The RS permits a read and refuses a write. A fresh proof after grant revocation fails on the next read.
+
+In the process example, the AS sees the exact resource URI in `Referer` on the initial grant POST for a detailed challenge. A bare challenge uses the configured reference and endpoint without sending that header. Changing the challenge origin or resource path stops the client before the POST. Files returns HTTP 403 when the active response lacks a required right and HTTP 503 during an introspection outage.
 
 Configure the resource URI and trusted grant endpoint together. Authenticate TLS and disable redirects and ambient credentials. Enforce response limits while reading from the network. The SDK's 8,192-byte discovery body and challenge field limits apply after the transport returns.
 
@@ -136,7 +138,7 @@ Review the rights and the disclosure of the resource URI before starting a grant
 
 The example route returns HTTP 401 and a bare GNAP challenge on a denied read with a token. The tests cover a wrong key and a revoked token. Unavailable introspection gives HTTP 503.
 
-A denied write carrying an `Authorization` header gets HTTP 403 without a challenge. The tests cover a read-only token before and after revocation. A write signed with the wrong key would get the same response, since `AuthorizationError::Denied` does not distinguish these cases. The route avoids offering a read grant for a write. For invalid tokens on writes this differs from the §9.1 recommendation to challenge. The exchange uses this SDK for all roles.
+In the in-process test, a denied write carrying an `Authorization` header gets HTTP 403 without a challenge. The tests cover a read-only token before and after revocation. A write signed with the wrong key would get the same response, since `AuthorizationError::Denied` does not distinguish these cases. The route avoids offering a read grant for a write. For invalid tokens on writes this differs from the §9.1 recommendation to challenge. The exchange uses this SDK for all roles.
 
 ## Diagnostics and deployment
 
