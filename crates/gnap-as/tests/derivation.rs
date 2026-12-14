@@ -357,8 +357,6 @@ fn unsupported_parameters_and_explicit_null_never_fall_back_to_ordinary_grant() 
 
 #[test]
 fn rs_identity_requires_its_key_not_a_client_key_with_same_kid() {
-    let server = server();
-    let parent = issue(&server).access_token.unwrap().tokens.remove(0);
     struct ObservedKeys(Cell<bool>);
     impl ResourceServerResolver for ObservedKeys {
         fn resolve(&self, identity: &ResourceServer) -> Option<ResolvedResourceServer> {
@@ -369,6 +367,8 @@ fn rs_identity_requires_its_key_not_a_client_key_with_same_kid() {
         }
     }
 
+    let server = server();
+    let parent = issue(&server).access_token.unwrap().tokens.remove(0);
     let keys = ObservedKeys(Cell::new(false));
     let nonces = MemoryStorage::new();
     let request = body(&parent);
