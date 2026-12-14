@@ -166,11 +166,11 @@ Run the first two commands offline. The [registry check](../tools/check_registry
 
 Run the last two commands in a disposable checkout. They replace the CSVs and regenerate the Rust file from current IANA data. CI warns about drift and tolerates a failed download. If the download succeeds, generation must pass. Review any update to the CSVs with the generated file and the registration that supports the change.
 
-On 2026-12-14 a local comparison found changes to the references in all 23 CSVs. IANA changed 107 references, adding a space after RFC and revising the two sections cited for `bearer`. Both citation formats pass the check. The 110 records retained the same names and types and produced identical Rust. The vendored copies remain unchanged.
+On 2026-12-14 a local comparison found changes to the references in all 23 CSVs. IANA changed 107 references, adding a space after RFC and reformatting the two section numbers for `bearer`. Both citation formats pass the check. The 110 records retained the same names and types and produced identical Rust. The vendored copies remain unchanged.
 
 Read the registration tables alongside the protocol text. RFC 9767 §5 announces five registries. Sections 5.3 through 5.9 define seven. Table 4 reverses the order of strings and objects in the description of `access` in §3.4.
 
-RFC 9635 Table 10 lists an object for `error`. Section 3 also describes a string. The Appendix C profiles say `jwks` while §7.1 describes a single `jwk`.
+RFC 9635 Table 10 lists an object for `error`. Section 3 also describes a string. The Appendix C profiles say `jwks` while §7.1 describes a single `jwk`. See the [support matrix](support-matrix.md) for the formats each role handles.
 
 The generator emits names for nine enums and fourteen field lists. Neither the name projection nor the comparison of registrations exercises a parser, a proof method or a server.
 
