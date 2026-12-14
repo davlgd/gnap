@@ -38,4 +38,6 @@ To try a separate C.1 AS, use the [pipe contract](../crates/gnap-client/examples
 
 Run the adapter and AS on the driver's virtual clock in Unix seconds. The driver signs the grant at 1000, accepts the callback at 1005 and continues at 1010. Set `auth_time` to 1005, `iat` to 1010 and `exp` to 1070 on the ID Token. The driver accepts the assertion at 1069 and checks expiry at 1070 with no clock skew.
 
+After the seventh case, the driver closes the adapter's standard input and waits for it to exit. Have the adapter stop its services and exit with status zero on end of input. The driver prints the final summary only after a successful exit.
+
 Keep the method, URL, headers and body bytes unchanged. Return the redirect URI for the decision and a status and JSON body for each POST. Preserve the seven cases and their expected outcomes. Record the external revision and owner separately. Follow the [fixture sharing rules](verification.md#record-a-peer-comparison) before sharing any inputs or results.
