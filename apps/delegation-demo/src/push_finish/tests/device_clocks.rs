@@ -115,6 +115,98 @@ async fn owner_post(
     (status, serde_json::from_slice(&body).unwrap())
 }
 
+async fn lookup_code(router: &Router, origin: &str, code: &str) -> (String, Value) {
+    let entry = Request::builder()
+        .uri("/code")
+        .header("host", origin.strip_prefix("http://").unwrap())
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let reply = router.clone().oneshot(entry).await.unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    let cookie = reply.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let page = axum::body::to_bytes(reply.into_body(), 16384)
+        .await
+        .unwrap();
+    let ticket = std::str::from_utf8(&page)
+        .unwrap()
+        .split_once("data-ticket=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let (status, offer) = owner_post(
+        router,
+        origin,
+        &cookie,
+        "/code/lookup",
+        json!({"ticket":ticket, "code":code}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!offer["rights"].as_array().unwrap().is_empty());
+    (cookie, offer)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approval_must_match_the_identity_disclosure_in_the_code_offer() {
+    let (app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, now).await;
+    enable_identity(&app);
+    // Observe enqueueing without starting a background delivery.
+    app.push_outbound.close();
+    for (action, wrong, valid) in [
+        ("start-push-code", "allow", "allow-sky"),
+        ("start-code", "allow-sky", "allow"),
+        ("start-code", "allow-river", "allow"),
+    ] {
+        let push = action == "start-push-code";
+        let id = start_with(&router, &origin, action).await;
+        let view = status(&router, &origin, Some(&id)).await;
+        let code = view["user_code_uri"]["code"].as_str().unwrap();
+        let handle = app.server.resolve_user_code(code, now()).unwrap();
+        let grant = app
+            .storage
+            .lookup(GrantSelector::Interaction(&handle))
+            .unwrap()
+            .unwrap()
+            .id;
+
+        // After refusal, the same code must still resolve and accept a matching choice.
+        for (choice, expected) in [(wrong, StatusCode::BAD_REQUEST), (valid, StatusCode::OK)] {
+            assert_eq!(app.server.resolve_user_code(code, now()).unwrap(), handle);
+            let (cookie, offer) = lookup_code(&router, &origin, code).await;
+            assert_eq!(offer["identity"], push);
+            let (status, result) = owner_post(
+                &router,
+                &origin,
+                &cookie,
+                "/code/consent",
+                json!({"ticket":offer["ticket"],"choice":choice}),
+            )
+            .await;
+            assert_eq!(status, expected, "{action} with {choice}");
+            assert_eq!(result["remaining"], 3);
+            let approved = choice == valid;
+            assert_eq!(result.get("complete") == Some(&Value::Bool(true)), approved);
+            let choices = app.decisions.lock().unwrap();
+            assert_eq!(choices.grants.contains_key(&grant), approved);
+            let slot = choices.push.slots.values().find(|s| s.client == id);
+            assert_eq!(slot.is_some(), push);
+            if let Some(slot) = slot {
+                assert_eq!(slot.grant, Some(grant));
+                assert_eq!(slot.registration.status.lock().unwrap().queued, approved);
+                assert!(slot.outbox.is_none());
+            }
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn expired_push_registration_blocks_code_lookup_and_consent() {
     let (app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, now).await;
@@ -122,42 +214,8 @@ async fn expired_push_registration_blocks_code_lookup_and_consent() {
     for action in ["start-push-user-code", "start-push-code"] {
         let (id, code) = start_device(&app, &router, action).await;
         let handle = app.server.resolve_user_code(&code, now()).unwrap();
-        let entry = Request::builder()
-            .uri("/code")
-            .header("host", origin.strip_prefix("http://").unwrap())
-            .body(axum::body::Body::empty())
-            .unwrap();
-        let reply = router.clone().oneshot(entry).await.unwrap();
-        assert_eq!(reply.status(), StatusCode::OK);
-        let cookie = reply.headers()["set-cookie"]
-            .to_str()
-            .unwrap()
-            .split(';')
-            .next()
-            .unwrap()
-            .to_owned();
-        let page = axum::body::to_bytes(reply.into_body(), 16384)
-            .await
-            .unwrap();
-        let ticket = std::str::from_utf8(&page)
-            .unwrap()
-            .split_once("data-ticket=\"")
-            .unwrap()
-            .1
-            .split('"')
-            .next()
-            .unwrap();
-        let (status, offer) = owner_post(
-            &router,
-            &origin,
-            &cookie,
-            "/code/lookup",
-            json!({"ticket":ticket, "code":code}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
+        let (cookie, offer) = lookup_code(&router, &origin, &code).await;
         assert_eq!(offer["identity"], true);
-        assert!(!offer["rights"].as_array().unwrap().is_empty());
 
         let registration = app
             .decisions
