@@ -57,7 +57,7 @@ This project maintains both sides. The peer accepts one signature serialization 
 
 ### Record a peer comparison
 
-Use a committed checkout for the [comparison tool](../tools/peer_evidence.py). Save the report outside the source tree. Verify it with the same checkout and tool versions. The verifier prints the recorded outcome to standard error.
+Use a committed checkout for the [comparison tool](../tools/peer_evidence.py). Save the report outside the source tree. Verify it with the same checkout and tool versions. The verifier prints the recorded outcome to standard error. Each replay builds in a fresh Cargo target directory. The tool checks the repository inputs and root build files. It relies on your local toolchain and environment.
 
 ```bash
 report=$(mktemp)

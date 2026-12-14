@@ -58,4 +58,4 @@ cargo run --locked -p gnap-client --example c1_peer
 
 This project maintains both implementations. The reverse direction and exchanges with third-party software remain open.
 
-Record the revision and the environment with each run. Keep these observations separate from the [six SDK cases](../conformance/README.md#local-sdk-assertions) and historical discovery captures. None of these checks establishes production readiness, hosted behavior or full profile conformance.
+Use the [peer report](verification.md#record-a-peer-comparison) to record the Rust client run with its revision and environment. Keep these observations separate from the [six SDK cases](../conformance/README.md#local-sdk-assertions) and historical discovery captures. None of these checks establishes production readiness, hosted behavior or full profile conformance.
