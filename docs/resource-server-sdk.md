@@ -79,7 +79,11 @@ The supervisor starts an AS and two resource servers, Files (RS1) and Metadata (
 
 Each RS signs an introspection request for an absent synthetic token. The AS authenticates the RS before returning `active: false`. In a separate run, changing only the public key the AS expects for Files produces `invalid_resource_server`. Metadata still succeeds. The supervisor also checks a certificate mismatch, a failed replacement and the loss of the AS, then waits for its own children to exit.
 
-The transcript names the roles and outcomes without printing messages, keys or tokens. These processes share the SDK implementation. The inactive response establishes neither a successful resource read nor interoperability with an independent server.
+The [discovery checks](../apps/delegation-demo/examples/resource_servers/discovery.rs) compare client OPTIONS with the RS document at `/.well-known/gnap-as-rs`. Both name the configured grant endpoint and support HTTP signatures. The client follows a redirect to a pending interaction. Each RS checks the introspection address and any registration address against its configuration. When the AS changes one address or advertises an incompatible profile, it receives no protected request.
+
+With [registration](../apps/delegation-demo/examples/resource_servers/registration.rs) enabled, Files registers `documents:read` and Metadata registers `metadata:read`. The test transport hides the first successful response from each caller. Signing the same request again with a fresh proof returns the same reference for that owner. The AS refuses a named token format, a conflicting owner and a simulated loss of introspection eligibility for Files. Both original references still yield exactly their registered rights after simulated consent.
+
+The supervisor advances a logical clock by the requested wait before continuation. TLS and process deadlines still use real time. The transcript names the roles and outcomes without printing messages, keys or tokens. These processes share the SDK implementation. The inactive response establishes neither a successful resource read nor interoperability with an independent server.
 
 ## What it doesn't do
 
