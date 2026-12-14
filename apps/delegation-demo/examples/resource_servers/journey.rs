@@ -166,9 +166,10 @@ pub fn scenarios() -> Result<()> {
         let key = Ed25519Signer::generate("reader").map_err(|_| "client key")?;
         first(&mut cluster, &key, detailed)?;
         cluster.shutdown()?;
+        let kind = if detailed { "detailed" } else { "bare" };
+        println!(
+            "PASS {kind} challenge, Referer check, read only, outage, recovery and grant revocation"
+        );
     }
-    println!(
-        "PASS detailed and bare challenges, exact Referer, read only, outage, recovery and grant revocation"
-    );
     Ok(())
 }

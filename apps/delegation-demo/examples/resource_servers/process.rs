@@ -157,7 +157,11 @@ impl Process {
             }),
             _ => {
                 let _ = stop(&mut child);
-                Err("child failed before startup")
+                Err(match role {
+                    Role::As => "AS failed before startup",
+                    Role::Files => "RS1 failed before startup",
+                    Role::Metadata => "RS2 failed before startup",
+                })
             }
         }
     }
