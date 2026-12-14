@@ -267,3 +267,74 @@ fn code_push_binds_each_owner_to_the_proving_client_issuer_and_session() {
         }
     }
 }
+
+#[test]
+fn a_verified_assertion_still_requires_the_lab_owner_and_both_identifiers() {
+    let (app, mut identity) = lab("https://owners.example");
+    let (client, _) = exchange(&app, "user_code", Some(Owner::River), &|_| {});
+    let river = identity.subject.clone();
+    let at = now();
+    assert_eq!(
+        client
+            .verify_subject(&identity.trust(), at)
+            .unwrap()
+            .identity
+            .subject(),
+        river
+    );
+    assert_eq!(verified_view(&client, &identity, at)["subject"], river);
+
+    // All grants below release the same owner. Change only the unsigned list.
+    let ids = client.subject().unwrap().subject.sub_ids.as_ref().unwrap();
+    let (opaque, pair) = (&ids[0], &ids[1]);
+    for (case, identifiers) in [
+        ("no identifiers", Value::Null),
+        ("opaque alone", json!([opaque])),
+        ("extra identifier", json!([opaque, pair, opaque])),
+        ("reversed order", json!([pair, opaque])),
+        (
+            "wrong first format",
+            json!([{"format":"other", "id":river}, pair]),
+        ),
+        ("missing opaque id", json!([{"format":"opaque"}, pair])),
+        ("no iss_sub in second position", json!([opaque, opaque])),
+    ] {
+        let alter = |s: &mut Value| s["sub_ids"] = identifiers.clone();
+        let (changed, _) = exchange(&app, "user_code", Some(Owner::River), &alter);
+        let at = now();
+        assert_eq!(
+            changed
+                .verify_subject(&identity.trust(), at)
+                .unwrap()
+                .identity
+                .subject(),
+            river,
+            "{case}"
+        );
+        assert_eq!(
+            verified_view(&changed, &identity, at),
+            json!({"status":"unavailable"}),
+            "{case}"
+        );
+    }
+
+    // Keep the original assertion, identifiers, issuer and verification key.
+    // Only the two locally recognised owners change.
+    app.decisions.lock().unwrap().identity = None;
+    let identity = Arc::get_mut(&mut identity).unwrap();
+    identity.subject = "another-river".into();
+    identity.sky = "another-sky".into();
+    assert_eq!(
+        client
+            .verify_subject(&identity.trust(), at)
+            .unwrap()
+            .identity
+            .subject(),
+        river
+    );
+    assert_eq!(
+        verified_view(&client, identity, at),
+        json!({"status":"unavailable"}),
+        "unknown owner"
+    );
+}
