@@ -145,6 +145,9 @@ def variants(stem, names):
     seen = {"Unregistered": "fallback", "REGISTERED": "constant"}
     for name in names:
         variant = generate_registry.variant(name)
+        # The generator capitalizes the first letter. Self is still reserved.
+        if not variant.isidentifier() or variant == "Self":
+            raise ValueError(f"{stem}: {name!r} maps to invalid variant {variant!r}")
         if variant in seen:
             raise ValueError(f"{stem}: {name!r} maps to {variant}, already used by {seen[variant]!r}")
         seen[variant] = name

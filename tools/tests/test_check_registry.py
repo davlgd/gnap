@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import csv
+import difflib
 import io
 import json
 from pathlib import Path
@@ -55,6 +56,45 @@ class RegistryTests(unittest.TestCase):
     def write(self, name, rows):
         with (self.csv / name).open("w", encoding="utf-8", newline="") as stream:
             csv.writer(stream).writerows(rows)
+
+    def test_dated_iana_comparison(self):
+        # This specific zero-context snapshot changes consecutive records from
+        # row two of each CSV. Rebuild both sides, including the three unchanged rows.
+        snapshot = (self.original / "docs/iana-2026-12-14.txt").read_text(encoding="utf-8")
+        sections = snapshot.split("--- a/registries/")[1:]
+        paths = sorted(self.csv.glob("*.csv"))
+        self.assertEqual(len(sections), 23)
+        count = 0
+        fetched = {}
+        for path, section in zip(paths, sections, strict=True):
+            name, *lines = section.splitlines(keepends=True)
+            self.assertEqual(name, path.name + "\n")
+            old = [line[1:] for line in lines[2:] if line.startswith("-")]
+            new = [line[1:] for line in lines[2:] if line.startswith("+")]
+            self.assertEqual(len(old), len(new))
+            count += len(new)
+            data = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            self.assertIn(data[1:1 + len(old)], (old, new))
+            before = data[:1] + old + data[1 + len(old):]
+            after = data[:1] + new + data[1 + len(new):]
+            diff = difflib.unified_diff(before, after, f"a/registries/{path.name}",
+                                        f"b/registries/{path.name}", n=0)
+            self.assertEqual("".join(diff), "--- a/registries/" + section)
+            path.write_text("".join(before), encoding="utf-8")
+            fetched[path] = "".join(after)
+        self.assertEqual(count, 107)
+        self.assertEqual(registry.check(), (23, 110))
+        for path, data in fetched.items():
+            path.write_text(data, encoding="utf-8")
+        self.assertEqual(registry.check(), (23, 110))
+
+    def test_variant_names_must_form_identifiers(self):
+        for value, variant in (("3d-secure", "3dSecure"), ("self", "Self"), ("---", ""), ("x.y", "X.y")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError) as caught:
+                    registry.variants("example", [value])
+                self.assertEqual(str(caught.exception),
+                                 f"example: {value!r} maps to invalid variant {variant!r}")
 
     def test_inventory_and_order(self):
         name = "gnap-error-codes.csv"
