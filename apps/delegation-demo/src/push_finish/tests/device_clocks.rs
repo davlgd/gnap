@@ -15,6 +15,7 @@ async fn start_device(app: &App, router: &Router, action: &str) -> (String, Stri
     let view = status(router, &app.origin, Some(&id)).await;
     assert_eq!(view["state"], "awaiting_push");
     assert_eq!(view["identity_requested"], true);
+    assert!((1..=CALLBACK_WINDOW.as_secs()).contains(&view["code_expires_in"].as_u64().unwrap()));
     let code = match action {
         "start-push-code" => &view["user_code_uri"]["code"],
         "start-push-user-code" => &view["user_code"],
@@ -158,18 +159,28 @@ async fn expired_push_registration_blocks_code_lookup_and_consent() {
         assert_eq!(offer["identity"], true);
         assert!(!offer["rights"].as_array().unwrap().is_empty());
 
+        let registration = app
+            .decisions
+            .lock()
+            .unwrap()
+            .push
+            .slots
+            .values()
+            .find(|slot| slot.client == id)
+            .unwrap()
+            .registration
+            .clone();
+        let elapsed = Duration::from_secs(200);
+        registration.status.lock().unwrap().created = Instant::now() - elapsed;
+        let aging = crate::trace_session_tests::status(&router, &origin, Some(&id)).await;
+        assert!(
+            (1..=(CALLBACK_WINDOW - elapsed).as_secs())
+                .contains(&aging["code_expires_in"].as_u64().unwrap())
+        );
+
         // The AS code is still live. Only the push registration expires
         // between the owner seeing the offer and submitting a decision.
-        {
-            let choices = app.decisions.lock().unwrap();
-            let slot = choices
-                .push
-                .slots
-                .values()
-                .find(|s| s.client == id)
-                .unwrap();
-            slot.registration.status.lock().unwrap().created = Instant::now() - CALLBACK_WINDOW;
-        }
+        registration.status.lock().unwrap().created = Instant::now() - CALLBACK_WINDOW;
         let expired = crate::trace_session_tests::status(&router, &origin, Some(&id)).await;
         assert_eq!(expired["push_finish"]["expired"], true);
         assert_eq!(expired["user_code"], Value::Null);

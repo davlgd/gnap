@@ -443,16 +443,20 @@ pub(super) async fn receive(
     }
 }
 
-pub(super) fn view(registration: Option<&Registration>) -> Value {
+// Use the same clock reading for the callback state and the usable code lifetime.
+pub(super) fn view(registration: Option<&Registration>) -> (Value, Option<u64>) {
     let Some(registration) = registration else {
-        return Value::Null;
+        return (Value::Null, None);
     };
     let status = registration.status.lock().unwrap();
-    json!({
+    let elapsed = status.created.elapsed();
+    let remaining = CALLBACK_WINDOW.as_secs().saturating_sub(elapsed.as_secs());
+    let view = json!({
         "received": status.received,
-        "expired": !status.received && status.created.elapsed() >= CALLBACK_WINDOW,
+        "expired": !status.received && elapsed >= CALLBACK_WINDOW,
         "delivery": status.delivery.map_or(if status.queued { "queued" } else { "waiting_for_consent" }, transport::Delivery::name),
-    })
+    });
+    (view, Some(remaining))
 }
 
 #[cfg(test)]
