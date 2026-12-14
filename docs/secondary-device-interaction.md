@@ -1,6 +1,6 @@
 # Human codes for secondary-device interaction
 
-The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 9635 §§3.3.3–3.3.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.3). The [delegation lab](../apps/delegation-demo/README.md#secondary-device-flow) uses `user_code_uri` through a code-entry page, separate owner sessions, explicit consent, and bounded attempts. Its code flow polls without a finish callback, on synthetic resources only, and doesn't authenticate the owner. Neither the SDK nor the lab claims the complete Secondary Device profile.
+The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 9635 §§3.3.3–3.3.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.3). The [delegation lab](../apps/delegation-demo/README.md#secondary-device-flow) supports both modes through a code-entry page, separate owner sessions, explicit consent, and bounded attempts. Both flows poll without a finish callback. The lab uses synthetic resources and doesn't authenticate the owner. Neither the SDK nor the lab claims the complete Secondary Device profile.
 
 ## Compare the roles
 
