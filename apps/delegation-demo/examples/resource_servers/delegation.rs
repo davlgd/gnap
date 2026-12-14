@@ -136,6 +136,25 @@ pub struct Driver {
     pub key: Arc<Ed25519Signer>,
     children: Arc<Mutex<Vec<AccessToken>>>,
 }
+// Only called after Authorizer has checked this exact request on Files.
+// Match the separator handling of gnap-rs and the in-process lab.
+fn parent_value(request: &HttpRequest) -> Result<TokenValue> {
+    let (_, value) = request
+        .header_value("authorization")
+        .and_then(|v| v.split_once(' '))
+        .ok_or("missing parent")?;
+    TokenValue::new(value.trim_start_matches(' ')).map_err(|_| "parent presentation")
+}
+
+#[test]
+fn parent_uses_the_same_separator_as_the_authorizer() {
+    for field in ["GNAP synthetic", "GNAP  synthetic", "GNAP   synthetic"] {
+        let request = HttpRequest::new("GET", "https://files.example/documents/1")
+            .header("Authorization", field);
+        assert_eq!(parent_value(&request).unwrap().as_str(), "synthetic");
+    }
+}
+
 impl Driver {
     pub fn new(key: Ed25519Signer) -> Self {
         Self {
@@ -161,13 +180,7 @@ impl Driver {
     }
 
     pub fn issue(&self, p: &Network, request: &HttpRequest) -> Result<()> {
-        // Called only for the exact request accepted on the Files route.
-        let raw = request
-            .header_value("authorization")
-            .and_then(|v| v.split_once(' '))
-            .ok_or("missing parent")?
-            .1;
-        let parent = TokenValue::new(raw).map_err(|_| "parent presentation")?;
+        let parent = parent_value(request)?;
         let r = self.request(&p.authority, Role::Files, &parent, READ)?;
         let grant = decode(&r)?;
         if refused(&r, &grant) {
