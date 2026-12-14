@@ -103,7 +103,9 @@ impl<'a> Service<'a> {
 
     pub fn handle(&self, request: HttpRequest) -> HttpResponse {
         let own = self.peers.endpoint(self.role);
-        if matches!(request.method.as_str(), "GET" | "PUT") && request.url == own.resource() {
+        if request.url == own.resource()
+            && (request.method == "GET" || (request.method == "PUT" && self.role == Role::Files))
+        {
             return self.read(&request);
         }
         if request.method == "POST"

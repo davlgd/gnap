@@ -90,6 +90,17 @@ fn first(c: &mut Cluster, key: &Ed25519Signer, detailed: bool) -> Result<()> {
         let metadata = &c.peers.metadata;
         metadata.register("/register")?;
         let posts = a.posts()?;
+        let unsupported = metadata.send(HttpRequest::new("PUT", metadata.resource()))?;
+        if unsupported.status != 404
+            || !unsupported.body.is_empty()
+            || unsupported
+                .header_values("www-authenticate")
+                .next()
+                .is_some()
+            || a.posts()? != posts
+        {
+            return Err("unexpected Metadata write route");
+        }
         for (method, peer) in [("PUT", &files), ("GET", metadata)] {
             let r = peer.send(HttpRequest::new(method, peer.resource()))?;
             if r.status != 401
