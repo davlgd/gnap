@@ -45,7 +45,7 @@ A JWT carried as an access token isn't the `jws` or `jwsd` proof method, and an 
 
 ## Proofs, keys, and interaction
 
-The [Web-Based Redirection checklist](web-redirection.md#compare-the-roles) maps the eight C.1 features to the client and AS. The CLI runs both roles in memory. Separate checks cover browser consent and the Rust client with a local Node.js AS.
+The [Web-Based Redirection checklist](web-redirection.md#compare-the-roles) maps the eight C.1 features to the client and AS. The CLI runs both roles in memory. Separate checks cover browser consent, the Rust client with a Node.js AS and the [Node.js client with the Rust AS](web-redirection.md#check-the-rust-as-with-a-nodejs-client).
 
 The string `"httpsig"` derives the signature algorithm from the key and uses SHA-256 for content. For the [object form](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1), set `method` to `httpsig`, `content-digest-alg` to `sha-256` and `alg` to `ed25519` or `ecdsa-p256-sha256` for the matching key. Keep the JWK's own `alg` at `EdDSA` or `ES256`, respectively.
 
