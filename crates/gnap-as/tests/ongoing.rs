@@ -472,10 +472,14 @@ fn live_credentials_cannot_be_used_in_another_protocol_role_even_with_a_valid_si
     let management = token.manage.as_ref().unwrap();
     let continuation = client.continuation().unwrap().access_token.value.clone();
     for wrong in [&token.value, &management.access_token.value] {
+        let reply = call(&server, "DELETE", CONTINUE, wrong, None, 1_005);
+        assert_eq!(reply.status, 400);
+        let response: GrantResponse = serde_json::from_slice(&reply.body).unwrap();
         assert_eq!(
-            call(&server, "DELETE", CONTINUE, wrong, None, 1_005).status,
-            400
+            response.error.unwrap().code,
+            gnap_registry::ErrorCode::InvalidContinuation
         );
+        assert!(response.r#continue.is_none());
     }
     for wrong in [&token.value, &continuation] {
         assert_eq!(
@@ -487,6 +491,8 @@ fn live_credentials_cannot_be_used_in_another_protocol_role_even_with_a_valid_si
         assert!(!rs_accepts(&server, wrong, "read", 1_005));
     }
     assert!(rs_accepts(&server, &token.value, "write", 1_005));
+    let revoked = call(&server, "DELETE", CONTINUE, &continuation, None, 1_005);
+    assert_eq!(revoked.status, 204);
 }
 
 #[test]
