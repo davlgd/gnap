@@ -38,9 +38,15 @@ We considered [SUNET Auth Server](https://github.com/SUNET/sunet-auth-server/blo
 
 The Rust client needs a separate C.2 AS. Rust Files needs an independent AS for registration, introspection and derivation. No third-party verifier has checked our Biscuit file policy or JOSE rotation fixtures. These gaps limit any claim of interoperability beyond the project.
 
-To try a separate C.1 AS, use the [pipe contract](../crates/gnap-client/examples/c1_peer.mjs) with the [Rust driver](../crates/gnap-client/examples/c1_peer.rs). The driver starts the bundled Node.js script. Point a copy of the driver at your adapter. Send two PEM public issuer keys as a JSON array on the first line. Answer each subsequent JSON line with one line. The driver sends the initial request, simulated decision and continuation in order.
+To try a separate C.1 AS, use the [pipe contract](../crates/gnap-client/examples/c1_peer.mjs) with the [Rust driver](../crates/gnap-client/examples/c1_peer.rs). The driver starts the bundled Node.js script. Point a copy of the driver at your adapter. Have the adapter send two PEM issuer public keys in SPKI format as a JSON array on the first line. Answer each subsequent JSON line with one line. The driver sends the initial request, simulated decision and continuation in order.
 
 Run the adapter and AS on the driver's virtual clock in Unix seconds. The driver signs the grant at 1000, accepts the callback at 1005 and continues at 1010. Set `auth_time` to 1005, `iat` to 1010 and `exp` to 1070 on the ID Token. The driver accepts the assertion at 1069 and checks expiry at 1070 with no clock skew.
+
+The decision selects the issuer by index. Use `https://one.example` for `issuer` 0 and `https://two.example` for 1. Set `iss` to that URL and sign with the corresponding PS256 key. Set both `sub` and the opaque subject identifier to the decision's `owner`.
+
+Follow the [project conventions](subject-assertions.md#verify-from-a-client-session) for `aud` and `nonce`. Use the SHA-256 JWK thumbprint of the client's proof key as the audience and the client's `interact.finish.nonce` as the nonce.
+
+For `wrong-audience`, substitute the first client's thumbprint. For `wrong-nonce`, substitute a different nonce. Change only that claim before signing. For `deny`, return HTTP 400 with `user_denied` on continuation and omit the subject.
 
 After the seventh case, the driver closes the adapter's standard input and waits for it to exit. Have the adapter stop its services and exit with status zero on end of input. The driver prints the final summary only after a successful exit.
 
