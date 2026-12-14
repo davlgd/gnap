@@ -71,7 +71,7 @@ The 184 labels select 165 distinct Rust tests. The runner requires each selected
 
 The C.2 receiver observation combines finish and hash checks. Polling alone cannot supply it. The [browser checks](../../docs/verification.md#applications) exercise actual delivery separately. See the [interoperability matrix](../../docs/interop.md) for exchanges across implementations maintained by this project.
 
-The `execution` field retains the successful test harness output of each run, both validated JSON reports and the process exit codes. There is one run per Cargo target plus a separate `gnap-as/rs#identity` run for the RS test. Each `cargo test` or `cargo run` invocation has a ten-minute time limit.
+The `execution` field retains the successful test harness output of each run, both validated JSON reports and the process exit codes. There is one run per Cargo target plus a separate `gnap-as/rs#identity` run for the RS test. The tests and both Appendix C commands share a 25-minute budget. Each `cargo test` or `cargo run` invocation gets at most ten minutes within that budget.
 
 The RS test emits the reference seen by the policy after proof verification and the active flag from that same exchange. The runner requires exactly one such observation. The `cases`, `links` and `profiles` fields annotate these results with the reviewed mappings.
 
