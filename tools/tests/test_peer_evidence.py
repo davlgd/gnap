@@ -243,13 +243,12 @@ class PeerEvidenceTests(unittest.TestCase):
 
     @unittest.skipUnless(peers.os.name == "posix", "requires a process group")
     def test_interrupt_stops_group_before_cleaning_fixtures(self):
-        for already_gone in (False, True):
-            with (self.subTest(already_gone=already_gone),
+        for error in (None, ProcessLookupError, PermissionError):
+            with (self.subTest(error=error),
                   patch.object(peers.subprocess, "Popen") as start,
                   patch.object(peers.os, "killpg") as stop):
                 child = start.return_value.__enter__.return_value
-                if already_gone:
-                    stop.side_effect = ProcessLookupError
+                stop.side_effect = error
 
                 def interrupt(**kwargs):
                     directory = Path(start.call_args.kwargs["env"]["TMPDIR"])
@@ -283,6 +282,9 @@ class CheckoutTests(unittest.TestCase):
         self.source = self.root / "tools/peer_evidence.py"
         self.source.parent.mkdir()
         shutil.copyfile(peers.__file__, self.source)
+        self.matrix = self.source.with_name("peer_matrix.py")
+        shutil.copyfile(Path(peers.__file__).with_name("peer_matrix.py"), self.matrix)
+        self.commands = ([self.source, "c1-rust-client"], [self.matrix])
         self.git("add", "tools")
         self.git("commit", "-qm", "test fixture")
         root = patch.object(peers, "ROOT", self.root)
@@ -292,23 +294,36 @@ class CheckoutTests(unittest.TestCase):
 
     def test_malformed_report_cli(self):
         invalid = b"Invalid JSON or encoding in peer evidence\n"
-        for data, error in ((b"", invalid), (b"{", invalid), (b"\xff", invalid),
-                            (b"[" * 2000, invalid), (b"[]", b"expected a peer report\n")):
-            with self.subTest(data=data[:4]):
-                result = subprocess.run([sys.executable, "-B", self.source, "c1-rust-client", "--verify"],
-                                        cwd=self.root, capture_output=True, input=data, check=False)
+        for command in self.commands:
+            wrong_type = b"expected a matrix\n" if command[0] == self.matrix else b"expected a peer report\n"
+            for data, error in ((b"", invalid), (b"{", invalid), (b"\xff", invalid),
+                                (b"[" * 2000, invalid), (b"[]", wrong_type)):
+                with self.subTest(command=command, data=data[:4]):
+                    result = subprocess.run([sys.executable, "-B", *command, "--verify"],
+                                            cwd=self.root, capture_output=True, input=data, check=False)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertEqual(result.stderr, error)
+
+    def test_missing_git_cli(self):
+        for command in self.commands:
+            with self.subTest(command=command):
+                result = subprocess.run([sys.executable, "-B", *command], cwd=self.root,
+                                        env={**os.environ, "PATH": str(self.root)}, capture_output=True)
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, b"")
-                self.assertEqual(result.stderr, error)
+                self.assertEqual(result.stderr, b"Unable to read the checkout or start a required tool\n")
 
     def test_dirty_checkout_cli(self):
         with self.source.open("a") as source:
             source.write("\n# local edit\n")
-        result = subprocess.run([sys.executable, "-B", self.source, "c1-rust-client"],
-                                cwd=self.root, capture_output=True, text=True, check=False)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout, "")
-        self.assertEqual(result.stderr.strip(), "commit the peer inputs before recording evidence")
+        for command in self.commands:
+            with self.subTest(command=command):
+                result = subprocess.run([sys.executable, "-B", *command], cwd=self.root,
+                                        capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr.strip(), "commit the peer inputs before recording evidence")
 
     def test_untracked_inputs(self):
         for path in ("tools/untracked", "crates/gnap-client/examples/c1_peer.mjs",
@@ -351,8 +366,6 @@ class CheckoutTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "requires Unix signal handling")
     def test_signal_cleanup_in_both_commands(self):
-        matrix = self.source.with_name("peer_matrix.py")
-        shutil.copyfile(Path(peers.__file__).with_name("peer_matrix.py"), matrix)
         adapter = self.source.parent / "interop" / "biscuit.py"
         adapter.parent.mkdir()
         adapter.write_text("import os, runpy\nrunpy.run_path(os.environ['TEST_DRIVER'])\n")
@@ -380,7 +393,7 @@ class CheckoutTests(unittest.TestCase):
         env = {**os.environ, "PATH": str(programs) + os.pathsep + os.environ["PATH"],
                "TEST_PYTHON": sys.executable, "TEST_DRIVER": str(driver)}
         hangup = signal.SIGTERM if signal.getsignal(signal.SIGHUP) == signal.SIG_IGN else signal.SIGHUP
-        for command, signum in (([self.source, "c1-rust-client"], signal.SIGTERM), ([matrix], hangup)):
+        for command, signum in (([self.source, "c1-rust-client"], signal.SIGTERM), ([self.matrix], hangup)):
             ready = self.root / "ready"
             with (self.subTest(command=command),
                   subprocess.Popen([sys.executable, "-B", *command], cwd=self.root, env=env,
@@ -428,3 +441,42 @@ class CheckoutTests(unittest.TestCase):
                                      capture_output=True, timeout=5, check=False)
                 self.assertEqual(run.returncode, status)
                 self.assertEqual(run.stderr, b"")
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix signal handling")
+    def test_repeated_signals_during_cleanup(self):
+        code = """
+import signal, sys, tempfile
+from pathlib import Path
+from tools import peer_evidence as peers
+peers.install_exit_handlers()
+with tempfile.TemporaryDirectory(dir=sys.argv[1]) as folder:
+    path = Path(folder) / "fixture"
+    path.touch()
+    try:
+        signal.raise_signal(signal.SIGTERM)
+    finally:
+        for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            signal.raise_signal(signum)
+        print("cleanup continued", flush=True)
+"""
+        root = self.root / "control"
+        root.mkdir()
+        result = subprocess.run([sys.executable, "-B", "-c", code, root],
+                                cwd=Path(peers.__file__).resolve().parents[1], capture_output=True)
+        self.assertEqual(result.returncode, 128 + signal.SIGTERM)
+        self.assertEqual(result.stdout, b"cleanup continued\n")
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(list(root.iterdir()), [])
+
+    @unittest.skipUnless(os.name == "posix", "requires Unix process groups")
+    def test_finished_group_permission_error_preserves_outcome(self):
+        name = "c1-rust-client"
+        for code, expected in ((0, "passed"), (1, "failed")):
+            with (self.subTest(code=code), patch.object(subprocess, "Popen") as start,
+                  patch.object(os, "killpg", side_effect=PermissionError)):
+                child = start.return_value.__enter__.return_value
+                child.communicate.return_value = (b"".join(peers.expected_lines(name)), None)
+                child.returncode = child.poll.return_value = code
+                self.assertEqual(peers.replay(name), expected)
+                child.kill.assert_not_called()
+                child.wait.assert_called_once_with()

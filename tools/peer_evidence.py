@@ -149,12 +149,20 @@ def install_exit_handlers():
     if os.name != "posix":
         return
 
+    stopping = False
+
     def stop(signum, _frame):
+        nonlocal stopping
+        # A second signal must leave process and directory cleanup uninterrupted.
+        if stopping:
+            return
+        stopping = True
         raise SystemExit(128 + signum)
 
     signal.signal(signal.SIGTERM, stop)
-    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
-        signal.signal(signal.SIGHUP, stop)
+    for signum in (signal.SIGHUP, signal.SIGINT):
+        if signal.getsignal(signum) != signal.SIG_IGN:
+            signal.signal(signum, stop)
 
 
 def run_comparison(command, *, env):
@@ -171,6 +179,10 @@ def run_comparison(command, *, env):
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+                except PermissionError:
+                    # Preserve the outcome when a finished group cannot be signalled.
+                    if process.poll() is None:
+                        process.kill()
             elif process.returncode is None:
                 process.kill()
             process.wait()
