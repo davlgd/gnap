@@ -1,6 +1,6 @@
 # Compare GNAP implementations
 
-Run the [matrix](../tools/peer_matrix.py) on a committed checkout with the [verification tools](verification.md#applications). Use the Node.js version in [mise.toml](../mise.toml), OpenSSL 3 or later and the Rust toolchain for the applications. Keep the report outside the repository. The command starts temporary local processes and needs permission to listen on loopback.
+Run the [matrix](../tools/peer_matrix.py) on a committed checkout with the [verification tools](verification.md#applications). Use Python 3.11 or later, the Node.js version in [mise.toml](../mise.toml), OpenSSL 3 or later and the Rust toolchain for the applications. Keep the report outside the repository. The command starts temporary local processes and needs permission to listen on loopback.
 
 ```bash
 report=$(mktemp)
@@ -32,6 +32,6 @@ We considered [SUNET Auth Server](https://github.com/SUNET/sunet-auth-server/blo
 
 The Rust client needs a separate C.2 AS. Rust Files needs an independent AS for registration, introspection and derivation. No third-party verifier has checked our Biscuit file policy or JOSE rotation fixtures. These gaps limit any claim of interoperability beyond the project.
 
-To try a separate C.1 AS, use the [pipe contract](../crates/gnap-client/examples/c1_peer.mjs) with the [Rust driver](../crates/gnap-client/examples/c1_peer.rs). Send the two public issuer keys as a JSON array on the first line. Answer each subsequent JSON line with one line. The driver sends the initial request, simulated decision and continuation in order.
+To try a separate C.1 AS, use the [pipe contract](../crates/gnap-client/examples/c1_peer.mjs) with the [Rust driver](../crates/gnap-client/examples/c1_peer.rs). The driver starts the bundled Node.js script. Point a copy of the driver at your adapter. Send two PEM public issuer keys as a JSON array on the first line. Answer each subsequent JSON line with one line. The driver sends the initial request, simulated decision and continuation in order.
 
 Keep the method, URL, headers and body bytes unchanged. Return the redirect URI for the decision and a status and JSON body for each POST. Preserve the seven cases and their expected outcomes. Record the external revision and owner separately. Follow the [fixture sharing rules](verification.md#record-a-peer-comparison) before sharing any inputs or results.
