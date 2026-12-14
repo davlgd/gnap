@@ -84,7 +84,7 @@ async fn only_the_registered_https_destination_gets_a_notification() {
 
     // Trust only this receiver's certificate, even at the exact same address.
     let mut untrusted = endpoint.clone();
-    untrusted.certificate = tls().1;
+    untrusted.certificate = tls(Host::Loopback).1;
     untrusted.attempts = Arc::default();
     assert_eq!(
         Destination::Pinned(&untrusted)
@@ -100,6 +100,28 @@ async fn only_the_registered_https_destination_gets_a_notification() {
     assert_eq!(view["state"], "ready");
     assert_eq!(view["push_finish"]["received"], true);
     assert_eq!(view["push_finish"]["delivery"], "delivered");
+    receiver.check_counts(1, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pinned_loopback_delivery_preserves_the_registered_dns_name() {
+    let (app, router, origin) = lab(SESSION_LIFETIME).await;
+    // The certificate names only the DNS host. The address comes from the
+    // test listener, and the router also checks the HTTP authority.
+    let receiver = Receiver::listen(&app, Host::Named, false).await;
+    let id = start_with(&router, &origin, "start-push").await;
+    let job = hold_notification(&app, &id, "approve").await;
+    let port = receiver.endpoint.address().port();
+    assert!(
+        job.uri
+            .starts_with(&format!("https://callback.example:{port}/push-callback/"))
+    );
+    requeue(&app, &id, job);
+    kick(&app, &id);
+    let view = settled(&router, &origin, &id).await;
+    assert_eq!(view["push_finish"]["delivery"], "delivered");
+    assert_eq!(view["push_finish"]["received"], true);
+    assert_eq!(view["state"], "ready");
     receiver.check_counts(1, 1);
 }
 
@@ -247,7 +269,7 @@ async fn losing_the_reply_does_not_repeat_consent_or_delivery() {
         ),
     ] {
         let (app, router, origin) = lab(SESSION_LIFETIME).await;
-        let receiver = Receiver::listen(&app, lose_reply).await;
+        let receiver = Receiver::listen(&app, Host::Loopback, lose_reply).await;
         let id = start_with(&router, &origin, "start-push").await;
         let initial = status(&router, &origin, Some(&id)).await;
         assert_eq!(initial["push_finish"]["delivery"], "waiting_for_consent");
