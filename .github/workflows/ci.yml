@@ -221,7 +221,16 @@ jobs:
 
       - name: Compare JOSE proofs in both directions
         timeout-minutes: 10
-        run: cargo run --quiet --locked --manifest-path apps/delegation-demo/Cargo.toml --example jose_peer
+        shell: bash
+        run: |
+          report=$(mktemp)
+          cargo run --quiet --locked --manifest-path apps/delegation-demo/Cargo.toml --example jose_peer | tee "$report"
+          for method in jws jwsd; do
+            for alg in RS256 ES256 EdDSA; do
+              echo "PASS $method $alg node-to-rust"
+              echo "PASS $method $alg rust-to-node"
+            done
+          done | diff -u - "$report"
 
       - name: Exercise actual HTTP applications
         shell: bash
