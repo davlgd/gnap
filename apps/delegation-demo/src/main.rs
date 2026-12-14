@@ -1018,7 +1018,7 @@ fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
         "last_resource_status": session.last_resource_status,
         "user_code": user_code,
         "user_code_uri": user_code_uri,
-        "interaction_uri": (session.state == "pending" && session.code.is_none()).then(|| format!("{origin}/interact/{}", session.handle)),
+        "interaction_uri": (open && session.state == "pending" && session.code.is_none()).then(|| format!("{origin}/interact/{}", session.handle)),
         "code_expires_in": code_expires_in,
         "continuation_open": open,
         "continuation_wait_seconds": session.remaining_wait().unwrap_or(0),
