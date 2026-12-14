@@ -4,7 +4,7 @@ The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 963
 
 ## Compare the roles
 
-[Appendix C](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C) requires every [Secondary Device capability](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.2) for an authorization server (AS) claiming this profile. A client can use a working subset. For instance, the lab's polling client requests `user_code_uri` without a finish method.
+[Appendix C](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C) requires every [Secondary Device capability](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.2) for an authorization server (AS) claiming this profile. A client can use a working subset. For instance, the lab's polling page requests `user_code_uri` without a finish method.
 
 | Capability | Client | AS |
 | --- | --- | --- |
@@ -29,6 +29,12 @@ The [Web scenario](web-redirection.md#compare-the-roles) checks the hash, proof,
 This profile accepts an absolute HTTPS URI, or HTTP on an explicit loopback host, up to 256 bytes. Query strings, fragments, percent encoding and `@` are refused. These are deliberately narrower adapter choices, not GNAP's complete URI rules. Prefer a URI that people can type: the RFC recommends 20 characters or fewer. A loopback URI is only usable on the browser's own machine, not as the address of another device on the network.
 
 Discovery lists `redirect` by default, and adds both code modes once you enable them. These are engine capabilities, not evidence that a deployment's pages or push callbacks are reachable. A grant response includes only modes the client offered; when both code modes are offered, they carry the same code. An offered redirect also remains available, with a separate opaque handle.
+
+## Try each polling mode
+
+Use the second-screen button for the URI mode. The lab sends `POST /api/start-code`. Read the code and address in `user_code_uri`. For a client that already knows the address, use `POST /api/start-user-code` instead. Read the string in `user_code` and open `/code` at the lab origin in another browser session.
+
+Both actions use the same origin and cookie rules. Keep the client's cookie for `POST /api/continue`. After approval, denial or grant revocation, the [route tests](../apps/delegation-demo/src/secondary_device/tests/polling.rs) check that neither a code nor a redirect appears in the result or later status reads.
 
 ## Generate, resolve, and complete a code
 
