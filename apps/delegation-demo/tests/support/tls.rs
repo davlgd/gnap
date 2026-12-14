@@ -30,14 +30,17 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: u64 = 8192;
 
 fn openssl(args: &[&str]) -> Vec<u8> {
-    let mut child = Command::new("openssl")
-        .args(args)
+    run(Command::new("openssl").args(args), TOOL_TIMEOUT)
+}
+
+fn run(command: &mut Command, timeout: Duration) -> Vec<u8> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .expect("OpenSSL 3 or later");
-    let deadline = Instant::now() + TOOL_TIMEOUT;
+        .unwrap_or_else(|_| panic!("OpenSSL 3 or later is required on PATH"));
+    let deadline = Instant::now() + timeout;
     let mut pipe = child.stdout.take().unwrap().take(OUTPUT_LIMIT + 1);
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -50,8 +53,8 @@ fn openssl(args: &[&str]) -> Vec<u8> {
                 assert!(status.success(), "OpenSSL failed");
                 let bytes = rx
                     .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .expect("OpenSSL output deadline")
-                    .expect("OpenSSL output");
+                    .unwrap_or_else(|_| panic!("OpenSSL output deadline"))
+                    .unwrap_or_else(|_| panic!("OpenSSL output read failed"));
                 assert!(
                     bytes.len() as u64 <= OUTPUT_LIMIT,
                     "unexpected OpenSSL output"
@@ -106,4 +109,39 @@ pub(super) fn ephemeral(subject_alt_name: &'static str) -> (TlsAcceptor, Certifi
     .with_single_cert(vec![cert.clone()], key)
     .unwrap();
     (TlsAcceptor::from(Arc::new(config)), cert)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "OpenSSL did not finish in time")]
+    fn stalled_command() {
+        run(Command::new("sleep").arg("2"), Duration::from_millis(100));
+    }
+
+    #[test]
+    #[should_panic(expected = "OpenSSL failed")]
+    fn nonzero_exit() {
+        run(&mut Command::new("false"), TOOL_TIMEOUT);
+    }
+
+    fn output(bytes: usize) -> Vec<u8> {
+        run(
+            Command::new("head").args(["-c", &bytes.to_string(), "/dev/zero"]),
+            TOOL_TIMEOUT,
+        )
+    }
+
+    #[test]
+    fn accepts_the_full_buffer() {
+        assert_eq!(output(8192).len(), 8192);
+    }
+
+    #[test]
+    #[should_panic(expected = "unexpected OpenSSL output")]
+    fn rejects_one_more_byte() {
+        output(8193);
+    }
 }
