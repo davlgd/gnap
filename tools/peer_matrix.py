@@ -61,10 +61,10 @@ def verify(document, revision, env):
     rows = document.get("directions")
     if isinstance(rows, dict):
         for direction in DIRECTIONS:
-            if direction not in rows:
+            if rows.get(direction) != expected["directions"][direction]:
                 raise peers.EvidenceError(f"missing or inconsistent direction: {direction}")
     if document != expected:
-        raise peers.EvidenceError("missing or inconsistent direction")
+        raise peers.EvidenceError("matrix differs from its reports, coverage, revision or schema")
     return all(row["status"] == "passed" for row in expected["directions"].values())
 
 

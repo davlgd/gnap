@@ -159,17 +159,20 @@ class MatrixTests(unittest.TestCase):
         rows = self.document["directions"]
         label = next(iter(rows))
         mismatch = dict(self.records, jose=peers.record("jose", self.rev, "mismatch", self.env))
-        for name, changes in [
-            ("row", {"directions": {**rows, label: {"status": "passed", "checks": []}}}),
-            ("extra", {"directions": dict(rows, extra=rows[label])}),
-            ("gaps", {"unverified": []}),
-            ("contradiction", {"reports": mismatch}),
-            ("revision", {"revision": "b" * 40}),
-            ("schema", {"schema": "unknown"}),
+        general = "matrix differs from its reports, coverage, revision or schema"
+        specific = "missing or inconsistent direction: "
+        for name, changes, message in [
+            ("row", {"directions": {**rows, label: {"status": "passed", "checks": []}}}, specific + label),
+            ("extra", {"directions": dict(rows, extra=rows[label])}, general),
+            ("gaps", {"unverified": []}, general),
+            ("contradiction", {"reports": mismatch}, specific + "JOSE Node signer to Rust verifier"),
+            ("revision", {"revision": "b" * 40}, general),
+            ("schema", {"schema": "unknown"}, general),
         ]:
-            with (self.subTest(name=name),
-                  self.assertRaisesRegex(peers.EvidenceError, "^missing or inconsistent direction$")):
-                coverage.verify(dict(self.document, **changes), self.rev, self.env)
+            with self.subTest(name=name):
+                with self.assertRaises(peers.EvidenceError) as error:
+                    coverage.verify(dict(self.document, **changes), self.rev, self.env)
+                self.assertEqual(str(error.exception), message)
 
     def test_unknown_report(self):
         for reports in (None, dict(self.records, other={})):
