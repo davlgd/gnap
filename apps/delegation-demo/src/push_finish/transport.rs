@@ -8,7 +8,7 @@ use std::{
 };
 
 const BODY_LIMIT: usize = 1024;
-const DEADLINE: Duration = Duration::from_secs(4);
+pub(super) const DEADLINE: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Delivery {
@@ -98,34 +98,62 @@ fn checked_public_addresses(addresses: Vec<SocketAddr>) -> Option<Vec<SocketAddr
     .then_some(addresses)
 }
 
-pub(super) async fn send(origin: &str, callback_uri: &str, body: Vec<u8>) -> Delivery {
-    if body.len() > BODY_LIMIT {
-        return Delivery::RefusedBeforeSend;
-    }
-    let Some(target) = Target::parse(origin, callback_uri) else {
-        return Delivery::RefusedBeforeSend;
-    };
-    // Covers DNS, connection, TLS, request and the entire response body. A
-    // timeout is conservatively uncertain, even if it may have preceded send.
-    tokio::time::timeout(DEADLINE, attempt(target, body))
-        .await
-        .unwrap_or(Delivery::Uncertain)
+pub(super) enum Destination<'a> {
+    Deployment(&'a str),
+    #[cfg(test)]
+    Pinned(&'a super::https::Endpoint),
 }
 
-async fn attempt(target: Target, body: Vec<u8>) -> Delivery {
-    let Some(addresses) = target.addresses().await else {
-        return Delivery::RefusedBeforeSend;
-    };
+impl Destination<'_> {
+    pub(super) async fn send(self, callback_uri: &str, body: Vec<u8>) -> Delivery {
+        if body.len() > BODY_LIMIT {
+            return Delivery::RefusedBeforeSend;
+        }
+        let origin = match self {
+            Self::Deployment(origin) => origin,
+            #[cfg(test)]
+            Self::Pinned(receiver) => receiver.origin(),
+        };
+        let Some(target) = Target::parse(origin, callback_uri) else {
+            return Delivery::RefusedBeforeSend;
+        };
+        // Include DNS, TLS and the complete response in a single deadline.
+        tokio::time::timeout(DEADLINE, self.attempt(target, body))
+            .await
+            .unwrap_or(Delivery::Uncertain)
+    }
+
+    async fn attempt(self, target: Target, body: Vec<u8>) -> Delivery {
+        let (addresses, builder) = match self {
+            Self::Deployment(_) => {
+                let Some(addresses) = target.addresses().await else {
+                    return Delivery::RefusedBeforeSend;
+                };
+                (addresses, reqwest::Client::builder())
+            }
+            #[cfg(test)]
+            Self::Pinned(receiver) => (vec![receiver.address()], receiver.connector()),
+        };
+        post(target, body, &addresses, builder).await
+    }
+}
+
+async fn post(
+    target: Target,
+    body: Vec<u8>,
+    addresses: &[SocketAddr],
+    builder: reqwest::ClientBuilder,
+) -> Delivery {
     let Some(host) = target.url.host_str() else {
         return Delivery::RefusedBeforeSend;
     };
-    let client = reqwest::Client::builder()
+    let client = builder
         .no_proxy()
         .https_only(!target.development)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .referer(false)
-        .resolve_to_addrs(host, &addresses)
+        .resolve_to_addrs(host, addresses)
         .connect_timeout(Duration::from_secs(2))
         .timeout(DEADLINE)
         .pool_max_idle_per_host(0)
@@ -183,6 +211,10 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+
+    async fn send(origin: &str, uri: &str, body: Vec<u8>) -> Delivery {
+        Destination::Deployment(origin).send(uri, body).await
+    }
 
     const SLOT: &str = "abcdefghijklmnopqrstuv";
 

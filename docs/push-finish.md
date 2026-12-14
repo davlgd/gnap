@@ -26,6 +26,12 @@ Oversized bodies receive 413. Registered callbacks share a sixty-attempt rolling
 
 Refreshing `/api/status` only reads local client state. It never substitutes AS polling for a missing finish callback. If the callback is lost, wait for expiry or start a fresh grant. A callback validated within its window remains usable for continuation subject to the grant's own lifetime.
 
+## Check delivery on a second origin
+
+The [HTTPS tests](../apps/delegation-demo/src/push_finish/https/tests.rs) start a separate callback listener on a temporary loopback port. A test connector trusts only that listener's certificate. The deployment transport still refuses the same HTTPS loopback destination. Both roles use the lab's own implementation.
+
+The tests compare the consent decision, the sender's delivery status and the client's receipt. One case drops the reply after receipt. The client can then continue even though the sender reports uncertainty. Another case changes the proposed destination while keeping the registration intact. No request leaves the sender.
+
 ## Evidence
 
 The [transport tests](../apps/delegation-demo/src/push_finish/transport.rs) exercise destination restrictions, full DNS address-set filtering, exact POST bytes, redirects, bounded and chunked responses, and deadlines before and after response headers. The [lab tests](../apps/delegation-demo/src/push_finish/tests.rs) exercise the real HTTP sender and receiver, approval, protected resource access, denial, malformed and replayed callbacks, expiry and destination ownership. The UI tests execute the actual rendering code with a DOM double, not a browser engine. Local loopback evidence doesn't establish hosted TLS delivery.
