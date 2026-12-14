@@ -53,7 +53,13 @@ fn supports_piped_pem(version: &[u8]) -> bool {
         .is_some_and(|major| major >= 3)
 }
 
-fn tls() -> (TlsAcceptor, reqwest::Certificate) {
+#[derive(Clone, Copy)]
+enum Host {
+    Loopback,
+    Named,
+}
+
+fn tls(host: Host) -> (TlsAcceptor, reqwest::Certificate) {
     // Check the implementation before relying on "-" for both output streams.
     let version = Command::new("openssl")
         .arg("version")
@@ -74,9 +80,12 @@ fn tls() -> (TlsAcceptor, reqwest::Certificate) {
             "-days",
             "1",
             "-subj",
-            "/CN=127.0.0.1",
+            "/CN=Local callback test",
             "-addext",
-            "subjectAltName=IP:127.0.0.1",
+            match host {
+                Host::Loopback => "subjectAltName=IP:127.0.0.1",
+                Host::Named => "subjectAltName=DNS:callback.example",
+            },
             "-addext",
             "basicConstraints=critical,CA:FALSE",
             "-out",
@@ -115,17 +124,20 @@ impl Drop for Receiver {
 
 impl Receiver {
     pub(crate) async fn start(app: &App) -> Self {
-        Self::listen(app, false).await
+        Self::listen(app, Host::Loopback, false).await
     }
 
-    async fn listen(app: &App, lose_reply: bool) -> Self {
+    async fn listen(app: &App, host: Host, lose_reply: bool) -> Self {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .unwrap();
         let address = listener.local_addr().unwrap();
-        let origin = format!("https://{address}");
+        let origin = match host {
+            Host::Loopback => format!("https://{address}"),
+            Host::Named => format!("https://callback.example:{}", address.port()),
+        };
         assert_ne!(origin, app.origin);
-        let (acceptor, certificate) = tls();
+        let (acceptor, certificate) = tls(host);
         let endpoint = Endpoint {
             address,
             origin: origin.clone(),
