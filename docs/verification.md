@@ -121,6 +121,8 @@ cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example re
 )
 ```
 
+Run the [peer comparison commands](#record-a-peer-comparison) with `files-node-rs` in place of `c1-rust-client`. Check the [eight stages](resource-server-sdk.md#compare-files-with-the-node-peer) with OpenSSL 3 or later and the Node.js version in [mise.toml](../mise.toml).
+
 CI checks [the transcript](../tools/check_resource_servers.py) for readiness and scenario outcomes. Rust assertions check each exchange. The checker prints each recognized line immediately and rejects missing, changed or extra lines. With `pipefail`, a failure in either program fails the command.
 
 CI then starts the applications on the loopback interface and drives them with [`smoke_ecosystem.py`](../tools/smoke_ecosystem.py), [`smoke_lifecycle.py`](../tools/smoke_lifecycle.py), and [`smoke_biscuit.py`](../tools/smoke_biscuit.py). These scenarios use plain HTTP, so they don't exercise certificate validation.
