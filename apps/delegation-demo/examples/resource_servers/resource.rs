@@ -71,7 +71,10 @@ impl<'a> Service<'a> {
             {
                 match self.driver.issue(self.peers, request) {
                     Ok(()) => reply(201, b""),
-                    Err(_) => reply(502, b""),
+                    Err(reason) => {
+                        eprintln!("{} derivation: {reason}", self.role.name());
+                        reply(502, b"")
+                    }
                 }
             }
             Ok(_) if request.method == "GET" => reply(200, self.role.name().as_bytes()),

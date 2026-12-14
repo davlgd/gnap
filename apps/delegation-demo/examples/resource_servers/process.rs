@@ -73,7 +73,10 @@ pub fn worker(role: Role) -> Result<()> {
                 }
                 Control::Exercise(action) if role != Role::As => agent
                     .exercise(&config, role, action)
-                    .unwrap_or(Report::Failed),
+                    .unwrap_or_else(|reason| {
+                        eprintln!("{} worker: {reason}", role.name());
+                        Report::Failed
+                    }),
                 _ => Report::Failed,
             };
             if send(std::io::stdout(), &report).is_err() {
