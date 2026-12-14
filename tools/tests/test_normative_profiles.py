@@ -359,4 +359,4 @@ class RunnerTests(unittest.TestCase):
                         self.assertEqual(log.getvalue().count(review.RS_PREFIX),
                                          {"anonymous": 1, "absent": 0, "duplicate": 2}[fault])
                     if fault == "second":
-                        self.assertIn("inconclusive", log.getvalue())
+                        self.assertIn('"outcome": "inconclusive"', log.getvalue())
