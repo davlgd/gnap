@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+The [interoperability matrix](docs/interop.md) compares Rust and Node.js implementations of identity flows, resource access and JOSE proofs. It also records direct HTTP observations of Biscuit file access, attenuation and retirement. Each report identifies the revision, roles and checks for that run.
+
+The [optional profiles guide](docs/optional-profiles.md) explains what the applications advertise and when to consider additional mechanisms. This project maintains all the peers. Interoperability with third-party products remains unverified. The public SDK API is unchanged.
+
 ## 0.5.0
 
 The [resource server example](docs/resource-server-sdk.md#run-three-local-processes) runs an authorization server and two resource servers, Files and Metadata, in separate local HTTPS processes. It exercises discovery, resource registration, access challenges, token introspection and delegation from Files to Metadata.
