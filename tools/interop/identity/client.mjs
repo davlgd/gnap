@@ -194,14 +194,16 @@ async function run() {
   const server = spawn('cargo', ['run', '--quiet', '--locked', '--manifest-path',
     'apps/delegation-demo/Cargo.toml', '--example', 'identity_peer'],
     { stdio: ['pipe', 'pipe', 'inherit'] });
+  let started = false;
   const done = new Promise(resolve => {
+    server.once('spawn', () => { started = true; });
     server.once('error', () => resolve(false));
     server.once('close', code => resolve(code === 0));
   });
   const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
   const read = async () => {
     const line = await lines.next();
-    check(!line.done, 'AS reply');
+    check(!line.done, started ? 'AS reply' : 'unable to start cargo');
     return JSON.parse(line.value);
   };
   let posts = 0;
