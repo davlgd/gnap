@@ -211,7 +211,8 @@ jobs:
           cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers |
             python3 -B tools/check_resource_servers.py
       - name: Verify the local interoperability matrix
-        timeout-minutes: 30
+        # Allow all five comparisons to reach their own deadlines and record outcomes.
+        timeout-minutes: 55
         run: |
           report=$(mktemp)
           trap 'cat "$report"' EXIT
