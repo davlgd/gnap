@@ -182,6 +182,12 @@ pub fn scenarios() -> Result<()> {
     for non_access in [&grant.continuation.access_token.value, manage] {
         p.expect(&rs, rs.signed(&key, non_access)?, 401, Inactive)?;
     }
+    // Hold the token and the requested right fixed while changing the RS.
+    cluster.configure(|s| s.request_files_read = true)?;
+    let p = &cluster.peers;
+    p.expect(&rs, read()?, 200, Active)?;
+    p.expect(&p.metadata, p.metadata.signed(&key, value)?, 401, Inactive)?;
+    cluster.configure(|s| s.request_files_read = false)?;
     for (answer, status) in [
         (MissingRight, 403),
         (OtherAudience, 401),

@@ -114,6 +114,12 @@ impl IntrospectionPolicy for Server<'_> {
         let Some(access) = record.token.access.as_ref() else {
             return IntrospectionDecision::Inactive;
         };
+        if super::settings().request_files_read {
+            assert!(
+                matches!(requested, Some([AccessItem::Reference(r)]) if r == "documents:read"),
+                "unexpected requested right"
+            );
+        }
         if requested.is_some_and(|rights| rights.iter().any(|right| !access.contains(right))) {
             return IntrospectionDecision::Inactive;
         }

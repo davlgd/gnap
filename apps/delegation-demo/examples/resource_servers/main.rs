@@ -67,12 +67,14 @@ impl Network {
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Settings {
     instant: u64,
+    request_files_read: bool,
     files_offline: bool,
     detailed: bool,
     answer: access::Answer,
 }
 static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     instant: 1000,
+    request_files_read: false,
     files_offline: false,
     detailed: false,
     answer: access::Answer::Active,

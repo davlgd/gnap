@@ -37,10 +37,12 @@ impl<'a> Service<'a> {
         let replay = |nonce: &str, _: u64| self.seen.borrow_mut().insert(nonce.to_owned());
         let audience = AudiencePolicy::Exact(self.peers.endpoint(self.role).origin());
         let right = AccessItem::Reference(
-            if request.method == "GET" {
-                self.role.right()
-            } else {
+            if request.method != "GET" {
                 "documents:write"
+            } else if super::settings().request_files_read {
+                Role::Files.right()
+            } else {
+                self.role.right()
             }
             .into(),
         );
