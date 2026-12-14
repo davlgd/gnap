@@ -157,8 +157,10 @@ impl<'a> Server<'a> {
                 .storage()
                 .lookup(GrantSelector::Interaction(handle))
             {
-                Ok(Some(_)) => reply(200, b"consent required"),
-                Ok(None) => reply(404, b""),
+                Ok(Some(g)) if g.aggregate.record.interact_expires_at > Some(now()) => {
+                    reply(200, b"consent required")
+                }
+                Ok(_) => reply(404, b""),
                 Err(_) => reply(503, b""),
             };
         }

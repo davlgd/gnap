@@ -129,7 +129,7 @@ fn scenarios() -> Result<()> {
         return Err("expected a connection failure");
     }
     for rs in [&cluster.peers.files, &cluster.peers.metadata] {
-        if rs.get("/check")?.status != 503 {
+        if rs.get("/check")?.status != 503 || rs.post("/register")?.status != 503 {
             return Err("unavailable AS expected");
         }
     }

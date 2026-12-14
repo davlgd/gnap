@@ -17,6 +17,8 @@ pub enum Fixture {
     NoRegistration,
     ClientGrant,
     ClientProof,
+    ClientStart,
+    InvalidDocument,
     RsGrant,
     Introspection,
     Registration,
@@ -37,6 +39,13 @@ impl Fixture {
             (true, Self::ClientGrant) | (false, Self::RsGrant) => ("grant_request_endpoint", other),
             (true, Self::ClientProof) | (false, Self::Proof) => {
                 ("key_proofs_supported", json!(["mtls"]))
+            }
+            (true, Self::ClientStart) => {
+                ("interaction_start_modes_supported", json!(["user_code"]))
+            }
+            (false, Self::InvalidDocument) => {
+                response.body = b"{".to_vec();
+                return response;
             }
             (false, Self::Introspection) => ("introspection_endpoint", other),
             (false, Self::Registration) => ("resource_registration_endpoint", other),
@@ -112,7 +121,7 @@ impl Endpoint {
         serde_json::from_slice(&r.body).map_err(|_| "invalid receiver count")
     }
 
-    fn pending(&self) -> Result<()> {
+    fn pending(&self) -> Result<String> {
         let grant = self.client_profile()?;
         let key = Ed25519Signer::generate("reader").map_err(|_| "client key")?;
         let message = super::registration::message(&key, super::Role::Files.right());
@@ -126,8 +135,9 @@ impl Endpoint {
         if !matches!(step, Step::Pending(_)) {
             return Err("expected redirect interaction");
         }
-        self.visit(redirect.ok_or("missing redirect")?)?;
-        Ok(())
+        let redirect = redirect.ok_or("missing redirect")?;
+        self.visit(redirect)?;
+        Ok(redirect.to_owned())
     }
 
     pub fn visit(&self, url: &str) -> Result<()> {
@@ -149,6 +159,8 @@ pub fn scenarios() -> Result<()> {
         NoRegistration,
         ClientGrant,
         ClientProof,
+        ClientStart,
+        InvalidDocument,
         RsGrant,
         Introspection,
         Registration,
@@ -156,7 +168,7 @@ pub fn scenarios() -> Result<()> {
         Format,
         Mixed,
     ] {
-        let cluster = Cluster::start(|as_config| as_config.fixture = mode)?;
+        let mut cluster = Cluster::start(|as_config| as_config.fixture = mode)?;
         let p = &cluster.peers;
         let a = &p.authority;
         match mode {
@@ -167,7 +179,7 @@ pub fn scenarios() -> Result<()> {
                 {
                     return Err("discovery disagreement");
                 }
-                a.pending()?;
+                let redirect = a.pending()?;
                 check(&p.files)?;
                 let r = p.files.post("/register")?;
                 if mode == Standard {
@@ -178,12 +190,31 @@ pub fn scenarios() -> Result<()> {
                 {
                     return Err("unexpected registration");
                 }
+                let a = a.clone();
+                cluster.configure(|s| s.instant += gnap_as::INTERACTION_LIFETIME - 1)?;
+                a.visit(&redirect)?;
+                cluster.configure(|s| s.instant += 1)?;
+                if a.send(HttpRequest::new("GET", &redirect))?.status != 404
+                    || a.send(HttpRequest::new("POST", &redirect))?.status != 400
+                {
+                    return Err("expired interaction accepted");
+                }
             }
-            ClientGrant | ClientProof => {
-                let reason = if mode == ClientGrant {
-                    "grant mismatch"
-                } else {
-                    "client proof mismatch"
+            InvalidDocument => {
+                if !matches!(a.rs_profile(), Err("invalid discovery"))
+                    || p.files.get("/check")?.status != 502
+                    || p.metadata.post("/register")?.status != 502
+                    || a.posts()? != 0
+                {
+                    return Err("malformed discovery control failed");
+                }
+            }
+            ClientGrant | ClientProof | ClientStart => {
+                let reason = match mode {
+                    ClientGrant => "grant mismatch",
+                    ClientProof => "client proof mismatch",
+                    ClientStart => REFUSED,
+                    _ => unreachable!(),
                 };
                 if a.pending() != Err(reason) || a.posts()? != 0 {
                     return Err("client discovery control failed");

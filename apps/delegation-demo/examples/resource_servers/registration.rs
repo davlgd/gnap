@@ -1,5 +1,5 @@
 //! Opaque registrations are immutable, with one authorized right per owner.
-use super::{Cluster, Endpoint, Result, Role, discovery::REFUSED, now, wire::reply};
+use super::{Cluster, Endpoint, Result, Role, now, wire::reply};
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport, Session, Step, sign_request};
 use gnap_crypto::Ed25519Signer;
 use gnap_types::{access::AccessItem, message::GrantRequest, rs::ResourceRegistrationResponse};
@@ -39,8 +39,7 @@ fn submit(
 pub fn register(a: &Endpoint, role: Role, signer: &Ed25519Signer, path: &str) -> HttpResponse {
     let profile = match a.rs_profile() {
         Ok(p) => p,
-        Err(REFUSED) => return reply(502, REFUSED.as_bytes()),
-        Err(_) => return reply(503, b""),
+        Err(reason) => return super::wire::upstream_failure(reason),
     };
     let Some(url) = profile.resource_registration_endpoint else {
         return reply(404, b"");
@@ -75,8 +74,9 @@ pub fn register(a: &Endpoint, role: Role, signer: &Ed25519Signer, path: &str) ->
         }
         a.send(signed)
     });
-    let Ok(r) = delivery else {
-        return reply(503, b"");
+    let r = match delivery {
+        Ok(r) => r,
+        Err(reason) => return super::wire::upstream_failure(reason),
     };
     if let Some(reference) = accepted(&r, a)
         && (path != "/retry" || observed.as_ref() == Some(&reference))
@@ -184,6 +184,9 @@ pub fn scenarios() -> Result<()> {
     }
     cluster.configure(|s| s.files_offline = true)?;
     let unavailable = cluster.peers.files.post("/register")?;
+    if cluster.peers.files.post("/retry")?.status != 502 {
+        return Err("initial refusal misreported");
+    }
     if unavailable.status != 400
         || unavailable.body != b"invalid_access"
         || cluster.peers.metadata.register("/register")? != metadata
