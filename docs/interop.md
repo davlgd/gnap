@@ -26,7 +26,11 @@ This project maintains every implementation in the table. Node.js peers use inde
 
 Before starting each comparison, the runner prints its name to standard error. Each replay has 570 seconds for the build and the exchange. On Unix the runner stops the comparison's process group at the deadline, records a failure and continues with the remaining comparisons. The Files supervisor has its own nine-minute deadline.
 
-The matrix keeps observed disagreements separate from unavailable tools and missing reports. A tool failure or mismatch affects every direction in that comparison. A failed comparison contributes no passing checks. Removing a direction invalidates the matrix even if its reverse passed. A successful local run leaves the comparisons in `unverified` open. See [optional mechanisms](optional-profiles.md) for the capabilities the examples omit.
+A peer disagreement can make the driver exit with a nonzero status. The matrix records this as `failed`, just as it does for a build error or a missed deadline. Read standard error for the cause. The status `mismatch` means that the driver exited with zero but printed an unexpected transcript.
+
+A missing tool or an operating system error during the run gives `unavailable`. The report format reserves `unsupported` for an explicitly excluded capability. A direction without a report is `missing`. Only `passed` contributes checks. Each status applies to every direction in that comparison.
+
+Removing a direction invalidates the matrix even if its reverse passed. A successful local run leaves the comparisons in `unverified` open. See [optional mechanisms](optional-profiles.md) for the capabilities the examples omit.
 
 ## Third-party coverage
 
