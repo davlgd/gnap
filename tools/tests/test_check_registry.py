@@ -200,10 +200,14 @@ class RegistryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "field names: missing .*gnap-grant-request-parameters"):
                 registry.check()
 
-    def test_generator_cannot_drop_names(self):
-        with patch.object(registry.generate_registry, "entries", return_value=[]):
-            with self.assertRaisesRegex(ValueError, "preserve distinct names"):
-                registry.check()
+    def test_generator_cannot_drop_or_reorder_names(self):
+        gen = registry.generate_registry
+        entries = gen.entries
+        for label, broken in (("dropped", lambda stem: []),
+                              ("reordered", lambda stem: entries(stem)[::-1])):
+            with self.subTest(label=label), patch.object(gen, "entries", side_effect=broken):
+                with self.assertRaisesRegex(ValueError, "preserve distinct names in CSV order"):
+                    registry.check()
 
     def test_public_identifiers_must_be_distinct(self):
         fields = registry.generate_registry.FIELD_REGISTRIES
@@ -211,9 +215,64 @@ class RegistryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Rust identifier GRANT_REQUEST_PARAMETERS shared by"):
                 registry.check()
 
-    def test_enum_variants_cannot_collide_with_each_other_or_the_fallback(self):
-        for collision in ("Same", "Unregistered"):
+    def test_enum_variants_cannot_collide_with_each_other_or_reserved_names(self):
+        for collision, owner in (("Same", "bearer"), ("Unregistered", "fallback"),
+                                 ("REGISTERED", "constant")):
             with self.subTest(collision=collision), patch.object(
                     registry.generate_registry, "variant", return_value=collision):
-                with self.assertRaisesRegex(ValueError, f"maps to {collision}, already used"):
+                with self.assertRaisesRegex(ValueError, f"maps to {collision}, already used by '{owner}'"):
                     registry.check()
+
+    def test_xml_structure_refusals(self):
+        table = ".//table[@pn='table-1']"
+        body = table + "/tbody"
+        reference = body + "/tr/td[3]"
+        addition = ".//section[@pn='section-5.2']"
+        for number, path, mutate, reason in [
+            (9635, ".", lambda r: r.set("number", "9767"), "Expected RFC 9635"),
+            (9635, table, lambda t: t.set("pn", "table-2"), "Table 1: unexpected table"),
+            (9635, ".//section[@pn='section-10.4']/name",
+             lambda t: setattr(t, "text", "GNAP Grant Request Parameters"),
+             "Table 2: .*duplicate registry gnap-grant-request-parameters"),
+            (9635, body, lambda b: b.append(b[0]), "Table 1: duplicate record .*access_token"),
+            (9635, body, lambda b: b.clear(), "Table 1: empty registry"),
+            (9635, body + "/tr", lambda r: r.remove(r[1]), "Table 1: invalid row"),
+            (9635, table + "/thead/tr/th[3]", lambda h: setattr(h, "text", "Source"),
+             "Table 1: invalid row"),
+            (9635, reference, lambda c: c.clear(), "Table 1: missing reference target"),
+            (9635, reference + "/xref", lambda x: x.attrib.pop("target"), "Table 1: missing reference target"),
+            (9635, ".//table[@pn='table-2']/tbody/tr/td[3]/xref",
+             lambda x: x.set("target", "missing"), "Table 2: unresolved section"),
+            (9767, addition + "/name", lambda n: setattr(n, "text", "Other"),
+             "§5.2: expected the RFC 9635 grant request registry"),
+            (9767, addition + "/dl/dt", lambda term: setattr(term, "text", "Unknown:"),
+             "§5.2: expected fields"),
+        ]:
+            with self.subTest(number=number, path=path, reason=reason):
+                source = self.sources / f"rfc{number}.xml"
+                original = self.original / "conformance" / "sources" / source.name
+                doc = ET.parse(original)
+                node = doc.find(path)
+                self.assertIsNotNone(node)
+                mutate(node)
+                self.pin_test_copy(source, doc)
+                with self.assertRaisesRegex(ValueError, reason):
+                    registry.check()
+                shutil.copyfile(original, source)
+                shutil.copyfile(self.original / "conformance" / self.lock.name, self.lock)
+
+    def test_duplicate_addition_to_an_existing_registry(self):
+        # Give two registrations in separate RFCs the same external citation.
+        first = self.sources / "rfc9635.xml"
+        doc = ET.parse(first)
+        row = doc.find(".//table[@pn='table-1']/tbody/tr")
+        row[0].text = "existing_access_token"
+        row[1].text = "string"
+        row[2].find("xref").set("target", "RFC7519")
+        self.pin_test_copy(first, doc)
+        second = self.sources / "rfc9767.xml"
+        doc = ET.parse(second)
+        doc.find(".//section[@pn='section-5.2']/dl/dd/xref").set("target", "RFC7519")
+        self.pin_test_copy(second, doc)
+        with self.assertRaisesRegex(ValueError, "RFC 9767 §5.2: duplicate record .*existing_access_token"):
+            registry.check()
