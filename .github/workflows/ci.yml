@@ -214,9 +214,9 @@ jobs:
         timeout-minutes: 10
         run: |
           report=$(mktemp)
+          trap 'cat "$report"' EXIT
           python3 -B tools/peer_evidence.py identity-node-client > "$report"
           python3 -B tools/peer_evidence.py identity-node-client --verify < "$report"
-          cat "$report"
 
       - name: Exercise identity consent and callbacks in Chromium
         shell: bash
