@@ -67,7 +67,9 @@ python3 -B tools/peer_evidence.py c1-rust-client --verify < "$report"
 
 The `gnap-peer/1` report lists each role, implementation, owner and revision. It records the environment, command, policy and observation boundary. Each case names a synthetic input and the decision or condition the peers check. A pass requires the exact sequence and a successful exit. Diagnostics go to standard error. The report excludes raw output, keys and wire messages.
 
-An unavailable runner, unsupported comparison, failed process or transcript mismatch gives no passing observations. A missing executable means unavailable. Reserve unsupported for an explicitly excluded capability. Verification compares the record with the local contract. It cannot authenticate the author or prove execution. Rerun the comparison to reproduce it.
+An unavailable runner, unsupported comparison, failed process or transcript mismatch gives no passing observations. A missing required program means unavailable. For `files-node-rs`, check the report's `openssl` field. Files requires OpenSSL 3 or later. LibreSSL and earlier OpenSSL versions also give `unavailable`. The C.1 comparison runs without OpenSSL.
+
+Reserve unsupported for an explicitly excluded capability. Verification compares the record with the local contract. It cannot authenticate the author or prove execution. Rerun the comparison to reproduce it.
 
 For an external fixture, record its source, immutable revision, license and redistribution terms before importing it. Keep the notice and digest with the synthetic inputs. For a live peer, obtain the owner's approval for the endpoint, operations and data sharing first. Agree on trust anchors and cleanup. Add a separate adapter and expected cases for each direction you can observe.
 
