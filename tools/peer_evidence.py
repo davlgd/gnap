@@ -194,16 +194,21 @@ def install_exit_handlers():
             signal.signal(signum, exits.stop)
 
 
-@exits.defer(True)
 def run_comparison(command, *, env):
+    return run_process(command, cwd=ROOT, timeout=COMPARISON_TIMEOUT_SECONDS, env=env)
+
+
+@exits.defer(True)
+def run_process(command, *, cwd, timeout, env=None, stderr=None, encoding=None):
+    """Run a local check and stop its process group before returning on Unix."""
     # On Unix, a child of Cargo may still hold stdout after the driver exits.
-    with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, env=env,
+    with subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, env=env, stderr=stderr, encoding=encoding,
                           start_new_session=os.name == "posix") as process:
         try:
             # Only interrupt the long wait. At this point the cleanup below
             # owns the child, including when a signal arrived during startup.
             with exits.defer(False):
-                output, _ = process.communicate(timeout=COMPARISON_TIMEOUT_SECONDS)
+                output, errors = process.communicate(timeout=timeout)
         finally:
             # A driver can exit while workers still use the temporary directory.
             # The separate session cannot receive the terminal's interrupt.
@@ -219,7 +224,7 @@ def run_comparison(command, *, env):
             elif process.returncode is None:
                 process.kill()
             process.wait()
-        return subprocess.CompletedProcess(command, process.returncode, output)
+        return subprocess.CompletedProcess(command, process.returncode, output, errors)
 
 
 @exits.defer(True)
