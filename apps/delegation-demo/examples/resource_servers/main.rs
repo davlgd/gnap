@@ -70,6 +70,7 @@ impl Network {
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Settings {
     instant: u64,
+    request_files_read: bool,
     files_offline: bool,
     detailed: bool,
     issue: bool,
@@ -77,6 +78,7 @@ struct Settings {
 }
 static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     instant: 1000,
+    request_files_read: false,
     files_offline: false,
     detailed: false,
     issue: false,
@@ -140,7 +142,7 @@ fn scenarios() -> Result<()> {
         return Err("expected a connection failure");
     }
     for rs in [&cluster.peers.files, &cluster.peers.metadata] {
-        if rs.get("/check")?.status != 503 {
+        if rs.get("/check")?.status != 503 || rs.post("/register")?.status != 503 {
             return Err("unavailable AS expected");
         }
     }

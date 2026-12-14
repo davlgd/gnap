@@ -122,6 +122,16 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "OpenSSL output deadline")]
+    fn output_held_open_after_exit() {
+        // The shell exits successfully while its child still owns stdout.
+        run(
+            Command::new("sh").args(["-c", "sleep 3 &"]),
+            Duration::from_secs(1),
+        );
+    }
+
+    #[test]
     #[should_panic(expected = "OpenSSL failed")]
     fn nonzero_exit() {
         run(&mut Command::new("false"), TOOL_TIMEOUT);

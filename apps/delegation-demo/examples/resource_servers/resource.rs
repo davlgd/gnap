@@ -1,6 +1,6 @@
-//! A resource server knows only its own signer and provisioned public peers.
+//! Each resource server signs requests with its own local key.
 use super::delegation::Driver;
-use super::{Network, Role, discovery::REFUSED, now, wire::reply};
+use super::{Network, Role, now, wire::reply};
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport, sign_request};
 use gnap_rs::{AudiencePolicy, AuthorizationError, Authorizer, TokenInfo, TrustedAs};
 use gnap_types::{access::AccessItem, rs::ResourceServer};
@@ -37,10 +37,12 @@ impl<'a> Service<'a> {
         let replay = |nonce: &str, _: u64| self.seen.borrow_mut().insert(nonce.to_owned());
         let audience = AudiencePolicy::Exact(self.peers.endpoint(self.role).origin());
         let right = AccessItem::Reference(
-            if request.method == "GET" {
-                self.role.right()
-            } else {
+            if request.method != "GET" {
                 "documents:write"
+            } else if super::settings().request_files_read {
+                Role::Files.right()
+            } else {
+                self.role.right()
             }
             .into(),
         );
@@ -75,7 +77,13 @@ impl<'a> Service<'a> {
             Ok(_) if request.method == "GET" => reply(200, self.role.name().as_bytes()),
             Ok(_) => reply(204, b""),
             Err(AuthorizationError::Unavailable) => reply(503, b""),
-            Err(AuthorizationError::Denied) if insufficient.get() => reply(403, b""),
+            Err(AuthorizationError::Denied)
+                if insufficient.get()
+                    || (request.method == "PUT"
+                        && request.header_value("authorization").is_some()) =>
+            {
+                reply(403, b"")
+            }
             Err(AuthorizationError::Denied) => {
                 let detailed = super::settings().detailed
                     && self.role == Role::Files
@@ -114,8 +122,7 @@ impl<'a> Service<'a> {
         let a = &self.peers.authority;
         let profile = match a.rs_profile() {
             Ok(p) => p,
-            Err(REFUSED) => return reply(502, REFUSED.as_bytes()),
-            Err(_) => return reply(503, b""),
+            Err(reason) => return super::wire::upstream_failure(reason),
         };
         // The AS authenticates the RS before answering about this absent value.
         let body = json!({"resource_server":self.role.name(),"access_token":"synthetic-absent","proof":"httpsig"});
@@ -144,7 +151,7 @@ impl<'a> Service<'a> {
                 reply(400, b"invalid_resource_server")
             }
             Ok(_) => reply(502, b""),
-            Err(_) => reply(503, b""),
+            Err(reason) => super::wire::upstream_failure(reason),
         }
     }
 }
