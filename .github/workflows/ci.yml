@@ -195,6 +195,9 @@ jobs:
             cargo test --manifest-path "apps/$app/Cargo.toml" --locked
             cargo build --manifest-path "apps/$app/Cargo.toml" --locked
           done
+      - name: Exercise the AS and two resource servers over local HTTPS
+        timeout-minutes: 3
+        run: cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers
       - name: Exercise identity consent and callbacks in Chromium
         shell: bash
         timeout-minutes: 6

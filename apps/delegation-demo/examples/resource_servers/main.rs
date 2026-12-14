@@ -80,6 +80,9 @@ fn now() -> u64 {
 
 fn check(peer: &Endpoint) -> Result<()> {
     let r = peer.get("/check")?;
+    if r.status == 503 {
+        return Err("AS unavailable to the RS");
+    }
     if r.status != 200 || r.body != b"inactive" {
         return Err("unexpected introspection result");
     }
@@ -101,6 +104,7 @@ fn scenarios() -> Result<()> {
     }
     check(&mismatch.peers.metadata)?;
     mismatch.shutdown()?;
+    println!("PASS RS1 refused under another key, RS2 accepted by the same AS");
 
     let mut cluster = Cluster::start(|_| {})?;
     println!("ready AS RS1 RS2");
@@ -133,6 +137,10 @@ fn main() -> Result<()> {
     std::panic::set_hook(Box::new(|info| {
         if let Some(at) = info.location() {
             eprintln!("fixture failure in {} at line {}", at.file(), at.line());
+        }
+        // Keep formatted payloads private, including assertion values.
+        if let Some(reason) = info.payload().downcast_ref::<&'static str>() {
+            eprintln!("{reason}");
         }
     }));
     match std::env::args().nth(1).as_deref() {

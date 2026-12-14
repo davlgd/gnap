@@ -77,7 +77,7 @@ cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example res
 
 The supervisor starts an AS and two resource servers, Files (RS1) and Metadata (RS2). Each binds its own ephemeral HTTPS port on IPv4 loopback and generates its own keys. The supervisor distributes public identities through private pipes and checks each role over HTTPS. Only the AS holds grant storage.
 
-Each RS signs an introspection request for an absent synthetic token. The AS authenticates the RS before returning `active: false`. In a separate run, changing only the public key the AS expects for Files produces `invalid_resource_server`. Metadata still succeeds. The supervisor also checks a certificate mismatch, a failed replacement and the loss of the AS, then waits for its own children to exit.
+Each RS signs an introspection request for an absent synthetic token. The AS authenticates the RS and returns `active: false`. In a separate set of processes, changing only the public key for Files produces `invalid_resource_server`. Metadata still succeeds. The supervisor tests a certificate mismatch, a failed replacement and AS loss, then waits for its children to exit.
 
 The [discovery checks](../apps/delegation-demo/examples/resource_servers/discovery.rs) compare client OPTIONS with the RS document at `/.well-known/gnap-as-rs`. Both name the configured grant endpoint and support HTTP signatures. The client follows a redirect to a pending interaction. Each RS checks the introspection address and any registration address against its configuration. When the AS changes one address or advertises an incompatible profile, it receives no protected request.
 
