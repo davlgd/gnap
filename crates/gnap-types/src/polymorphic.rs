@@ -109,6 +109,30 @@ macro_rules! object_or_reference {
 
 pub(crate) use object_or_reference;
 
+/// The field that names a value in the object form of [`MethodOrObject`].
+///
+/// Implement this on a custom name type to select its JSON field.
+pub trait NameField {
+    /// The required string member, reserved from extension parameters.
+    const FIELD: &'static str;
+}
+
+impl NameField for String {
+    const FIELD: &'static str = "method";
+}
+
+impl NameField for &str {
+    const FIELD: &'static str = "method";
+}
+
+impl NameField for gnap_registry::InteractionStartMode {
+    const FIELD: &'static str = "mode";
+}
+
+impl NameField for gnap_registry::KeyProofingMethod {
+    const FIELD: &'static str = "method";
+}
+
 /// A named method, optionally carrying parameters.
 ///
 /// Shared by `proof` (§7.3) and the interaction start modes (§2.5.1): the
@@ -169,17 +193,20 @@ impl<T> MethodOrObject<T> {
     }
 }
 
-impl<T: Serialize> Serialize for MethodOrObject<T> {
+impl<T: Serialize + NameField> Serialize for MethodOrObject<T> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Named(m) => m.serialize(s),
             Self::Detailed { method, params } => {
                 use serde::ser::SerializeMap;
-                if params.contains_key("method") {
-                    return Err(serde::ser::Error::custom("duplicate method field"));
+                if params.contains_key(T::FIELD) {
+                    return Err(serde::ser::Error::custom(format_args!(
+                        "duplicate {} field",
+                        T::FIELD
+                    )));
                 }
                 let mut map = s.serialize_map(Some(params.len() + 1))?;
-                map.serialize_entry("method", method)?;
+                map.serialize_entry(T::FIELD, method)?;
                 for (k, v) in params {
                     map.serialize_entry(k, v)?;
                 }
@@ -191,16 +218,16 @@ impl<T: Serialize> Serialize for MethodOrObject<T> {
 
 impl<'de, T> Deserialize<'de> for MethodOrObject<T>
 where
-    T: From<String>,
+    T: From<String> + NameField,
 {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         struct V<T>(std::marker::PhantomData<T>);
 
-        impl<'de, T: From<String>> Visitor<'de> for V<T> {
+        impl<'de, T: From<String> + NameField> Visitor<'de> for V<T> {
             type Value = MethodOrObject<T>;
 
             fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                write!(f, "a method name, or an object containing `method`")
+                write!(f, "a name or an object containing `{}`", T::FIELD)
             }
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
@@ -213,15 +240,18 @@ where
                 let mut obj = serde_json::Map::new();
                 while let Some((name, value)) = m.next_entry()? {
                     if obj.insert(name, value).is_some() {
-                        return Err(de::Error::custom("a method object repeats a field"));
+                        return Err(de::Error::custom(format_args!(
+                            "a {} object repeats a field",
+                            T::FIELD
+                        )));
                     }
                 }
-                let method = obj
-                    .remove("method")
-                    .ok_or_else(|| de::Error::custom("the `method` field is required"))?;
-                let method = method
-                    .as_str()
-                    .ok_or_else(|| de::Error::custom("`method`: expected a string"))?;
+                let method = obj.remove(T::FIELD).ok_or_else(|| {
+                    de::Error::custom(format_args!("the `{}` field is required", T::FIELD))
+                })?;
+                let method = method.as_str().ok_or_else(|| {
+                    de::Error::custom(format_args!("`{}`: expected a string", T::FIELD))
+                })?;
                 Ok(MethodOrObject::Detailed {
                     method: T::from(method.to_owned()),
                     params: obj,

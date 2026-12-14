@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+`gnap-types` reads and writes a detailed interaction start with the required `mode` field. Rename `method` to `mode` in stored start objects. String starts, proof methods and finish methods keep their wire formats.
+
+If you use `MethodOrObject<T>` with your own name type, implement `gnap_types::polymorphic::NameField` for it. Set `FIELD` to `"method"` to preserve the previous encoding. For a type from another crate, use a local wrapper. The crate provides implementations for `String` and `&str`.
+
 ## 0.6.0
 
 The [interoperability matrix](docs/interop.md) compares Rust and Node.js implementations of identity flows, resource access and JOSE proofs. It also records direct HTTP observations of Biscuit file access, attenuation and retirement. Each report identifies the revision, roles and checks for that run.
