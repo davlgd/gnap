@@ -36,7 +36,7 @@ Discovery lists `redirect` by default, and adds both code modes once you enable 
 
 Use the second-screen button for the URI mode. The lab sends `POST /api/start-code`. Read the code and address in `user_code_uri`. For a client that already knows the address, use `POST /api/start-user-code` instead. Read the string in `user_code` and open `/code` at the lab origin in another browser session.
 
-Both actions use the same origin and cookie rules. Keep the client's cookie for `POST /api/continue`. Only a poll tells the client what the owner decided. Until then, `GET /api/status` can still show the consumed code. Once the client receives approval, denial or confirmation of grant revocation, the response and later status reads show neither a code nor a redirect.
+Both actions use the same origin and cookie rules. Keep the client's cookie for `POST /api/continue`. Only a poll tells the client what the owner decided. Until then, `GET /api/status` can still show the consumed code. Once the client receives approval, denial or confirmation of revocation, the code disappears and that interaction ends without a redirect. If you expand an approved grant, open the new redirect in `interaction_uri` while the expansion is pending.
 
 The client counts `code_expires_in` in whole seconds remaining, rounded up from the original offer's receipt. A poll doesn't extend that deadline. At expiry, the view switches to `code_expired` and hides the code. While continuation stays open, you can still poll for an earlier decision. A terminal refusal that closes continuation without confirming the outcome leaves the code hidden and reports `code_closed`.
 
