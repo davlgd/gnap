@@ -156,7 +156,7 @@ pub fn serve(
     socket: TcpListener,
     tls: TlsAcceptor,
     endpoint: &Endpoint,
-    handle: impl Fn(HttpRequest) -> HttpResponse,
+    handle: impl Fn(HttpRequest) -> Result<HttpResponse>,
 ) -> Result<()> {
     socket.set_nonblocking(true).map_err(|_| "listener")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -171,7 +171,7 @@ pub fn serve(
                 Ok(req) if req.method == "GET" && req.url == endpoint.url("/ready") => {
                     reply(200, endpoint.role.name().as_bytes())
                 }
-                Ok(req) => tokio::task::block_in_place(|| handle(req)),
+                Ok(req) => tokio::task::block_in_place(|| handle(req))?,
                 Err(_) => reply(400, b""),
             };
             let mut out = Response::builder().status(response.status);
@@ -179,6 +179,7 @@ pub fn serve(
                 out = out.header(name, value);
             }
             out.body(Body::from(response.body))
+                .map_err(|_| "invalid reply")
         });
         loop {
             let (socket, _) = listener.accept().await.map_err(|_| "accept")?;
