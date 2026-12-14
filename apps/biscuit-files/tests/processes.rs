@@ -146,6 +146,17 @@ fn resource_call(
     backend: &str,
     public_authority: &str,
 ) -> u16 {
+    resource_response(client, request, backend, public_authority)
+        .status()
+        .as_u16()
+}
+
+fn resource_response(
+    client: &reqwest::blocking::Client,
+    request: &gnap_client::HttpRequest,
+    backend: &str,
+    public_authority: &str,
+) -> reqwest::blocking::Response {
     let path = reqwest::Url::parse(&request.url).unwrap().path().to_owned();
     let mut call = client
         .request(
@@ -159,7 +170,7 @@ fn resource_call(
     if let Some(body) = &request.body {
         call = call.body(body.clone());
     }
-    call.send().unwrap().status().as_u16()
+    call.send().unwrap()
 }
 
 fn launch(count: usize) -> (Processes, [u16; 3], [String; 3], reqwest::blocking::Client) {
@@ -650,38 +661,7 @@ fn view(answer: &Value) -> &Value {
 /// client presents next, and what its rotations and probes can still do.
 #[test]
 fn every_answer_describes_the_session_the_client_holds() {
-    let keys = std::env::temp_dir().join(format!(
-        "gnap-biscuit-files-view-{}",
-        gnap_crypto::httpsig::fresh_nonce().unwrap()
-    ));
-    config::initialize(&keys).unwrap();
-    let ports = [port(), port(), port()];
-    let origins = ports.map(|p| format!("http://127.0.0.1:{p}"));
-    let mut processes = Processes {
-        children: vec![],
-        keys,
-    };
-    for (binary, p) in [
-        env!("CARGO_BIN_EXE_as"),
-        env!("CARGO_BIN_EXE_rs"),
-        env!("CARGO_BIN_EXE_client"),
-    ]
-    .into_iter()
-    .zip(ports)
-    {
-        processes
-            .children
-            .push(start(binary, p, &origins, &processes.keys));
-    }
-    let client = reqwest::blocking::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
-    for origin in &origins {
-        ready(&client, origin);
-    }
+    let (mut processes, _, origins, client) = launch(3);
     let origin = &origins[2];
     let (a, started) = action(&client, origin, "", "start", json!({}));
     let (b, _) = action(&client, origin, "", "start", json!({}));

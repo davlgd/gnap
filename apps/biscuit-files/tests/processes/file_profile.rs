@@ -54,6 +54,15 @@ fn compare(
             );
         }
     }
+    let read = request(holder, parent, rs, "GET", "notes");
+    let response = super::resource_response(client, &read, rs, &rs[7..]);
+    assert_eq!(response.status(), 200);
+    let body: serde_json::Value = serde_json::from_slice(&response.bytes().unwrap()).unwrap();
+    assert_eq!(
+        body["content"], "Synthetic notes: local attenuation preserves the client's key.\n",
+        "refused writes must preserve the original notes"
+    );
+
     let other = Ps256Signer::generate(KEY_BITS, holder.key_id()).unwrap();
     assert_ne!(other.thumbprint(), holder.thumbprint());
     assert_eq!(call(&other, child, "GET", "notes"), 403);
