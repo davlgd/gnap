@@ -83,7 +83,11 @@ pub fn register(a: &Endpoint, role: Role, signer: &Ed25519Signer, path: &str) ->
     {
         return reply(200, reference.as_bytes());
     }
-    for code in ["invalid_request", "invalid_access"] {
+    for code in [
+        "invalid_request",
+        "invalid_access",
+        "invalid_resource_server",
+    ] {
         if r.status == 400
             && r.has_json_content_type()
             && serde_json::from_slice::<Value>(&r.body).ok() == Some(json!({"error":code}))
@@ -114,20 +118,7 @@ pub fn message(key: &Ed25519Signer, reference: &str) -> GrantRequest {
 }
 
 impl Cluster {
-    pub fn consent<'k>(
-        &mut self,
-        key: &'k Ed25519Signer,
-        reference: &str,
-        role: Role,
-    ) -> Result<Session<Endpoint, &'k Ed25519Signer>> {
-        let a = self.peers.authority.clone();
-        let mut session = Session::new(a.clone(), key, a.client_profile()?);
-        let pending = session
-            .start(&message(key, reference), now())
-            .map_err(|_| "grant failed")?;
-        if !matches!(pending, Step::Pending(_)) || session.usable_tokens(now()).is_some() {
-            return Err("expected pending grant");
-        }
+    fn interact(&mut self, a: &Endpoint, pending: &Step) -> Result<()> {
         let r = pending.response();
         let redirect = r
             .interact
@@ -143,6 +134,43 @@ impl Cluster {
             return Err("interaction failed");
         }
         self.configure(|s| s.instant += offer.effective_wait())?;
+        Ok(())
+    }
+
+    fn unknown_reference(&mut self) -> Result<()> {
+        let a = self.peers.authority.clone();
+        let key = Ed25519Signer::generate("reader").map_err(|_| "client key")?;
+        let mut session = Session::new(a.clone(), &key, a.client_profile()?);
+        let pending = session
+            .start(&message(&key, "rsr_unknown"), now())
+            .map_err(|_| "unknown reference failed before consent")?;
+        if !matches!(pending, Step::Pending(_)) || session.usable_tokens(now()).is_some() {
+            return Err("expected pending reference");
+        }
+        self.interact(&a, &pending)?;
+        if !matches!(session.continue_grant(now()), Err(gnap_client::ClientError::Server(e)) if e.code == gnap_registry::ErrorCode::RequestDenied)
+            || session.usable_tokens(now()).is_some()
+        {
+            return Err("expected denial for unknown reference");
+        }
+        Ok(())
+    }
+
+    pub fn consent<'k>(
+        &mut self,
+        key: &'k Ed25519Signer,
+        reference: &str,
+        role: Role,
+    ) -> Result<Session<Endpoint, &'k Ed25519Signer>> {
+        let a = self.peers.authority.clone();
+        let mut session = Session::new(a.clone(), key, a.client_profile()?);
+        let pending = session
+            .start(&message(key, reference), now())
+            .map_err(|_| "grant failed")?;
+        if !matches!(pending, Step::Pending(_)) || session.usable_tokens(now()).is_some() {
+            return Err("expected pending grant");
+        }
+        self.interact(&a, &pending)?;
         if !matches!(session.continue_grant(now()), Ok(Step::Approved(_))) {
             return Err("consent refused");
         }
@@ -194,6 +222,7 @@ pub fn scenarios() -> Result<()> {
         return Err("introspection eligibility control failed");
     }
     cluster.configure(|s| s.files_offline = false)?;
+    cluster.unknown_reference()?;
     for (role, reference) in [(Role::Files, files), (Role::Metadata, metadata)] {
         if cluster.peers.endpoint(role).register("/register")? != reference {
             return Err("registration changed");

@@ -14,6 +14,7 @@ pub const REFUSED: &str = "incompatible metadata";
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Fixture {
     Standard,
+    DropReply,
     NoRegistration,
     ClientGrant,
     ClientProof,
@@ -156,6 +157,7 @@ pub fn scenarios() -> Result<()> {
     use Fixture::*;
     for mode in [
         Standard,
+        DropReply,
         NoRegistration,
         ClientGrant,
         ClientProof,
@@ -198,6 +200,15 @@ pub fn scenarios() -> Result<()> {
                     || a.send(HttpRequest::new("POST", &redirect))?.status != 400
                 {
                     return Err("expired interaction accepted");
+                }
+            }
+            DropReply => {
+                if p.files.get("/check")?.status != 503
+                    || a.posts()? != 1
+                    || p.metadata.post("/register")?.status != 503
+                    || a.posts()? != 2
+                {
+                    return Err("expected loss after signed POST");
                 }
             }
             InvalidDocument => {

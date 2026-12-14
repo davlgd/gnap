@@ -102,7 +102,12 @@ fn scenarios() -> Result<()> {
     if refusal.status != 400 || refusal.body != b"invalid_resource_server" {
         return Err("expected RS identity refusal");
     }
+    let registration = mismatch.peers.files.post("/register")?;
+    if registration.status != 400 || registration.body != b"invalid_resource_server" {
+        return Err("expected registration identity refusal");
+    }
     check(&mismatch.peers.metadata)?;
+    mismatch.peers.metadata.register("/register")?;
     mismatch.shutdown()?;
     println!("PASS RS1 refused under another key, RS2 accepted by the same AS");
 
