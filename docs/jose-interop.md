@@ -33,8 +33,8 @@ The peer compares the payload byte for byte, including the final newline. It cha
 
 The [Rust authorization server](../apps/delegation-demo/examples/jose_peer/server.rs) accepts a synthetic read grant and rejects an exact replay. Node uses the returned management URI and credential for key rotation. The server refuses either ordinary signature alone, a change of proof method and a change of payload. Each refusal preserves the original token, management credential, key and store revision.
 
-The Rust verifier also checks both linked signatures separately from the server. It refuses a different URI, method or token and checks the payload failure before accepting the original request once. The server then rotates the token, removes the old value and stores the replacement key.
+The Rust verifier also checks both linked signatures separately from the server. It varies each public key in turn with the expected key ID and requires a signature error. It refuses a different URI, method or token and checks the payload failure before accepting the original request once. The server then rotates the token, removes the old value and stores the replacement key.
 
 ## Scope
 
-Both directions cover [attached and detached proofs](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.3) with RS256, ES256 and EdDSA using Ed25519. Each rotation keeps the same algorithm. The project maintains both implementations. This comparison leaves cross-algorithm changes, empty bodies, live transports and third-party products unverified.
+Both directions cover [attached and detached proofs](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.3) with RS256, ES256 and EdDSA using Ed25519. Each rotation keeps the same algorithm. The project maintains both implementations. Rust exercises the signing and verification functions of `gnap-crypto` and the authorization server. The comparison leaves the resource server's `Authorizer`, the client `Session`, `sign_jose_request`, cross-algorithm changes, empty bodies, live transports and third-party products unverified.
