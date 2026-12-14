@@ -51,9 +51,14 @@ test('identity is opt-in and consent is explicit without opening grant modificat
   assert.equal(renderSnapshot({state:'pending'}).get('#identity-consent').hidden, true);
 });
 
-for (const state of ['awaiting_callback', 'ready', 'denied', 'revoked']) {
-  test(`closed ${state} identity request retires consent without losing a push receipt`, () => {
-    const received = ['ready', 'denied'].includes(state);
+for (const [state, received] of [
+  ['awaiting_callback', false],
+  ['ready', true],
+  ['denied', true],
+  ['revoked', true],
+]) {
+  const receipt = received ? 'keeps the validated receipt' : 'has no push panel';
+  test(`closed ${state} identity request retires consent and ${receipt}`, () => {
     const nodes = renderSnapshot({
       state, continuation_open: false, identity_requested: true,
       push_finish: received ? { received, expired: false, delivery: 'delivered' } : null,

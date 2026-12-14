@@ -360,6 +360,7 @@ for (const status of [410, 200]) test(`status ${status} retires the previous ses
   assert.equal(lab.nodes.get('#identity-consent').hidden, true);
   assert.equal(lab.nodes.get('[data-action="start"]').disabled, false);
   assert.equal(lab.nodes.get('[data-action="continue"]').disabled, true);
+  assert.equal(lab.nodes.get('[data-action="continue"]').textContent, 'Continue after callback');
   assert.ok(!lab.routes().includes('/gnap'));
   assert.ok(lab.cleared.has(1) && lab.cleared.has(2));
   for (const queued of lab.timers) queued();
