@@ -72,4 +72,4 @@ The client pins the issuer key before sending any grant. It verifies the PS256 a
 
 This project maintains both implementations. The pipes carry serialized messages without a browser or HTTP connection. Exchanges with third-party software remain unverified.
 
-Record the revision and the environment with each run. Keep these observations separate from the [six SDK cases](../conformance/README.md#local-sdk-assertions) and historical discovery captures. None of these checks establishes production readiness, hosted behavior or full profile conformance.
+Use the [peer report](verification.md#record-a-peer-comparison) to record the Rust client run with its revision and environment. Keep these observations separate from the [six SDK cases](../conformance/README.md#local-sdk-assertions) and historical discovery captures. None of these checks establishes production readiness, hosted behavior or full profile conformance.

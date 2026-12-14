@@ -4,13 +4,16 @@ import argparse
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-INPUTS = ("Cargo.toml", "Cargo.lock", "crates", "apps", "tools", "vectors", "registries")
+BUILD_FILES = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml", "mise.toml")
+INPUTS = (*BUILD_FILES, "crates", "apps", "tools", "vectors", "registries")
 
 
 @dataclass(frozen=True)
@@ -49,28 +52,34 @@ SUITES = {
 }
 
 
+class EvidenceError(ValueError):
+    """Fixed diagnostic safe to print without quoting private input."""
+
+
 def checkout():
     def git(*args):
         return subprocess.check_output(("git", "--no-replace-objects", *args), cwd=ROOT, stderr=subprocess.DEVNULL)
 
     head = git("rev-parse", "HEAD").decode().strip()
-    if git("status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
-        raise ValueError("commit the peer inputs before recording evidence")
+    # Local excludes can hide build overrides even with all untracked files requested.
+    overrides = git("ls-files", "--others", "--", *BUILD_FILES)
+    if overrides or git("status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
+        raise EvidenceError("commit the peer inputs before recording evidence")
     # Check raw bytes too. Index flags and filters can hide changes from status.
     tree = git("ls-tree", "-r", "-z", head, "--", *INPUTS)
     if not tree:
-        raise ValueError("missing peer inputs")
+        raise EvidenceError("missing peer inputs")
     for entry in tree.rstrip(b"\0").split(b"\0"):
         meta, path = entry.split(b"\t", 1)
         mode, kind, digest = meta.split()
         file = ROOT / path.decode()
         if mode not in (b"100644", b"100755") or kind != b"blob" or file.is_symlink():
-            raise ValueError("expected a regular source file")
+            raise EvidenceError("expected a regular source file")
         data = file.read_bytes()
         algorithm = "sha1" if len(digest) == 40 else "sha256"
         blob = hashlib.new(algorithm, f"blob {len(data)}\0".encode() + data)
         if blob.hexdigest().encode() != digest:
-            raise ValueError("peer input differs from revision")
+            raise EvidenceError("peer input differs from revision")
     return head
 
 
@@ -97,7 +106,10 @@ def expected_lines(name):
 def replay(name):
     suite = SUITES[name]
     try:
-        run = subprocess.run(suite.command, cwd=ROOT, capture_output=True, check=False)
+        # A restored timestamp can make Cargo reuse an older peer binary.
+        with tempfile.TemporaryDirectory(prefix="gnap-peer-") as target:
+            run = subprocess.run(suite.command, cwd=ROOT, stdout=subprocess.PIPE, check=False,
+                                 env={**os.environ, "CARGO_TARGET_DIR": target})
     except OSError:
         return "unavailable"
     if run.returncode:
@@ -124,22 +136,22 @@ def unique_fields(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("duplicate report field")
+            raise EvidenceError("duplicate report field")
         result[key] = value
     return result
 
 
 def verify(report, name, revision, env):
     if not isinstance(report, dict):
-        raise ValueError("expected a peer report")
+        raise EvidenceError("expected a peer report")
     outcome = report.get("outcome")
     if outcome not in ("passed", "failed", "unsupported", "unavailable", "mismatch"):
-        raise ValueError("unknown outcome")
+        raise EvidenceError("unknown outcome")
     if None in env.values() and outcome != "unavailable":
-        raise ValueError("required tool unavailable")
+        raise EvidenceError("required tool unavailable")
     reference = record(name, revision, outcome, env)
     if report != reference:
-        raise ValueError("report differs from the selected comparison or environment")
+        raise EvidenceError("report differs from the selected comparison or environment")
     return outcome == "passed"
 
 
@@ -156,9 +168,12 @@ def main():
         outcome = "unavailable" if None in env.values() else replay(args.comparison)
         report = record(args.comparison, revision, outcome, env)
     if checkout() != revision:
-        raise ValueError("checkout changed during the comparison")
+        raise EvidenceError("checkout changed during the comparison")
     passed = verify(report, args.comparison, revision, env)
-    if not args.verify:
+    if args.verify:
+        print(f"Report matches this checkout. Outcome {report['outcome']}. "
+              "Execution was not authenticated.", file=sys.stderr)
+    else:
         print(json.dumps(report, sort_keys=True))
     return 0 if passed else 1
 
@@ -166,5 +181,9 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, subprocess.SubprocessError, RecursionError):
-        sys.exit("Peer report rejected or required tools unavailable")
+    except EvidenceError as error:
+        sys.exit(str(error))
+    except (ValueError, RecursionError):
+        sys.exit("Invalid JSON or encoding in peer evidence")
+    except (OSError, subprocess.SubprocessError):
+        sys.exit("Unable to read the checkout or start a required tool")
