@@ -325,11 +325,11 @@ async fn deny_plain_code_and_allow_code_with_uri() {
     opposite_decisions(false).await;
 }
 
-// Shorten the advertised lifetime for one mode. Keep the full
-// continuation wait, so the first poll happens after expiry.
 const SHORT_LIFETIME: u64 = 5;
 
-async fn short_offer(mode: &'static str, lifetime: u64) -> (App, Router) {
+// Adjust only the selected mode. A long wait isolates local refusals from
+// network latency and avoids relying on forty requests fitting in five seconds.
+async fn timed_offer(mode: &'static str, lifetime: u64, wait: Option<u64>) -> (App, Router) {
     let (app, router, _, _) = served_lab(SESSION_LIFETIME, None, now, |router| {
         router.layer(axum::middleware::from_fn(
             move |request: Request, next: Next| async move {
@@ -343,6 +343,9 @@ async fn short_offer(mode: &'static str, lifetime: u64) -> (App, Router) {
                 let mut reply: Value = serde_json::from_slice(&bytes).unwrap();
                 if reply["interact"].get(mode).is_some() {
                     reply["interact"]["expires_in"] = json!(lifetime);
+                    if let Some(wait) = wait {
+                        reply["continue"]["wait"] = json!(wait);
+                    }
                 }
                 parts.headers.remove("content-length");
                 Response::from_parts(parts, Body::from(reply.to_string()))
@@ -351,6 +354,33 @@ async fn short_offer(mode: &'static str, lifetime: u64) -> (App, Router) {
     })
     .await;
     (app, router)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn early_polls_spend_the_action_budget_but_status_reads_do_not() {
+    let (app, router) = timed_offer("user_code", 600, Some(120)).await;
+    let screen = start(&app, &router, "start-user-code").await;
+    let id = &screen.session;
+    for attempt in 1..=40 {
+        let view = status(&router, &app.origin, Some(id)).await;
+        assert_eq!(view["continuation_open"], true);
+        assert!(view["continuation_wait_seconds"].as_u64().unwrap() > 0);
+        let (http, reply) = post(&router, &app.origin, id, "continue").await;
+        assert_eq!(http, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["error"], WAIT_MESSAGE, "early poll {attempt}");
+    }
+    for action in ["continue", "revoke-grant"] {
+        let (http, reply) = post(&router, &app.origin, id, action).await;
+        assert_eq!(http, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            reply["error"], "Demo limit: 40 actions per session",
+            "{action}"
+        );
+        let view = status(&router, &app.origin, Some(id)).await;
+        assert_eq!(view["continuation_open"], true);
+        assert_eq!(view["user_code"], screen.code);
+        assert_eq!(crate::trace_session_tests::routes(&view), ["grant"]);
+    }
 }
 
 fn expire_interaction(app: &App, screen: &Screen, completed: bool) {
@@ -377,7 +407,7 @@ async fn wait_for_code_expiry(app: &App, router: &Router, screen: &Screen) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn approval_before_code_expiry_can_be_collected_afterwards() {
-    let (app, router) = short_offer("user_code_uri", SHORT_LIFETIME).await;
+    let (app, router) = timed_offer("user_code_uri", SHORT_LIFETIME, None).await;
     let screen = start(&app, &router, "start-code").await;
     let mut owner = Browser::open(&screen.entry).await;
     owner.lookup(&app, &screen).await;
@@ -396,7 +426,7 @@ async fn approval_before_code_expiry_can_be_collected_afterwards() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn expired_code_and_exhausted_owner_leave_the_other_form_usable() {
-    let (app, router) = short_offer("user_code", SHORT_LIFETIME).await;
+    let (app, router) = timed_offer("user_code", SHORT_LIFETIME, None).await;
     let expired = start(&app, &router, "start-user-code").await;
     let live = start(&app, &router, "start-code").await;
     let mut first = Browser::open(&expired.entry).await;
