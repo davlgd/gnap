@@ -97,6 +97,23 @@ class ReviewIndex(unittest.TestCase):
                 with self.assertRaisesRegex(ledger.LedgerError, reason):
                     idx.checked()
 
+    def test_a_raw_string_cannot_silently_end_the_reviewed_test(self):
+        case = {"id": "sample", "test": "sample", "path": "crates/gnap-as/tests/example.rs",
+                "literal": "assert!(first);"}
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            path = root / case["path"]
+            path.parent.mkdir(parents=True)
+            start = "#[test]\nfn sample() {\n    assert!(first);\n"
+            end = "    assert!(last);\n}\n\n#[test]\nfn next() {}\n"
+            path.write_text(start + end, encoding="utf-8")
+            before = idx.locate(root, case)
+            path.write_text(start + end.replace("last", "changed"), encoding="utf-8")
+            self.assertNotEqual(before["test_sha256"], idx.locate(root, case)["test_sha256"])
+            path.write_text(start + '    let data = r#"{\n}\n\n"#;\n' + end, encoding="utf-8")
+            with self.assertRaisesRegex(ledger.LedgerError, "Ambiguous end of test for sample"):
+                idx.locate(root, case)
+
     def test_missing_and_duplicate_roles(self):
         def without_as(text):
             return "".join(line for line in text.splitlines(True) if not line.startswith(SHARED + "\tAS\t"))

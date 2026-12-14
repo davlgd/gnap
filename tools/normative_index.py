@@ -103,6 +103,13 @@ def locate(root, case):
     indent = code[start].split("fn ", 1)[0]
     end = next((i for i in range(start + 1, len(code)) if code[i] == indent + "}"), None)
     require(end is not None, f"Missing end of test for {case['id']}")
+    # This is an indentation convention, not a Rust parser. Reject a lone
+    # brace inside a multi-line fixture followed by a string terminator.
+    following = next((line for line in code[end + 1:] if line.strip()), "")
+    item = r"(?:#\[|//|(?:pub(?:\([^)]*\))?\s+)?(?:fn|struct|mod|enum|impl|use|const|type|trait)\b)"
+    require(not following or re.match(indent + item, following) or
+            (following.strip() == "}" and len(following) < len(indent) + 1),
+            f"Ambiguous end of test for {case['id']}")
     lines = [i + 1 for i in range(start + 1, end) if case["literal"] in code[i]]
     require(lines, f"Stale assertion for {case['id']}")
     return {"package": match[1], "target": match[2] or "lib", "lines": lines,
