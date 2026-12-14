@@ -74,7 +74,8 @@ function render(data) {
   if (statusTimer !== undefined) clearTimeout(statusTimer);
   const closed = data.state === 'grant_revoked' || data.state === 'code_closed';
   const continuationClosed = data.continuation_open === false;
-  const retired = continuationClosed && ['pending', 'awaiting_push'].includes(data.state);
+  const awaitingCallback = ['pending', 'awaiting_push'].includes(data.state);
+  const retired = continuationClosed && awaitingCallback;
   const push = closed || retired ? null : data.push_finish;
   document.querySelector('#push-finish').hidden = !push;
   document.querySelector('#push-status').textContent = !push ? '' : push.received
@@ -142,8 +143,6 @@ function render(data) {
     document.querySelector('#identity').textContent = 'The displayed assertion has expired. Refresh the status to verify again.';
   }, data.identity.expires_at * 1000 - Date.now());
   // This refreshes only this client's view. It never polls GNAP continuation.
-  const awaitingCallback = data.continuation_open && (data.state === 'awaiting_push'
-    || (data.state === 'pending' && push?.delivery === 'waiting_for_consent'));
   const waiting = data.state === 'starting' || (data.continuation_open && wait > 0)
     || (push && !push.expired && (awaitingCallback || push.delivery === 'queued'));
   refreshState = waiting ? 'waiting' : 'idle';
