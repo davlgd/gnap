@@ -164,9 +164,9 @@ python3 tools/generate_registry.py
 
 Run the first two commands offline. The [registry check](../tools/check_registry.py) compares every CSV column with the pinned RFC XML, including the addition to the grant request registry in RFC 9767 §5.2. It also checks the generator's input lists and the distinct names it reads, in order. Regenerate the Rust file and compare it with the committed copy. CI requires both checks to pass.
 
-Run the last two commands in a disposable checkout. They replace the CSVs and regenerate the Rust file from current IANA data. CI reports upstream drift or an unavailable IANA service as a warning. Review any update to the CSVs with the generated file and the registration that supports the change.
+Run the last two commands in a disposable checkout. They replace the CSVs and regenerate the Rust file from current IANA data. CI warns about drift and tolerates a failed download. If the download succeeds, generation must pass. Review any update to the CSVs with the generated file and the registration that supports the change.
 
-On 2026-12-14 a local comparison found changes to the references in all 23 CSVs. IANA added a space after RFC and changed how it lists the two sections for `bearer`. Both citation formats pass the check. The 110 records retained the same names and types and produced identical Rust. The vendored copies remain unchanged.
+On 2026-12-14 a local comparison found changes to the references in all 23 CSVs. IANA changed 107 references, adding a space after RFC and revising the two sections cited for `bearer`. Both citation formats pass the check. The 110 records retained the same names and types and produced identical Rust. The vendored copies remain unchanged.
 
 Read the registration tables alongside the protocol text. RFC 9767 §5 announces five registries. Sections 5.3 through 5.9 define seven. Table 4 reverses the order of strings and objects in the description of `access` in §3.4.
 
