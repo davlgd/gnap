@@ -162,13 +162,19 @@ async fn approval_must_match_the_identity_disclosure_in_the_code_offer() {
     app.push_outbound.close();
     for (action, wrong, valid) in [
         ("start-push-code", "allow", "allow-sky"),
+        ("start-push-user-code", "allow", "allow-river"),
         ("start-code", "allow-sky", "allow"),
         ("start-code", "allow-river", "allow"),
     ] {
-        let push = action == "start-push-code";
+        let push = matches!(action, "start-push-code" | "start-push-user-code");
         let id = start_with(&router, &origin, action).await;
         let view = status(&router, &origin, Some(&id)).await;
-        let code = view["user_code_uri"]["code"].as_str().unwrap();
+        let code = match action {
+            "start-push-user-code" => &view["user_code"],
+            _ => &view["user_code_uri"]["code"],
+        }
+        .as_str()
+        .unwrap();
         let handle = app.server.resolve_user_code(code, now()).unwrap();
         let grant = app
             .storage
@@ -196,6 +202,16 @@ async fn approval_must_match_the_identity_disclosure_in_the_code_offer() {
             assert_eq!(result.get("complete") == Some(&Value::Bool(true)), approved);
             let choices = app.decisions.lock().unwrap();
             assert_eq!(choices.grants.contains_key(&grant), approved);
+            if approved && push {
+                assert!(
+                    matches!(
+                        (choice, choices.grants[&grant].owner),
+                        ("allow-river", identity::Owner::River)
+                            | ("allow-sky", identity::Owner::Sky)
+                    ),
+                    "{action} with {choice} recorded the wrong owner"
+                );
+            }
             let slot = choices.push.slots.values().find(|s| s.client == id);
             assert_eq!(slot.is_some(), push);
             if let Some(slot) = slot {
