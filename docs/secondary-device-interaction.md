@@ -18,7 +18,7 @@ The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 963
 | `opaque` | Checks the identifier against the chosen owner | Releases the identifier only on approval |
 | `id_token` | Verifies the assertion and its context | Issues the requested assertion only on approval |
 
-Read these rows as separate checks. The [SDK code tests](../crates/gnap-as/tests/user_codes.rs) exercise both starts with push in memory. The [lab push tests](../apps/delegation-demo/src/push_finish/tests.rs) use a redirect start and HTTP delivery. With push, even after the wait, a client needs a valid callback to continue. With polling, it can ask again when the wait ends.
+The [SDK code tests](../crates/gnap-as/tests/user_codes.rs) exercise both starts with push in memory. The [lab push tests](../apps/delegation-demo/src/push_finish/tests.rs) use a redirect start and HTTP delivery. With push, even after the wait, a client needs a valid callback to continue. With polling, it can ask again when the wait ends.
 
 The [Web scenario](web-redirection.md#compare-the-roles) checks the hash, proof, key, signature and both identity formats with a redirect. The SDK follows [§7.1](support-matrix.md#public-keys-and-management-credentials) and sends a single `jwk` where Appendix C says `jwks`. The [identity profile](subject-assertions.md) uses the finish nonce, which the polling path lacks.
 

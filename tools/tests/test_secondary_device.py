@@ -18,6 +18,7 @@ class SecondaryDeviceChecklist(unittest.TestCase):
         header = "| Capability | Client | AS |"
         self.assertEqual(guide.count(header), 1)
         table = guide.split(header, 1)[1].strip().split("\n\n", 1)[0]
+        self.assertRegex(table.splitlines()[0], r"^\|(?: *:?-{3,}:? *\|){3}$")
         capabilities = []
         for row in table.splitlines()[1:]:
             name, client, server = (cell.strip() for cell in row.strip("|").split("|"))
