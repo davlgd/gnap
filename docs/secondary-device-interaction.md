@@ -1,6 +1,6 @@
 # Human codes for secondary-device interaction
 
-The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 9635 §§3.3.3–3.3.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.3). The [delegation lab](../apps/delegation-demo/README.md#secondary-device-flow) uses `user_code_uri` through a code-entry page, separate owner sessions, explicit consent, and bounded attempts. Its code flow polls without a finish callback, on synthetic resources only, and doesn't authenticate the owner. Neither the SDK nor the lab claims the complete Secondary Device profile.
+The SDK implements the `user_code` and `user_code_uri` start modes from [RFC 9635 §§3.3.3–3.3.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.3). In the [delegation lab](../apps/delegation-demo/README.md#secondary-device-flow), you can poll for a decision or combine either code with push and identity. The lab uses synthetic resources and separate browser sessions. It doesn't authenticate the owner.
 
 ## Compare the roles
 
@@ -74,4 +74,12 @@ These SDK exchanges use an in-memory transport. Separately, the [lab tests](../a
 
 Those tests are local HTTP evidence. The [6 September validation](validation-2026-09-06.md) separately records two hosted HTTPS flows using independent cookie stores. Neither establishes automated rendering in two browser engines, a physical second device, a real owner authentication, or interoperability with an independent vendor.
 
-The complete Secondary Device profile also requires the `push` finish method and `id_token` assertions. The lab implements them in separate scenarios, [push finish](push-finish.md) after a redirect start and [identity assertions](subject-assertions.md), but no scenario combines them with a code.
+## Combine codes, push and identity
+
+On HTTPS, choose **Known address** for `user_code` or **Address from server** for `user_code_uri`. Open the displayed address in another browser profile and enter the code. Review the rights, then choose River or Sky to share that fictional identity, or deny the request. The entry page never navigates to the client.
+
+The lab registers a [push callback](push-finish.md) before the request. Complete the interaction and callback within five minutes. The ten-minute code lifetime alone doesn't keep the callback open. The first screen refreshes its local status. Once the client accepts the callback and the wait ends, continue to learn the result.
+
+The [Chromium test](../apps/delegation-demo/tests/browser/secondary-device.mjs) exercises both decisions for both starts over local HTTPS. It crosses the forms of two live grants, checks consumed and expired codes and compares each identity with the selected owner. A [separate receiver](../apps/delegation-demo/src/push_finish/https.rs) runs on another test origin. In a deployment, the lab registers a same-origin receiver.
+
+The [identity tests](../apps/delegation-demo/src/identity/tests/device.rs) use two issuers and two client proof keys in memory. The lab maps its own opaque identifiers to the signed subject. That convention belongs to this application. The two browser contexts share the lab's client key. Neither exercise uses a physical second device or an independent implementation.

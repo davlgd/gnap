@@ -37,7 +37,7 @@ The verifier ignores unknown noncritical claims, without exposing them as truste
 
 The authorization server's `ReleasedSubject` policy stays mandatory. A valid signature doesn't establish that the end user and the resource owner are the same person: the policy must establish a ground for release and authorize the requested disclosure. Assertions that a client sends are untrusted hints, which can't bypass consent in this profile.
 
-The identity option of the delegation lab shows explicit consent for one fictional owner and the lab's shared proof key. It discloses identity only to enrolled client references, and refuses a client key sent by value or a key that impersonates a reference. Its assertion key and opaque identifier are generated in memory at startup, not loaded from test fixtures, and change on restart. The identity grant closes after issuance, and the ID Token never reaches a resource server.
+The delegation lab uses one client proof key. The redirect scenario uses River. With [a code and push](secondary-device-interaction.md#combine-codes-push-and-identity), you can choose River or Sky. It discloses identity only to enrolled client references, and refuses a client key sent by value or a key that impersonates a reference. It generates an assertion key and two opaque identifiers in memory at startup. They change on restart. The identity grant closes after issuance, and the ID Token never reaches a resource server.
 
 This option isn't user authentication, a pairwise-identifier service, account linking, or independent interoperability.
 

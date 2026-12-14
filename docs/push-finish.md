@@ -1,8 +1,8 @@
 # HTTP push finish
 
-The delegation lab offers a real server-to-client finish callback. Choose **Start with a server-to-client callback**, then allow or deny the request. The browser opens the consent page but never carries the finish reference back. The AS POSTs the JSON of `Finish::Push` unchanged. The client calls `Session::accept_push` to verify the hash before the signed continuation becomes available to it.
+The delegation lab offers a real server-to-client finish callback. Choose **Finish with a server-to-client callback**, then allow or deny the request. The browser opens the consent page but never carries the finish reference back. The AS POSTs the JSON of `Finish::Push` unchanged. The client calls `Session::accept_push` to verify the hash before the signed continuation becomes available to it.
 
-This shows [RFC 9635 §4.2.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-4.2.2) in one deployment, with real HTTP between the roles. It isn't interoperability with an independent vendor, a complete Secondary Device profile, or a general-purpose callback relay. The selected scenario requests one document token, without identity disclosure. After issuance, continuation closes; the token retains its own resource-access, rotation and revocation lifecycle.
+This shows [RFC 9635 §4.2.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-4.2.2) in one deployment, with real HTTP between the roles. It isn't interoperability with an independent vendor, a complete Secondary Device profile, or a general-purpose callback relay. The redirect scenario requests one document token without identity disclosure. The [code scenario](secondary-device-interaction.md#combine-codes-push-and-identity) also requests identity. After issuance, continuation closes; the token retains its own resource-access, rotation and revocation lifecycle.
 
 ## Callback ownership and network boundary
 
@@ -20,7 +20,7 @@ The sender reports `delivered` only after a bounded successful HTTP response, `r
 
 The registry measures five minutes from local registration on a monotonic clock. Consent, delivery attempts and malformed callbacks never extend this window. The SDK measures its own finish deadline in whole Unix seconds, so it can expire while the registry still accepts the URI. The AS continuation wait applies separately.
 
-The receiver returns 204 for the first valid callback. A request to an open URI gets 400 for invalid JSON, a bad hash or an expired SDK deadline. An unknown, expired or consumed registry entry gives 404. Both refusals carry `unknown_interaction`.
+The receiver returns 204 for the first valid callback. A request to an open URI gets 400 for invalid JSON, a bad hash or an expired SDK deadline. An unknown, expired or consumed registry entry gives 404. For codes, the worker also returns 404 before the owner decides and the AS queues the callback. Both refusals carry `unknown_interaction`.
 
 Oversized bodies receive 413. Registered callbacks share a sixty-attempt rolling minute limit. Unknown IDs don't consume it. Queue saturation and receiver timeouts return 503 without indicating whether the operation completed.
 
