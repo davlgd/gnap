@@ -64,7 +64,7 @@ The co-located client worker resolves the issued code internally only to track i
 
 On HTTPS, try [codes with push and identity](../../docs/secondary-device-interaction.md#combine-codes-push-and-identity). **Known address** uses the configured entry page. **Address from server** uses the URI from the offer. Both require HTTP message signatures. Choose a fictional owner on the second screen or refuse disclosure.
 
-While waiting for a callback or counting down to continuation, the page refreshes `GET /api/status`. It retries a network failure, a full queue (HTTP 503) or a temporary gateway error (HTTP 502 or 504). If a restart or expiry removes the session, the server returns HTTP 410. The page clears the offer and stops refreshing. Start a new request to continue.
+While waiting for a callback or counting down to continuation, the page refreshes `GET /api/status`. It retries a network failure, a full queue (HTTP 503) or a temporary gateway error (HTTP 502 or 504). If the cookie names a session lost after restart or expiry, the server returns HTTP 410. After twenty minutes the browser normally drops the cookie and receives HTTP 200 with state `new`. Both responses clear the offer and stop the refreshes. If an action failed, its message stays visible until the next action. Start a new request to continue.
 
 ## HTTP push finish
 
