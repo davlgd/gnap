@@ -140,3 +140,92 @@ fn waits_keep_their_full_range() {
         assert!(restored == grant);
     }
 }
+
+// This adapter reserves eight bytes for a revision alongside the opaque
+// checkpoint. The two fields represent one atomic write in this example.
+struct Slot {
+    capacity: usize,
+    record: Option<(u64, Vec<u8>)>,
+}
+
+impl Slot {
+    const REVISION_BYTES: usize = 8;
+
+    fn fits(&self, bytes: &[u8]) -> bool {
+        bytes
+            .len()
+            .checked_add(Self::REVISION_BYTES)
+            .is_some_and(|cost| cost <= self.capacity)
+    }
+
+    fn save(&mut self, revision: u64, grant: &Grant) -> Option<()> {
+        let bytes = grant.checkpoint()?;
+        if !self.fits(&bytes) {
+            return None;
+        }
+        self.record = Some((revision, bytes));
+        Some(())
+    }
+
+    fn read(&self) -> Option<&[u8]> {
+        let (_, bytes) = self.record.as_ref()?;
+        if !self.fits(bytes) {
+            return None;
+        }
+        Some(bytes)
+    }
+}
+
+#[test]
+fn the_adapter_checks_the_same_budget_before_commit_and_restore() {
+    // A fixture-specific record size. Only this test adjusts a synthetic
+    // ASCII reference to hit the exact limit of the version one encoding.
+    const RECORD_BYTES: usize = 256;
+    let mut pending = Grant::new();
+    pending.apply(Event::AsRequiresInteraction, 10).unwrap();
+    pending.offer_continuation(10, None);
+    let interact = |length| {
+        let mut grant = pending.clone();
+        grant
+            .apply(Event::ContinueWithInteractRef("x".repeat(length)), 15)
+            .unwrap();
+        grant
+    };
+    let used = Slot::REVISION_BYTES + interact(1).checkpoint().unwrap().len();
+    let grant = interact(1 + RECORD_BYTES - used);
+    let bytes = grant.checkpoint().unwrap();
+    assert_eq!(2_u64.to_be_bytes().len() + bytes.len(), RECORD_BYTES);
+
+    let mut exact = Slot {
+        capacity: RECORD_BYTES,
+        record: None,
+    };
+    exact.save(2, &grant).expect("exact fit must commit");
+    assert!(
+        exact
+            .read()
+            .and_then(Grant::from_checkpoint)
+            .is_some_and(|saved| saved == grant)
+    );
+
+    let mut smaller = Slot {
+        capacity: RECORD_BYTES - 1,
+        record: None,
+    };
+    smaller.save(1, &pending).unwrap();
+    assert!(
+        smaller.save(2, &grant).is_none(),
+        "must reject before committing"
+    );
+    assert_eq!(smaller.record.as_ref().unwrap().0, 1);
+    assert!(
+        smaller
+            .read()
+            .and_then(Grant::from_checkpoint)
+            .is_some_and(|saved| saved == pending)
+    );
+
+    // Simulate lowering the budget without migrating a valid old record.
+    smaller.record = exact.record;
+    assert!(smaller.read().is_none(), "must reject before decoding");
+}

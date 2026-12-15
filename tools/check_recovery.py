@@ -14,6 +14,7 @@ CASES = (
     "a_store_can_restore_the_machine_without_the_event_history",
     "restored_grants_agree_with_uninterrupted_and_replayed_transitions",
     "waits_keep_their_full_range",
+    "the_adapter_checks_the_same_budget_before_commit_and_restore",
 )
 
 
