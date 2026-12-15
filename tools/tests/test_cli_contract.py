@@ -63,13 +63,15 @@ class CliContract(unittest.TestCase):
             for method, path, body in requests:
                 client = HTTPConnection(target.hostname, target.port, timeout=5)
                 try:
-                    client.request(method, path, body)
+                    client.request(method, path, body, headers=headers)
                     client.getresponse().read()
                 finally:
                     client.close()
             report = dict(self.network_report(command), target=url)
             return dict(self.saved, exit=1, stdout=json.dumps(report))
 
+        expected = {"Content-Type": "application/json", "Accept": "application/json"}
+        headers = expected
         post = ("POST", "/tx", b"{")
         requests = [post]
         cli.probe(send, "0.8.0")
@@ -77,6 +79,18 @@ class CliContract(unittest.TestCase):
                          [("POST", "/other", b"{")], [("POST", "/tx", b"{}")]):
             with self.subTest(requests=requests), self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
                 cli.probe(send, "0.8.0")
+        requests = [post]
+        for name in expected:
+            for value in (None, "text/plain", "duplicate"):
+                headers = expected.copy()
+                if value is None:
+                    del headers[name]
+                elif value == "duplicate":
+                    headers[name.lower()] = expected[name]
+                else:
+                    headers[name] = value
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
+                    cli.probe(send, "0.8.0")
 
     def test_bad_live_output_names_command_and_status_only(self):
         for stdout in ("", cli.MARKER, '{"x":0,"x":1}'):

@@ -154,7 +154,8 @@ class SyntheticPeer(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.server.observed[-1] = (self.command, self.path, body)
+        self.server.observed[-1] = (self.command, self.path, body,
+                                    self.headers.get_all("Content-Type"), self.headers.get_all("Accept"))
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -204,7 +205,8 @@ def probe(run, version):
         finally:
             peer.shutdown()
             thread.join()
-        require(peer.observed == [("POST", "/tx", b"{")], "Expected one fixed probe")
+        expected = ("POST", "/tx", b"{", ["application/json"], ["application/json"])
+        require(peer.observed == [expected], "Expected one fixed probe")
         network(result, version, "probe", url, 1)
 
 
