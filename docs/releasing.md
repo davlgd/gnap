@@ -75,9 +75,9 @@ The index can miss the loss of an auto trait such as `Send` or `Sync` because ru
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
-On macOS arm64, we matched 72 archive checksums to Cargo's crates.io resolutions and their source revisions to six release tags. Only the workspace check compares features and compiler floors with the inventory.
+On macOS arm64, we matched 72 archive checksums to Cargo's crates.io resolutions and their source revisions to six release tags. The workspace and post-publication checks compare features and compiler floors with the inventory.
 
-The published check pins the direct SDK dependencies to the selected release. The workspace check uses paths to the local crates. Both resolve transitive dependencies afresh in temporary consumer projects. Each `--locked` import check uses that consumer's new lockfile. Upstream changes can affect this result even on the same SDK commit.
+The published check pins the direct SDK dependencies to the selected release. Both checks inspect Cargo’s resolved SDK versions and sources with all features enabled. The workspace check uses paths to the local crates. Both resolve transitive dependencies afresh in temporary consumer projects. Each `--locked` import check uses that consumer's new lockfile. Upstream changes can affect this result even on the same SDK commit.
 
 ```bash
 python3 -B tools/check_consumers.py --published 0.3.0
@@ -206,4 +206,15 @@ Recompute this order when the dependencies change, and check that each dependenc
 
 Once all twelve crates are published, verify their versions, package contents and docs.rs builds. With the maintainer's approval, tag the exact commit used for all uploads and confirm who will push the tag. Publish the release notes for that tag.
 
-After publication and tagging, update the [installation instructions](getting-started.md#add-the-libraries-to-your-application) and registry examples if their version requirements changed. Make those edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
+After publication and tagging, add the release to `PUBLISHED` in the [consumer runner](../tools/check_consumers.py). Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
+
+Run these checks with the published version and its full release commit. For example, to check 0.9.0 from the checkout that lists it last:
+
+```bash
+python3 -B tools/check_published.py 0.9.0 e8ba9dbd6c6047428472801e0159ecf5ddcd9e84
+python3 -B tools/check_consumers.py --published 0.9.0
+python3 -B tools/check_contracts.py --published 0.9.0
+python3 -B tools/check_upgrade.py
+```
+
+The [publication check](../tools/check_published.py) compares the twelve archives with Cargo’s crates.io checksums and checks their recorded source revision and path. It reads each versioned docs.rs page and compiles both installation examples in separate projects. Use Cargo’s standard crates.io cache without source replacements. This comparison checks the published metadata and files. It cannot authenticate the author or reproduce a build.

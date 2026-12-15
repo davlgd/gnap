@@ -136,7 +136,7 @@ class PublicApi(unittest.TestCase):
         for version in (None, "0.3.0"):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as work:
                 root = Path(work)
-                with patch.object(consumers.subprocess, "run"), patch.object(consumers, "check"):
+                with patch.object(consumers.subprocess, "run"), patch.object(consumers, "check"), patch.object(consumers, "resolved"):
                     consumers.run(root, version)
                 facade = tomllib.loads((root / "gnap/Cargo.toml").read_text(encoding="utf-8"))
                 default = tomllib.loads((root / "default/Cargo.toml").read_text(encoding="utf-8"))
@@ -147,7 +147,8 @@ class PublicApi(unittest.TestCase):
                 self.assertEqual(facade["features"], {name: [f"gnap/{name}"] for name in names})
 
     def test_all_subsets_and_full_check_their_own_imports(self):
-        with patch.object(consumers, "project"), patch.object(consumers, "check") as check:
+        with patch.object(consumers, "project"), patch.object(consumers, "resolved"), \
+                patch.object(consumers, "check") as check:
             consumers.run(Path("."), None)
         direct, default, *facade = check.call_args_list
         self.assertIn("gnap_as::MemoryStorage", list(direct.args[1]))
