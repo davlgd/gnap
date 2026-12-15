@@ -39,7 +39,7 @@ Biscuit attenuation adds restrictions without changing the client's key. In the 
 
 A successful replacement advances the grant's revision. Two writers can prepare replacements from the same revision, but only one can commit. On conflict, discard the prepared outcome and reconcile the latest state before deciding what to do next.
 
-When creating a [derived grant](downstream-delegation.md), the reference store checks the parent revision and leaves it unchanged. The child has its own identifier and revision.
+The reference store checks the parent revision without changing it. The [derived grant](downstream-delegation.md) has its own ID and revision.
 
 | Overlap | Expected result and local check |
 | --- | --- |
