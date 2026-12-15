@@ -55,7 +55,9 @@ Run the [volatile store contract](../crates/gnap-as/tests/support/volatile.rs) w
 
 The test reads back the ID, revision and token through each applicable index. It checks stale writes and removals, retirement of aliases after replacement or removal, reuse of freed aliases by a new grant and the state of an independent grant. All tokens in this case remain within their lifetime, so the test doesn't exercise removal on expiry. A fresh instance loses all of this state. The concurrent schedules run against the shared publication implementation. They don't exercise parallel access to the sequential observer.
 
-The [failure tests](../crates/gnap-as/tests/storage_failures.rs) distinguish a failed read or write from an acknowledgement lost after publication. Both can produce an empty 503. If the store commits issuance but loses the acknowledgement, the old credential is gone, a retry cannot retrieve the issued access token and a separate session can still complete. A new initial request can create another grant. Don't assume automatic retry is safe.
+The [failure tests](../crates/gnap-as/tests/storage_failures.rs) distinguish a failed read or write from an acknowledgement lost after publication. Both can produce an empty 503. If the initial write succeeds but the acknowledgement is lost, the client can miss a continuation or an immediately issued access token. Repeating the initial request can create another grant while the original remains in the store.
+
+If the store commits issuance on continuation but loses the acknowledgement, the old credential is gone. A retry cannot retrieve the issued access token and a separate session can still complete. Don't assume automatic retry is safe.
 
 Losing the acknowledgement of interaction completion returns a storage error without a finish directive. The handle is already spent. A committed DELETE can also return 503 with the continuation already retired. Retrying deletion with that credential yields an invalid continuation.
 
