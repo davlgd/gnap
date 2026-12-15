@@ -1008,9 +1008,19 @@ fn an_interrupt_stops_the_scenario_before_its_next_step() {
                 report.text()
             );
         }
-        // Cleanup still runs once the AS holds a grant.
-        if trigger.0 != "OPTIONS" {
-            assert_ne!(outcome(&report, "grant-revocation"), None, "{trigger:?}");
+        let deletes = after
+            .iter()
+            .filter(|(method, uri, _)| method == "DELETE" && uri == "https://as.example/continue")
+            .count();
+        if trigger.0 == "OPTIONS" {
+            assert!(after.is_empty(), "{trigger:?}: {after:?}");
+        } else {
+            assert_eq!(deletes, 1, "{trigger:?}: {after:?}");
+            assert_eq!(
+                outcome(&report, "grant-revocation"),
+                Some(Outcome::Passed),
+                "{trigger:?}"
+            );
         }
         assert_eq!(report.exit_code(), 2);
     }
