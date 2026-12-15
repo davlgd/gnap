@@ -53,6 +53,8 @@ For [resource access](../../docs/resource-server-sdk.md), review a response alon
 
 A registration can admit several JSON types. The [registry check](../../docs/verification.md#iana-registries) compares all records before projecting distinct names. Unknown data can be preserved in an open object even when a malformed registered property fails decoding.
 
+The [criterion review](../qualification/README.md) records the assertion and control separately for each role. It identifies partial observations and checks outside the Rust test inventory.
+
 ## Reproduce the review
 
 Run these commands from a committed checkout with Python 3.11 or newer and the [verification toolchain](../../docs/verification.md). The first two commands work offline. The replay builds the locked SDK in a temporary directory and needs the dependencies available to Cargo.
