@@ -181,6 +181,8 @@ Investigate any failed case or retained grant. If p95 doubles across two compara
 
 On the proposed revision, install the browser dependencies and export `PLAYWRIGHT_BROWSERS_PATH` as for the [browser journeys](../apps/delegation-demo/README.md). Run the [operational review](../tools/operational_review.py) with local loopback available. Set `REPORT` to a new file outside the checkout.
 
+Use an absolute, existing directory for `PLAYWRIGHT_BROWSERS_PATH`. The collector also recognizes Playwright's `0` setting for a browser installed under the driver. If unset or empty, Playwright chooses its default cache. An explicit directory check runs before copying sources. Only the live browser tests establish that Chromium starts.
+
 ```bash
 python3 -B tools/operational_review.py > "$REPORT"
 python3 -B tools/operational_review.py --verify "$REPORT"
