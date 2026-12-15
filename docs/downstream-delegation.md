@@ -55,7 +55,7 @@ The supervisor sets the clock and drives the test cases over private pipes. Nega
 
 ## Evidence and remaining limits
 
-[SDK tests](../crates/gnap-as/tests/derivation.rs) cover parent retirement, exact key binding, uniform refusals and storage bounds. One test revokes the parent during child creation and checks that the AS refuses the request.
+[SDK tests](../crates/gnap-as/tests/derivation.rs) cover parent retirement, exact key binding, uniform refusals and storage bounds. One test removes the parent token during policy evaluation and checks that the AS refuses to create the child.
 
 [Lab tests](../apps/delegation-demo/src/derivation_tests.rs) send actual HTTP requests through client, RS1, AS and RS2, including cross-audience, wrong-key and replay refusals, finite lifetimes and parent rotation/revocation. The [acceptance script](../tools/smoke_ecosystem.py) also drives the visible metadata action. [Imported-message tests](../apps/conformance-web/tests/derivation_imports.rs) check selected JSON rules, but can't establish these authenticated state or policy properties.
 
