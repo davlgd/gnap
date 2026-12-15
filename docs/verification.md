@@ -190,11 +190,11 @@ Both commands require every file in the recorded Git revision to be present as a
 
 The collector checks the tracked bytes again while copying them into a fresh directory. It checks the installed and copied Playwright driver versions against the tracked package manifest. The browser and its installation remain host dependencies. Keep the checkout and those dependencies unchanged during the run.
 
-The collector checks the toolchain again inside the copy and compares Node.js in the lab directory before building. The Python suite checks that the twelve selected Rust functions and the browser feature still exist in the source. Only the live run confirms that Cargo executes each selection.
+The collector checks the toolchain again inside the copy and compares Node.js and OpenSSL in the lab directory before building. The browser journeys require OpenSSL 3 or later. The Python suite checks that the twelve selected Rust functions and the browser feature still exist in the source. Only the live run confirms that Cargo executes each selection.
 
 The collector requires twelve named observations. It runs one Rust test at a time with a single test thread so that slow successes retain the expected output format. Each selection allows 15 minutes for compilation and five minutes for the test command. The collector shares a one-hour budget across those commands.
 
-The `--verify` command checks the revision, complete inventory and exact test output in a trusted local report. The OS name, architecture and versions of Python, Node.js, rustc and Cargo must match the verifying environment. The `--verify` command cannot authenticate the file. Repeat the run to establish a new observation.
+The `--verify` command checks the revision, complete inventory and exact test output in a trusted local report. The OS name, architecture and versions of Python, Node.js, OpenSSL, rustc and Cargo must match the verifying environment. The `--verify` command cannot authenticate the file. Repeat the run to establish a new observation.
 
 | Boundary | Required observations |
 | --- | --- |
