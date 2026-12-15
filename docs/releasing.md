@@ -131,10 +131,11 @@ RUSTDOCFLAGS="-D warnings" cargo doc --offline --locked --all-features --no-deps
 
 Run the [six examples](verification.md#rust-lint-tests-and-documentation) with `CARGO_NET_OFFLINE=true` and `--locked` from each owning package. Give `lint` a valid request such as `{"client":"example-client"}`.
 
-Require `cargo test --offline --locked --test specification` to pass in the intact `gnap-core` extraction. Repeat it in two disposable copies and check the exact file named by each failure. Give every invocation its own empty `CARGO_TARGET_DIR` and disable any shared Cargo build directory. Otherwise Cargo can reuse a test executable from another copy.
+Require `cargo test --offline --locked --test specification` to pass in the intact `gnap-core` extraction. Repeat it in three disposable copies. Give every invocation its own empty `CARGO_TARGET_DIR` and disable any shared Cargo build directory. Otherwise Cargo can reuse a test executable from another copy.
 
 1. Remove `tests/fixtures/state-machine.json` in the first copy. Compilation must fail on that file. This shows that the test uses the packaged fixture.
-2. Put the second copy at `crates/gnap-core` under a new empty directory outside the clone. In `tests/specification.rs`, change the `include_str!` argument to `../../../vectors/state-machine.json`. Compilation must fail on this workspace-relative path. This checks that the checkout can't supply the canonical file at that location.
+2. Put the second copy beside the intact extraction under the same parent. In `tests/specification.rs`, change the `include_str!` argument to `../../../vectors/state-machine.json`. Confirm that this resolves to the same location from both test directories. Compilation must fail on that path. This checks that specific route back to the workspace.
+3. Copy the edited package to `crates/gnap-core` under a separate temporary directory. Put the canonical file at `vectors/state-machine.json` under that directory. The five tests must now pass. Check that the compiler's `.d` file lists the redirected path and that the intact build lists the packaged fixture.
 
 Install the [CLI](verification.md#installed-cli-and-automation) in a fresh directory from the unpacked `gnap-conformance` package.
 
@@ -143,7 +144,7 @@ prefix=$(mktemp -d)
 cargo install --locked --offline --debug --root "$prefix" --path .
 ```
 
-Run the staged checker against `"$prefix/bin/gnap-conformance"` from outside the clone. Record its exit status and C.1 capture separately from the historical example check. Restore normal Cargo settings before the four workspace checks and the [dry run](#rehearse-the-release).
+Run the staged checker against `"$prefix/bin/gnap-conformance"` from outside the clone. Record its exit status and C.1 capture separately from the historical example check. Restore normal Cargo settings before running the [dependency checks](verification.md#dependencies) in all four workspaces and the [dry run](#rehearse-the-release).
 
 ## Review before an upload
 
