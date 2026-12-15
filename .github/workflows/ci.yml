@@ -80,6 +80,13 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      - name: Check the installed CLI and the published report example
+        run: |
+          prefix=$(mktemp -d)
+          cargo install --locked --debug --root "$prefix" --path crates/gnap-conformance
+          python3 -B tools/check_cli.py --binary "$prefix/bin/gnap-conformance" > "$prefix/current.json"
+          python3 -B tools/check_cli.py --verify compatibility/c1-0.8.0.json
+
       - name: Document
         # Every public item is documented, and the lint that enforces it is set
         # to deny; this catches a broken intra-doc link too. All features, as
