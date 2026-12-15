@@ -150,30 +150,32 @@ The client restarts a full receipt wait when attaching a new clock. It must pres
 
 ### Local workloads
 
-Run `python3 -B tools/measure.py` from a clean checkout and keep its JSON output outside the checkout. The [collector](../tools/measure.py) builds seven optimized test binaries in a fresh directory, checks the exact test and observations, and records the revision and environment. Each invocation starts a fresh process. Warm-up exercises the host and filesystem caches. Key and fixture setup happen outside the measured interval.
+Run `python3 -B tools/measure.py` from a clean checkout and keep its JSON output outside the checkout. The [collector](../tools/measure.py) builds seven optimized test binaries in a fresh directory, checks the exact test and observations, and records the revision and environment. Each invocation starts a fresh process. Warm-up exercises the host and filesystem caches. Each fixture prepares the initial input before timing. The RS read and derivation fixtures generate a fresh 2,048-bit RSA key per process before starting the timer. The timed handlers include resolver and policy calls. The RS read builds its authorizer and performs scripted discovery and introspection within the interval.
 
 Keep the default run free of latency thresholds. To exercise a local cutoff, pass `--biscuit-p95-us 1` for a deliberately small one-microsecond threshold. The collector records each Biscuit batch above that p95 limit as failed, preserves its distribution and exits unsuccessfully. This option leaves the Datalog budget unchanged.
 
-The collector checks input sizes within each batch and stops scheduling new work in a batch after a failed wave. Each wave launches one process per worker. The report lists inherited build variable names without their values. Check effective compiler flags and Cargo configuration separately before comparing machines.
+The collector runs serial batches in the order defined by `CASES`, followed by the Biscuit repeat and parallel batches. It checks input sizes within each batch and stops scheduling new work in a batch after a failed wave. Each wave launches one process per worker. The report lists selected inherited build variable names without their values. It includes `CARGO_INCREMENTAL` when set and excludes the two build directories that the collector overrides. Check effective compiler flags and Cargo configuration separately before comparing machines.
 
-The [local report](measurements/f30b29c.json) for [f30b29c](https://github.com/davlgd/gnap/commit/f30b29cb78eff5febcbb6b32c3d7bc0b7a52905d) used Rust and Cargo 1.100.1, Darwin 27.2 arm64 and an Apple M3 Pro with 12 logical CPUs. Each serial batch had three warm-ups and 30 measured cases. Times below are microseconds rounded to one decimal. Percentiles use nearest rank, so p99 is the maximum at this sample size.
+The [local report](measurements/01302b7.json) for [01302b7](https://github.com/davlgd/gnap/commit/01302b7c2eb4ceb3dcda5348d2943f9b58524ead) used Rust and Cargo 1.100.1, Darwin 27.2 arm64 and an Apple M3 Pro with 12 logical CPUs. Each serial batch had three warm-ups and 30 measured cases. Times below are microseconds rounded to one decimal. Percentiles use nearest rank, so p99 is the maximum at this sample size.
 
 | Operation | Input bytes | Minimum | p50 | p95 | p99 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| PS256 verification | 656 | 47.2 | 51.4 | 69.7 | 76.0 |
-| Grant issuance | 1,136 | 76.8 | 86.2 | 106.5 | 114.5 |
-| Redirect acceptance | 101 | 1.2 | 1.4 | 2.5 | 3.2 |
-| Opaque introspection | 712 | 90.4 | 95.0 | 121.0 | 130.5 |
-| Metadata derivation | 706 | 179.3 | 186.1 | 216.6 | 221.4 |
-| Child introspection | 713 | 84.7 | 87.0 | 95.4 | 99.4 |
-| RS read authorization | 563 | 1,421.7 | 1,434.5 | 1,490.0 | 1,535.1 |
-| Biscuit authorization | 1,966 | 87.8 | 96.8 | 135.5 | 147.6 |
-| Biscuit repeat | 1,966 | 89.0 | 93.0 | 96.4 | 105.0 |
-| Biscuit with two workers | 1,966 | 88.2 | 93.5 | 101.1 | 108.3 |
+| PS256 verification | 656 | 47.6 | 52.3 | 79.4 | 109.2 |
+| Grant issuance | 1,136 | 78.0 | 85.5 | 100.3 | 101.6 |
+| Redirect acceptance | 101 | 1.2 | 1.8 | 2.6 | 3.4 |
+| Opaque introspection | 712 | 91.4 | 96.2 | 113.1 | 119.0 |
+| Metadata derivation | 706 | 178.1 | 182.8 | 216.3 | 220.7 |
+| Child introspection | 713 | 84.9 | 88.0 | 91.8 | 99.3 |
+| RS read authorization | 563 | 1,420.4 | 1,437.4 | 1,531.7 | 1,546.8 |
+| Biscuit authorization | 1,966 | 91.0 | 115.8 | 127.7 | 127.8 |
+| Biscuit repeat | 1,966 | 88.4 | 97.1 | 200.9 | 215.3 |
+| Biscuit with two workers | 1,966 | 92.9 | 108.3 | 124.3 | 134.5 |
+
+The [previous run](measurements/f30b29c.json) followed Cargo's artifact order and listed `CARGO_TARGET_DIR` even though the collector replaced its value. Keep those observations separate from the table.
 
 Count method, URI, header names and values and body bytes without HTTP framing. The callback input is the URI alone. AS handlers process signed inputs. The RS read includes request signing for introspection with a scripted transport. Measure the real network separately. The [separated example](resource-server-sdk.md) checks downstream reads over local HTTPS.
 
-The Biscuit case uses a verified two-block token of 1,080 decoded bytes. It times a signed GET decision including proof, policy and a local live-state callback. Both nonce and live-state callbacks always accept. The downstream fixture shares one key across RS identities. The second serial median was 3.9% lower than the first. With two concurrent process slots, six warm-ups and 60 measurements, the maximum was 26.6% lower than the first serial maximum. Scheduling and setup can overlap across processes. These runs cannot attribute a delay to the evaluator alone.
+The Biscuit case uses a verified two-block token of 1,080 decoded bytes. It times a signed GET decision including proof, policy and a local live-state callback. Both nonce and live-state callbacks always accept. The downstream fixture shares one key across RS identities. The second serial median was 16.1% lower than the first. With two concurrent process slots, six warm-ups and 60 measurements, the maximum was 5.2% higher than the first serial maximum. Scheduling and setup can overlap across processes. These runs cannot attribute a delay to the evaluator alone.
 
 The [evaluation budget](../crates/gnap-biscuit/src/lib.rs) remains 20 ms, 128 facts, ten iterations and 1,000 steps. The time limit is cooperative. A generic refusal doesn't diagnose a timeout. The collector reports a 15-second process timeout separately from a test failure and discards the batch distribution if either occurs, even during warm-up. No sample failed or timed out in this run. An [earlier attempt](measurements/cpu-preflight.txt) stopped before sampling because the host restricted CPU metadata. The linked diagnostic omits local paths and the stack trace. The collector now falls back to the machine architecture.
 
