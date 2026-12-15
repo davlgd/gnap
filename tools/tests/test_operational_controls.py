@@ -47,9 +47,12 @@ class OperationalControls(unittest.TestCase):
 
     def test_missing_or_repeated_section_in_the_guide(self):
         text = GUIDE.read_text(encoding="utf-8")
-        for changed in ("", "11.19, 11.19, "):
-            with self.assertRaisesRegex(AssertionError, "9635"):
-                self.check_guide(text.replace("11.19, ", changed))
+        for rfc, fragment in [("9635", "11.19, "), ("9767", ", 6.11")]:
+            self.assertEqual(text.count(fragment), 1)
+            for copies in (0, 2):
+                with self.subTest(rfc=rfc, copies=copies):
+                    with self.assertRaisesRegex(AssertionError, rfc):
+                        self.check_guide(text.replace(fragment, fragment * copies))
 
     def test_each_control_has_an_owner_and_a_check(self):
         self.check_guide(GUIDE.read_text(encoding="utf-8"))
