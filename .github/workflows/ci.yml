@@ -183,6 +183,9 @@ jobs:
         run: cargo +1.95.0 build --workspace --locked
       - name: Compare all-feature declarations with the reviewed SDK inventory
         run: python3 -B tools/public_api.py
+      - name: Rehearse upgrades from published releases and check mixed versions
+        timeout-minutes: 10
+        run: python3 -B tools/check_upgrade.py
       - name: Resolve dependencies afresh and compile consumers across facade features
         run: python3 -B tools/check_consumers.py
 
