@@ -129,9 +129,18 @@ cargo test --offline --locked --all-features --examples
 RUSTDOCFLAGS="-D warnings" cargo doc --offline --locked --all-features --no-deps
 ```
 
-Run the six examples as well. Use the [six example commands](verification.md#rust-lint-tests-and-documentation) with `CARGO_NET_OFFLINE=true` and `--locked` from each owning package. Give `lint` a valid request such as `{"client":"example-client"}`. As a control, remove `tests/fixtures/state-machine.json` in a spare extraction of `gnap-core`. Require `cargo test --offline --locked --test specification` to fail on that path and pass on the intact extraction.
+Run the [six examples](verification.md#rust-lint-tests-and-documentation) with `CARGO_NET_OFFLINE=true` and `--locked` from each owning package. Give `lint` a valid request such as `{"client":"example-client"}`.
 
-Install the [CLI](verification.md#installed-cli-and-automation) from the unpacked `gnap-conformance` with `--path . --offline`. Run the staged checker against that executable from outside the clone. Record the checker’s exit status and the C.1 capture separately from the historical example check. Restore normal Cargo settings before checking the four workspaces and running the [dry run](#rehearse-the-release).
+As a control, remove `tests/fixtures/state-machine.json` in a spare extraction of `gnap-core`. Require `cargo test --offline --locked --test specification` to fail on that path and pass on the intact extraction.
+
+Install the [CLI](verification.md#installed-cli-and-automation) in a fresh directory from the unpacked `gnap-conformance` package.
+
+```bash
+prefix=$(mktemp -d)
+cargo install --locked --offline --debug --root "$prefix" --path .
+```
+
+Run the staged checker against `"$prefix/bin/gnap-conformance"` from outside the clone. Record the checker's exit status and the C.1 capture separately from the historical example check. Restore normal Cargo settings before checking the four workspaces and running the [dry run](#rehearse-the-release).
 
 ## Review before an upload
 
