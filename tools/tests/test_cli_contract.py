@@ -1,0 +1,251 @@
+"""Refuse superficially successful or contradictory CLI captures."""
+
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools import check_cli as cli
+
+
+class CliContract(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.index = cli.idx.build()
+        cls.saved = cli.parse((cli.ROOT / "compatibility/c1-0.8.0.json").read_text())
+
+    def check(self, capture):
+        cli.local(self.index, "c1", "0.8.0", capture)
+
+    def test_published_example(self):
+        with patch.dict(cli.profiles.DETAILS, c1="future wording"):
+            cli.historical(self.saved)
+            with self.assertRaisesRegex(cli.LedgerError, "finding details changed"):
+                self.check(self.saved)
+        report = json.loads(self.saved["stdout"])
+        report["findings"][0]["detail"] += " changed"
+        with self.assertRaisesRegex(cli.LedgerError, "differs from the published"):
+            cli.historical(dict(self.saved, stdout=json.dumps(report)))
+
+    def test_usage_and_version_require_the_exact_process_result(self):
+        prefix = "import sys\nif sys.argv[1] == '--version':\n    print('gnap-conformance 0.8.0')\n    sys.exit(0)\n"
+        error = "print('gnap-conformance: usage', file=sys.stderr)\n"
+        with tempfile.TemporaryDirectory() as work:
+            binary = Path(work) / "cli"
+            for body, reason in [
+                ("print('wrong version')", "Unexpected CLI version"),
+                (prefix + error, "usage error"),
+                (prefix + "sys.exit(2)", "usage error"),
+                (prefix + error + "print('extra')\nsys.exit(2)", "usage error"),
+                (prefix + "print(sys.argv)", "synthetic argument"),
+                (prefix + "print(sys.argv, file=sys.stderr)", "synthetic argument"),
+            ]:
+                binary.write_text("#!/usr/bin/env python3\n" + body)
+                binary.chmod(0o700)
+                with self.subTest(body=body), self.assertRaisesRegex(cli.LedgerError, reason):
+                    cli.usage(binary, work, "0.8.0")
+
+    def test_timeout_identifies_only_the_command(self):
+        timeout = subprocess.TimeoutExpired(["cli", "probe", cli.MARKER], cli.TIMEOUT)
+        with patch.object(cli.subprocess, "run", side_effect=timeout), \
+                self.assertRaisesRegex(cli.LedgerError, f"^probe: no exit within {cli.TIMEOUT} seconds$"):
+            cli.execute("cli", ".", "probe", cli.MARKER)
+
+    def test_probe_counts_all_requests_including_other_methods(self):
+        def send(command, url, *_):
+            target = urlsplit(url)
+            for method, path, body in requests:
+                client = HTTPConnection(target.hostname, target.port, timeout=5)
+                try:
+                    client.request(method, path, body, headers=headers)
+                    client.getresponse().read()
+                finally:
+                    client.close()
+            report = dict(self.network_report(command), target=url)
+            return dict(self.saved, exit=1, stdout=json.dumps(report))
+
+        expected = {"Content-Type": "application/json", "Accept": "application/json"}
+        headers = expected
+        post = ("POST", "/tx", b"{")
+        requests = [post]
+        cli.probe(send, "0.8.0")
+        for requests in ([], [post, post], [("OPTIONS", "/tx", None), post], [post, ("GET", "/tx", None)],
+                         [("POST", "/other", b"{")], [("POST", "/tx", b"{}")]):
+            with self.subTest(requests=requests), self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
+                cli.probe(send, "0.8.0")
+        requests = [post]
+        for name in expected:
+            for value in (None, "text/plain", "duplicate"):
+                headers = expected.copy()
+                if value is None:
+                    del headers[name]
+                elif value == "duplicate":
+                    headers[name.lower()] = expected[name]
+                else:
+                    headers[name] = value
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
+                    cli.probe(send, "0.8.0")
+
+    def test_bad_live_output_names_command_and_status_only(self):
+        for stdout in ("", cli.MARKER, '{"x":0,"x":1}'):
+            capture = {"exit": 2, "stdout": stdout, "stderr": cli.MARKER}
+            with self.subTest(stdout=stdout), patch.object(cli, "execute", return_value=capture), \
+                    self.assertRaises(cli.LedgerError) as failure:
+                cli.live("cli", ".", "discover")
+            self.assertEqual(str(failure.exception), "discover: invalid JSON report (exit 2)")
+
+    def test_only_live_json_must_match_the_invocation_window(self):
+        for started in (99, 100, 101, 102, 103, 100.0):
+            capture = {"stdout": json.dumps({"started": started})}
+            with self.subTest(started=started), patch.object(cli, "execute", return_value=capture), \
+                    patch.object(cli.time, "time", side_effect=[100.9, 102.1]):
+                if type(started) is int and started in (100, 101, 102):
+                    self.assertIs(cli.live("cli", ".", "c1"), capture)
+                else:
+                    with self.assertRaisesRegex(cli.LedgerError, "c1: start time outside invocation"):
+                        cli.live("cli", ".", "c1")
+
+    def test_verify_names_the_failure_without_printing_the_capture(self):
+        report = json.loads(self.saved["stdout"])
+        report["schema"] = cli.MARKER
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "capture.json"
+            path.write_text(json.dumps(dict(self.saved, stdout=json.dumps(report))))
+            result = subprocess.run([sys.executable, "-B", cli.__file__, "--verify", path],
+                                    cwd=work, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "CLI check failed: C.1 output differs from the published 0.8.0 example\n")
+
+    def test_reports_require_the_right_schema_producer_and_findings(self):
+        for field, value, reason in [
+            ("schema", "gnap-conformance/2", "wrong schema"),
+            ("version", "0.3.0", "wrong version"),
+            ("findings", [], "missing findings"),
+            ("scope", "all commands", "wrong scope"),
+        ]:
+            with self.subTest(field=field), self.assertRaisesRegex(cli.LedgerError, reason):
+                report = json.loads(self.saved["stdout"])
+                report[field] = value
+                self.check(dict(self.saved, stdout=json.dumps(report)))
+
+    def test_green_summary_with_a_failed_check_is_not_success(self):
+        report = json.loads(self.saved["stdout"])
+        report["findings"][0]["outcome"] = "failed"
+        self.assertEqual(report["summary"]["passed"], 36)
+        with self.assertRaisesRegex(cli.LedgerError, "c1-allow-client-start: expected passed"):
+            self.check(dict(self.saved, stdout=json.dumps(report)))
+
+    def test_capture_requires_matching_status_and_streams(self):
+        for change, reason in (({"exit": 1}, "process status"), ({"exit": False}, "process status"),
+                               ({"stderr": "warning"}, "Unexpected streams"),
+                               ({"stdout": ""}, "invalid JSON"), ({"stdout": self.saved["stdout"] + "{}"}, "invalid JSON")):
+            with self.subTest(change=list(change)), self.assertRaisesRegex(cli.LedgerError, reason):
+                self.check(dict(self.saved, **change))
+            with self.assertRaisesRegex(cli.LedgerError, reason if "stdout" not in change else "differs"):
+                cli.historical(dict(self.saved, **change))
+
+    def network_report(self, command="discover"):
+        report = json.loads(self.saved["stdout"])
+        report.update(command=command, target="http://127.0.0.1:1234/tx", scope=(
+            "Selected checks only, each scoped by its detail. Passing them is not GNAP conformance "
+            "or certification, and a failure is a deviation from the stated expectation, "
+            "which its reference qualifies."
+        ))
+        results = {
+            "discover": {"inconclusive": ["discovery-exchange"]},
+            "probe": {"failed": ["malformed-request-gnap-error-only", "malformed-request-http-4xx",
+                                 "error-response-json", "error-response-no-store"],
+                      "skipped": ["known-error-code", "authenticated-flow"]},
+            "lifecycle": {"inconclusive": ["key-rotation", "grant-request"],
+                          "skipped": ["token-issued", "resource-access", "token-rotation",
+                                      "resource-access-before-revocation", "token-revocation",
+                                      "revoked-token-refused"]},
+        }[command]
+        if command == "lifecycle":
+            report["profile"] = {"proof": "httpsig", "alg": "ES256", "access": 1,
+                                 "resource": True, "rotate_key": True, "wait": 0}
+        report["findings"] = [
+            {"id": name, "outcome": outcome, "reference": "fixture", "detail": "fixture"}
+            for outcome, names in results.items() for name in names
+        ]
+        report["summary"] = {key: len(results.get(key, [])) for key in cli.OUTCOMES}
+        return report
+
+    def network(self, report, status=2):
+        capture = dict(self.saved, exit=status, stdout=json.dumps(report))
+        cli.network(capture, "0.8.0", report["command"], report["target"], status)
+
+    def test_network_checks_recompute_status_and_summary(self):
+        report = self.network_report()
+        self.network(report)
+        with self.assertRaisesRegex(cli.LedgerError, "inconsistent status"):
+            self.network(report, 0)
+        for value in (True, 0):
+            report["summary"]["inconclusive"] = value
+            with self.assertRaisesRegex(cli.LedgerError, "contradictory"):
+                self.network(report)
+
+    def test_network_process_and_header(self):
+        report = self.network_report("probe")
+        capture = dict(self.saved, exit=1, stdout=json.dumps(report))
+        for change in ({"exit": 2}, {"exit": True}, {"stderr": "warning"}):
+            with self.subTest(change=change), self.assertRaisesRegex(cli.LedgerError, "probe: exit or stderr"):
+                cli.network(dict(capture, **change), "0.8.0", "probe", report["target"], 1)
+
+        for field, value in (("command", "discover"), ("target", "http://127.0.0.1:1234/other"),
+                             ("schema", "gnap-conformance/2"), ("version", "0.3.0"),
+                             ("tool", "other"), ("scope", cli.profiles.SCOPE)):
+            changed = dict(capture, stdout=json.dumps(dict(report, **{field: value})))
+            with self.subTest(field=field), self.assertRaisesRegex(cli.LedgerError, "probe: unexpected header"):
+                cli.network(changed, "0.8.0", "probe", report["target"], 1)
+
+    def test_network_finding_shape_and_uniqueness(self):
+        report = self.network_report()
+        row = report["findings"][0]
+        for rows, reason in [
+            ([], "missing findings"), ([row, row], "Unexpected finding"),
+            ([dict(row, id="")], "Unexpected finding"), ([dict(row, detail=" ")], "Unexpected finding"),
+            ([dict(row, reference=1)], "Unexpected finding"), ([dict(row, outcome="other")], "Unexpected finding"),
+            ([dict(row, extra="extra")], "Unexpected or missing fields in finding"),
+        ]:
+            with self.subTest(rows=rows), self.assertRaisesRegex(cli.LedgerError, reason):
+                self.network(dict(report, findings=rows))
+
+    def test_network_timestamp_and_required_fields(self):
+        for change, reason in (({"started": -1}, "invalid start time"), ({"started": True}, "invalid start time"),
+                               ({"started": 2**64}, "invalid start time"), ({"profile": None}, "Unexpected or missing fields")):
+            with self.subTest(change=change), self.assertRaisesRegex(cli.LedgerError, reason):
+                self.network(dict(self.network_report(), **change))
+        for field in ("started", "scope", "profile"):
+            report = self.network_report("lifecycle")
+            del report[field]
+            with self.subTest(field=field), self.assertRaisesRegex(cli.LedgerError, "Unexpected or missing fields"):
+                self.network(report)
+
+    def test_lifecycle_plan_checks_each_value_and_type(self):
+        for key, value in (("proof", "jws"), ("alg", "RS256"), ("access", 2), ("access", True),
+                           ("resource", 1), ("rotate_key", False), ("rotate_key", 1), ("wait", 0.0)):
+            report = self.network_report("lifecycle")
+            report["profile"][key] = value
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(cli.LedgerError, "lifecycle plan"):
+                self.network(report)
+
+    def test_consistent_counts_cannot_hide_missing_scenario_steps(self):
+        for command, status in [("probe", 1), ("lifecycle", 2)]:
+            report = self.network_report(command)
+            self.network(report, status)
+            removed = report["findings"].pop()
+            report["summary"][removed["outcome"]] -= 1
+            with self.subTest(command=command), self.assertRaisesRegex(cli.LedgerError, "observations"):
+                self.network(report, status)
+
+
+if __name__ == "__main__":
+    unittest.main()
