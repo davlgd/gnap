@@ -104,11 +104,18 @@ class MeasurementTests(unittest.TestCase):
 
             def build(rows):
                 lines = "\n".join(map(json.dumps, rows))
-                with patch.object(measure, "command", return_value=lines) as command:
+                job = subprocess.CompletedProcess([], 0, lines)
+                with (patch.dict(os.environ, {"RUSTFLAGS": "fixture"}, clear=True),
+                      patch.object(measure, "run_process", return_value=job) as run):
                     result = measure.build(root)
-                self.assertIn("--message-format=json-render-diagnostics", command.call_args.args)
-                for key in ("CARGO_BUILD_BUILD_DIR", "CARGO_TARGET_DIR"):
-                    self.assertEqual(command.call_args.kwargs["env"][key], root)
+                args = ["cargo", "test", "--release", "--locked", "--no-run",
+                        "--message-format=json-render-diagnostics"]
+                for package in ("gnap-rs", "gnap-as", "gnap-biscuit", "gnap-crypto"):
+                    args.extend(["-p", package])
+                for name in measure.CASES:
+                    args.extend(["--test", name])
+                env = {"RUSTFLAGS": "fixture", "CARGO_TARGET_DIR": root, "CARGO_BUILD_BUILD_DIR": root}
+                run.assert_called_once_with(tuple(args), cwd=measure.ROOT, env=env, encoding="utf-8", timeout=None)
                 return result
 
             self.assertEqual(set(build(artifacts)), set(measure.CASES))
@@ -125,6 +132,13 @@ class MeasurementTests(unittest.TestCase):
                 build(artifacts + [artifacts[0]])
             with self.assertRaisesRegex(ValueError, "incomplete"):
                 build(artifacts[1:])
+
+    def test_failed_build_propagates_the_compiler_exit(self):
+        failed = subprocess.CompletedProcess(["cargo", "test"], 101, "")
+        with patch.object(measure, "run_process", return_value=failed):
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                measure.command("cargo", "test", env={})
+        self.assertEqual(raised.exception.returncode, 101)
 
     def test_invalid_output_preserves_only_a_fixed_reason(self):
         job = subprocess.CompletedProcess([], 0, "private text")
