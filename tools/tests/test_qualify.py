@@ -87,7 +87,7 @@ class Qualifications(unittest.TestCase):
             ([accepted(), dict(missing(), excerpt="@case")], "missing result cannot cite evidence"),
             ([accepted(assertion="-"), missing()], "Incomplete evidence"),
             ([accepted(extent="passed"), missing()], "Invalid extent"),
-            ([accepted(kind="browser"), missing()], "not linked to this role"),
+            ([accepted(kind="browser"), missing()], "requires the rust kind"),
         ]:
             with self.subTest(error=error), self.assertRaisesRegex(Error, error):
                 q.read_slice(idx.ROOT, self.index, 148, records)
@@ -98,10 +98,29 @@ class Qualifications(unittest.TestCase):
         result = q.read_slice(idx.ROOT, self.index, 143, [row, missing(WEB)])
         self.assertEqual(len(result[WEB, "AS"]["acceptance"]["findings"]), 18)
         for changes, error in [({"reference": "profile:c1:client"}, "Wrong Appendix C"),
+                               ({"kind": "browser"}, "Expected an Appendix C acceptance check"),
                                ({"reference": "profile:c2:AS"}, "Wrong Appendix C"),
                                ({"excerpt": "c1-allow-client-start"}, "exact finding ID")]:
             with self.subTest(changes=changes), self.assertRaisesRegex(Error, error):
                 q.read_slice(idx.ROOT, self.index, 143, [dict(row, **changes), missing(WEB)])
+        with self.assertRaisesRegex(Error, "Expected an Appendix C acceptance check"):
+            q.read_slice(idx.ROOT, self.index, 143, [row, dict(row, criterion="control")])
+
+    def test_sdk_source_is_distinct_from_a_linked_case(self):
+        path = self.index["cases"]["rs-publish"]["path"]
+        row = accepted(kind="sdk", reference=path, excerpt='metadata.get("token_formats_supported").is_none()',
+                       reproduce="cargo test --locked -p gnap-as --test resource_registration")
+        # Select a specific occurrence when a second test checks the same field.
+        lines = (idx.ROOT / path).read_text().splitlines()
+        number = next(i for i, line in enumerate(lines, 1) if row["excerpt"] in line)
+        row["reference"] = f"{path}#{number}"
+        with self.assertRaisesRegex(Error, "must cite a linked case"):
+            q.read_slice(idx.ROOT, self.index, 148, [dict(row, kind="rust"), missing()])
+        with self.assertRaisesRegex(Error, "Expected an SDK source under crates/"):
+            q.read_slice(idx.ROOT, self.index, 148,
+                         [dict(row, reference="compatibility/wire.rs", excerpt="fn detailed_start_has_an_independent_wire_oracle("), missing()])
+        result = q.read_slice(idx.ROOT, self.index, 148, [row, missing()])
+        self.assertEqual(result[FORMATS, "AS"]["acceptance"]["lines"], [number])
 
     def test_file_excerpt(self):
         name = "apps/delegation-demo/tests/browser/secondary-device.mjs"
@@ -114,6 +133,9 @@ class Qualifications(unittest.TestCase):
         row["reference"] = f"{name}#{number}"
         result = q.read_slice(idx.ROOT, self.index, 144, [row, missing(DEVICE, "client")])
         self.assertEqual(result[DEVICE, "client"]["acceptance"]["lines"], [number])
+        with self.assertRaisesRegex(Error, "Only a linked Rust case may use @case"):
+            q.read_slice(idx.ROOT, self.index, 144,
+                         [dict(row, reproduce="@case"), missing(DEVICE, "client")])
         for reference, error in [(name + "#1", "Missing or ambiguous"),
                                  (name + "#0", "Invalid line"), ("../outside", "escapes repository"),
                                  ("docs/interop.md", "Unexpected browser source")]:
