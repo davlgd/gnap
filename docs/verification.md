@@ -152,30 +152,30 @@ The client restarts a full receipt wait when attaching a new clock. It must pres
 
 Run `python3 -B tools/measure.py` from a clean checkout and keep its JSON output outside the checkout. The [collector](../tools/measure.py) builds seven optimized test binaries in a fresh directory, checks the exact test and observations, and records the revision and environment. Each invocation starts a fresh process. Warm-up exercises the host and filesystem caches. Key and fixture setup happen outside the measured interval.
 
-Keep the default run free of latency thresholds. To exercise a local cutoff, pass `--biscuit-p95-us 1` for a deliberately small one-microsecond threshold. The collector records each Biscuit batch above that p95 limit as failed and exits unsuccessfully. This option leaves the Datalog budget unchanged.
+Keep the default run free of latency thresholds. To exercise a local cutoff, pass `--biscuit-p95-us 1` for a deliberately small one-microsecond threshold. The collector records each Biscuit batch above that p95 limit as failed, preserves its distribution and exits unsuccessfully. This option leaves the Datalog budget unchanged.
 
 The collector checks input sizes within each batch and stops scheduling new work in a batch after a failed wave. Each wave launches one process per worker. The report lists inherited build variable names without their values. Check effective compiler flags and Cargo configuration separately before comparing machines.
 
-One local run of [386c854](https://github.com/davlgd/gnap/commit/386c854dbd3c07f2b1254d6f9f5700bfbe3bbc74) used Rust and Cargo 1.100.1, Darwin 27.2 arm64 and an Apple M3 Pro with 12 logical CPUs. Each serial batch had three warm-ups and 30 measured cases. Times below are microseconds rounded to one decimal. Percentiles use nearest rank, so p99 is the maximum at this sample size.
+The [local report](measurements/f30b29c.json) for [f30b29c](https://github.com/davlgd/gnap/commit/f30b29cb78eff5febcbb6b32c3d7bc0b7a52905d) used Rust and Cargo 1.100.1, Darwin 27.2 arm64 and an Apple M3 Pro with 12 logical CPUs. Each serial batch had three warm-ups and 30 measured cases. Times below are microseconds rounded to one decimal. Percentiles use nearest rank, so p99 is the maximum at this sample size.
 
 | Operation | Input bytes | Minimum | p50 | p95 | p99 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| PS256 verification | 656 | 49.4 | 52.2 | 63.8 | 65.5 |
-| Grant issuance | 1,136 | 88.0 | 99.8 | 108.5 | 118.9 |
-| Redirect acceptance | 101 | 1.4 | 1.8 | 2.8 | 2.9 |
-| Opaque introspection | 712 | 94.7 | 114.0 | 132.4 | 133.1 |
-| Metadata derivation | 706 | 197.0 | 213.5 | 242.8 | 246.9 |
-| Child introspection | 713 | 87.7 | 90.2 | 103.8 | 108.5 |
-| RS read authorization | 563 | 1,427.1 | 1,466.1 | 1,542.8 | 1,548.1 |
-| Biscuit authorization | 1,966 | 96.2 | 108.4 | 131.0 | 133.1 |
-| Biscuit repeat | 1,966 | 96.8 | 105.7 | 128.4 | 153.8 |
-| Biscuit with two workers | 1,966 | 94.9 | 103.7 | 124.8 | 162.8 |
+| PS256 verification | 656 | 47.2 | 51.4 | 69.7 | 76.0 |
+| Grant issuance | 1,136 | 76.8 | 86.2 | 106.5 | 114.5 |
+| Redirect acceptance | 101 | 1.2 | 1.4 | 2.5 | 3.2 |
+| Opaque introspection | 712 | 90.4 | 95.0 | 121.0 | 130.5 |
+| Metadata derivation | 706 | 179.3 | 186.1 | 216.6 | 221.4 |
+| Child introspection | 713 | 84.7 | 87.0 | 95.4 | 99.4 |
+| RS read authorization | 563 | 1,421.7 | 1,434.5 | 1,490.0 | 1,535.1 |
+| Biscuit authorization | 1,966 | 87.8 | 96.8 | 135.5 | 147.6 |
+| Biscuit repeat | 1,966 | 89.0 | 93.0 | 96.4 | 105.0 |
+| Biscuit with two workers | 1,966 | 88.2 | 93.5 | 101.1 | 108.3 |
 
 Count method, URI, header names and values and body bytes without HTTP framing. The callback input is the URI alone. AS handlers process signed inputs. The RS read includes request signing for introspection with a scripted transport. Measure the real network separately. The [separated example](resource-server-sdk.md) checks downstream reads over local HTTPS.
 
-The Biscuit case uses a verified two-block token of 1,080 decoded bytes. It times a signed GET decision including proof, policy and a local live-state callback. Both nonce and live-state callbacks always accept. The downstream fixture shares one key across RS identities. The second serial median fell about 2.5%. With two concurrent process slots, six warm-ups and 60 measurements, the slowest case took about 22% longer than the first serial maximum. Scheduling and setup can overlap across processes. These runs cannot attribute a delay to the evaluator alone.
+The Biscuit case uses a verified two-block token of 1,080 decoded bytes. It times a signed GET decision including proof, policy and a local live-state callback. Both nonce and live-state callbacks always accept. The downstream fixture shares one key across RS identities. The second serial median was 3.9% lower than the first. With two concurrent process slots, six warm-ups and 60 measurements, the maximum was 26.6% lower than the first serial maximum. Scheduling and setup can overlap across processes. These runs cannot attribute a delay to the evaluator alone.
 
-The [evaluation budget](../crates/gnap-biscuit/src/lib.rs) remains 20 ms, 128 facts, ten iterations and 1,000 steps. The time limit is cooperative. A generic refusal doesn't diagnose a timeout. The collector reports a 15-second process timeout separately from a test failure and discards the batch distribution if either occurs, even during warm-up. No sample failed or timed out in this run. An earlier attempt stopped before sampling because this host restricted access to CPU metadata.
+The [evaluation budget](../crates/gnap-biscuit/src/lib.rs) remains 20 ms, 128 facts, ten iterations and 1,000 steps. The time limit is cooperative. A generic refusal doesn't diagnose a timeout. The collector reports a 15-second process timeout separately from a test failure and discards the batch distribution if either occurs, even during warm-up. No sample failed or timed out in this run. An [earlier attempt](measurements/cpu-preflight.txt) stopped before sampling because the host restricted CPU metadata. The linked diagnostic omits local paths and the stack trace. The collector now falls back to the machine architecture.
 
 The [cleanup workload](../crates/gnap-as/tests/storage.rs) runs eight cycles on one store. Each cycle creates 64 indexed grants, checks each identity and access alias, removes the grants and confirms their absence. The 64 nonce entries grow to 65 at the inclusive retention boundary, then fall to two on the next insertion one second later. The simulated clock advances past both remaining reservations before the next cycle. These are state counts. Resident memory, saturation, storage latency and hosted capacity remain unmeasured.
 
