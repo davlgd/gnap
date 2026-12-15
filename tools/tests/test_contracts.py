@@ -1,10 +1,14 @@
 """Check the external contract runner's selection and failure reporting."""
 
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from subprocess import CompletedProcess
+import sys
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import check_contracts as contracts
 from tools.conformance_ledger import LedgerError
 
@@ -48,8 +52,18 @@ class ContractRun(unittest.TestCase):
     def test_failure_names_the_case_without_repeating_assertion_data(self):
         name = contracts.WIRE[0]
         result = CompletedProcess([], 101, stdout=f"test {name} ... FAILED\nsynthetic detail\n")
-        with patch.object(contracts.subprocess, "run", return_value=result):
+        diagnostics = StringIO()
+        with patch.object(contracts.subprocess, "run", return_value=result), redirect_stderr(diagnostics):
             with self.assertRaises(SystemExit) as failure:
                 contracts.run(Path("."), "wire", contracts.WIRE)
+            self.assertEqual(diagnostics.getvalue(), "")
+            with self.assertRaises(SystemExit):
+                contracts.run(Path("."), "wire", contracts.WIRE, show_failures=True)
+            self.assertIn("synthetic detail", diagnostics.getvalue())
         self.assertIn(name, str(failure.exception))
+        self.assertIn("--show-failures", str(failure.exception))
         self.assertNotIn("synthetic detail", str(failure.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

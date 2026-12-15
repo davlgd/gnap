@@ -1,6 +1,7 @@
 """Run wire and integration cases as a standalone Rust 1.95 consumer."""
 
 import argparse
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -52,6 +53,8 @@ prost = "0.14"
 biscuit-auth = { version = "=7.0.0", default-features = false, features = ["regex-full", "datalog-macro", "unsafe-protobuf-access"] }
 """
     project(path, dependencies, "")
+    digest = hashlib.sha256((path / "Cargo.lock").read_bytes()).hexdigest()
+    print(f"{published or 'workspace'} consumer Cargo.lock SHA-256 {digest}", flush=True)
     tests = path / "tests"
     fixtures = tests / "fixtures"
     fixtures.mkdir(parents=True)
@@ -63,15 +66,19 @@ biscuit-auth = { version = "=7.0.0", default-features = false, features = ["rege
         shutil.copyfile(ROOT / "crates" / owner / "tests" / name, tests / name)
 
 
-def run(path, target, cases):
+def run(path, target, cases, show_failures=False):
     result = subprocess.run(
         [*CARGO, "test", "--locked", "--test", target, "--", "--test-threads=1", "--exact", *cases],
         cwd=path, text=True, stdout=subprocess.PIPE,
     )
     if result.returncode:
-        # Report known test names, without echoing assertions or response data.
+        # CI logs are public. Keep even synthetic response bodies and panic
+        # details out of those logs, and allow local inspection on request.
         failed = [name for name in cases if f"test {name} ... FAILED" in result.stdout.splitlines()]
-        sys.exit(f"{target} failed (exit {result.returncode}): {', '.join(failed) or 'check build output'}")
+        if show_failures:
+            print(result.stdout, file=sys.stderr)
+        sys.exit(f"{target} failed (exit {result.returncode}): {', '.join(failed) or 'check build output'}. "
+                 "Rerun locally with --show-failures to inspect test diagnostics.")
     try:
         check_output(cases, {"exit": result.returncode, "stdout": result.stdout})
     except LedgerError as error:
@@ -82,10 +89,12 @@ def run(path, target, cases):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--published", choices=("0.7.0", "0.8.0"))
+    parser.add_argument("--show-failures", action="store_true",
+                        help="include raw test output on failure for private local diagnosis")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "downstream"
         prepare(path, args.published)
-        run(path, "wire", WIRE)
+        run(path, "wire", WIRE, args.show_failures)
         for target, (_, cases) in ADAPTERS.items():
-            run(path, target, cases)
+            run(path, target, cases, args.show_failures)
