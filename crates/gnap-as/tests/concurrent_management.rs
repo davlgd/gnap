@@ -387,3 +387,130 @@ fn a_successful_rotation_prevents_a_stale_patch_from_publishing() {
 fn a_grant_delete_prevents_a_stale_patch_from_restoring_access() {
     ongoing_race("DELETE");
 }
+
+struct Consent;
+impl Policy for Consent {
+    fn evaluate(&self, _: &GrantRequest) -> Decision {
+        Decision::RequireInteraction
+    }
+}
+
+#[test]
+fn completion_and_cancellation_can_only_commit_one_decision() {
+    for cancel_first in [true, false] {
+        completion_race(cancel_first);
+    }
+}
+
+fn completion_race(cancel_first: bool) {
+    use gnap_as::{Finish, InteractionError};
+    let store = Arc::new(PausedCas {
+        inner: MemoryStorage::new(),
+        pause: AtomicBool::new(false),
+        reached: Arc::new(Gate::new()),
+        release: Arc::new(Gate::new()),
+    });
+    let server = AuthorizationServer::new(Consent, Keys, store.clone(), OsNonces, endpoints());
+    let (credential, original) = pending_grant(&server, "first");
+    let (_, sibling) = pending_grant(&server, "second");
+    assert_ne!(original.id, sibling.id);
+    let cancel = sign_request(
+        HttpRequest::new("DELETE", &credential.uri),
+        &signer(),
+        Some(&credential.access_token.value),
+        NOW + 5,
+    )
+    .unwrap();
+    let handle = original
+        .aggregate
+        .record
+        .interact_handle
+        .as_deref()
+        .unwrap();
+    let complete = || server.complete_interaction(handle, NOW + 5);
+    let delete = || server.handle(&cancel, NOW + 5);
+    store.pause.store(true, Ordering::SeqCst);
+    let (approval, deletion) = std::thread::scope(|scope| {
+        if cancel_first {
+            let delayed = scope.spawn(complete);
+            store.reached.wait();
+            let response = delete();
+            store.release.signal();
+            (delayed.join().unwrap(), response)
+        } else {
+            let delayed = scope.spawn(delete);
+            store.reached.wait();
+            let result = complete();
+            store.release.signal();
+            (result, delayed.join().unwrap())
+        }
+    });
+    assert_ne!(
+        approval.is_ok(),
+        deletion.status == 204,
+        "exactly one decision must succeed"
+    );
+    if cancel_first {
+        assert_eq!(deletion.status, 204);
+        assert!(matches!(
+            approval,
+            Err(InteractionError::Storage(StoreError::Conflict))
+        ));
+    } else {
+        assert!(matches!(approval, Ok(Finish::SendTheUserBack)));
+        assert_eq!(deletion.status, 503);
+        assert!(deletion.body.is_empty() && deletion.has_no_store());
+    }
+    let read = |id| store.lookup(GrantSelector::Id(id)).unwrap().unwrap();
+    let current = read(original.id);
+    assert_eq!(current.revision, Revision(1));
+    assert_eq!(current.aggregate.revoked, cancel_first);
+    assert_eq!(
+        current.aggregate.record.interaction_completed,
+        !cancel_first
+    );
+    assert!(current.aggregate.tokens.is_empty());
+    assert!(
+        store
+            .lookup(GrantSelector::Interaction(handle))
+            .unwrap()
+            .is_none()
+    );
+    let alias = store
+        .lookup(GrantSelector::Continuation(
+            credential.access_token.value.as_str(),
+        ))
+        .unwrap();
+    assert_eq!(
+        alias.map(|s| (s.id, s.revision)),
+        (!cancel_first).then_some((original.id, Revision(1)))
+    );
+    assert_eq!(read(sibling.id).revision, sibling.revision);
+    let other = sibling.aggregate.record.interact_handle.unwrap();
+    assert!(matches!(
+        server.complete_interaction(&other, NOW + 5),
+        Ok(Finish::SendTheUserBack)
+    ));
+    assert_eq!(read(sibling.id).revision, Revision(1));
+}
+
+fn pending_grant(
+    server: &AuthorizationServer<Consent, Keys, Arc<PausedCas>, OsNonces>,
+    client: &str,
+) -> (gnap_types::message::Continue, GrantSnapshot) {
+    let body = serde_json::json!({"client":client,"interact":{"start":["redirect"]}});
+    let request =
+        HttpRequest::new("POST", endpoints().grant).json_body(serde_json::to_vec(&body).unwrap());
+    let reply = server.handle(&sign_request(request, &signer(), None, NOW).unwrap(), NOW);
+    assert_eq!(reply.status, 200);
+    let grant: gnap_types::message::GrantResponse = serde_json::from_slice(&reply.body).unwrap();
+    let credential = grant.r#continue.unwrap();
+    let saved = server
+        .storage()
+        .lookup(GrantSelector::Continuation(
+            credential.access_token.value.as_str(),
+        ))
+        .unwrap()
+        .unwrap();
+    (credential, saved)
+}
