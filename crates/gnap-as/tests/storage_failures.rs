@@ -28,7 +28,11 @@ impl GrantStore for Faults {
         if self.fault.get() == Fault::Create {
             return Err(StoreError::Unavailable);
         }
-        self.inner.create(aggregate)
+        let saved = self.inner.create(aggregate)?;
+        if self.fault.get() == Fault::LostAcknowledgement {
+            return Err(StoreError::Unavailable);
+        }
+        Ok(saved)
     }
     fn lookup(&self, selector: GrantSelector<'_>) -> Result<Option<GrantSnapshot>, StoreError> {
         if self.fault.get() == Fault::Read {
@@ -434,4 +438,99 @@ fn lost_completion_and_delete_acknowledgements_leave_the_decisions_committed() {
     assert_eq!(error.error.unwrap().code.as_str(), "invalid_continuation");
     assert!(error.access_token.is_none() && error.r#continue.is_none());
     assert_eq!(current().revision, deleted.revision);
+}
+
+#[test]
+fn lost_initial_reply_leaves_an_independent_grant_on_retry() {
+    check_lost_create(Approve, false);
+    check_lost_create(Consent, true);
+}
+
+fn check_lost_create(policy: impl Policy, interaction: bool) {
+    let server = server(policy);
+    let store = server.storage();
+    let mut body = serde_json::json!({"client":"first", "access_token":{"access":["read"]}});
+    if interaction {
+        body["interact"] = serde_json::json!({"start":["redirect"]});
+    }
+    let initial = |now| {
+        let request = HttpRequest::new("POST", "https://as.example/gnap")
+            .json_body(serde_json::to_vec(&body).unwrap());
+        server.handle(&sign_request(request, &signer(), None, now).unwrap(), now)
+    };
+    store.fault.set(Fault::LostAcknowledgement);
+    let failed = initial(1_000);
+    assert_eq!(failed.status, 503);
+    assert!(failed.body.is_empty() && failed.has_no_store());
+    store.fault.set(Fault::None);
+    // MemoryStorage::len counts only grants with a continuation.
+    assert_eq!(store.inner.len().unwrap(), usize::from(interaction));
+    assert!(
+        store
+            .lookup(GrantSelector::Id(GrantId(2)))
+            .unwrap()
+            .is_none()
+    );
+    let first = store
+        .lookup(GrantSelector::Id(GrantId(1)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.revision, Revision(0));
+
+    let retried = initial(1_001);
+    assert_eq!(retried.status, 200);
+    let reply: GrantResponse = serde_json::from_slice(&retried.body).unwrap();
+    assert_eq!(store.inner.len().unwrap(), 2 * usize::from(interaction));
+    assert!(
+        store
+            .lookup(GrantSelector::Id(GrantId(3)))
+            .unwrap()
+            .is_none()
+    );
+    let (old, new) = if interaction {
+        assert!(first.aggregate.tokens.is_empty());
+        assert!(reply.access_token.is_none());
+        let lost = first
+            .aggregate
+            .record
+            .continuation_token
+            .as_deref()
+            .unwrap();
+        let recovered = reply
+            .r#continue
+            .as_ref()
+            .unwrap()
+            .access_token
+            .value
+            .as_str();
+        assert_ne!(lost, recovered);
+        (
+            GrantSelector::Continuation(lost),
+            GrantSelector::Continuation(recovered),
+        )
+    } else {
+        assert_eq!(first.aggregate.tokens.len(), 1);
+        let lost = first
+            .aggregate
+            .tokens
+            .values()
+            .next()
+            .unwrap()
+            .token
+            .value
+            .as_str();
+        let tokens = &reply.access_token.as_ref().unwrap().tokens;
+        assert_eq!(tokens.len(), 1);
+        let recovered = tokens[0].value.as_str();
+        assert_ne!(lost, recovered);
+        (
+            GrantSelector::AccessToken(lost),
+            GrantSelector::AccessToken(recovered),
+        )
+    };
+    let original = store.lookup(old).unwrap().unwrap();
+    let other = store.lookup(new).unwrap().unwrap();
+    assert_eq!((original.id, original.revision), (first.id, first.revision));
+    assert_eq!(other.id, GrantId(2));
+    assert_eq!(other.revision, Revision(0));
 }

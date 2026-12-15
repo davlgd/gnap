@@ -89,6 +89,10 @@ fn exercise<S: GrantStore + Default>() {
     assert_eq!(next.revision, Revision(first.revision.0 + 1));
     check(&store, &next, "new");
     retired(&store, "old");
+    // Reuse before removal, while the replacement still owns its new aliases.
+    let reclaimed = store.create(session("reclaimed", "old", now)).unwrap();
+    assert_ne!(reclaimed.id, first.id);
+    check(&store, &reclaimed, "old");
     assert!(matches!(
         store.compare_exchange(first.id, first.revision, first.aggregate.clone()),
         Err(StoreError::Conflict)
@@ -110,12 +114,13 @@ fn exercise<S: GrantStore + Default>() {
     ));
     check(&store, &reused, "new");
     check(&store, &other, "sibling");
-    retired(&store, "old");
+    check(&store, &reclaimed, "old");
     drop(store);
     let fresh = S::default();
-    for id in [other.id, reused.id] {
+    for id in [first.id, other.id, reused.id, reclaimed.id] {
         assert!(fresh.lookup(GrantSelector::Id(id)).unwrap().is_none());
     }
     retired(&fresh, "sibling");
     retired(&fresh, "new");
+    retired(&fresh, "old");
 }
