@@ -131,7 +131,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --offline --locked --all-features --no-deps
 
 Run the [six examples](verification.md#rust-lint-tests-and-documentation) with `CARGO_NET_OFFLINE=true` and `--locked` from each owning package. Give `lint` a valid request such as `{"client":"example-client"}`.
 
-Require `cargo test --offline --locked --test specification` to pass in the intact `gnap-core` extraction. Repeat it in two disposable copies and check the exact file named by each failure.
+Require `cargo test --offline --locked --test specification` to pass in the intact `gnap-core` extraction. Repeat it in two disposable copies and check the exact file named by each failure. Give every invocation its own empty `CARGO_TARGET_DIR` and disable any shared Cargo build directory. Otherwise Cargo can reuse a test executable from another copy.
 
 1. Remove `tests/fixtures/state-machine.json` in the first copy. Compilation must fail on that file. This shows that the test uses the packaged fixture.
 2. Put the second copy at `crates/gnap-core` under a new empty directory outside the clone. In `tests/specification.rs`, change the `include_str!` argument to `../../../vectors/state-machine.json`. Compilation must fail on this workspace-relative path. This checks that the checkout can't supply the canonical file at that location.
