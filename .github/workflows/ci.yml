@@ -184,7 +184,7 @@ jobs:
         run: cargo +1.95.0 build --workspace --locked
       - name: Compare all-feature declarations with the reviewed SDK inventory
         run: python3 -B tools/public_api.py
-      - name: Compile fresh consumers across the facade feature combinations
+      - name: Resolve dependencies afresh and compile consumers across facade features
         run: python3 -B tools/check_consumers.py
       - name: Exercise wire formats and adapters outside the SDK workspace
         run: python3 -B tools/check_contracts.py

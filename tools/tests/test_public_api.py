@@ -1,15 +1,51 @@
 """Contract checks for the SDK inventory and downstream import matrix."""
 
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import check_consumers as consumers
 from tools import public_api as api
 
 
 class PublicApi(unittest.TestCase):
+    def test_feature_and_compiler_guard(self):
+        packages = [{"name": name.replace("_", "-"), "rust_version": "1.95", "features": {}}
+                    for name in sorted(api.CRATES)]
+        facade = next(p for p in packages if p["name"] == "gnap")
+        facade["features"] = {
+            "client": ["dep:gnap-client"], "server": ["dep:gnap-as"], "rs": ["dep:gnap-rs"],
+            "biscuit": ["dep:gnap-biscuit"], "subject": ["dep:gnap-subject"],
+            "net": ["dep:gnap-net"], "conformance": ["dep:gnap-conformance"],
+            "full": ["client", "server", "rs", "biscuit", "subject", "net", "conformance"],
+        }
+        consumers.validate(packages)
+        packages[-1]["rust_version"] = "1.96"
+        with self.assertRaisesRegex(ValueError, "gnap-types"):
+            consumers.validate(packages)
+        packages[-1]["rust_version"] = "1.95"
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            consumers.validate(packages[:-1])
+        del facade["features"]["server"]
+        with self.assertRaisesRegex(ValueError, "gnap:"):
+            consumers.validate(packages)
+
+    def test_cargo_receives_the_selected_features(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            (path / "src").mkdir()
+            with patch.object(consumers.subprocess, "run") as invoke:
+                consumers.check(path, ["gnap::client::ClientError"], ("client", "rs"))
+            self.assertEqual((path / "src/lib.rs").read_text(), "pub use gnap::client::ClientError;\n")
+            command = invoke.call_args.args[0]
+            self.assertIn("--features", command)
+            self.assertEqual(command[command.index("--features") + 1], "client,rs")
+            self.assertIn("--locked", command)
+            self.assertTrue(invoke.call_args.kwargs["check"])
+
     def test_inventory_keeps_reexports_types_and_bounds_but_skips_redirects(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -61,3 +97,7 @@ class PublicApi(unittest.TestCase):
             self.assertLessEqual(selected, roles)
             self.assertEqual({name.split("::")[1] for name in call.args[1]},
                              selected | {"core", "crypto", "types", "registry"})
+
+
+if __name__ == "__main__":
+    unittest.main()

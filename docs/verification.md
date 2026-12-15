@@ -83,9 +83,11 @@ Use `identity-node-client` in both commands to compare the [Node.js client](web-
 
 ```bash
 cargo +1.95.0 build --workspace --locked
+python3 -B tools/public_api.py
+python3 -B tools/check_consumers.py
 ```
 
-This builds the committed dependency graph with the declared minimum version. The packaging checks of the [releasing guide](releasing.md) also run with this version, and are tested with Cargo 1.98.
+The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk) resolve dependencies afresh, then compile imports using those new lockfiles. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
 
 ## Claims about the RFCs
 
