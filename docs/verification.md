@@ -177,6 +177,29 @@ The [cleanup workload](../crates/gnap-as/tests/storage.rs) runs eight cycles on 
 
 Investigate any failed case or retained grant. If p95 doubles across two comparable batches, repeat on an idle host before changing capacity. This is a local investigation threshold. Establish deployment budgets with representative traffic before enforcing latency in CI.
 
+### Integrated operational review
+
+On the proposed revision, install the browser dependencies and export `PLAYWRIGHT_BROWSERS_PATH` as for the [browser journeys](../apps/delegation-demo/README.md). Run the [operational review](../tools/operational_review.py) with local loopback available. Set `REPORT` to a new file outside the checkout.
+
+```bash
+python3 -B tools/operational_review.py > "$REPORT"
+python3 -B tools/operational_review.py --verify "$REPORT"
+```
+
+The first command builds the selected tests in a fresh directory. It requires twelve named observations. The second checks the revision, complete inventory and exact test output in a trusted local report. It cannot authenticate the file. Repeat the run to establish a new observation.
+
+| Boundary | Required observations |
+| --- | --- |
+| AS and client | A single approval or cancellation, an independent grant after expired-code cleanup, a new session after lost acknowledgement and each method at the receipt deadline |
+| RS and delegation | Policy refusal before acceptance, registration retry without duplicate sets, one cleanup attempt despite downstream failure |
+| CLI and workbench | Interruption stops ordinary operations but allows cleanup. A rejected import keeps its synthetic marker out of the response. |
+| Browser | Redirect and Secondary Device journeys exercise approval and denial in Chromium. |
+| Biscuit | Interrupt the AS, observe unavailable service, restart it, refuse old access and obtain new access in a fresh session. |
+
+Also run the full application suites, the workbench import and download, the [separated HTTPS example](resource-server-sdk.md), the [peer matrix](interop.md) and the [audit backlog](gnap-audit/backlog.md). Record the same revision for the release review and CI. A missing cleanup or recovery observation blocks the review even when the approval cases pass.
+
+Use the [support matrix](support-matrix.md) for supported combinations and [operational controls](operational-controls.md) for deployment checks. The local results cover synthetic identities, configured peers and volatile adapters. Confirm upstream deadlines, time synchronization, durable recovery, certificate policy and log deletion on the intended deployment. Neither hosted capacity nor third-party interoperability follows from these checks.
+
 ### Destinations and recipients
 
 Run the SDK and application suites above and below. Distinguish the address classifier in [gnap-net](../crates/gnap-net/src/lib.rs) from the caller that actually opens a connection. Confirm your deployment uses authenticated TLS, approved DNS and a trusted proxy. Use loopback exceptions only for explicit local fixtures.
