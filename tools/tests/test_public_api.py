@@ -101,6 +101,8 @@ class PublicApi(unittest.TestCase):
                 '<pre class="rust item-decl"><code>pub struct State&lt;T&gt;;</code></pre>'
                 '<h3 class="code-header">impl&lt;T: Clone&gt; State&lt;T&gt;</h3>'
                 '<h4 class="code-header">pub fn new() -&gt; Self</h4>'
+                '<h4 class="code-header">fn sign(&amp;self)</h4>'
+                '<h4 class="code-header">type Error = String;</h4>'
                 '<h2 id="blanket-implementations"></h2><h3 class="code-header">impl Other</h3>'
             )
             lines = api.inventory(root)
@@ -108,6 +110,8 @@ class PublicApi(unittest.TestCase):
             self.assertIn("gnap_as::State pub struct State<T>;", lines)
             self.assertIn("gnap_as::State impl<T: Clone> State<T>", lines)
             self.assertIn("gnap_as::State pub fn new() -> Self", lines)
+            self.assertNotIn("gnap_as::State fn sign(&self)", lines)
+            self.assertNotIn("gnap_as::State type Error = String;", lines)
             self.assertEqual(len(lines), 16)
             facade.write_text("")
             self.assertNotEqual(api.delta(lines), api.delta(api.inventory(root)))
