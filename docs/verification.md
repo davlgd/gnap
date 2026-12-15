@@ -150,30 +150,30 @@ The client restarts a full receipt wait when attaching a new clock. It must pres
 
 ### Local workloads
 
-Run `python3 -B tools/measure.py` from a clean checkout and keep its JSON output outside the checkout. The [collector](../tools/measure.py) builds seven optimized test binaries, checks the exact test and observations, and records the revision and environment. Each invocation starts a fresh process. Warm-up exercises the host and filesystem caches. Key and fixture setup happen outside the measured interval.
+Run `python3 -B tools/measure.py` from a clean checkout and keep its JSON output outside the checkout. The [collector](../tools/measure.py) builds seven optimized test binaries in a fresh directory, checks the exact test and observations, and records the revision and environment. Each invocation starts a fresh process. Warm-up exercises the host and filesystem caches. Key and fixture setup happen outside the measured interval.
 
-One local run of [a7c578a](https://github.com/davlgd/gnap/commit/a7c578a7cd0d745aa86478e6721e74a044dd1d02) used Rust and Cargo 1.100.1, Darwin 27.2 arm64 and an Apple M3 Pro with 12 logical CPUs. Each serial batch had three warm-ups and 30 measured cases. Times below are microseconds rounded to one decimal. Percentiles use nearest rank, so p99 is the maximum at this sample size.
+One local run of [386c854](https://github.com/davlgd/gnap/commit/386c854dbd3c07f2b1254d6f9f5700bfbe3bbc74) used Rust and Cargo 1.100.1, Darwin 27.2 arm64 and an Apple M3 Pro with 12 logical CPUs. Each serial batch had three warm-ups and 30 measured cases. Times below are microseconds rounded to one decimal. Percentiles use nearest rank, so p99 is the maximum at this sample size.
 
 | Operation | Input bytes | Minimum | p50 | p95 | p99 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| PS256 verification | 656 | 49.2 | 53.4 | 69.4 | 79.2 |
-| Grant issuance | 1,136 | 101.5 | 120.7 | 142.9 | 151.4 |
-| Redirect acceptance | 101 | 1.4 | 1.7 | 3.2 | 3.4 |
-| Opaque introspection | 712 | 114.8 | 123.8 | 147.3 | 165.0 |
-| Metadata derivation | 706 | 220.7 | 242.0 | 286.7 | 308.0 |
-| Child introspection | 713 | 93.9 | 103.7 | 132.9 | 135.7 |
-| RS read authorization | 563 | 1,515.7 | 1,552.3 | 1,898.1 | 1,904.7 |
-| Biscuit authorization | 1,966 | 122.6 | 137.3 | 252.4 | 293.2 |
-| Biscuit repeat | 1,966 | 119.9 | 132.2 | 199.4 | 199.7 |
-| Biscuit with two workers | 1,966 | 104.1 | 122.9 | 160.0 | 2,120.9 |
+| PS256 verification | 656 | 49.4 | 52.2 | 63.8 | 65.5 |
+| Grant issuance | 1,136 | 88.0 | 99.8 | 108.5 | 118.9 |
+| Redirect acceptance | 101 | 1.4 | 1.8 | 2.8 | 2.9 |
+| Opaque introspection | 712 | 94.7 | 114.0 | 132.4 | 133.1 |
+| Metadata derivation | 706 | 197.0 | 213.5 | 242.8 | 246.9 |
+| Child introspection | 713 | 87.7 | 90.2 | 103.8 | 108.5 |
+| RS read authorization | 563 | 1,427.1 | 1,466.1 | 1,542.8 | 1,548.1 |
+| Biscuit authorization | 1,966 | 96.2 | 108.4 | 131.0 | 133.1 |
+| Biscuit repeat | 1,966 | 96.8 | 105.7 | 128.4 | 153.8 |
+| Biscuit with two workers | 1,966 | 94.9 | 103.7 | 124.8 | 162.8 |
 
 Count method, URI, header names and values and body bytes without HTTP framing. The callback input is the URI alone. AS handlers process signed inputs. The RS read includes request signing for introspection with a scripted transport. Measure the real network separately. The [separated example](resource-server-sdk.md) checks downstream reads over local HTTPS.
 
-The Biscuit case uses a verified two-block token of 1,080 decoded bytes. It times a signed GET decision including proof, policy and a local live-state callback. The second serial median fell about 4%. With two concurrent process slots, six warm-ups and 60 measurements, the slowest case took about seven times the first serial maximum. Scheduling and setup can overlap across processes. These runs cannot attribute a delay to the evaluator alone.
+The Biscuit case uses a verified two-block token of 1,080 decoded bytes. It times a signed GET decision including proof, policy and a local live-state callback. Both nonce and live-state callbacks always accept. The downstream fixture shares one key across RS identities. The second serial median fell about 2.5%. With two concurrent process slots, six warm-ups and 60 measurements, the slowest case took about 22% longer than the first serial maximum. Scheduling and setup can overlap across processes. These runs cannot attribute a delay to the evaluator alone.
 
 The [evaluation budget](../crates/gnap-biscuit/src/lib.rs) remains 20 ms, 128 facts, ten iterations and 1,000 steps. The time limit is cooperative. A generic refusal doesn't diagnose a timeout. The collector reports a 15-second process timeout separately from a test failure and discards the batch distribution if either occurs, even during warm-up. No sample failed or timed out in this run. An earlier attempt stopped before sampling because this host restricted access to CPU metadata.
 
-The [cleanup workload](../crates/gnap-as/tests/storage.rs) creates 64 indexed grants, removes them and checks each identity and access alias. The 64 nonce entries grow to 65 at the inclusive retention boundary, then fall to two on the next insertion one second later. These are state counts. Resident memory, saturation, storage latency and hosted capacity remain unmeasured.
+The [cleanup workload](../crates/gnap-as/tests/storage.rs) runs eight cycles on one store. Each cycle creates 64 indexed grants, checks each identity and access alias, removes the grants and confirms their absence. The 64 nonce entries grow to 65 at the inclusive retention boundary, then fall to two on the next insertion one second later. The simulated clock advances past both remaining reservations before the next cycle. These are state counts. Resident memory, saturation, storage latency and hosted capacity remain unmeasured.
 
 Investigate any failed case or retained grant. If p95 doubles across two comparable batches, repeat on an idle host before changing capacity. This is a local investigation threshold. Establish deployment budgets with representative traffic before enforcing latency in CI.
 
