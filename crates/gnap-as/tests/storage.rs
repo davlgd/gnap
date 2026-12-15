@@ -731,3 +731,9 @@ fn a_constructed_token_record_is_stored_and_read_back() {
         Some("continue-c")
     );
 }
+
+#[cfg(test)]
+#[path = "support/volatile.rs"]
+mod volatile;
+#[cfg(test)]
+type ContractStore = MemoryStorage;

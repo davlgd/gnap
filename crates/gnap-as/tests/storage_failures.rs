@@ -16,6 +16,7 @@ enum Fault {
     Create,
     Read,
     Replace,
+    LostAcknowledgement,
 }
 
 struct Faults {
@@ -44,7 +45,11 @@ impl GrantStore for Faults {
         if self.fault.get() == Fault::Replace {
             return Err(StoreError::Unavailable);
         }
-        self.inner.compare_exchange(id, revision, aggregate)
+        let saved = self.inner.compare_exchange(id, revision, aggregate)?;
+        if self.fault.get() == Fault::LostAcknowledgement {
+            return Err(StoreError::Unavailable);
+        }
+        Ok(saved)
     }
     fn remove(&self, id: GrantId, revision: Revision) -> Result<(), StoreError> {
         self.inner.remove(id, revision)
@@ -246,4 +251,102 @@ fn continuation_and_interaction_responses_require_a_committed_revision() {
         .unwrap();
     assert_eq!(current.revision, Revision(1));
     assert!(current.aggregate.record.interaction_completed);
+}
+
+struct Consent;
+impl Policy for Consent {
+    fn evaluate(&self, _: &GrantRequest) -> Decision {
+        Decision::RequireInteraction
+    }
+    fn evaluate_after_interaction(&self, request: &GrantRequest) -> Decision {
+        Approve.evaluate(request)
+    }
+}
+
+#[test]
+fn lost_commit_acknowledgement_cannot_reissue_an_approved_grant() {
+    let server = server(Consent);
+    let store = server.storage();
+    let start = |client: &str, now| {
+        let body = serde_json::json!({"client":client,"access_token":{"access":["read"]},"interact":{"start":["redirect"]}});
+        let request = HttpRequest::new("POST", "https://as.example/gnap")
+            .json_body(serde_json::to_vec(&body).unwrap());
+        let reply = server.handle(&sign_request(request, &signer(), None, now).unwrap(), now);
+        assert_eq!(reply.status, 200);
+        let grant: GrantResponse = serde_json::from_slice(&reply.body).unwrap();
+        let credential = grant.r#continue.unwrap();
+        let saved = store
+            .lookup(GrantSelector::Continuation(
+                credential.access_token.value.as_str(),
+            ))
+            .unwrap()
+            .unwrap();
+        let handle = saved.aggregate.record.interact_handle.unwrap();
+        server.complete_interaction(&handle, now + 1).unwrap();
+        (credential, saved.id)
+    };
+    let resume = |credential: &gnap_types::message::Continue, now| {
+        let request = HttpRequest::new("POST", &credential.uri);
+        server.handle(
+            &sign_request(
+                request,
+                &signer(),
+                Some(&credential.access_token.value),
+                now,
+            )
+            .unwrap(),
+            now,
+        )
+    };
+    let read = |id| store.lookup(GrantSelector::Id(id)).unwrap().unwrap();
+    let (first, id) = start("first", 1_000);
+    let before = read(id);
+    assert!(before.aggregate.tokens.is_empty());
+    store.fault.set(Fault::LostAcknowledgement);
+    let failed = resume(&first, 1_005);
+    assert_eq!(failed.status, 503);
+    assert!(failed.body.is_empty() && failed.has_no_store());
+    store.fault.set(Fault::None);
+    let committed = read(id);
+    assert_eq!(committed.revision, Revision(before.revision.0 + 1));
+    assert_eq!(committed.aggregate.tokens.len(), 1);
+    let issued = &committed
+        .aggregate
+        .tokens
+        .values()
+        .next()
+        .unwrap()
+        .token
+        .value;
+    assert!(
+        store
+            .lookup(GrantSelector::Continuation(
+                first.access_token.value.as_str()
+            ))
+            .unwrap()
+            .is_none()
+    );
+    let refused = resume(&first, 1_010);
+    assert_eq!(refused.status, 400);
+    let error: GrantResponse = serde_json::from_slice(&refused.body).unwrap();
+    assert_eq!(error.error.unwrap().code.as_str(), "invalid_continuation");
+    assert!(error.access_token.is_none() && error.r#continue.is_none());
+
+    let (second, other) = start("second", 1_015);
+    assert_ne!(other, id);
+    let recovered = resume(&second, 1_020);
+    assert_eq!(recovered.status, 200);
+    let result: GrantResponse = serde_json::from_slice(&recovered.body).unwrap();
+    let tokens = result.access_token.unwrap().tokens;
+    assert_eq!(tokens.len(), 1);
+    assert_ne!(&tokens[0].value, issued);
+    for (value, expected) in [(issued, id), (&tokens[0].value, other)] {
+        let saved = store
+            .lookup(GrantSelector::AccessToken(value.as_str()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.id, expected);
+        assert_eq!(saved.aggregate.tokens.len(), 1);
+    }
+    assert_eq!(read(id).revision, committed.revision);
 }
