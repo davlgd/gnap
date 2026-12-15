@@ -28,6 +28,40 @@ Review the release commit as a new revision. Wait for its CI and complete all th
 
 The SDK declares Rust 1.95 as its minimum. Workspace publishing needs Cargo 1.90 or newer. Use Rust 1.98 on Unix for the full release checks, including the [Biscuit files application](verification.md#applications). Cargo 1.98 is the tested version for packaging. The [mise tasks](../mise.toml) below use the Cargo on your `PATH`, without installing a toolchain. The asset check needs Python 3.11 or newer.
 
+## Compare the SDK
+
+Review the [0.3.0 declaration index](../compatibility/0.3.0.txt) and the [changes since that version](../compatibility/changes.txt). Run the checks below with Rust 1.95.0 installed through rustup. The first command builds the workspace with its lockfile. The last resolves new lockfiles outside the workspace and checks the imports with those resolutions.
+
+```bash
+cargo +1.95.0 build --workspace --locked
+python3 -B tools/public_api.py
+python3 -B tools/check_consumers.py
+```
+
+Only `gnap` declares features. Its default and minimal configurations expose `core`, `crypto`, `registry` and `types`. The [consumer check](../tools/check_consumers.py) compiles one direct import per component crate, the default facade, all 128 subsets of the seven role features with defaults disabled, and `full`. All combinations are supported. The [facade table](../crates/gnap/README.md) maps each feature to its crate, including `server` to `gnap-as`.
+
+The [indexer](../tools/public_api.py) reads rustdoc HTML with all features enabled. Each line names a public path and a declaration, re-export, inherent method or implementation heading. Rustdoc inlines some private-module exports at the public path. The index collapses identical headings and omits links, synthetic and blanket sections, associated type definitions in implementations and the relationship between each method and its implementation block.
+
+An unchanged index can hide a change to an associated constant or to the type behind a short name. The 131 compilation checks exercise imports. They don't call every method or check that disabled roles are absent. Review actual calls and wire behavior separately against the [support matrix](support-matrix.md).
+
+### Changes since 0.3.0
+
+| Published versions | Difference and action |
+| --- | --- |
+| 0.3.0 | Baseline of 2,004 distinct records across twelve crates. |
+| 0.4.0 to 0.6.0 | 2,005 records. The additional `gnap_conformance::cli::c2` also appears under `gnap::conformance`. Both Appendix C checks inspect issued tokens. |
+| 0.7.0 and 0.8.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
+
+No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
+
+For the historical comparison on macOS arm64, we matched the checksums of the 72 downloaded archives to Cargo's crates.io resolutions and their source revisions to the six release tags. The published check pins the direct dependencies to the selected release and resolves transitive dependencies afresh. Only the workspace check compares the feature declarations and compiler floors with the inventory.
+
+```bash
+python3 -B tools/check_consumers.py --published 0.3.0
+```
+
+To reproduce the baseline, run `python3 -B tools/public_api.py --print index` with the path to a verified 0.3.0 checkout as its last argument. Keep that baseline fixed. For an intentional change, inspect `python3 -B tools/public_api.py --print delta` before saving its output as `compatibility/changes.txt`. Review the source and downstream impact of each difference and record the migration in the changelog.
+
 ## Check the package contents
 
 Start from a clean, reviewed revision whose CI passes:
