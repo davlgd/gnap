@@ -35,6 +35,34 @@ The default encoder issues opaque reference tokens. The trusted [`TokenEncoder`]
 
 Biscuit attenuation adds restrictions without changing the client's key. In the file application, rotating or revoking the parent retires its descendants through live authority state. Token-value rotation and presentation-key rotation are separate actions. Neither is a substitute for checking rights, proof and expiry on every resource request.
 
+### Concurrent decisions
+
+A successful write consumes the revision used to prepare it. Two readers can both prepare a response. Only the writer that commits may return success. On conflict, discard the prepared outcome and reconcile the latest state before deciding what to do next.
+
+| Overlap | Expected result and local check |
+| --- | --- |
+| Proof or nonce reuse | [One JWS reservation](../crates/gnap-crypto/tests/jws.rs) wins. A [pair](../crates/gnap-as/tests/nonce_pairs.rs) sharing a nonce with another request commits both entries or neither. |
+| Two start modes for one interaction | Looking up a code leaves it usable. [Completion](../crates/gnap-as/tests/user_codes/storage.rs) consumes the code and handle together. Only one caller obtains the finish directive. |
+| Owner completion and grant DELETE | The [two schedules](../crates/gnap-as/tests/concurrent_management.rs) pause one prepared write. Cancellation retires the continuation. If completion wins, the stale DELETE returns 503. Neither result issues access. The other grant still progresses. |
+| Approval POST and grant DELETE | The [approval race](../crates/gnap-as/tests/concurrent_management.rs) returns one indexed token or cancels without issuing one. The losing write returns 503. Both outcomes retire the reference and the old continuation. |
+| Continuation, rotation and deletion | A replacement retires the previous credential. A stale PATCH or rotation cannot restore revoked access. Check the winning revision, remaining token and retired aliases in the same suite. |
+
+Completion records the interaction. The AS still evaluates authorization on continuation. Check a [pending reference](../crates/gnap-as/tests/interop.rs) separately from a completed interaction. A committed approval consumes the presented reference. A premature call can replace the credential and restart the wait while preserving the reference.
+
+### Store recovery
+
+Run the [volatile store contract](../crates/gnap-as/tests/support/volatile.rs) with the SDK, both application test suites and the lab's `resource_servers` example tests. It exercises `MemoryStorage`, the lab's indexed adapter, the Biscuit adapter and the sequential example observer. Each uses the same in-memory store for publication. The shared case uses one live token per grant without continuation, which all four support.
+
+The test reads back the ID, revision and token through each applicable index. It checks stale writes and removals, retirement of aliases after replacement or removal, reuse of freed aliases by a new grant and the state of an independent grant. All tokens in this case remain within their lifetime, so the test doesn't exercise removal on expiry. A fresh instance loses all of this state. The concurrent schedules run against the shared publication implementation. They don't exercise parallel access to the sequential observer.
+
+The [failure tests](../crates/gnap-as/tests/storage_failures.rs) distinguish a failed read or write from an acknowledgement lost after publication. Both can produce an empty 503. If the initial write succeeds but the acknowledgement is lost, the client can miss a continuation or an immediately issued access token. Repeating the initial request can create another grant while the original remains in the store.
+
+If the store commits issuance on continuation but loses the acknowledgement, the old credential is gone. A retry cannot retrieve the issued access token and a separate session can still complete. Don't assume automatic retry is safe.
+
+Losing the acknowledgement of interaction completion returns a storage error without a finish directive. The handle is already spent. A committed DELETE can also return 503 with the continuation already retired. Retrying deletion with that credential yields an invalid continuation.
+
+For durable storage, transact the aggregate and indexes together, preserve identity allocation and replay reservations across restart, and protect backups like live state. Confirm recovery after interruption at each commit stage. Reconcile outstanding issuance and expiry before resuming service. The examples demonstrate neither database recovery nor continuity across processes.
+
 ## Trust and identity
 
 A valid client key and signature prove possession, not the client's identity or entitlement. The AS resolver and policy decide what to trust and approve. The authentication of the resource owner and the consent interface belong to the application; the public examples use only synthetic identities on purpose.

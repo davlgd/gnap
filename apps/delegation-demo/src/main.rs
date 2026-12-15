@@ -3428,3 +3428,9 @@ mod proof_tests;
 mod registration_tests;
 #[cfg(test)]
 mod trace_session_tests;
+
+#[cfg(test)]
+#[path = "../../../crates/gnap-as/tests/support/volatile.rs"]
+mod volatile;
+#[cfg(test)]
+type ContractStore = IndexedStorage;

@@ -134,6 +134,21 @@ At the AS, [pending continuation checks](../crates/gnap-as/tests/interop.rs) dis
 
 Also run [RS requests](../crates/gnap-rs/tests/authorize.rs), [identity assertions](../crates/gnap-subject/tests/id_token.rs), [Biscuit files](../crates/gnap-biscuit/tests/file_profile.rs) and [diagnostic imports](../crates/gnap-conformance/src/rs_import.rs). Use the routes below for callbacks, owner forms and workbench envelopes. Decode only after the host has bounded incoming fields and body bytes, including decompression. The nesting refusal reflects the current JSON decoder. Set independent connection, time, concurrency and allocation budgets at deployment.
 
+### Clocks and cleanup
+
+Run the SDK suites with the supplied timestamps. Keep host timeouts separate from protocol deadlines and from local tolerances for clock differences.
+
+| Clock owner | Boundary and check |
+| --- | --- |
+| Client and AS | [Client receipt](../crates/gnap-client/src/session/tests/receipt.rs) starts a separate monotonic wait when configured. Test POST, PATCH and DELETE before, at and after the deadline, a delayed replacement and the largest wait. The [AS](../crates/gnap-as/tests/interop.rs) independently checks its stored wait. |
+| Client session and AS | A callback has its own [client window](../crates/gnap-client/tests/flow.rs). A [code](../crates/gnap-as/tests/user_codes.rs) issued at 1,000 resolves at 1,599 and expires at 1,600. Check again at 1,601, remove the expired record and complete the later session. |
+| Verifier | Check both inclusive [proof clock limits](../crates/gnap-rs/tests/authorize.rs) and one second beyond. Keep a [nonce pair](../crates/gnap-as/tests/nonce_pairs.rs) through both skew windows. Verifiers for the same authority can share replay memory. |
+| Identity consumer | At the [assertion verifier](../crates/gnap-subject/tests/id_token.rs), expiration at 1,300 excludes that second. A configured ten-second margin moves the cutoff to 1,310. |
+| Issuer and RS | [Stored lifetime](../crates/gnap-as/tests/storage.rs) includes issuance and excludes expiration. Check arithmetic overflow and refusal on a backward RS clock during authorization. Proof tolerance doesn't extend access. |
+| Deriving AS | Limit a [child](../crates/gnap-as/tests/derivation.rs) to its parent's remaining lifetime. Check refusal when the commit clock reaches parent expiration during the operation. |
+
+The client restarts a full receipt wait when attaching a new clock. It must preserve the issued token's deadline. Repeat the lab and Biscuit tests for restoration of a record and clock failure, then check [lost responses and storage](architecture.md#store-recovery). A process restart requires the operator's recovery procedure.
+
 ### Destinations and recipients
 
 Run the SDK and application suites above and below. Distinguish the address classifier in [gnap-net](../crates/gnap-net/src/lib.rs) from the caller that actually opens a connection. Confirm your deployment uses authenticated TLS, approved DNS and a trusted proxy. Use loopback exceptions only for explicit local fixtures.

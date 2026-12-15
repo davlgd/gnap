@@ -470,3 +470,58 @@ fn malformed_nonce_seeds_and_codes_embedded_in_the_entry_uri_are_not_emitted() {
         uri
     );
 }
+
+#[test]
+fn removing_an_expired_interaction_leaves_the_later_session_usable() {
+    let mut f = fixture();
+    f.server = f.server.with_user_code_uri(ENTRY).unwrap();
+    let signer = Ps256Signer::from_pkcs1_pem(KEY, "client").unwrap();
+    let direct = Direct {
+        server: &f.server,
+        now: Cell::new(1_000),
+    };
+    let mut first = Session::new(&direct, &signer, ENDPOINT);
+    let request = request(&["user_code"], None);
+    let early = first.start(&request, 1_000).unwrap();
+    let expired = f.storage.lookup_user_code(code(&early)).unwrap().unwrap();
+    direct.now.set(1_100);
+    let mut second = Session::new(&direct, &signer, ENDPOINT);
+    let later = second.start(&request, 1_100).unwrap();
+    let live = f.storage.lookup_user_code(code(&later)).unwrap().unwrap();
+    assert_ne!(expired.id, live.id);
+    let handle = f.server.resolve_user_code(code(&early), 1_599).unwrap();
+    for now in [1_600, 1_601] {
+        assert!(matches!(
+            f.server.resolve_user_code(code(&early), now),
+            Err(InteractionError::Expired)
+        ));
+        assert!(matches!(
+            f.server.complete_interaction(&handle, now),
+            Err(InteractionError::Expired)
+        ));
+    }
+    f.storage.remove(expired.id, expired.revision).unwrap();
+    assert!(f.storage.lookup_user_code(code(&early)).unwrap().is_none());
+    assert!(
+        f.storage
+            .lookup(GrantSelector::Id(expired.id))
+            .unwrap()
+            .is_none()
+    );
+    let current = f.storage.lookup_user_code(code(&later)).unwrap().unwrap();
+    assert_eq!((current.id, current.revision), (live.id, live.revision));
+    let handle = f.server.resolve_user_code(code(&later), 1_601).unwrap();
+    assert!(matches!(
+        f.server.complete_interaction(&handle, 1_601),
+        Ok(Finish::SendTheUserBack)
+    ));
+    assert!(matches!(
+        f.server.complete_interaction(&handle, 1_601),
+        Err(InteractionError::UnknownInteraction)
+    ));
+    direct.now.set(1_602);
+    assert!(matches!(
+        second.continue_grant(1_602).unwrap(),
+        Step::Approved(_)
+    ));
+}

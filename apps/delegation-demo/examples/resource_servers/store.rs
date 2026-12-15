@@ -62,3 +62,9 @@ impl DerivedGrantStore for Store {
         Ok(committed)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../crates/gnap-as/tests/support/volatile.rs"]
+mod volatile;
+#[cfg(test)]
+type ContractStore = Store;
