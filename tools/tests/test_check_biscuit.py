@@ -51,13 +51,24 @@ class BiscuitReplayTests(unittest.TestCase):
                 self.assertFalse(any("error" in row for row in rows[1:]))
 
     def test_incomplete_contradictory_or_unrecognized_observations(self):
-        for output, status in [(FIRST, 0), (LAST + FIRST, 0), (FIRST + LAST, 1),
-                               (FIRST + LAST + b"private-marker", 0), (FIRST + LAST + LAST, 0),
-                               (FIRST + b"after-revocation Err(Denied) duplicate 17\n", 0)]:
-            with patch.object(check.subprocess, "run", return_value=invocation(output, status)):
+        for output, status, reason in [
+            (FIRST, 0, "incomplete example"),
+            (LAST + FIRST, 0, "unexpected phase or result"),
+            (FIRST + LAST, 1, "example failed"),
+            (FIRST + b"private-marker", 0, "unexpected output"),
+            (FIRST + LAST + b"private-marker", 0, "unexpected output"),
+            (FIRST + LAST + LAST, 0, "unexpected output"),
+            (FIRST + b"after-revocation Err(Denied) duplicate 17\n", 0, "unexpected phase or result"),
+        ]:
+            with self.subTest(output=output, status=status), \
+                    patch.object(check.subprocess, "run", return_value=invocation(output, status)):
                 report = check.example("example")
-                self.assertIn("error", report)
+                self.assertEqual(report["error"], reason)
                 self.assertNotIn("private-marker", json.dumps(report))
+
+    def test_launch_failure_omits_system_diagnostics(self):
+        with patch.object(check.subprocess, "run", side_effect=OSError("private-marker")):
+            self.assertEqual(check.example("example"), {"error": "launch failure"})
 
     def test_timeout_keeps_completed_phase(self):
         timeout = subprocess.TimeoutExpired("example", 15, output=FIRST, stderr=b"private-marker")
@@ -65,7 +76,7 @@ class BiscuitReplayTests(unittest.TestCase):
             result = check.example("example")
             self.assertEqual(result["exit"], "timeout")
             self.assertEqual(result["phases"][0]["phase"], "first-request")
-            self.assertIn("error", result)
+            self.assertEqual(result["error"], "incomplete example")
             self.assertNotIn("private-marker", json.dumps(result))
 
     def test_artifacts_match_the_profile_source_and_private_target(self):
