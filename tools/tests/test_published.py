@@ -8,7 +8,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import check_consumers as consumers
@@ -31,30 +31,121 @@ class Installation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one direct"):
             published.snippets(guide + guide, current)
 
-    def test_resolved_sources_and_versions_include_transitive_dependencies(self):
+    def test_patch_publication_keeps_guide_ranges_but_checks_the_exact_patch(self):
+        for version in ("0.3.1", "0.6.1"):
+            self.assertFalse(consumers.requires_migration(version))
+        for version in ("0.7.1", "0.9.1", "0.10.0", None):
+            self.assertTrue(consumers.requires_migration(version))
         with tempfile.TemporaryDirectory() as work:
-            required = {"gnap", "gnap-types"}
-            packages = [{"name": name, "version": "0.9.0", "source": consumers.REGISTRY,
-                         "manifest_path": f"/registry/src/index.crates.io-abc/{name}-0.9.0/Cargo.toml"}
-                        for name in sorted(required)]
+            root = Path(work)
+            (root / "release").mkdir()
+            (root / "release/Cargo.lock").write_text("package = []")
+            guide = '[dependencies]\ngnap-client = "0.9"\ngnap-crypto = "0.9"\ngnap-types = "0.9"\nserde_json = "1"'
+            guide = '```toml\n' + guide + '\n```\n`gnap = { version = "0.9", features = ["client"] }`'
+            (root / "docs").mkdir()
+            (root / "docs/getting-started.md").write_text(guide)
+            with patch.object(published, "PUBLISHED", ("0.9.0", "0.9.1")), patch.object(published, "ROOT", root), \
+                    patch.object(published, "project") as project, patch.object(published, "resolved") as resolved, \
+                    patch.object(published, "validate"), patch.object(published, "check"):
+                published.run(root, "0.9.1", "a" * 40)
+            self.assertEqual([(c.args[0].name, c.args[1]) for c in resolved.call_args_list],
+                             [(name, "0.9.1") for name in ("release", "direct-guide", "facade-guide")])
+            self.assertIn('version = "=0.9.1"', project.call_args_list[0].args[1])
+            self.assertIn('gnap-client = "0.9"', project.call_args_list[1].args[1])
+            self.assertIn('version = "0.9"', project.call_args_list[2].args[1])
 
-            def resolve(rows):
-                with patch.object(consumers.subprocess, "check_output",
-                                  return_value=json.dumps({"packages": rows})) as cargo:
-                    result = consumers.resolved(Path(work), "0.9.0", required)
-                self.assertIn("--locked", cargo.call_args.args[0])
-                self.assertIn("--all-features", cargo.call_args.args[0])
-                return result
+    @staticmethod
+    def package(name, version="0.9.0"):
+        return {"id": f"{name}@{version}", "name": name, "version": version,
+                "source": consumers.REGISTRY,
+                "manifest_path": f"/registry/src/index.crates.io-abc/{name}-{version}/Cargo.toml"}
 
-            self.assertEqual(resolve(packages), packages)
-            for change in ({"source": None}, {"source": "git+https://example.org"},
-                           {"version": "0.8.0"}, {"manifest_path": "/vendor/gnap-types-0.9.0/Cargo.toml"}):
-                with self.assertRaisesRegex(ValueError, "crates.io|resolution"):
-                    resolve([packages[0], packages[1] | change])
+    def resolve(self, rows, release="0.9.0", mixed=False):
+        with patch.object(consumers.subprocess, "check_output",
+                          return_value=json.dumps({"packages": rows})) as cargo:
+            result = consumers.resolved(Path("consumer"), release, {"gnap", "gnap-types"}, mixed)
+        self.assertIn("--locked", cargo.call_args.args[0])
+        self.assertIn("--all-features", cargo.call_args.args[0])
+        return result
+
+    def test_resolved_sources_and_versions_include_transitive_dependencies(self):
+        packages = [self.package("gnap"), self.package("gnap-types")]
+        self.assertEqual(self.resolve(packages), packages)
+        for change in ({"source": None}, {"source": "git+https://example.org"},
+                       {"version": "0.8.0"}, {"manifest_path": "/vendor/gnap-types-0.9.0/Cargo.toml"}):
+            with self.assertRaisesRegex(ValueError, "crates.io|resolution"):
+                self.resolve([packages[0], packages[1] | change])
+        with self.assertRaisesRegex(ValueError, "unexpected SDK resolution"):
+            self.resolve(packages[:1])
+        with self.assertRaisesRegex(ValueError, "duplicate SDK resolution"):
+            self.resolve(packages + packages[:1])
+
+    def test_workspace_sources_must_be_unique_and_local(self):
+        packages = [dict(self.package(name), source=None,
+                         manifest_path=str(consumers.ROOT / "crates" / name / "Cargo.toml"))
+                    for name in ("gnap", "gnap-types")]
+        self.assertEqual(self.resolve(packages, None), packages)
+        for change in ({"source": consumers.REGISTRY}, {"manifest_path": "/other/gnap-types/Cargo.toml"}):
+            with self.assertRaisesRegex(ValueError, "workspace source"):
+                self.resolve([packages[0], packages[1] | change], None)
+        with self.assertRaisesRegex(ValueError, "duplicate SDK resolution"):
+            self.resolve([*packages, self.package("gnap-types")], None)
+
+    def test_mixed_requires_both_legacy_crates_and_checks_their_sources(self):
+        packages = [self.package("gnap"), self.package("gnap-types"),
+                    self.package("gnap-types", "0.3.0"), self.package("gnap-registry", "0.3.0")]
+        self.assertEqual(self.resolve(packages, mixed=True), packages)
+        for index in (2, 3):
             with self.assertRaisesRegex(ValueError, "unexpected SDK resolution"):
-                resolve(packages[:1])
-            with self.assertRaisesRegex(ValueError, "duplicate SDK resolution"):
-                resolve(packages + packages[:1])
+                self.resolve(packages[:index] + packages[index + 1:], mixed=True)
+            with self.assertRaisesRegex(ValueError, "crates.io source"):
+                self.resolve(packages[:index] + [packages[index] | {"source": None}] + packages[index + 1:],
+                             mixed=True)
+
+    def test_patch_release_pins_parents_before_their_dependencies(self):
+        # The guide allows a newer facade. Its conformance crate in turn
+        # requires the newer types. Cargo cannot downgrade the leaf first.
+        names = ["gnap", "gnap-conformance", "gnap-types", "gnap-registry"]
+
+        def graph(pinned):
+            packages = [self.package(name, "0.9.0" if i < pinned else "0.9.1")
+                        for i, name in enumerate(names)]
+            nodes = [{"id": package["id"], "dependencies": [p["id"] for p in packages[i+1:i+2]]}
+                     for i, package in enumerate(packages)]
+            return json.dumps({"packages": packages[::-1], "resolve": {"nodes": nodes}})
+
+        path = Path("consumer")
+        with patch.object(consumers.subprocess, "check_output", side_effect=map(graph, range(5))), \
+                patch.object(consumers.subprocess, "run") as update:
+            packages = consumers.resolved(path, "0.9.0", set(names))
+        self.assertEqual([p["version"] for p in packages], ["0.9.0"] * 4)
+        self.assertEqual(update.call_args_list, [
+            call([*consumers.CARGO, "update", "-p", name + "@0.9.1", "--precise", "0.9.0"],
+                 cwd=path, check=True) for name in names
+        ])
+
+    def test_mixed_patch_keeps_the_two_registry_versions_distinct(self):
+        current = [self.package(name) for name in ("gnap", "gnap-types", "gnap-registry")]
+        old = [self.package(name, "0.3.0") for name in ("gnap-types", "gnap-registry")]
+        newer = self.package("gnap-registry", "0.3.1")
+        before = {"packages": [*current, old[0], newer],
+                  "resolve": {"nodes": [{"id": newer["id"], "dependencies": []}]}}
+        path = Path("mixed")
+        with patch.object(consumers.subprocess, "check_output", side_effect=[
+                json.dumps(before), json.dumps({"packages": current + old})]), \
+                patch.object(consumers.subprocess, "run") as update:
+            consumers.resolved(path, "0.9.0", {p["name"] for p in current}, mixed=True)
+        update.assert_called_once_with([*consumers.CARGO, "update", "-p", "gnap-registry@0.3.1",
+                                        "--precise", "0.3.0"], cwd=path, check=True)
+
+    def test_unsuccessful_pin_cannot_pass_or_loop(self):
+        newer = self.package("gnap-types", "0.9.1")
+        graph = {"packages": [newer], "resolve": {"nodes": [{"id": newer["id"], "dependencies": []}]}}
+        with patch.object(consumers.subprocess, "check_output", return_value=json.dumps(graph)), \
+                patch.object(consumers.subprocess, "run") as update, \
+                self.assertRaisesRegex(ValueError, "cannot pin"):
+            consumers.resolved(Path("consumer"), "0.9.0", {"gnap-types"})
+        self.assertEqual(update.call_count, 1)
 
     def test_archive_sha_revision_and_unpacked_source(self):
         with tempfile.TemporaryDirectory() as work:
@@ -65,19 +156,35 @@ class Installation(unittest.TestCase):
             package = {"name": "gnap", "version": "0.9.0", "manifest_path": str(source / "Cargo.toml")}
             archive = root / f"cache/index/{base}.crate"
             archive.parent.mkdir(parents=True)
-            vcs = json.dumps({"git": {"sha1": "a" * 40}, "path_in_vcs": "crates/gnap"}).encode()
-            with tarfile.open(archive, "w:gz") as bundle:
-                for name, body in ((".cargo_vcs_info.json", vcs), ("Cargo.toml", b"[package]")):
-                    info = tarfile.TarInfo(f"{base}/{name}")
-                    info.size = len(body)
-                    bundle.addfile(info, io.BytesIO(body))
-                    (source / name).write_bytes(body)
-            checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+
+            def make_archive(vcs):
+                with tarfile.open(archive, "w:gz") as bundle:
+                    for name, body in ((".cargo_vcs_info.json", json.dumps(vcs).encode()),
+                                       ("Cargo.toml", b"[package]")):
+                        info = tarfile.TarInfo(f"{base}/{name}")
+                        info.size = len(body)
+                        bundle.addfile(info, io.BytesIO(body))
+                        (source / name).write_bytes(body)
+                return hashlib.sha256(archive.read_bytes()).hexdigest()
+
+            vcs = {"git": {"sha1": "a" * 40}, "path_in_vcs": "crates/gnap"}
+            for invalid in [vcs | {"path_in_vcs": "crates/other"}, vcs | {"git": vcs["git"] | {"dirty": True}}]:
+                checksum = make_archive(invalid)
+                with self.assertRaisesRegex(ValueError, "revision or path"):
+                    published.verify_package(package, checksum, "a" * 40)
+            checksum = make_archive(vcs)
+            (source / ".cargo-ok").touch()
             published.verify_package(package, checksum, "a" * 40)
             with self.assertRaisesRegex(ValueError, "checksum"):
                 published.verify_package(package, "0" * 64, "a" * 40)
             with self.assertRaisesRegex(ValueError, "revision"):
                 published.verify_package(package, checksum, "b" * 40)
+            (source / "src").mkdir()
+            extra = source / "src/added.rs"
+            extra.touch()
+            with self.assertRaisesRegex(ValueError, "unexpected unpacked"):
+                published.verify_package(package, checksum, "a" * 40)
+            extra.unlink()
             (source / "Cargo.toml").write_text("different")
             with self.assertRaisesRegex(ValueError, "unpacked Cargo.toml"):
                 published.verify_package(package, checksum, "a" * 40)

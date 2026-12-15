@@ -9,13 +9,17 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CARGO = ["cargo", "+1.95.0"]
-PUBLISHED = tuple(f"0.{minor}.0" for minor in range(3, 10))
+PUBLISHED = ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0")
 
 SHARED = {"registry": "ErrorCode", "types": "GrantRequest",
           "crypto": "ProofError", "core": "State"}
 ROLES = {"client": "ClientError", "server": "MemoryStorage", "rs": "AuthorizationError",
          "biscuit": "Error", "subject": "AssertionError", "net": "public_ip",
          "conformance": "cli::Report"}
+
+
+def requires_migration(version):
+    return version is None or tuple(map(int, version.split("."))) >= (0, 7, 0)
 
 
 def crate(module):
@@ -26,16 +30,43 @@ SDK = {"gnap", *(crate(m) for m in SHARED | ROLES)}
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 
 
+def locked_packages(path, expected):
+    """Pin compatible SDK patches in this consumer's lockfile, leaving the manifest intact."""
+    targets = {(name, version.rsplit(".", 1)[0]): version for name, version in expected if version}
+    attempted = set()
+    while True:
+        data = json.loads(subprocess.check_output(
+            [*CARGO, "metadata", "--locked", "--format-version", "1", "--all-features"], cwd=path
+        ))
+        pending = {}
+        for package in data["packages"]:
+            name, version = package["name"], package["version"]
+            target = targets.get((name, version.rsplit(".", 1)[0]))
+            if target and version != target and package["source"] == REGISTRY:
+                pending[package["id"]] = (f"{name}@{version}", target)
+        if not pending:
+            return data["packages"]
+
+        # A newer parent can require the newer child. Pin parents first
+        # and re-read Cargo's graph after every change, including removals.
+        children = {child for node in data["resolve"]["nodes"] if node["id"] in pending
+                    for child in node["dependencies"]}
+        choices = sorted(value for key, value in pending.items() if key not in children)
+        if not choices or choices[0] in attempted:
+            raise ValueError(f"{path.name}: cannot pin SDK packages {sorted(pending.values())}")
+        package, target = choices[0]
+        attempted.add((package, target))
+        subprocess.run([*CARGO, "update", "-p", package, "--precise", target], cwd=path, check=True)
+
+
 def resolved(path, published, required, mixed=False):
     """Check Cargo's resolved graph, including transitive SDK packages."""
-    data = json.loads(subprocess.check_output(
-        [*CARGO, "metadata", "--locked", "--format-version", "1", "--all-features"], cwd=path
-    ))
-    packages = [p for p in data["packages"] if p["name"] == "gnap" or p["name"].startswith("gnap-")]
     expected = {(name, published) for name in required}
     if mixed:
         # The 0.3.0 direct type also brings in its own registry.
         expected.update({("gnap-types", "0.3.0"), ("gnap-registry", "0.3.0")})
+    packages = [p for p in locked_packages(path, expected)
+                if p["name"] == "gnap" or p["name"].startswith("gnap-")]
     actual = {(p["name"], p["version"] if published else None) for p in packages}
     if actual != expected:
         raise ValueError(f"{path.name}: unexpected SDK resolution {actual ^ expected}")

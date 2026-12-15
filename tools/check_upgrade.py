@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
-from check_consumers import CARGO, PUBLISHED, ROOT, SDK, dependency, project, resolved
+from check_consumers import CARGO, PUBLISHED, ROOT, SDK, dependency, project, requires_migration, resolved
 
 
 def prepare(directory, version, direct):
@@ -59,7 +59,7 @@ def expect_error(path, code, terms, calls):
 def run(directory):
     for version in (*PUBLISHED, None):
         path = prepare(directory, version, version)
-        migrated = version not in ("0.3.0", "0.4.0", "0.5.0", "0.6.0")
+        migrated = requires_migration(version)
         output = subprocess.check_output(command(path, "run", migrated), cwd=path, text=True)
         if output.strip() != "consumer passed including both C.1 denial decisions":
             raise SystemExit(f"{path.name}: missing consumer result")

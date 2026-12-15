@@ -10,7 +10,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.check_consumers import CARGO, PUBLISHED, ROLES, SDK, SHARED, crate, dependency, project, resolved
+from tools.check_consumers import (CARGO, PUBLISHED, ROLES, SDK, SHARED, crate, dependency, project,
+                                   requires_migration, resolved)
 from tools.conformance_ledger import LedgerError
 from tools.sdk_evidence import check_output
 
@@ -89,7 +90,7 @@ def run(path, target, cases, show_failures=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--published", choices=PUBLISHED[PUBLISHED.index("0.7.0"):])
+    parser.add_argument("--published", choices=[v for v in PUBLISHED if requires_migration(v)])
     parser.add_argument("--show-failures", action="store_true",
                         help="include raw test output on failure for private local diagnosis")
     args = parser.parse_args()

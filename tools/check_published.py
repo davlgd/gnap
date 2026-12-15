@@ -38,14 +38,19 @@ def verify_package(package, checksum, revision):
     archive = source.parents[2] / "cache" / source.parent.name / (base + ".crate")
     if hashlib.sha256(archive.read_bytes()).hexdigest() != checksum:
         raise ValueError(f"{base}: archive checksum mismatch")
+    files = set()
     with tarfile.open(archive, "r:gz") as bundle:
         for member in bundle:
             if not member.isfile():
                 continue
             path = Path(member.name).relative_to(base)
+            files.add(path)
             if (source / path).read_bytes() != bundle.extractfile(member).read():
                 raise ValueError(f"{base}: unpacked {path} differs from archive")
         vcs = json.load(bundle.extractfile(f"{base}/.cargo_vcs_info.json"))
+    unpacked = {path.relative_to(source) for path in source.rglob("*") if path.is_file() or path.is_symlink()}
+    if unpacked - files - {Path(".cargo-ok")}:
+        raise ValueError(f"{base}: unexpected unpacked files")
     if vcs != {"git": {"sha1": revision}, "path_in_vcs": f"crates/{name}"}:
         raise ValueError(f"{base}: unexpected source revision or path")
 
