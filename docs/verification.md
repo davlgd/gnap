@@ -186,7 +186,11 @@ python3 -B tools/operational_review.py > "$REPORT"
 python3 -B tools/operational_review.py --verify "$REPORT"
 ```
 
-Both commands require every file in the recorded Git revision to be present as a regular file with its committed contents, including documentation. The first command checks those bytes again while copying them into a fresh directory. It checks the installed and copied Playwright driver versions against the tracked package manifest. The browser and its installation remain host dependencies. Keep the checkout and those dependencies unchanged during the run.
+Both commands require every file in the recorded Git revision to be present as a regular file with its committed contents, including documentation. They also reject uncommitted changes and untracked files visible to Git in `crates`, `apps`, `tools`, `vectors`, `registries` and the build inputs listed in the [checkout check](../tools/peer_evidence.py). Remove local build overrides even if Git ignores them.
+
+The first command checks the tracked bytes again while copying them into a fresh directory. It checks the installed and copied Playwright driver versions against the tracked package manifest. The browser and its installation remain host dependencies. Keep the checkout and those dependencies unchanged during the run.
+
+The collector checks the toolchain again inside the copy and compares Node.js in the lab directory before building. The Python suite checks that the twelve selected Rust functions and the browser feature still exist in the source. Only the live run confirms that Cargo executes each selection.
 
 The collector requires twelve named observations. It runs one Rust test at a time with a single test thread so that slow successes retain the expected output format. Each selection allows 15 minutes for compilation and five minutes for the test command. The collector shares a one-hour budget across those commands. The second checks the revision, complete inventory and exact test output in a trusted local report. The OS, architecture, Python, Node.js, rustc and Cargo versions recorded by the collector must match the verifying environment. It cannot authenticate the file. Repeat the run to establish a new observation.
 
