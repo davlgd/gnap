@@ -134,7 +134,7 @@ The checks below describe project policy. For each deployment, record the owner,
 
 **Sections** — RFC 9635 11, 11.1, 11.3, 11.4, 12, 12.1, 12.4 and RFC 9767 6, 6.1, 7
 
-**Owner** — The operator controls TLS termination, certificate roots, proxies, DNS, access logs, quotas and service recovery. SDK callers supply the actual HTTP adapter. The SDK has no built-in mTLS proof verifier. An integrator adding one must bind each message to the authenticated connection and validate the client certificate against the chosen trust policy.
+**Owner** — The operator controls TLS termination, certificate roots, proxies, DNS, access logs, quotas and service recovery. SDK callers supply the actual HTTP adapter. The SDK has no built-in mTLS proof verifier. An integrator adding one must bind each message to the authenticated connection and validate the client certificate against the chosen trust policy. Confirm that its public key matches the key expected for this request.
 
 **Data** — A terminating proxy can see body bytes, headers, callbacks and client addresses. Network observers can correlate traffic timing. The operator can link events even when the application omits message bodies.
 
