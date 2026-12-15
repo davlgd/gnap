@@ -117,6 +117,22 @@ The [review by role](../conformance/review/README.md) reconciles the 611 normati
 
 Review [who sees each value](operational-controls.md) for your profile. The Python suite checks the control headings, owners, retention, data, procedures and follow-up fields. It compares assigned sections with both pinned RFCs. A missing check fails even when the next control has one. Read the procedures yourself to judge their adequacy.
 
+### Public input corpus
+
+Run `cargo test --workspace --locked` for the SDK and the [application suites](#applications) for host routes. These deterministic cases run in normal builds of the tests. Keep the fixture sizes independent of implementation constants so a one-byte policy change needs an explicit decision.
+
+| Input and public entry point | Cases and observations |
+| --- | --- |
+| [Grant JSON](../crates/gnap-types/tests/vectors.rs) | 14 vectors, six accepted and eight refused. For each accepted input, round-trip seeds 9635 and 9767 with zero to four array layers around an extension. Compare all 60 results with the input. |
+| Grant request decoder | Three separate refusals for a duplicate client, a continuation field and 128 nested arrays. Check the decoder's reason on the original bytes. |
+| [Challenge](../crates/gnap-client/tests/challenge.rs) and [discovery](../crates/gnap-client/tests/discovery.rs) | Six cases at 8,191, 8,192 and 8,193 bytes. Check URI spelling, metadata, one OPTIONS call and the distinct errors. Also exercise ambiguous fields and destinations. |
+| [JWK import](../crates/gnap-crypto/tests/key_types.rs) | Nine cases around 1,024 bytes for the key ID and an operation, and 32 entries for the operation list. Count UTF-8 bytes. |
+| [Content digest](../crates/gnap-crypto/tests/content_digest.rs) | Seeds 0x35 and 0x67, lengths zero through 64 and two algorithms. Check 260 matches and 260 changed bodies alongside malformed Base64 and published vectors. |
+
+At the AS, [pending continuation checks](../crates/gnap-as/tests/interop.rs) distinguish a premature retry from invalid content after the wait. Check replacement of the continuation, preservation of the reference and an empty token set before successful completion. On an [approved grant](../crates/gnap-as/tests/ongoing.rs), a terminal refusal closes continuation while existing access can remain usable.
+
+Also run [RS requests](../crates/gnap-rs/tests/authorize.rs), [identity assertions](../crates/gnap-subject/tests/id_token.rs), [Biscuit files](../crates/gnap-biscuit/tests/file_profile.rs) and [diagnostic imports](../crates/gnap-conformance/src/rs_import.rs). Use the routes below for callbacks, owner forms and workbench envelopes. Decode only after the host has bounded incoming fields and body bytes, including decompression. The nesting refusal reflects the current JSON decoder. Set independent connection, time, concurrency and allocation budgets at deployment.
+
 ### Destinations and recipients
 
 Run the SDK and application suites above and below. Distinguish the address classifier in [gnap-net](../crates/gnap-net/src/lib.rs) from the caller that actually opens a connection. Confirm your deployment uses authenticated TLS, approved DNS and a trusted proxy. Use loopback exceptions only for explicit local fixtures.
