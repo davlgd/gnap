@@ -186,7 +186,7 @@ python3 -B tools/operational_review.py > "$REPORT"
 python3 -B tools/operational_review.py --verify "$REPORT"
 ```
 
-The first command builds the selected tests in a fresh directory. It requires twelve named observations. The second checks the revision, complete inventory and exact test output in a trusted local report. It cannot authenticate the file. Repeat the run to establish a new observation.
+The first command builds the selected tests in a fresh directory. It requires twelve named observations. Each selection allows 15 minutes for compilation and five minutes for the test command. The collector shares a one-hour budget across those commands. The second checks the revision, complete inventory and exact test output in a trusted local report. It cannot authenticate the file. Repeat the run to establish a new observation.
 
 | Boundary | Required observations |
 | --- | --- |
