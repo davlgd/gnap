@@ -41,7 +41,7 @@ def expect(path, output):
     result = build(path, "run", "--quiet")
     result.check_returncode()
     if result.stdout.strip() != output:
-        raise ValueError(f"Expected {output}")
+        raise ValueError(f"Expected {output!r}, got {result.stdout.strip()!r}")
 
 
 def promotion_error(path):
@@ -51,15 +51,18 @@ def promotion_error(path):
         record = json.loads(line)
         if record.get("reason") == "compiler-message" and record["message"]["level"] == "error":
             errors.append(record)
+    diagnostics = "\n".join(record["message"].get("rendered") or record["message"]["message"]
+                            for record in errors)
+    details = f"cargo exited with {result.returncode}\n{diagnostics or 'No compiler errors'}"
     if result.returncode != 101 or len(errors) != 1:
-        raise ValueError("Expected one failed exhaustive match")
+        raise ValueError(f"Expected one failed exhaustive match, {details}")
     error = errors[0]["message"]
     if (errors[0]["target"]["name"] != "downstream"
             or (error.get("code") or {}).get("code") != "E0004"
             or not re.search(r"\bAccessTokenFlag::ExampleFuture\b", error["message"])
             or not any(span["is_primary"] and span["file_name"] == "src/main.rs"
                        for span in error["spans"])):
-        raise ValueError("Expected the consumer to miss the promoted flag")
+        raise ValueError(f"Expected the consumer to miss the promoted flag, {details}")
     print("downstream: expected E0004 for AccessTokenFlag::ExampleFuture in src/main.rs")
 
 
