@@ -1,6 +1,7 @@
 """Measure checked local SDK fixtures. Emit only counts, sizes and timing metadata."""
 
 from concurrent.futures import ThreadPoolExecutor
+import argparse
 import json
 import math
 import os
@@ -74,7 +75,7 @@ def parse(case, output):
         raise ValueError("missing, duplicate or unexpected sample")
     result = {}
     for _, name, size, elapsed in rows:
-        if min(int(size), int(elapsed)) <= 0:
+        if not all(re.fullmatch(r"[1-9][0-9]{0,19}", value) for value in (size, elapsed)):
             raise ValueError("invalid input size or duration")
         result[name] = {"bytes": int(size), "ns": int(elapsed)}
     cleanup = [line for line in lines if line.startswith("cleanup ")]
@@ -86,7 +87,7 @@ def parse(case, output):
     if len(tokens) != int(case == "file_profile"):
         raise ValueError("unexpected token count")
     if tokens:
-        match = re.fullmatch(r"token 2 ([1-9][0-9]*)", tokens[0])
+        match = re.fullmatch(r"token 2 ([1-9][0-9]{0,19})", tokens[0])
         if not match:
             raise ValueError("invalid token size")
         result["biscuit"].update(blocks=2, decoded_bytes=int(match[1]))
@@ -102,10 +103,14 @@ def observe(case, binary):
         return parse(case, job.stdout)
     except subprocess.TimeoutExpired:
         return {"error": "process timeout"}
-    except subprocess.CalledProcessError:
-        return {"error": "test failure"}
-    except ValueError:
-        return {"error": "invalid output"}
+    except subprocess.CalledProcessError as error:
+        return {"error": "test failure", "exit": error.returncode}
+    except OSError as error:
+        return {"error": "launch failure", "errno": error.errno}
+    except UnicodeError:
+        return {"error": "invalid output", "reason": "invalid text"}
+    except ValueError as error:
+        return {"error": "invalid output", "reason": str(error)}
 
 
 def distribution(values, limit_ns=None):
@@ -120,24 +125,51 @@ def distribution(values, limit_ns=None):
     return result
 
 
-def batch(case, binary, workers):
-    def one(_):
-        return observe(case, binary)
-
+def batch(case, binary, workers, limit_ns=None):
+    names = CASES[case][1]
+    result = {"workers": workers, "warmup": [], "samples": [], "failures": []}
+    sizes = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        warm = list(pool.map(one, range(WARMUP * workers)))
-        samples = list(pool.map(one, range(SAMPLES * workers)))
-    failures = [r["error"] for r in warm + samples if "error" in r]
-    result = {"workers": workers, "warmup": warm, "samples": samples, "failures": failures}
-    if not failures:
+        for phase, count in (("warmup", WARMUP), ("samples", SAMPLES)):
+            for _ in range(count):
+                # Launch at most one wave before deciding whether to continue.
+                jobs = [pool.submit(observe, case, binary) for _ in range(workers)]
+                for job in jobs:
+                    row = job.result()
+                    result[phase].append(row)
+                    if "error" in row:
+                        result["failures"].append(row["error"])
+                        continue
+                    for name in names:
+                        size = (row[name]["bytes"], row[name].get("decoded_bytes"))
+                        if sizes.setdefault(name, size) != size:
+                            result["failures"].append(f"{name}: inconsistent input sizes")
+                if result["failures"]:
+                    return result
+    try:
         result["latency_ns"] = {
-            name: distribution([row[name]["ns"] for row in samples])
-            for name in CASES[case][1]
+            name: distribution([row[name]["ns"] for row in result["samples"]], limit_ns)
+            for name in names
         }
+    except ValueError as error:
+        result["failures"].append(str(error))
     return result
 
 
-def main():
+def build_settings():
+    return sorted(key for key in os.environ
+                  if key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER",
+                             "RUSTC_WORKSPACE_WRAPPER"}
+                  or key.startswith(("CARGO_BUILD_", "CARGO_PROFILE_", "CARGO_TARGET_")))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--biscuit-p95-us", type=int, help="optional local p95 limit in microseconds")
+    args = parser.parse_args(argv)
+    if args.biscuit_p95_us is not None and args.biscuit_p95_us <= 0:
+        parser.error("the p95 limit must be positive")
+    limit = args.biscuit_p95_us * 1000 if args.biscuit_p95_us else None
     sha = checkout()
     cpu = platform.processor()
     if sys.platform == "darwin":
@@ -149,13 +181,15 @@ def main():
         "commit": sha, "rustc": command("rustc", "--version"),
         "cargo": command("cargo", "--version"), "profile": "release",
         "platform": [platform.system(), platform.release(), platform.machine()],
-        "cpu": cpu, "logical_cpus": os.cpu_count(), "timeout_seconds": TIMEOUT,
+        "build_environment_names": build_settings(), "biscuit_p95_ns": limit,
+        "cpu": cpu or platform.machine() or "unknown", "logical_cpus": os.cpu_count(), "timeout_seconds": TIMEOUT,
     }
     with tempfile.TemporaryDirectory(prefix="gnap-workload-") as directory:
         binaries = build(directory)
-        runs = {case: batch(case, binary, 1) for case, binary in binaries.items()}
+        runs = {case: batch(case, binary, 1, limit if case == "file_profile" else None)
+                for case, binary in binaries.items()}
         for label, workers in [("repeat", 1), ("parallel", 2)]:
-            runs[label] = batch("file_profile", binaries["file_profile"], workers)
+            runs[label] = batch("file_profile", binaries["file_profile"], workers, limit)
     if checkout() != sha:
         raise ValueError("sources changed during the run")
     report["runs"] = runs
@@ -165,4 +199,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(f"Measurement failed: {error}")
