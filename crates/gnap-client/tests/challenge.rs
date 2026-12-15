@@ -206,3 +206,36 @@ fn debug_and_errors_hide_uris_and_opaque_references() {
         assert!(!diagnostics.contains(sensitive));
     }
 }
+
+#[test]
+fn padded_challenges_respect_the_published_limit_and_exact_uri() {
+    for octets in [8191, 8192, 8193] {
+        let field = format!(r#"GNAP as_uri="{AS}", referrer="{RS}""#);
+        let padded = format!("{field:<octets$}");
+        assert_eq!(padded.len(), octets);
+        let parsed = parse(&padded);
+        if octets <= 8192 {
+            let accepted = parsed.expect("challenge within 8192 bytes");
+            assert_eq!(accepted.grant_endpoint(), AS);
+            assert_eq!(accepted.referrer(), Some(RS));
+        } else {
+            assert!(
+                matches!(parsed, Err(ClientError::Parse(reason)) if reason == "invalid GNAP challenge from the RS")
+            );
+        }
+    }
+    let field = format!(r#"GNAP as_uri="{AS}", referrer="{RS}""#);
+    for (host, reason) in [
+        ("as.example", "unexpected grant endpoint in GNAP challenge"),
+        ("rs.example", "unexpected referrer in GNAP challenge"),
+    ] {
+        let changed = field.replace(host, &host.to_ascii_uppercase());
+        assert_ne!(changed, field);
+        let padded = format!("{changed:<8192}");
+        assert_eq!(padded.len(), 8192);
+        assert!(
+            matches!(parse(&padded), Err(ClientError::Parse(error)) if error == reason),
+            "{host}"
+        );
+    }
+}

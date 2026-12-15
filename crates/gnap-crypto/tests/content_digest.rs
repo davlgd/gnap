@@ -125,3 +125,30 @@ fn the_field_is_read_as_a_structured_dictionary() {
         verify_content_digest(REQUEST, &format!("sha-512=garbage, {REQUEST_SHA512}")).unwrap_err();
     assert!(matches!(e, DigestError::Malformed(_)), "{e:?}");
 }
+
+#[test]
+fn digest_round_trips_cover_binary_lengths_and_encoding() {
+    let mut matches = 0;
+    let mut mismatches = 0;
+    for seed in [0x35_u8, 0x67] {
+        let mut bytes = vec![];
+        for size in 0_u8..=64 {
+            for algorithm in [DigestAlgorithm::Sha256, DigestAlgorithm::Sha512] {
+                let field = content_digest(&bytes, algorithm);
+                verify_content_digest(&bytes, &field).unwrap();
+                matches += 1;
+                let mut changed = bytes.clone();
+                changed.push(seed);
+                assert_eq!(
+                    verify_content_digest(&changed, &field).unwrap_err(),
+                    DigestError::Mismatch {
+                        algorithm: algorithm.name()
+                    }
+                );
+                mismatches += 1;
+            }
+            bytes.push(seed.wrapping_mul(size).wrapping_add(1));
+        }
+    }
+    assert_eq!((matches, mismatches), (260, 260));
+}

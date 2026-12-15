@@ -84,6 +84,7 @@ fn deserialization_corpus() {
         }
     }
 
+    assert_eq!((accepted, rejected), (6, 8));
     println!(
         "\n  {accepted} accepted, {rejected} rejected, {} total",
         vectors.len()
@@ -107,4 +108,92 @@ fn cited_requirement_ids_are_well_formed() {
             );
         }
     }
+}
+
+#[test]
+fn extensions_round_trip_on_every_accepted_vector() {
+    let mut cases = 0;
+    for vector in load().into_iter().filter(|v| v.expect == "accept") {
+        let object = serde_json::json!({"text": "é/%2F", "flags": [true, null]});
+        for extension in [Value::Null, object] {
+            for depth in 0..=4 {
+                let mut input = vector.input.clone();
+                let mut value = extension.clone();
+                for _ in 0..depth {
+                    value = Value::Array(vec![value]);
+                }
+                input["example_extension"] = value;
+                let wire = serde_json::to_vec(&input).unwrap();
+                let result = match vector.kind.as_str() {
+                    "GrantRequest" => {
+                        serde_json::to_value(serde_json::from_slice::<GrantRequest>(&wire).unwrap())
+                    }
+                    "GrantResponse" => serde_json::to_value(
+                        serde_json::from_slice::<GrantResponse>(&wire).unwrap(),
+                    ),
+                    _ => panic!("missing round trip for {}", vector.kind),
+                };
+                assert_eq!(result.unwrap(), input, "{} at depth {depth}", vector.id);
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, 60);
+}
+
+#[test]
+fn request_decoding_rejects_duplicate_clients_and_misplaced_references() {
+    for (wire, reason) in [
+        (r#"{"client":"c","client":"d"}"#, "duplicate field `client`"),
+        (
+            r#"{"client":"c","interact_ref":"other"}"#,
+            "interact_ref belongs on a continuation request",
+        ),
+    ] {
+        let error = serde_json::from_str::<GrantRequest>(wire).expect_err("invalid request");
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn extension_arrays_include_the_request_object_in_the_decoder_depth() {
+    // Pin the behavior of the locked JSON decoder, including the outer object.
+    for depth in [125, 126, 127, 128] {
+        let wire = format!(
+            r#"{{"client":"c","example_extension":{}0{}}}"#,
+            "[".repeat(depth),
+            "]".repeat(depth)
+        );
+        let result = serde_json::from_str::<GrantRequest>(&wire);
+        if depth <= 126 {
+            let request = result.expect("extension at an accepted depth");
+            assert_eq!(serde_json::to_string(&request).unwrap(), wire);
+        } else {
+            let error = result.expect_err("container limit");
+            assert!(
+                error.to_string().contains("recursion limit exceeded"),
+                "depth {depth}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn duplicate_extension_handling_depends_on_the_message() {
+    use gnap_types::message::AsDiscovery;
+
+    // Decode raw JSON directly so an intermediate Value cannot collapse duplicates.
+    let grant = r#"{"client":"c","x":1,"x":2}"#;
+    let request = serde_json::from_str::<GrantRequest>(grant).unwrap();
+    assert_eq!(request.extra["x"], 2);
+
+    let single = r#"{"grant_request_endpoint":"https://as.example/gnap","x":1}"#;
+    let discovery = serde_json::from_str::<AsDiscovery>(single).unwrap();
+    assert_eq!(discovery.extra["x"], 1);
+    let duplicate = r#"{"grant_request_endpoint":"https://as.example/gnap","x":1,"x":2}"#;
+    let error = serde_json::from_str::<AsDiscovery>(duplicate).unwrap_err();
+    assert!(
+        error.to_string().contains("duplicate discovery field"),
+        "{error}"
+    );
 }
