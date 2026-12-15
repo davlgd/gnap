@@ -245,6 +245,7 @@ jobs:
           done
 
       - name: Exercise actual HTTP applications
+        timeout-minutes: 8
         shell: bash
         run: |
           PORT=18081 APP_ORIGIN=http://127.0.0.1:18081 apps/delegation-demo/target/debug/gnap-delegation-demo > "$RUNNER_TEMP/gnap-demo.log" 2>&1 &

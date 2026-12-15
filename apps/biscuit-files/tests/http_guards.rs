@@ -289,6 +289,10 @@ async fn outbound_reads_stop_at_the_configured_origin_and_response_limit() {
                 "/small" => vec![1u8; MAX_BODY - 1].into_response(),
                 "/exact" => vec![2u8; MAX_BODY].into_response(),
                 "/large" => vec![3u8; MAX_BODY + 1].into_response(),
+                "/slow" => {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    "late".into_response()
+                }
                 _ => axum::http::StatusCode::NOT_FOUND.into_response(),
             }
         }
@@ -308,12 +312,16 @@ async fn outbound_reads_stop_at_the_configured_origin_and_response_limit() {
         assert_eq!(get("small").unwrap().body, vec![1; MAX_BODY - 1]);
         assert_eq!(get("exact").unwrap().body, vec![2; MAX_BODY]);
         assert_eq!(get("large").unwrap_err(), "upstream response too large");
+        let started = std::time::Instant::now();
+        assert_eq!(get("slow").unwrap_err(), "upstream unavailable");
+        let elapsed = started.elapsed();
+        assert!((Duration::from_millis(1_800)..Duration::from_secs(4)).contains(&elapsed));
     })
     .await
     .unwrap();
     server.abort();
     assert_eq!(
         *log.lock().unwrap(),
-        ["/redirect", "/small", "/exact", "/large"]
+        ["/redirect", "/small", "/exact", "/large", "/slow"]
     );
 }
