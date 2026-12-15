@@ -643,3 +643,6 @@ fn value_rotation_requires_the_management_credential_of_that_sibling() {
 fn deletion_requires_the_management_credential_of_that_sibling() {
     check_management_pairs("DELETE");
 }
+
+#[path = "support/token_wire.rs"]
+mod token_wire;
