@@ -114,11 +114,12 @@ class OperationalReviewTests(unittest.TestCase):
     def test_build_overrides_are_refused_by_name_without_values(self):
         self.snapshot.side_effect = AssertionError("unexpected source copy with a build override")
         for key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER",
-                    "RUSTC_WORKSPACE_WRAPPER", "CARGO_INCREMENTAL", "CARGO_BUILD_TARGET",
+                    "RUSTC_WORKSPACE_WRAPPER", "CARGO_INCREMENTAL", "CARGO_BUILD_INCREMENTAL", "CARGO_BUILD_TARGET",
                     "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
                     "CARGO_BUILD_RUSTFLAGS", "CARGO_PROFILE_RELEASE_LTO", "CARGO_TARGET_FIXTURE_RUSTFLAGS",
                     "CARGO_TARGET_FIXTURE_RUNNER", "CARGO_TARGET_FIXTURE_LINKER"):
             with self.subTest(key=key), patch.dict(os.environ, {key: "private marker"}):
+                self.snapshot.reset_mock()
                 with self.assertRaisesRegex(ValueError, f"unset build override '{key}'") as raised:
                     review.collect("local")
                 self.assertNotIn("private marker", str(raised.exception))
