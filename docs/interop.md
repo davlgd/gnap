@@ -42,19 +42,21 @@ The Rust client needs a separate C.2 AS. Rust Files needs an independent AS for 
 
 ### Check an independent comparison offline
 
-Keep the local matrix intact. Use a separate [comparison](../tools/independent_peers.py) for one direction and one profile. A different language, a separate implementation or a fixture from another repository tells you nothing about who maintains the software. Review the upstream source and maintenance history first. A fork or a renamed project peer gives you no independent comparison.
+Keep the local matrix intact. Use a separate [comparison](../tools/independent_peers.py) for one direction and one profile. A different language, a separate implementation or a fixture from another repository tells you nothing about who maintains the software.
 
-Use the [synthetic example](../tools/tests/test_independent_peers.py) to try the workflow locally. The tests supply a fictional peer and a simulated matrix. They reject renamed project peers, ambiguous roles, unpinned adapters, reversed directions and missing local comparisons. They run without starting an adapter or contacting a service.
+The verifier rejects an independent peer that shares the project owner, the checkout revision or a known implementation name. It compares the final path component without regard to case. A renamed fork under another owner at a different revision can pass these checks. Review the source and its history to establish who maintains the implementation.
+
+Try the [synthetic example](../tools/tests/test_independent_peers.py) locally. The tests use a fictional peer and a simulated matrix. They reject ambiguous roles, unpinned adapters, changes to the agreed direction and missing local comparisons. They run without starting an adapter or contacting a service.
 
 ```bash
 python3 -B -m unittest tools.tests.test_independent_peers -v
 ```
 
-For an actual comparison, agree on the following JSON records before running the adapter. Keep the files outside the checkout.
+For an actual comparison, agree on the following JSON records before running the adapter. Keep the files outside the checkout. The local `gnap-peer/1` record identifies this project as `davlgd/gnap`. A comparison plan uses just the owner segment, `davlgd` for `github.com/davlgd/gnap`.
 
 1. Write a `gnap-peer-plan/1` with a `run` object and an `expected` map from case names to exact observations.
 2. In `run`, list the two roles in `direction` from sender to receiver. Use distinct lowercase ASCII names as keys in `roles`. Start with a letter and use only letters, digits and hyphens.
-3. Give each role its `implementation`, `owner`, lowercase `repository` (`host/owner/project`) and full Git `revision`. Use a [local role and implementation](../tools/peer_evidence.py) at the checkout revision for one end.
+3. Give each role its `implementation`, `owner`, lowercase `repository` (`host/owner/project`) and full Git `revision`. Set `owner` to the middle segment of `repository`. Use a [local role and implementation](../tools/peer_evidence.py) at the checkout revision for one end.
 4. Specify the agreed `profile`, an `environment` map of platform and tool versions, and `commands` as ordered argument lists. Include `os` and the full Git `adapter_revision` in the environment.
 5. For the `fixture`, set `kind` to `synthetic`. Record the file's `origin`, full Git `revision`, `license` and lowercase `sha256`. Keep the notice and redistribution terms with it.
 
