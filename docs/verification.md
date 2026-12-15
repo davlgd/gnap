@@ -81,9 +81,12 @@ Use `identity-node-client` in both commands to compare the [Node.js client](web-
 
 ## Minimum supported Rust version
 
+The [upgrade rehearsal](getting-started.md#rehearse-the-upgrade) checks the direct and facade APIs together, including the interaction start migration and the expected compiler errors.
+
 ```bash
 cargo +1.95.0 build --workspace --locked
 python3 -B tools/public_api.py
+python3 -B tools/check_upgrade.py
 python3 -B tools/check_consumers.py
 ```
 

@@ -119,12 +119,14 @@ Update the facade and every direct SDK requirement together. Check `cargo tree -
 
 For an incremental upgrade, repeat those steps at each minor release. The seven role features and `full` remain available. The [API comparison](releasing.md#changes-since-030) covers the additions. If you parse CLI reports, check the command and finding IDs. The C.2 command first appeared in 0.4.0.
 
-When moving from 0.3.0 through 0.6.0 to 0.7.0 or later, make these changes once. For a direct upgrade, apply them before switching. For an incremental upgrade, apply them at the 0.7.0 step.
+When moving from 0.3.0 through 0.6.0 to 0.7.0 or later, make these changes together with the version change. For an incremental upgrade, do this at the 0.7.0 step. Earlier versions lack `NameField` and reject the new detailed start.
 
 - Change a detailed `interact.start` entry such as `{"method":"custom"}` to `{"mode":"custom"}`. Keep string entries, proofs and finish methods as they are. In Rust the field of `StartMode::Detailed` is still named `method`.
 - To serialize or deserialize a custom name in `MethodOrObject<T>`, implement `gnap_types::polymorphic::NameField` on your type. Set `const FIELD: &'static str = "method";` to keep its old encoding. Wrap a foreign type locally. See the [compilable example](../compatibility/upgrade.rs).
 
-Coordinate the change with peers that read detailed starts. Back up stored requests, resolve any existing extension named `mode` with its owner and migrate only known start objects. Drain pending work or restart it under the new version. A binary rollback alone can't read the new objects. Preserve revocations and other decisions made since the backup when recovering state.
+Coordinate the switch with peers. A peer still on 0.6.0 or earlier can't read the new objects. If an extension already uses `mode`, agree on a new parameter name with its owner first.
+
+Drain pending work and stop the old version. Back up stored requests, migrate only known start objects and then start the new version. Rolling back the binary alone leaves it unable to read the new objects. Preserve revocations and other decisions made since the backup when recovering state.
 
 ### Rehearse the upgrade
 
@@ -135,7 +137,7 @@ python3 -B tools/check_upgrade.py
 cargo +1.95.0 run --locked -p gnap-conformance -- c1 --json
 ```
 
-The [runner](../tools/check_upgrade.py) builds seven separate consumer projects against 0.3.0 through 0.8.0 and the workspace. Each resolves dependencies afresh and runs with its own lockfile. It also checks for the expected compiler errors when you omit the trait or mix incompatible versions.
+The [runner](../tools/check_upgrade.py) runs seven consumers against 0.3.0 through 0.8.0 and the workspace. It checks that omitting the trait breaks both Serde calls on newer versions. An eighth project mixes the 0.8.0 facade with `gnap-types` 0.3.0 and must fail at the assignment. Each project resolves dependencies afresh and uses its own lockfile.
 
 Inspect `c1-deny-as-decision` and `c1-deny-client-decision` in the local CLI report. Both should pass. The server returns `user_denied` and the client retains neither access nor a continuation. This synthetic exercise uses volatile state. Test your own storage and recovery procedures separately.
 
