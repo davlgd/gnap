@@ -8,7 +8,16 @@
  gnap_conformance::cli::discover pub fn discover( transport: &impl HttpTransport, endpoint: &str, started: u64, ) -> Report
  gnap_conformance::cli::probe pub fn probe( transport: &impl HttpTransport, endpoint: &str, started: u64, ) -> Report
  gnap_conformance::discovery mod
-@@ -1725,17 +1726,22 @@
+@@ -761,6 +762,8 @@
+ gnap_core::grant::Grant pub const fn withhold_continuation(&mut self)
+ gnap_core::grant::Grant pub fn apply( &mut self, event: Event, now: u64, ) -> Result<State, TransitionError>
+ gnap_core::grant::Grant pub fn check_continuation(&self, now: u64) -> Result<(), TransitionError>
++gnap_core::grant::Grant pub fn checkpoint(&self) -> Option<Vec<u8>>
++gnap_core::grant::Grant pub fn from_checkpoint(bytes: &[u8]) -> Option<Self>
+ gnap_core::grant::Grant pub fn new() -> Self
+ gnap_core::grant::Grant pub fn offer_continuation(&mut self, now: u64, wait: Option<u64>)
+ gnap_core::grant::Grant pub struct Grant { /* private fields */ }
+@@ -1725,17 +1728,22 @@
  gnap_types::message::GrantResponse impl<'de> Deserialize<'de> for GrantResponse
  gnap_types::message::GrantResponse pub struct GrantResponse { pub continue: Option<Continue>, pub access_token: Option<AccessTokenResponse>, pub interact: Option<InteractResponse>, pub subject: Option<SubjectResponse>, pub instance_id: Option<String>, pub error: Option<GnapError>, pub extra: Map<String, Value>, }
  gnap_types::polymorphic mod

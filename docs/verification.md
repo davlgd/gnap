@@ -113,7 +113,7 @@ Use `identity-node-client` in both commands to compare the [Node.js client](web-
 
 ## Minimum supported Rust version
 
-The [upgrade rehearsal](getting-started.md#rehearse-the-upgrade) checks the direct and facade APIs together, including the interaction start migration and the expected compiler errors.
+Install Rust 1.95.0 through rustup. The [upgrade rehearsal](getting-started.md#rehearse-the-upgrade) checks the direct and facade APIs together, including the interaction start migration and the expected compiler errors.
 
 ```bash
 cargo +1.95.0 build --workspace --locked
@@ -121,9 +121,10 @@ python3 -B tools/public_api.py
 python3 -B tools/check_upgrade.py
 python3 -B tools/check_consumers.py
 python3 -B tools/check_contracts.py
+python3 -B tools/check_recovery.py
 ```
 
-The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk) and [external adapter tests](architecture.md#external-adapters) resolve dependencies afresh, then use those new lockfiles. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
+The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk), [external adapter tests](architecture.md#external-adapters) and [store recovery tests](architecture.md#store-recovery) resolve dependencies afresh, then use those new lockfiles. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
 
 ## Claims about the RFCs
 
