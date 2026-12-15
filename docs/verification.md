@@ -121,17 +121,17 @@ Review [who sees each value](operational-controls.md) for your profile. The Pyth
 
 Run the SDK and application suites above and below. Distinguish the address classifier in [gnap-net](../crates/gnap-net/src/lib.rs) from the caller that actually opens a connection. Confirm your deployment uses authenticated TLS, approved DNS and a trusted proxy. Use loopback exceptions only for explicit local fixtures.
 
-| Path | Recipient and limits | Local evidence |
+| Path | Recipient and configured limits | Related checks |
 | --- | --- | --- |
 | SDK client and RS | Operator transport, pinned issuer and exact endpoint | [Discovery](../crates/gnap-client/tests/discovery.rs) and [authorization](../crates/gnap-rs/tests/authorize.rs) |
 | Lab grant and callback | Configured AS and one browser session, ten seconds to response headers and per body read (configured only) | [Session trace](../apps/delegation-demo/src/trace_session_tests.rs) |
 | Push | Registered destination, one attempt, four seconds, 1,024 response bytes | [HTTP](../apps/delegation-demo/src/push_finish/transport.rs) and [TLS](../apps/delegation-demo/src/push_finish/https/tests.rs) |
-| Introspection | Configured AS, two seconds to response headers and per body read, 8,192 response bytes | [Local HTTP](../apps/delegation-demo/src/introspection_tests.rs) |
+| Introspection | Configured AS, two seconds to response headers and per body read (read limit configured only), 8,192 response bytes | [Local HTTP](../apps/delegation-demo/src/introspection_tests.rs) |
 | Biscuit | Fixed role origins, two seconds to response headers and per body read, 32 KiB bodies | [HTTP checks](../apps/biscuit-files/tests/http_guards.rs) |
 | CLI | Exact admitted calls, up to 608 scenario calls plus two cleanup calls | [Transport tests](../crates/gnap-conformance/src/net.rs) |
 | Workbench | Operator targets, one shared start per minute, four lifecycle runs | [Probes](../apps/conformance-web/src/probe.rs) and [lifecycle](../apps/conformance-web/src/lifecycle/tests.rs) |
 
-For the three blocking clients above, a response can keep a worker busy across multiple reads. Enforce an overall deadline in the deployment. The lab trace checks time in transit without reaching its ten-second timeout. The Biscuit loopback check delays headers, pauses a body read and accepts a longer stream with shorter pauses.
+For the three blocking clients above, a response can keep a worker busy across multiple reads. Enforce an overall deadline in the deployment. The lab trace checks time in transit without reaching its ten-second timeout. The introspection test delays only the response headers. It leaves the timeout during body reads untested. The Biscuit loopback check delays headers, pauses a body read and accepts a longer stream with shorter pauses.
 
 The lab checks a callback against an exact origin and session. The push fixture counts one attempt on a slow reply and distinguishes an untrusted certificate from a refused destination. The introspection and Biscuit adapters return the redirect status without following it. The Biscuit test counts requests and reads replies just below, at and above 32 KiB.
 
