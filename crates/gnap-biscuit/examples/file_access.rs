@@ -10,7 +10,7 @@ use gnap_crypto::{Ps256Signer, SignedRequest};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashSet},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -41,19 +41,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let seen_nonces = RefCell::new(HashSet::new());
     let nonce_memory = |nonce: &str, _: u64| seen_nonces.borrow_mut().insert(nonce.to_owned());
-    let revoked = RefCell::new(HashSet::<Vec<u8>>::new());
+    let mut revoked = HashSet::<Vec<u8>>::new();
     // This reservation set belongs to the one configured client key above.
     // A multi-key deployment must partition by trusted key identity, not kid.
     let mut central_nonces = HashSet::new();
-    let mut live = |ids: &[Vec<u8>], params: &gnap_crypto::ReceivedParams| {
-        if ids.iter().any(|id| revoked.borrow().contains(id))
-            || !central_nonces.insert(params.nonce.clone())
-        {
-            LiveDecision::Denied
-        } else {
-            LiveDecision::Allowed
-        }
-    };
     let mut clock = || {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -61,9 +52,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|time| time.as_secs())
     };
 
-    for (step, expected) in [
-        ("first-request", Ok(())),
-        ("after-revocation", Err(Error::Denied)),
+    for (step, expected, cause) in [
+        ("first-request", Ok(()), "allowed"),
+        ("after-revocation", Err(Error::Denied), "revoked"),
     ] {
         let http = sign_request(
             HttpRequest::new("GET", resource),
@@ -77,12 +68,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             headers: &http.headers,
             body: http.body.as_deref(),
         };
+        // A refusal before this callback would tell us nothing about retirement.
+        let mut decision = "unreached";
+        let mut live = |ids: &[Vec<u8>], params: &gnap_crypto::ReceivedParams| {
+            if ids.iter().any(|id| revoked.contains(id)) {
+                decision = "revoked";
+                LiveDecision::Denied
+            } else if central_nonces.insert(params.nonce.clone()) {
+                decision = "allowed";
+                LiveDecision::Allowed
+            } else {
+                decision = "duplicate";
+                LiveDecision::Denied
+            }
+        };
+        let start = Instant::now();
         let outcome = presented.authorize(&request, &context, &nonce_memory, &mut clock, &mut live);
-        assert_eq!(outcome, expected);
-        println!("{step}: {outcome:?}");
-        revoked
-            .borrow_mut()
-            .insert(parent.revocation_identifiers()[0].clone());
+        let ns = start.elapsed().as_nanos();
+        println!("{step} {outcome:?} {decision} {ns}");
+        assert_eq!((outcome, decision), (expected, cause), "{step}");
+        revoked.insert(parent.revocation_identifiers()[0].clone());
     }
     Ok(())
 }
