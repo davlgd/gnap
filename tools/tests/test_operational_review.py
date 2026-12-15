@@ -2,11 +2,12 @@
 
 import copy
 from contextlib import redirect_stderr
+import hashlib
 import io
 import json
 import tempfile
 import subprocess
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 import sys
 import unittest
@@ -42,6 +43,7 @@ EXPECTED = {
 
 class OperationalReviewTests(unittest.TestCase):
     def setUp(self):
+        self.snapshot = self.enterContext(patch.object(review, "snapshot"))
         observations = {}
         for label, (_, name) in EXPECTED.items():
             output = (f"running 1 test\ntest {name} ... ok\n\n"
@@ -120,7 +122,7 @@ class OperationalReviewTests(unittest.TestCase):
                 super().cleanup()
                 removed.append(not Path(self.name).exists())
 
-        with patch.object(review, "exits", signals), patch.object(review.tempfile, "TemporaryDirectory", InterruptedDirectory):
+        with patch.object(review, "exits", signals), patch.object(tempfile, "TemporaryDirectory", InterruptedDirectory):
             with patch.object(review, "CHECKS", {}), self.assertRaises(SystemExit) as raised:
                 review.collect("local")
         self.assertEqual(raised.exception.code, 143)
@@ -137,5 +139,92 @@ class OperationalReviewTests(unittest.TestCase):
         self.assertIn("--exact", execute.args[0])
         self.assertEqual(execute.kwargs["timeout"], review.TEST_SECONDS)
         with patch.object(review, "monotonic", side_effect=[0, review.REVIEW_SECONDS]):
-            with self.assertRaisesRegex(ValueError, "review deadline"):
+            with self.assertRaisesRegex(ValueError, "approval: review deadline reached before build"):
                 review.collect("local")
+
+        with patch.object(review, "monotonic", side_effect=[0, review.REVIEW_SECONDS - 10]):
+            with patch.object(review, "run_process", side_effect=subprocess.TimeoutExpired("cargo", 10)) as run:
+                with self.assertRaisesRegex(ValueError, "^approval: build review deadline$"):
+                    review.collect("local")
+            self.assertEqual(run.call_args.kwargs["timeout"], 10)
+
+    def test_collection_selects_one_serial_test_per_observation_from_the_copy(self):
+        jobs = []
+        for record in self.report["observations"].values():
+            jobs.extend([subprocess.CompletedProcess([], 0, ""),
+                         subprocess.CompletedProcess([], 0, record["stdout"])])
+        with patch.object(review, "run_process", side_effect=jobs) as run, redirect_stderr(io.StringIO()):
+            report = review.collect("local")
+        self.assertEqual(report, self.report)
+        review.verify(report, "local")
+        self.assertEqual(run.call_count, 24)
+        self.snapshot.assert_called_once()
+        revision, source = self.snapshot.call_args.args
+        self.assertEqual(revision, "local")
+        self.assertNotEqual(source, review.ROOT)
+        for i, (args, name) in enumerate(EXPECTED.values()):
+            build, test = run.call_args_list[2*i:2*i+2]
+            self.assertEqual(build.kwargs["cwd"], source)
+            self.assertEqual(test.kwargs["cwd"], source)
+            command = ["cargo", "test", "--locked", *args.split()]
+            self.assertEqual(build.args[0], [*command, "--no-run"])
+            self.assertEqual(test.args[0], [*command, "--", "--exact", "--format", "pretty",
+                                            "--test-threads=1", name])
+        self.assertFalse(source.exists())
+
+    def test_failed_output_names_the_selection(self):
+        jobs = [subprocess.CompletedProcess([], 0, text) for text in ("", "running 0 tests")]
+        with patch.object(review, "run_process", side_effect=jobs), redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, "approval: Unexpected"):
+                review.collect("local")
+
+    def test_cleanup_error_preserves_failed_operation(self):
+        class RemovalFailure(tempfile.TemporaryDirectory):
+            def cleanup(self):
+                super().cleanup()
+                raise OSError("fixture removal failure")
+
+        errors = io.StringIO()
+        with patch.object(tempfile, "TemporaryDirectory", RemovalFailure), redirect_stderr(errors):
+            with patch.object(review, "run_process", side_effect=subprocess.TimeoutExpired("cargo", 1)):
+                with self.assertRaisesRegex(ValueError, "approval: build timeout"):
+                    review.collect("local")
+            with patch.object(review, "CHECKS", {}), self.assertRaisesRegex(OSError, "fixture removal"):
+                review.collect("local")
+        self.assertIn("Could not remove review workspace", errors.getvalue())
+
+    def test_flush_fails_before_success_is_announced(self):
+        output = Mock()
+        output.flush.side_effect = OSError("full disk")
+        errors = io.StringIO()
+        with patch.object(review, "collect", return_value=self.report), patch.object(review, "install_exit_handlers"):
+            with patch.object(review, "checkout", return_value="local"), patch.object(sys, "stdout", output):
+                with redirect_stderr(errors):
+                    self.assertEqual(review.main([]), 1)
+        output.write.assert_called_once_with(review.ledger.canonical(self.report))
+        self.assertIn("Operational review failed: full disk", errors.getvalue())
+        self.assertNotIn("Verified", errors.getvalue())
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_snapshot_uses_checked_bytes_and_the_installed_driver(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work) / "original"
+            source = Path(work) / "snapshot"
+            driver = Path("apps/delegation-demo/tests/browser/node_modules/playwright-core")
+            (root / driver).mkdir(parents=True)
+            (root / driver / "index.js").write_bytes(b"fixture")
+            (root / "tracked").write_bytes(b"one")
+            (root / "untracked").write_bytes(b"extra")
+            digest = hashlib.sha1(b"blob 3\0one").hexdigest().encode()
+            tree = b"100644 blob " + digest + b"\ttracked\0"
+            with patch.object(review, "ROOT", root), patch.object(subprocess, "check_output", return_value=tree) as git:
+                review.snapshot("revision", source)
+                git.assert_called_once_with(
+                    ["git", "--no-replace-objects", "ls-tree", "-r", "-z", "revision"], cwd=root)
+                (root / "tracked").write_bytes(b"two")
+                self.assertEqual((source / "tracked").read_bytes(), b"one")
+                self.assertFalse((source / "untracked").exists())
+                self.assertEqual((source / driver / "index.js").read_bytes(), b"fixture")
+                with self.assertRaisesRegex(ValueError, "differs from revision"):
+                    review.snapshot("revision", Path(work) / "second")

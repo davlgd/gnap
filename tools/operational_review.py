@@ -6,14 +6,14 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
+import shutil
 from time import monotonic
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import conformance_ledger as ledger
-from tools.peer_evidence import checkout, exits, install_exit_handlers, run_process, unique_fields
-from tools.normative_review import diagnostics
+from tools.peer_evidence import checked_files, checkout, exits, install_exit_handlers, run_process, unique_fields
+from tools.normative_review import diagnostics, workspace
 from tools.sdk_evidence import check_output
 
 BUILD_SECONDS = 900
@@ -54,17 +54,36 @@ def verify(report, revision):
         result = records[label]
         ledger.require(isinstance(result, dict) and isinstance(result.get("stdout"), str),
                        f"invalid output for {label}")
-        try:
-            check_output([test], result)
-        except ledger.LedgerError as error:
-            raise ledger.LedgerError(f"{label}: {error}") from error
+        check_observation(label, test, result)
 
 
-def cargo(label, phase, command, env, deadline, limit):
+def check_observation(label, test, result):
+    try:
+        check_output([test], result)
+    except ledger.LedgerError as error:
+        raise ledger.LedgerError(f"{label}: {error}") from error
+
+
+def snapshot(revision, source):
+    tree = subprocess.check_output(
+        ["git", "--no-replace-objects", "ls-tree", "-r", "-z", revision], cwd=ROOT,
+    )
+    for relative, data, mode in checked_files(ROOT, tree):
+        path = ledger.local_path(source, relative)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        if mode == b"100755":
+            path.chmod(0o755)
+    # This installed dependency belongs to the host, like Chromium itself.
+    driver = Path("apps/delegation-demo/tests/browser/node_modules/playwright-core")
+    shutil.copytree(ROOT / driver, source / driver)
+
+
+def cargo(label, phase, command, source, env, deadline, limit):
     remaining = deadline - monotonic()
     ledger.require(remaining > 0, f"{label}: review deadline reached before {phase}")
     try:
-        job = run_process(command, cwd=ROOT, env=env, encoding="utf-8", timeout=min(limit, remaining))
+        job = run_process(command, cwd=source, env=env, encoding="utf-8", timeout=min(limit, remaining))
     except subprocess.TimeoutExpired as error:
         if error.stdout:
             print(error.stdout.decode("utf-8", errors="replace"), file=sys.stderr)
@@ -78,18 +97,21 @@ def cargo(label, phase, command, env, deadline, limit):
 def collect(revision):
     observations = {}
     deadline = monotonic() + REVIEW_SECONDS
-    with exits.defer(True), tempfile.TemporaryDirectory(prefix="gnap-review-") as directory:
+    with exits.defer(True), workspace() as directory:
+        source = Path(directory) / "source"
+        snapshot(revision, source)
         env = {**os.environ, "CARGO_TARGET_DIR": directory, "CARGO_BUILD_BUILD_DIR": directory,
                "TMPDIR": directory, "TEMP": directory, "TMP": directory}
         for label, (args, test) in CHECKS.items():
             print(f"Checking {label}", file=sys.stderr)
             command = ["cargo", "test", "--locked", *args.split()]
-            cargo(label, "build", [*command, "--no-run"], env, deadline, BUILD_SECONDS)
-            job = cargo(label, "test", [*command, "--", "--exact", "--format", "pretty", test],
-                        env, deadline, TEST_SECONDS)
+            cargo(label, "build", [*command, "--no-run"], source, env, deadline, BUILD_SECONDS)
+            job = cargo(label, "test",
+                        [*command, "--", "--exact", "--format", "pretty", "--test-threads=1", test],
+                        source, env, deadline, TEST_SECONDS)
             result = {"exit": job.returncode, "stdout": job.stdout}
             with diagnostics(job):
-                check_output([test], result)
+                check_observation(label, test, result)
             observations[label] = result
     return {"revision": revision, "observations": observations}
 
@@ -114,6 +136,7 @@ def main(argv=None):
         ledger.require(checkout() == revision, "sources changed during the review")
         if not args.verify:
             sys.stdout.write(ledger.canonical(report))
+            sys.stdout.flush()
         caveat = " Execution was not authenticated or replayed." if args.verify else ""
         print(f"Verified {len(CHECKS)} observations on {revision}.{caveat}", file=sys.stderr)
         return 0
