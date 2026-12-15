@@ -41,6 +41,7 @@ jobs:
         # The three applications are separate workspaces, which --all doesn't reach
         run: |
           cargo fmt --all --check
+          rustfmt --edition 2024 --check compatibility/wire.rs
           for app in delegation-demo conformance-web biscuit-files; do
             cargo fmt --manifest-path "apps/$app/Cargo.toml" --check
           done
@@ -185,6 +186,8 @@ jobs:
         run: python3 -B tools/public_api.py
       - name: Compile fresh consumers across the facade feature combinations
         run: python3 -B tools/check_consumers.py
+      - name: Exercise wire formats and adapters outside the SDK workspace
+        run: python3 -B tools/check_contracts.py
 
   ecosystem:
     name: Real application consumers
