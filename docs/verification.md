@@ -367,7 +367,7 @@ for app in delegation-demo conformance-web biscuit-files; do
 done
 ```
 
-On 2026-12-15, local `cargo deny check` runs passed the advisory, license, source and ban policies in all four workspaces at [7eb7f3a](https://github.com/davlgd/gnap/commit/7eb7f3a1c96767e6cda25c10674f6ade69d306a5).
+On 2026-12-15, local `cargo deny check` runs passed the advisory, license, source and ban policies for all four [lockfiles at 7eb7f3a](https://github.com/davlgd/gnap/commit/7eb7f3a1c96767e6cda25c10674f6ade69d306a5). Each run used [RustSec revision e6a4960](https://github.com/RustSec/advisory-db/commit/e6a4960f44887d97ef7978baf51dbfcb12c89ef2).
 
 The earlier Cargo audit result covers the [lockfiles from 2026-12-12](https://github.com/davlgd/gnap/commit/b7b280f3cfbb40c60bc53ce499d8bc3e806c21f0). It reported no vulnerabilities or warnings with the [RustSec database revision used that day](https://github.com/RustSec/advisory-db/commit/9af89d8dc6de67777f9d58b78106c8add835ea2b).
 
