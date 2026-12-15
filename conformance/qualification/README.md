@@ -6,7 +6,7 @@ Start with the [review by role](../review/README.md). Find the occurrence and ro
 
 `full` means the cited assertion covers that criterion under the stated conditions. `partial` identifies the part it checks and the part still open. `missing` means the review gives no evidence for that criterion. A link to a Rust test alone establishes none of these outcomes.
 
-For example, find `rfc9635:section-3.3.4-5:bcp14-1` for the client. The [Chromium journey](../../apps/delegation-demo/tests/browser/secondary-device.mjs) compares the displayed address with the returned URI. It opens that address in another browser context. Both modes use the same address in this deployment.
+For example, find `rfc9635:section-3.3.4-5:bcp14-1` for the client. The [Chromium journey](../../apps/delegation-demo/tests/browser/secondary-device.mjs) opens the displayed address in another browser context. The server returns the same address the client already knows. A client that always displayed its own address would also pass, so the acceptance evidence is partial.
 
 The [application test](../../apps/delegation-demo/tests/ui/requested_rights.test.mjs) distinguishes the two sources in a simulated DOM. The client displays its own `/code` address for `user_code` and the server’s `/entry` address for `user_code_uri`.
 
