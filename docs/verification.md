@@ -67,7 +67,7 @@ For `gnap-conformance/1`, read the tool and version, command, target, start time
 
 Any failed finding gives exit 1. Otherwise an inconclusive finding or zero passes gives 2. Other reports give 0. Skipped and inapplicable findings don't count as passes. Usage or output errors can also give 2 without a usable report. Require evidence for the specific operation before accepting a successful exit.
 
-The [Appendix C consumer](../tools/normative_profiles.py) pins the complete ID, reference and detail mappings for these profiles. The 0.3.0 C.1 report has the same 36 IDs as 0.8.0, but its approval check predates the AS store comparison. Never relabel that observation as current evidence. The repository's ledger, normative review, peer matrix and operational reports have their own verifiers and revision rules. They are internal tools outside the CLI schema.
+The [Appendix C consumer](../tools/normative_profiles.py) pins the IDs, references and details for these profiles. C.1 in 0.3.0 has the same 36 IDs as 0.8.0, but its approval check predates the AS store comparison. Keep that evidence historical. The ledger, normative review, peer matrix and operational reports use internal schemas and separate verifiers.
 
 ### Secondary Device in memory
 
