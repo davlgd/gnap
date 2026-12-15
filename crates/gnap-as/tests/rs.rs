@@ -1095,3 +1095,52 @@ fn mixed_rights_preserve_exact_types_and_references_and_reject_expansion() {
     inactive(inspect("reports", &reports, &mixed_access()));
     check_active();
 }
+
+#[test]
+fn sample_grant_and_introspection() {
+    let server = server();
+    let policy = RsPolicy::new();
+    let nonces = MemoryStorage::new();
+    let api = server
+        .resource_server_api(&RsKeys, &policy, &nonces, ENDPOINT)
+        .unwrap();
+    let body =
+        json!({"client":{"key": public(client())}, "access_token":{"access":["read","private"]}});
+    let grant = sign_request(
+        HttpRequest::new("POST", GRANT).json_body(serde_json::to_vec(&body).unwrap()),
+        client(),
+        None,
+        1_000,
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let response = server.handle(&grant, 1_000);
+    let issuance = started.elapsed().as_nanos();
+    assert_eq!(response.status, 200);
+    let wire: Value = serde_json::from_slice(&response.body).unwrap();
+    let check = query(
+        wire["access_token"]["value"].as_str().unwrap(),
+        resource_server(),
+        1_005,
+    );
+    let started = std::time::Instant::now();
+    let result = api.handle(&check, 1_005);
+    let lookup = started.elapsed().as_nanos();
+    assert_eq!(result.status, 200);
+    let answer: Value = serde_json::from_slice(&result.body).unwrap();
+    assert_eq!(answer["active"], true);
+    assert_eq!(answer["access"], json!(["read"]));
+    println!("sample grant {} {issuance}", input_size(&grant));
+    println!("sample introspection {} {lookup}", input_size(&check));
+}
+
+fn input_size(request: &HttpRequest) -> usize {
+    request.method.len()
+        + request.url.len()
+        + request.body.as_ref().map_or(0, Vec::len)
+        + request
+            .headers
+            .iter()
+            .map(|(name, value)| name.len() + value.len())
+            .sum::<usize>()
+}

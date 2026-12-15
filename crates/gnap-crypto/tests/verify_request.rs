@@ -622,3 +622,31 @@ fn mandatory_parameters_are_checked_before_the_additional_policy() {
         .is_err()
     );
 }
+
+#[test]
+fn sample_proof() {
+    let (headers, body) = conformant();
+    let seen = memory();
+    let remember = |nonce: &str, _: u64| seen.borrow_mut().insert(nonce.to_owned());
+    let verifier = signer().verifier();
+    let request = SignedRequest {
+        method: "POST",
+        target_uri: URL,
+        headers: &headers,
+        body: Some(&body),
+    };
+    let bytes = request.method.len()
+        + URL.len()
+        + body.len()
+        + headers
+            .iter()
+            .map(|(name, value)| name.len() + value.len())
+            .sum::<usize>();
+    let expected = expectations();
+    let start = std::time::Instant::now();
+    let result = verify_request(&request, &verifier, &expected, &remember);
+    let elapsed = start.elapsed().as_nanos();
+    assert_eq!(result.unwrap().label, "sig1");
+    assert_eq!(seen.borrow().len(), 1);
+    println!("sample proof {bytes} {elapsed}");
+}

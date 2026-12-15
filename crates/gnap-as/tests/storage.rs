@@ -737,3 +737,56 @@ fn a_constructed_token_record_is_stored_and_read_back() {
 mod volatile;
 #[cfg(test)]
 type ContractStore = MemoryStorage;
+
+#[test]
+fn sample_cleanup() {
+    let store = MemoryStorage::new();
+    let mut now = 1_000;
+    let mut cycles = Vec::new();
+    for _ in 0..8 {
+        let mut ids = Vec::new();
+        for index in 0..64 {
+            let value = index.to_string();
+            let snapshot = store.create(populated(&value)).unwrap();
+            assert!(store.remember_nonce(&value, now));
+            ids.push(snapshot.id);
+        }
+        let created = store.len().unwrap();
+        assert_eq!(created, 64);
+        let initial = store.remembered_nonces().unwrap();
+        assert_eq!(initial, 64);
+        for (index, id) in ids.into_iter().enumerate() {
+            let saved = store.lookup(GrantSelector::Id(id)).unwrap().unwrap();
+            let alias = store
+                .lookup(GrantSelector::AccessToken(&format!("value-{index}")))
+                .unwrap()
+                .unwrap();
+            assert_eq!(alias.id, id);
+            store.remove(id, saved.revision).unwrap();
+            assert!(store.lookup(GrantSelector::Id(id)).unwrap().is_none());
+            assert!(
+                store
+                    .lookup(GrantSelector::AccessToken(&format!("value-{index}")))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let remaining = store.len().unwrap();
+        assert_eq!(remaining, 0);
+        let end = now + 2 * gnap_as::MAX_CLOCK_SKEW;
+        assert!(store.remember_nonce("edge", end));
+        let edge = store.remembered_nonces().unwrap();
+        assert_eq!(edge, 65);
+        assert!(store.remember_nonce("later", end + 1));
+        let later = store.remembered_nonces().unwrap();
+        assert_eq!(later, 2);
+        cycles.push((created, remaining, initial, edge, later));
+        // Let even the final two reservations age out before the next batch.
+        now = end + 2 + 2 * gnap_as::MAX_CLOCK_SKEW;
+    }
+    let (created, remaining, initial, edge, later) = cycles.last().unwrap();
+    println!(
+        "cleanup {} {created} {remaining} {initial} {edge} {later}",
+        cycles.len()
+    );
+}

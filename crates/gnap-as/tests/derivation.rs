@@ -1139,3 +1139,48 @@ fn repeated_flags_in_a_downstream_request_have_their_own_error() {
     assert!(decoded.access_token.is_none());
     assert!(!String::from_utf8_lossy(&response.body).contains(parent.value.as_str()));
 }
+
+#[test]
+fn sample_downstream() {
+    let server = server();
+    let parent = issue(&server).access_token.unwrap().tokens.remove(0);
+    let nonces = MemoryStorage::new();
+    let grant = signed(&body(&parent), rs1(), 1_000);
+    let start = std::time::Instant::now();
+    let response =
+        server.handle_grant_with_derivation(&grant, &RsKeys, &Mapping, &nonces, &|| 1_000);
+    let elapsed = start.elapsed().as_nanos();
+    let child = token(&response);
+    assert_eq!(child.access, Some(vec![right("metadata")]));
+    let url = "https://as.example/introspect";
+    let api = server
+        .resource_server_api(&RsKeys, &Disclosure, &nonces, url)
+        .unwrap();
+    let message = json!({"resource_server":"rs2","access_token":child.value,"proof":"httpsig","access":["metadata"]});
+    let check = sign_request(
+        HttpRequest::new("POST", url).json_body(serde_json::to_vec(&message).unwrap()),
+        rs1(),
+        None,
+        1_000,
+    )
+    .unwrap();
+    let start = std::time::Instant::now();
+    let response = api.handle(&check, 1_000);
+    let lookup = start.elapsed().as_nanos();
+    assert_eq!(response.status, 200);
+    let reply: Value = serde_json::from_slice(&response.body).unwrap();
+    assert_eq!(reply["active"], true);
+    assert_eq!(reply["key"], serde_json::to_value(public(rs1())).unwrap());
+    println!("sample derivation {} {elapsed}", input_size(&grant));
+    println!("sample downstream {} {lookup}", input_size(&check));
+}
+fn input_size(request: &HttpRequest) -> usize {
+    request.method.len()
+        + request.url.len()
+        + request.body.as_ref().map_or(0, Vec::len)
+        + request
+            .headers
+            .iter()
+            .map(|(name, value)| name.len() + value.len())
+            .sum::<usize>()
+}

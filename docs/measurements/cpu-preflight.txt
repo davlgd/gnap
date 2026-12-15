@@ -1,0 +1,2 @@
+sysctl: sysctl fmt -1 1024 1: Operation not permitted
+subprocess.CalledProcessError: Command ('sysctl', '-n', 'machdep.cpu.brand_string') returned non-zero exit status 1.

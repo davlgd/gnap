@@ -4327,3 +4327,35 @@ fn repeated_flags_on_a_pending_patch_replace_the_continuation() {
         assert_eq!(as_.handle(&poll, 1020).status, 200);
     }
 }
+
+#[test]
+fn sample_callback() {
+    let server = server();
+    let transport = Direct::wrapping(&server);
+    let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
+    let mut client = Session::new(&transport, &signer, GRANT);
+    let step = client.start(&request(), 1_000).unwrap();
+    let location = step
+        .response()
+        .interact
+        .as_ref()
+        .unwrap()
+        .redirect
+        .as_ref()
+        .unwrap();
+    let handle = location.rsplit('/').next().unwrap();
+    let Finish::Redirect { uri } = server.complete_interaction(handle, 1_005).unwrap() else {
+        panic!("redirect")
+    };
+    let start = std::time::Instant::now();
+    let result = client.accept_redirect(&uri, 1_005);
+    let elapsed = start.elapsed().as_nanos();
+    result.unwrap();
+    transport.now.set(1_010);
+    assert!(matches!(
+        client.continue_grant(1_010),
+        Ok(Step::Approved(_))
+    ));
+    assert_eq!(server.storage().len().unwrap(), 0);
+    println!("sample callback {} {elapsed}", uri.len());
+}
