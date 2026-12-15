@@ -74,10 +74,16 @@ async function exercise(page) {
   check(isDeepStrictEqual(report, exported), 'download contents');
   const results = await page.locator('#results').innerText();
   check(results.includes('Source: import'), 'rendered result');
+  check(await page.locator('#report > *').count() === report.checks.length, 'rendered rows');
+  check(await page.locator('#tally > *').count() > 0, 'rendered tally');
   inspect(results, 'rendered result');
   await browserState(page, false);
   await page.locator('#clear').click();
   check(await page.locator('#download').isDisabled(), 'cleared report');
+  check(await page.locator('#summary').textContent() === '', 'cleared summary');
+  check(await page.locator('#report > *, #tally > *').count() === 0, 'cleared rows and tally');
+  check(await page.locator('#report-empty').isVisible(), 'empty report prompt');
+  check(await page.locator('#filters').isHidden(), 'cleared filters');
   await browserState(page, true);
 
   stage = 'checking rejected import';
