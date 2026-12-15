@@ -214,6 +214,47 @@ fn unavailable_code_index_does_not_look_like_absence_or_publish_an_offer() {
 }
 
 #[test]
+fn polling_rotates_the_continuation_without_extending_the_standalone_code() {
+    let mut f = fixture();
+    f.server = f.server.with_user_code_uri(ENTRY).unwrap();
+    let signer = Ps256Signer::from_pkcs1_pem(KEY, "client").unwrap();
+    let direct = Direct {
+        server: &f.server,
+        now: Cell::new(1_000),
+    };
+    let mut client = Session::new(&direct, &signer, ENDPOINT);
+    let start = client.start(&request(&["user_code"], None), 1_000).unwrap();
+    let offer = start.response().interact.as_ref().unwrap();
+    assert!(offer.user_code_uri.is_none());
+    assert_eq!(offer.expires_in, Some(600));
+    let code = offer.user_code.as_deref().unwrap();
+    let before = f.storage.lookup_user_code(code).unwrap().unwrap();
+
+    direct.now.set(1_500);
+    let poll = client.continue_grant(1_500).unwrap();
+    assert!(matches!(poll, Step::Pending(_)));
+    let renewed = poll.response().r#continue.as_ref().unwrap();
+    let original = start.response().r#continue.as_ref().unwrap();
+    assert_ne!(renewed.access_token.value, original.access_token.value);
+    let after = f.storage.lookup_user_code(code).unwrap().unwrap();
+    assert_eq!(after.id, before.id);
+    assert_eq!(
+        after.aggregate.record.continuation_token.as_deref(),
+        Some(renewed.access_token.value.as_str())
+    );
+
+    let handle = f.server.resolve_user_code(code, 1_599).unwrap();
+    assert_eq!(
+        f.server.resolve_user_code(code, 1_600),
+        Err(InteractionError::Expired)
+    );
+    assert!(matches!(
+        f.server.complete_interaction(&handle, 1_600),
+        Err(InteractionError::Expired)
+    ));
+}
+
+#[test]
 fn optional_index_forwarders_invariants_and_revocation_match_the_aggregate() {
     fn lookup<S: UserCodeStore>(store: S, code: &str) -> GrantSnapshot {
         store.lookup_user_code(code).unwrap().unwrap()
