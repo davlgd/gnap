@@ -1,8 +1,11 @@
 """Refuse superficially successful or contradictory CLI captures."""
 
 import json
+from pathlib import Path
+import sys
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import check_cli as cli
 
 
@@ -103,3 +106,7 @@ class CliContract(unittest.TestCase):
             report["summary"][removed["outcome"]] -= 1
             with self.subTest(command=command), self.assertRaisesRegex(cli.LedgerError, "observations"):
                 self.network(report, status)
+
+
+if __name__ == "__main__":
+    unittest.main()
