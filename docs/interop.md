@@ -62,11 +62,11 @@ For an actual comparison, agree on the following JSON records before running the
 
 Use full, nonzero Git object IDs with 40 or 64 lowercase hexadecimal digits for all revisions. Review the plan separately and retain its exact SHA-256 digest in a trusted review record. Use that digest for verification. A digest supplied by the adapter would allow the adapter to choose its own criteria.
 
-Check out the reviewed sources. Run the agreed adapter locally over pipes with the synthetic file and ephemeral keys. For C.1, follow the [pipe contract below](#connect-a-separate-c1-authorization-server). Have the adapter write a `gnap-peer-comparison/1` with the `plan_sha256`, the actual `run` details and an `outcomes` map keyed by case. Record observations independently of the expected values.
+Check out the reviewed sources. Run the agreed adapter locally over pipes with the synthetic file and ephemeral keys. For C.1, follow the [pipe contract below](#connect-a-separate-c1-authorization-server). Have the adapter write a `gnap-peer-comparison/1` with the lowercase `plan_sha256`, the actual `run` details and an `outcomes` map keyed by case. Record observations independently of the expected values.
 
 Give each case a `status` of `observed` for an exact match or `mismatched` for a different result. Put the measured string in `actual`. Use `missing` for absent evidence, `unavailable` for a runner you couldn't use and `unsupported` for an excluded capability. Those three take a null `actual`. Set `difference` to null for matches and explain every other status. An omitted case counts as missing.
 
-Run the local matrix above on the same checkout. With its report in `$report` and the approved digest in `$pin`, check the comparison from the repository root.
+Run the local matrix above on the same checkout. To verify its report, use the same OS, architecture and versions of Python, Node.js, Rust, Cargo and OpenSSL. With the report in `$report` and the approved digest in `$pin`, check the comparison from the repository root. The `--sha256` option accepts uppercase or lowercase hexadecimal digits.
 
 ```bash
 python3 -B tools/independent_peers.py --matrix "$report" --sha256 "$pin" \
