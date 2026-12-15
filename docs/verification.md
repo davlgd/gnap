@@ -125,6 +125,7 @@ Run `cargo test --workspace --locked` for the SDK and the [application suites](#
 | --- | --- |
 | [Grant JSON](../crates/gnap-types/tests/vectors.rs) | 14 vectors, six accepted and eight refused. For each accepted input, round-trip null and object extensions inside zero to four array layers. Compare all 60 results with the input. |
 | Grant request decoder | Refuse a duplicate client and a misplaced continuation field. Round-trip 125 and 126 nested extension arrays inside the request object. Check the recursion error at 127 and 128 arrays. |
+| Repeated extension names | Decode raw JSON directly. A grant request keeps the last value of a repeated extension. AS discovery rejects the duplicate. Send each name only once. |
 | [Challenge](../crates/gnap-client/tests/challenge.rs) and [discovery](../crates/gnap-client/tests/discovery.rs) | Six size cases at 8,191, 8,192 and 8,193 bytes. Check metadata and one OPTIONS call per discovery case. At 8,192 bytes also reject a change of host case in either URI for the expected reason. Also exercise ambiguous fields and destinations. |
 | [JWK import](../crates/gnap-crypto/tests/key_types.rs) | Nine cases around 1,024 bytes for the key ID and an operation, and 32 entries for the operation list. Count UTF-8 bytes. |
 | [Content digest](../crates/gnap-crypto/tests/content_digest.rs) | Seeds 0x35 and 0x67, lengths zero through 64 and two algorithms. Check 260 matches and 260 changed bodies alongside malformed Base64 and published vectors. |
