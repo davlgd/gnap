@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+The [operational guide](docs/operational-controls.md) maps data, retention and deployment checks to each role. The [verification guide](docs/verification.md#operational-checks) covers input limits, competing grant decisions, deadlines, lost acknowledgements and recovery with a fresh session.
+
+Run the [local workloads](docs/verification.md#local-workloads) to measure SDK operations and compare Biscuit decisions under different loads. The examples still use volatile storage. The public SDK API is unchanged.
+
 ## 0.7.0
 
 The [review by role](conformance/review/README.md) connects 611 normative occurrences in RFC 9635 and RFC 9767 with role decisions, acceptance procedures and controls. The local replay checks 165 SDK tests and both Appendix C scenarios. The [registry check](docs/verification.md#iana-registries) compares all 110 vendored records with the RFCs before generating Rust.

@@ -1,6 +1,6 @@
 [package]
 name = "gnap-registry"
-version = "0.7.0"
+version = "0.8.0"
 description = "IANA registries for the GNAP protocol (RFC 9635, RFC 9767), generated from the official CSV files"
 keywords = ["gnap", "rfc9635", "iana", "oauth", "authorization"]
 categories = ["authentication", "data-structures"]
