@@ -50,3 +50,16 @@ class MeasurementTests(unittest.TestCase):
             result = measure.batch("verify_request", "test", 1)
         self.assertEqual(result["failures"], ["process timeout"])
         self.assertNotIn("latency_ns", result)
+
+    def test_missing_and_contradictory_observations(self):
+        for case, valid, extra in [
+            ("storage", "cleanup 8 64 0 64 65 2", "cleanup 8 64 1 64 65 2"),
+            ("file_profile", "token 2 1080", "token 3 1080"),
+        ]:
+            base = f"test {measure.CASES[case][0]} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n"
+            if case == "file_profile":
+                base += "sample biscuit 1966 10\n"
+            self.assertTrue(measure.parse(case, base + valid))
+            for suffix in ("", extra, valid + "\n" + extra):
+                with self.assertRaises(ValueError):
+                    measure.parse(case, base + suffix)

@@ -9,8 +9,11 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools.peer_evidence import checkout
 # Each harness must report exactly the named observations after checking the result.
 CASES = {
     "verify_request": ("sample_proof", ("proof",)),
@@ -26,31 +29,30 @@ SAMPLES = 30
 TIMEOUT = 15
 
 
-def command(*args):
-    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
+def command(*args, env=None):
+    return subprocess.check_output(args, cwd=ROOT, env=env, text=True).strip()
 
 
-def revision():
-    if command("git", "status", "--porcelain", "--untracked-files=no") or command(
-        "git", "ls-files", "--others", "--exclude-standard", "--", "crates", "tools", ".cargo"
-    ):
-        raise ValueError("commit source changes before measurement")
-    return command("git", "rev-parse", "HEAD")
-
-
-def build():
+def build(directory):
+    env = {**os.environ, "CARGO_TARGET_DIR": directory, "CARGO_BUILD_BUILD_DIR": directory}
     args = ["cargo", "test", "--release", "--locked", "--no-run", "--message-format=json"]
     for package in ("gnap-rs", "gnap-as", "gnap-biscuit", "gnap-crypto"):
         args.extend(["-p", package])
     for name in CASES:
         args.extend(["--test", name])
     binaries = {}
-    for line in command(*args).splitlines():
+    for line in command(*args, env=env).splitlines():
         item = json.loads(line)
         if item["reason"] != "compiler-artifact" or not item.get("executable"):
             continue
         name = item["target"]["name"]
         if item["target"]["kind"] == ["test"] and name in CASES:
+            package = {"authorize": "rs", "file_profile": "biscuit", "verify_request": "crypto"}.get(name, "as")
+            expected = ROOT / "crates" / f"gnap-{package}" / "tests" / f"{name}.rs"
+            if (Path(item["target"]["src_path"]) != expected
+                    or not Path(item["executable"]).resolve().is_relative_to(Path(directory).resolve())
+                    or item["profile"]["opt_level"] != "3" or not item["profile"]["test"]):
+                raise ValueError(f"unexpected test artifact for {name}")
             if name in binaries:
                 raise ValueError(f"duplicate test binary for {name}")
             binaries[name] = item["executable"]
@@ -62,9 +64,10 @@ def build():
 def parse(case, output):
     test, names = CASES[case]
     lines = output.splitlines()
-    if lines.count(f"test {test} ... ok") != 1 or not re.search(
-        r"^test result: ok\. 1 passed; 0 failed; 0 ignored;", output, re.MULTILINE
-    ):
+    tests = [line for line in lines if line.startswith("test ") and not line.startswith("test result:")]
+    summaries = [line for line in lines if line.startswith("test result:")]
+    if (tests != [f"test {test} ... ok"] or len(summaries) != 1
+            or not summaries[0].startswith("test result: ok. 1 passed; 0 failed; 0 ignored;")):
         raise ValueError("test was not executed exactly once")
     rows = [line.split() for line in lines if line.startswith("sample ")]
     if any(len(row) != 4 for row in rows) or tuple(row[1] for row in rows) != names:
@@ -74,15 +77,19 @@ def parse(case, output):
         if min(int(size), int(elapsed)) <= 0:
             raise ValueError("invalid input size or duration")
         result[name] = {"bytes": int(size), "ns": int(elapsed)}
-    if case == "storage":
-        if lines.count("cleanup 64 0 64 65 2") != 1:
-            raise ValueError("missing cleanup observation")
-        result["cleanup"] = {"grants": [64, 0], "nonces": [64, 65, 2]}
-    if case == "file_profile":
-        token = re.findall(r"^token 2 ([1-9][0-9]*)$", output, re.MULTILINE)
-        if len(token) != 1:
-            raise ValueError("missing token size")
-        result["biscuit"].update(blocks=2, decoded_bytes=int(token[0]))
+    cleanup = [line for line in lines if line.startswith("cleanup ")]
+    tokens = [line for line in lines if line.startswith("token ")]
+    if cleanup != (["cleanup 8 64 0 64 65 2"] if case == "storage" else []):
+        raise ValueError("unexpected cleanup observation")
+    if cleanup:
+        result["cleanup"] = {"cycles": 8, "grants": [64, 0], "nonces": [64, 65, 2]}
+    if len(tokens) != int(case == "file_profile"):
+        raise ValueError("unexpected token count")
+    if tokens:
+        match = re.fullmatch(r"token 2 ([1-9][0-9]*)", tokens[0])
+        if not match:
+            raise ValueError("invalid token size")
+        result["biscuit"].update(blocks=2, decoded_bytes=int(match[1]))
     return result
 
 
@@ -131,21 +138,25 @@ def batch(case, binary, workers):
 
 
 def main():
-    sha = revision()
-    binaries = build()
+    sha = checkout()
     cpu = platform.processor()
     if sys.platform == "darwin":
-        cpu = command("sysctl", "-n", "machdep.cpu.brand_string")
+        try:
+            cpu = command("sysctl", "-n", "machdep.cpu.brand_string")
+        except (OSError, subprocess.SubprocessError):
+            cpu = platform.machine()
     report = {
         "commit": sha, "rustc": command("rustc", "--version"),
         "cargo": command("cargo", "--version"), "profile": "release",
         "platform": [platform.system(), platform.release(), platform.machine()],
         "cpu": cpu, "logical_cpus": os.cpu_count(), "timeout_seconds": TIMEOUT,
     }
-    runs = {case: batch(case, binary, 1) for case, binary in binaries.items()}
-    for label, workers in [("repeat", 1), ("parallel", 2)]:
-        runs[label] = batch("file_profile", binaries["file_profile"], workers)
-    if revision() != sha:
+    with tempfile.TemporaryDirectory(prefix="gnap-workload-") as directory:
+        binaries = build(directory)
+        runs = {case: batch(case, binary, 1) for case, binary in binaries.items()}
+        for label, workers in [("repeat", 1), ("parallel", 2)]:
+            runs[label] = batch("file_profile", binaries["file_profile"], workers)
+    if checkout() != sha:
         raise ValueError("sources changed during the run")
     report["runs"] = runs
     report["ok"] = not any(run["failures"] for run in runs.values())
