@@ -17,7 +17,8 @@ DIRECTORY = "conformance/qualification"
 COLUMNS = "occurrence role criterion extent kind reference excerpt assertion reproduce limit"
 CRITERIA = ("acceptance", "control")
 KINDS = {
-    "rust": (".rs",),
+    "rust": (),
+    "sdk": (".rs",),
     "browser": (".mjs", ".js", ".rs"),
     "application": (".rs", ".mjs", ".js", ".py"),
     "process": (".rs", ".mjs", ".py"),
@@ -29,8 +30,8 @@ KINDS = {
 
 def case_source(root, index, decision, row):
     label = row["reference"].removeprefix("case:")
-    require(row["kind"] == "rust" and label in decision["cases"],
-            f"Rust case {label} is not linked to this role")
+    require(row["kind"] == "rust", f"Rust case {label} requires the rust kind")
+    require(label in decision["cases"], f"Rust case {label} is not linked to this role")
     case = index["cases"][label]
     row["test"] = case["test"]
     row["path"] = case["path"]
@@ -91,10 +92,13 @@ def annotate(root, index, decision, record):
     if row["reference"].startswith("case:"):
         case_source(root, index, decision, row)
     else:
+        require(row["kind"] != "rust", "A Rust check must cite a linked case")
         require("@case" not in row.values(), "Only a linked Rust case may use @case")
         if row["reference"].startswith("profile:"):
             profile_source(index, row)
         else:
+            if row["kind"] == "sdk":
+                require(row["reference"].startswith("crates/"), "Expected an SDK source under crates/")
             file_source(root, row)
     return row
 

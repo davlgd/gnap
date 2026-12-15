@@ -37,6 +37,7 @@ For other sources, inspect the cited excerpt and its helpers, then follow `repro
 Edit one topic table. Copy the occurrence and role exactly from the [review tables](../review). Provide an `acceptance` row and a `control` row. Use tabs between fields. State what the assertion checks, how to reproduce it and what remains open.
 
 - Use `rust` with `case:LABEL` for a Rust case linked to that role.
+- Use `sdk` for a direct Rust source under `crates/`. It requires a separate run and receives no replay credit.
 - Use `@case` in `excerpt` or `reproduce` to reuse the case literal or command.
 - For another excerpt in the named test, quote a unique fragment of one line.
 - For Appendix C acceptance, use `cli` with a role reference such as `profile:c1:AS`.
