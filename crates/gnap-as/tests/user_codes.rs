@@ -525,3 +525,144 @@ fn removing_an_expired_interaction_leaves_the_later_session_usable() {
         Step::Approved(_)
     ));
 }
+
+#[test]
+fn start_order_is_independent_of_enabled_code_entry() {
+    let signer = Ps256Signer::from_pkcs1_pem(KEY, "client").unwrap();
+    for enabled in [false, true] {
+        let mut f = fixture();
+        if enabled {
+            f.server = f.server.with_user_code_uri(ENTRY).unwrap();
+        }
+        let direct = Direct {
+            server: &f.server,
+            now: Cell::new(1_000),
+        };
+        let mut nonces = std::collections::HashSet::new();
+        for modes in [
+            &["redirect"][..],
+            &["redirect", "user_code"],
+            &["user_code", "redirect"],
+            &["redirect", "app"],
+        ] {
+            let input = request(modes, Some("redirect"));
+            let encoded = serde_json::to_value(&input).unwrap();
+            assert_eq!(encoded["interact"]["start"], json!(modes));
+            let mut session = Session::new(&direct, &signer, ENDPOINT).supporting(modes);
+            let result = session.start(&input, 1_000).unwrap();
+            assert!(matches!(result, Step::Pending(_)));
+            let offer = result.response().interact.as_ref().unwrap();
+            let redirect = offer.redirect.as_ref().unwrap();
+            assert!(redirect.starts_with("https://as.example/interact/"));
+            assert!(offer.app.is_none());
+            assert!(offer.user_code_uri.is_none());
+            assert_eq!(
+                offer.user_code.is_some(),
+                enabled && modes.contains(&"user_code")
+            );
+            let nonce = offer.finish.as_ref().unwrap();
+            assert!(!nonce.is_empty() && nonce.is_ascii());
+            assert!(nonces.insert(nonce.clone()));
+            let handle = redirect.rsplit_once('/').unwrap().1;
+            let stored = f
+                .storage
+                .lookup(GrantSelector::Interaction(handle))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                stored.aggregate.record.grant.state(),
+                gnap_core::State::Pending
+            );
+            assert_eq!(stored.aggregate.record.request.interact, input.interact);
+        }
+    }
+}
+
+#[test]
+fn each_finish_matches_the_committed_interaction() {
+    use gnap_crypto::hash::{HashMethod, InteractionHashInput, interaction_hash};
+    use gnap_types::interact::{CallbackError, InteractCallback};
+
+    let signer = Ps256Signer::from_pkcs1_pem(KEY, "client").unwrap();
+    let f = fixture();
+    let direct = Direct {
+        server: &f.server,
+        now: Cell::new(1_000),
+    };
+    for method in [None, Some("redirect"), Some("push")] {
+        direct.now.set(1_000);
+        let mut session = Session::new(&direct, &signer, ENDPOINT);
+        let pending = session
+            .start(&request(&["redirect"], method), 1_000)
+            .unwrap();
+        let offer = pending.response().interact.as_ref().unwrap();
+        assert_eq!(offer.finish.is_some(), method.is_some());
+        let handle = offer.redirect.as_ref().unwrap().rsplit_once('/').unwrap().1;
+        let id = f
+            .storage
+            .lookup(GrantSelector::Interaction(handle))
+            .unwrap()
+            .unwrap()
+            .id;
+        let read = || {
+            f.storage
+                .lookup(GrantSelector::Id(id))
+                .unwrap()
+                .unwrap()
+                .aggregate
+                .record
+        };
+        let finish = f.server.complete_interaction(handle, 1_001).unwrap();
+        let callback = match (method, finish) {
+            (None, Finish::SendTheUserBack) => None,
+            (Some("redirect"), Finish::Redirect { uri }) => {
+                let callback = InteractCallback::from_redirect(&uri).unwrap();
+                for (field, value, missing) in [
+                    ("hash", &callback.hash, "interact_ref"),
+                    ("interact_ref", &callback.interact_ref, "hash"),
+                ] {
+                    let parsed = InteractCallback::from_redirect(&format!("{field}={value}"));
+                    assert!(matches!(parsed, Err(CallbackError::Missing(name)) if name == missing));
+                }
+                Some(callback)
+            }
+            (Some("push"), Finish::Push { body, .. }) => {
+                Some(InteractCallback::from_push(&body).unwrap())
+            }
+            _ => panic!("unexpected finish method"),
+        };
+        if let Some(callback) = callback {
+            let committed = read();
+            assert!(
+                committed
+                    .interact_ref
+                    .is_some_and(|value| value == callback.interact_ref)
+            );
+            let digest = |as_nonce| {
+                interaction_hash(
+                    &InteractionHashInput {
+                        client_nonce: "client-nonce",
+                        as_nonce,
+                        interact_ref: &callback.interact_ref,
+                        grant_endpoint: ENDPOINT,
+                    },
+                    HashMethod::Sha256,
+                )
+                .unwrap()
+            };
+            assert_eq!(callback.hash, digest(offer.finish.as_deref().unwrap()));
+            let wrong = InteractCallback {
+                hash: digest("another-server-nonce"),
+                ..callback.clone()
+            };
+            assert!(session.accept_callback(&wrong, 1_001).is_err());
+            session.accept_callback(&callback, 1_001).unwrap();
+        }
+        direct.now.set(1_005);
+        assert!(matches!(
+            session.continue_grant(1_005).unwrap(),
+            Step::Approved(_)
+        ));
+        assert!(read().interact_ref.is_none());
+    }
+}
