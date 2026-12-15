@@ -1,5 +1,6 @@
 """Refuse superficially successful or contradictory CLI captures."""
 
+from http.client import HTTPConnection
 import json
 from pathlib import Path
 import subprocess
@@ -7,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import check_cli as cli
@@ -22,7 +24,57 @@ class CliContract(unittest.TestCase):
         cli.local(self.index, "c1", "0.8.0", capture)
 
     def test_published_example(self):
-        self.check(self.saved)
+        with patch.dict(cli.profiles.DETAILS, c1="future wording"):
+            cli.historical(self.saved)
+            with self.assertRaisesRegex(cli.LedgerError, "finding details changed"):
+                self.check(self.saved)
+        report = json.loads(self.saved["stdout"])
+        report["findings"][0]["detail"] += " changed"
+        with self.assertRaisesRegex(cli.LedgerError, "differs from the published"):
+            cli.historical(dict(self.saved, stdout=json.dumps(report)))
+
+    def test_usage_and_version_require_the_exact_process_result(self):
+        prefix = "import sys\nif sys.argv[1] == '--version':\n    print('gnap-conformance 0.8.0')\n    sys.exit(0)\n"
+        error = "print('gnap-conformance: usage', file=sys.stderr)\n"
+        with tempfile.TemporaryDirectory() as work:
+            binary = Path(work) / "cli"
+            for body, reason in [
+                ("print('wrong version')", "Unexpected CLI version"),
+                (prefix + error, "usage error"),
+                (prefix + "sys.exit(2)", "usage error"),
+                (prefix + error + "print('extra')\nsys.exit(2)", "usage error"),
+                (prefix + "print(sys.argv)", "synthetic argument"),
+                (prefix + "print(sys.argv, file=sys.stderr)", "synthetic argument"),
+            ]:
+                binary.write_text("#!/usr/bin/env python3\n" + body)
+                binary.chmod(0o700)
+                with self.subTest(body=body), self.assertRaisesRegex(cli.LedgerError, reason):
+                    cli.usage(binary, work, "0.8.0")
+
+    def test_timeout_identifies_only_the_command(self):
+        timeout = subprocess.TimeoutExpired(["cli", "probe", cli.MARKER], cli.TIMEOUT)
+        with patch.object(cli.subprocess, "run", side_effect=timeout), \
+                self.assertRaisesRegex(cli.LedgerError, f"^probe: no exit within {cli.TIMEOUT} seconds$"):
+            cli.execute("cli", ".", "probe", cli.MARKER)
+
+    def test_probe_counts_all_requests_including_other_methods(self):
+        def send(command, url, *_):
+            target = urlsplit(url)
+            for method in methods:
+                client = HTTPConnection(target.hostname, target.port, timeout=5)
+                try:
+                    client.request(method, target.path, b"{" if method == "POST" else None)
+                    client.getresponse().read()
+                finally:
+                    client.close()
+            report = dict(self.network_report(command), target=url)
+            return dict(self.saved, exit=1, stdout=json.dumps(report))
+
+        methods = ["POST"]
+        cli.probe(send, "0.8.0")
+        for methods in ([], ["POST", "POST"], ["OPTIONS", "POST"], ["POST", "GET"]):
+            with self.subTest(methods=methods), self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
+                cli.probe(send, "0.8.0")
 
     def test_only_live_json_must_match_the_invocation_window(self):
         for started in (99, 100, 101, 102, 103, 100.0):
@@ -45,7 +97,7 @@ class CliContract(unittest.TestCase):
                                     cwd=work, text=True, capture_output=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
-        self.assertEqual(result.stderr, "CLI check failed: c1: wrong schema\n")
+        self.assertEqual(result.stderr, "CLI check failed: C.1 output differs from the published 0.8.0 example\n")
 
     def test_reports_require_the_right_schema_producer_and_findings(self):
         for field, value, reason in [
@@ -67,10 +119,13 @@ class CliContract(unittest.TestCase):
             self.check(dict(self.saved, stdout=json.dumps(report)))
 
     def test_capture_requires_matching_status_and_streams(self):
-        for change in ({"exit": 1}, {"exit": False}, {"stderr": "warning"},
-                       {"stdout": ""}, {"stdout": self.saved["stdout"] + "{}"}):
-            with self.subTest(change=list(change)), self.assertRaises(cli.LedgerError):
+        for change, reason in (({"exit": 1}, "process status"), ({"exit": False}, "process status"),
+                               ({"stderr": "warning"}, "Unexpected streams"),
+                               ({"stdout": ""}, "invalid JSON"), ({"stdout": self.saved["stdout"] + "{}"}, "invalid JSON")):
+            with self.subTest(change=list(change)), self.assertRaisesRegex(cli.LedgerError, reason):
                 self.check(dict(self.saved, **change))
+            with self.assertRaisesRegex(cli.LedgerError, reason if "stdout" not in change else "differs"):
+                cli.historical(dict(self.saved, **change))
 
     def network_report(self, command="discover"):
         report = json.loads(self.saved["stdout"])
@@ -114,14 +169,15 @@ class CliContract(unittest.TestCase):
                 self.network(report)
 
     def test_network_header_and_profile(self):
-        for change in ({"started": -1}, {"started": True}, {"started": 2**64},
-                       {"scope": cli.profiles.SCOPE}, {"profile": None}):
-            with self.subTest(change=change), self.assertRaises(cli.LedgerError):
+        for change, reason in (({"started": -1}, "invalid start time"), ({"started": True}, "invalid start time"),
+                               ({"started": 2**64}, "invalid start time"), ({"scope": cli.profiles.SCOPE}, "unexpected header"),
+                               ({"profile": None}, "Unexpected or missing fields")):
+            with self.subTest(change=change), self.assertRaisesRegex(cli.LedgerError, reason):
                 self.network(dict(self.network_report(), **change))
         for field in ("started", "scope", "profile"):
             report = self.network_report("lifecycle")
             del report[field]
-            with self.subTest(field=field), self.assertRaises(cli.LedgerError):
+            with self.subTest(field=field), self.assertRaisesRegex(cli.LedgerError, "Unexpected or missing fields"):
                 self.network(report)
 
     def test_lifecycle_plan_checks_each_value_and_type(self):

@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
@@ -18,7 +19,8 @@ sys.path.insert(0, str(ROOT))
 from tools import normative_index as idx, normative_profiles as profiles
 from tools.conformance_ledger import LedgerError, fields, require
 
-EXAMPLE_VERSION = "0.8.0"
+# Exact stdout of the reviewed 0.8.0 run, including its timestamp and wording.
+EXAMPLE_SHA256 = "e0129a53fa8fb2295e1b2ce617901206529d670c23c1982eaa22786dd127e264"
 MARKER = "synthetic-option-3b1"
 TIMEOUT = 90
 OUTCOMES = ("passed", "failed", "inconclusive", "skipped", "not_applicable")
@@ -59,16 +61,28 @@ def parse(raw):
         raise LedgerError("Invalid CLI JSON") from None
 
 
-def local(index, command, version, capture):
-    """Only accept complete, successful local profiles at the requested version."""
+def successful_output(capture):
     fields(capture, {"exit", "stdout", "stderr"}, "CLI capture")
     require(isinstance(capture["stdout"], str) and capture["stderr"] == "", "Unexpected streams")
-    profiles.validate(index, command, version, capture["stdout"].encode())
     require(type(capture["exit"]) is int and capture["exit"] == 0, "Unexpected process status")
+    return capture["stdout"].encode()
+
+
+def historical(capture):
+    require(hashlib.sha256(successful_output(capture)).hexdigest() == EXAMPLE_SHA256,
+            "C.1 output differs from the published 0.8.0 example")
+
+
+def local(index, command, version, capture):
+    """Only accept complete, successful local profiles at the requested version."""
+    profiles.validate(index, command, version, successful_output(capture))
 
 
 def execute(binary, cwd, *args):
-    run = subprocess.run([binary, *args], cwd=cwd, capture_output=True, timeout=TIMEOUT)
+    try:
+        run = subprocess.run([binary, *args], cwd=cwd, capture_output=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise LedgerError(f"{args[0]}: no exit within {TIMEOUT} seconds") from None
     require(all(MARKER.encode() not in stream for stream in (run.stdout, run.stderr)),
             "A synthetic argument appeared in the output")
     return {"exit": run.returncode, "stdout": run.stdout.decode(), "stderr": run.stderr.decode()}
@@ -125,28 +139,38 @@ def network(capture, version, command, target, status):
 
 
 class SyntheticPeer(BaseHTTPRequestHandler):
+    timeout = 5
+
     def log_message(self, *args):
         pass
 
+    def parse_request(self):
+        parsed = super().parse_request()
+        self.server.observed.append((self.command, getattr(self, "path", None), None))
+        return parsed
+
     def do_POST(self):
-        self.connection.settimeout(5)
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.server.observed.append((self.path, body))
+        self.server.observed[-1] = (self.command, self.path, body)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(b"{}")
 
 
-def exercise(binary, cwd, version):
-    def run(*args):
-        return live(binary, cwd, *args)
-
+def usage(binary, cwd, version):
     require(execute(binary, cwd, "--version") == {"exit": 0, "stdout": f"gnap-conformance {version}\n", "stderr": ""},
             "Unexpected CLI version")
     bad = execute(binary, cwd, "c1", "--" + MARKER, "--json")
     require(bad["exit"] == 2 and not bad["stdout"] and bad["stderr"].startswith("gnap-conformance:"),
             "Invalid arguments must produce a usage error")
+
+
+def exercise(binary, cwd, version):
+    def run(*args):
+        return live(binary, cwd, *args)
+
+    usage(binary, cwd, version)
     index = idx.build()
     first = run("c1", "--json")
     local(index, "c1", version, first)
@@ -162,19 +186,23 @@ def exercise(binary, cwd, version):
                       "--rotate-key", "--resource", url + "/" + MARKER)
         network(attempt, version, "lifecycle", url, 2)
 
+    probe(run, version)
+    return first
+
+
+def probe(run, version):
     with HTTPServer(("127.0.0.1", 0), SyntheticPeer) as peer:
         peer.observed = []
         url = f"http://127.0.0.1:{peer.server_port}/tx"
-        thread = threading.Thread(target=peer.serve_forever)
+        thread = threading.Thread(target=peer.serve_forever, args=(0.05,))
         thread.start()
         try:
             result = run("probe", url, "--allow-loopback-http", "--json")
         finally:
             peer.shutdown()
             thread.join()
-        require(peer.observed == [("/tx", b"{")], "Expected one fixed probe")
+        require(peer.observed == [("POST", "/tx", b"{")], "Expected one fixed probe")
         network(result, version, "probe", url, 1)
-    return first
 
 
 def main():
@@ -184,7 +212,7 @@ def main():
     source.add_argument("--verify", type=Path, help="check the published C.1 capture")
     args = parser.parse_args()
     if args.verify:
-        local(idx.build(), "c1", EXAMPLE_VERSION, parse(args.verify.read_text(encoding="utf-8")))
+        historical(parse(args.verify.read_text(encoding="utf-8")))
         print("Verified the 0.8.0 C.1 example. Execution was not authenticated.")
     else:
         manifest = ROOT / "crates/gnap-conformance/Cargo.toml"
@@ -199,5 +227,5 @@ if __name__ == "__main__":
         main()
     except LedgerError as error:
         sys.exit(f"CLI check failed: {error}")
-    except (OSError, UnicodeError, subprocess.TimeoutExpired) as error:
+    except (OSError, UnicodeError) as error:
         sys.exit(f"CLI check failed ({type(error).__name__})")
