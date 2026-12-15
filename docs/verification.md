@@ -85,9 +85,10 @@ Use `identity-node-client` in both commands to compare the [Node.js client](web-
 cargo +1.95.0 build --workspace --locked
 python3 -B tools/public_api.py
 python3 -B tools/check_consumers.py
+python3 -B tools/check_contracts.py
 ```
 
-The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk) resolve dependencies afresh, then compile imports using those new lockfiles. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
+The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk) and [external adapter tests](architecture.md#external-adapters) resolve dependencies afresh, then use those new lockfiles. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
 
 ## Claims about the RFCs
 
