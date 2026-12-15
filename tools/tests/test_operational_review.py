@@ -47,6 +47,7 @@ EXPECTED = {
 
 class OperationalReviewTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
         self.snapshot = self.enterContext(patch.object(review, "snapshot"))
         observations = {}
         for label, (_, name) in EXPECTED.items():
@@ -109,6 +110,22 @@ class OperationalReviewTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 143)
             self.assertEqual(len(jobs), {"copy": 0, "build": 1, "test": 2}[phase])
             self.assertFalse(self.snapshot.call_args.args[1].parent.exists())
+
+    def test_build_overrides_are_refused_by_name_without_values(self):
+        for key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER",
+                    "RUSTC_WORKSPACE_WRAPPER", "CARGO_INCREMENTAL", "CARGO_BUILD_TARGET",
+                    "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+                    "CARGO_BUILD_RUSTFLAGS", "CARGO_PROFILE_RELEASE_LTO", "CARGO_TARGET_FIXTURE_RUSTFLAGS",
+                    "CARGO_TARGET_FIXTURE_RUNNER", "CARGO_TARGET_FIXTURE_LINKER"):
+            with self.subTest(key=key), patch.dict(os.environ, {key: "private marker"}):
+                with self.assertRaisesRegex(ValueError, f"unset build override '{key}'") as raised:
+                    review.collect("local")
+                self.assertNotIn("private marker", str(raised.exception))
+                self.snapshot.assert_not_called()
+                with self.assertRaisesRegex(ValueError, f"unset build override '{key}'"):
+                    review.verify(self.report, "local")
+        self.assertEqual(review.host(env={"CARGO_BUILD_BUILD_DIR": "dir", "CARGO_TARGET_DIR": "dir",
+                                          "CARGO_BUILD_JOBS": "2"}), self.versions)
 
     def test_browser_openssl_requirement_is_checked_before_copying(self):
         self.snapshot.side_effect = AssertionError("unexpected source copy with unsupported OpenSSL")

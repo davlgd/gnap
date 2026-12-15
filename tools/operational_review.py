@@ -19,6 +19,11 @@ from tools.peer_evidence import (
 from tools.normative_review import diagnostics, workspace
 from tools.sdk_evidence import check_output
 
+BUILD_OVERRIDES = {
+    "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
+    "CARGO_INCREMENTAL", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_RUSTC",
+    "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+}
 BUILD_SECONDS = 900
 TEST_SECONDS = 300
 REVIEW_SECONDS = 3600
@@ -49,6 +54,10 @@ CHECKS = {
 
 
 def host(cwd=None, env=None):
+    for key in sorted(os.environ if env is None else env):
+        target_override = key.startswith("CARGO_TARGET_") and key.endswith(("_RUSTFLAGS", "_RUNNER", "_LINKER"))
+        if key in BUILD_OVERRIDES or key.startswith("CARGO_PROFILE_") or target_override:
+            raise ledger.LedgerError(f"unset build override {key!r} for the operational review")
     versions = environment(cwd=cwd or ROOT, env=env)
     fields = ("os", "arch", "python", "node", "rust", "cargo", "openssl")
     for field in fields:
