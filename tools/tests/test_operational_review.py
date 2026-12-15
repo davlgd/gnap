@@ -54,7 +54,7 @@ class OperationalReviewTests(unittest.TestCase):
                       "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.02s")
             observations[label] = {"exit": 0, "stdout": output}
         self.versions = {"os": "Linux", "arch": "x86_64", "python": "3.11",
-                         "node": "v22", "rust": "rustc 1.98", "cargo": "cargo 1.98"}
+                         "node": "v22", "rust": "rustc 1.98", "cargo": "cargo 1.98", "openssl": "OpenSSL 3.0.0"}
         self.environment = self.enterContext(patch.object(review, "environment", return_value=self.versions))
         self.report = {"revision": "local", "environment": self.versions.copy(), "observations": observations}
 
@@ -110,10 +110,22 @@ class OperationalReviewTests(unittest.TestCase):
             self.assertEqual(len(jobs), {"copy": 0, "build": 1, "test": 2}[phase])
             self.assertFalse(self.snapshot.call_args.args[1].parent.exists())
 
+    def test_browser_openssl_requirement_is_checked_before_copying(self):
+        for version in ("LibreSSL 3.9", "OpenSSL 2.0", "OpenSSL 1.1.1"):
+            with patch.dict(self.versions, {"openssl": version}):
+                with self.assertRaisesRegex(ValueError, "browser checks require OpenSSL 3 or later"):
+                    review.collect("local")
+                self.snapshot.assert_not_called()
+        for version in ("OpenSSL 3.0.0", "OpenSSL 4.1.1"):
+            with patch.dict(self.versions, {"openssl": version}):
+                self.assertEqual(review.host()["openssl"], version)
+
     def test_scoped_toolchains_must_match_before_the_first_build(self):
         for location, key, reason in [
             ("copy", "rust", "different toolchain in isolated copy"),
             ("lab", "node", "different Node.js in browser test directory"),
+            ("lab", "openssl", "different OpenSSL in browser test directory"),
+            ("copy", "openssl", "different toolchain in isolated copy"),
         ]:
             def versions(*, cwd, env):
                 if cwd == review.ROOT:
@@ -121,7 +133,8 @@ class OperationalReviewTests(unittest.TestCase):
                 source = self.snapshot.call_args.args[1]
                 target = source if location == "copy" else source / "apps/delegation-demo"
                 self.assertEqual(env["CARGO_TARGET_DIR"], str(source.parent))
-                return dict(self.versions, **{key: "changed"}) if cwd == target else self.versions
+                changed = "OpenSSL 4.1.1" if key == "openssl" else "changed"
+                return dict(self.versions, **{key: changed}) if cwd == target else self.versions
 
             self.environment.side_effect = versions
             with self.subTest(location=location), patch.object(review, "run_process") as run:

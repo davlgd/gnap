@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import conformance_ledger as ledger
 from tools.peer_evidence import (
-    DirtyInputs, checked_files, checkout as peer_checkout, environment, exits, install_exit_handlers, run_process, unique_fields,
+    DirtyInputs, checked_files, checkout as peer_checkout, environment, exits, install_exit_handlers,
+    run_process, supports_openssl, unique_fields,
 )
 from tools.normative_review import diagnostics, workspace
 from tools.sdk_evidence import check_output
@@ -49,9 +50,10 @@ CHECKS = {
 
 def host(cwd=None, env=None):
     versions = environment(cwd=cwd or ROOT, env=env)
-    fields = ("os", "arch", "python", "node", "rust", "cargo")
+    fields = ("os", "arch", "python", "node", "rust", "cargo", "openssl")
     for field in fields:
         ledger.require(versions.get(field), f"missing operational environment field: {field}")
+    ledger.require(supports_openssl(versions["openssl"]), "browser checks require OpenSSL 3 or later")
     return {field: versions[field] for field in fields}
 
 
@@ -147,8 +149,9 @@ def collect(revision):
                "TMPDIR": directory, "TEMP": directory, "TMP": directory}
         ledger.require(host(source, env) == versions, "different toolchain in isolated copy")
         lab = source / "apps/delegation-demo"
-        ledger.require(environment(cwd=lab, env=env)["node"] == versions["node"],
-                       "different Node.js in browser test directory")
+        browser = environment(cwd=lab, env=env)
+        for key, name in (("node", "Node.js"), ("openssl", "OpenSSL")):
+            ledger.require(browser[key] == versions[key], f"different {name} in browser test directory")
         for label, (args, test) in CHECKS.items():
             print(f"Checking {label}", file=sys.stderr)
             command = ["cargo", "test", "--locked", *args.split()]

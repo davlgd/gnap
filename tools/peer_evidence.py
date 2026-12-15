@@ -15,6 +15,7 @@ import sys
 import tempfile
 
 COMPARISON_TIMEOUT_SECONDS = 570
+MIN_OPENSSL_MAJOR = 3
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_FILES = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml", "mise.toml")
 INPUTS = (*BUILD_FILES, "crates", "apps", "tools", "vectors", "registries")
@@ -151,14 +152,18 @@ def environment(cwd=None, env=None):
             "openssl": version("openssl", "version")}
 
 
+def supports_openssl(version):
+    match = re.match(r"OpenSSL ([0-9]+)\.", version or "")
+    return bool(match and int(match[1]) >= MIN_OPENSSL_MAJOR)
+
+
 def available(name, env):
     if not env.get("rust") or not env.get("cargo"):
         return False
     if name != "biscuit" and not env.get("node"):
         return False
     if name == "files-node-rs":
-        match = re.match(r"OpenSSL ([0-9]+)\.", env.get("openssl") or "")
-        return bool(match and int(match[1]) >= 3)
+        return supports_openssl(env.get("openssl"))
     return True
 
 
