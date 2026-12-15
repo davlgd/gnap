@@ -1,6 +1,8 @@
 """Contract checks for the SDK inventory and downstream import matrix."""
 
 import io
+import json
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -131,12 +133,52 @@ class PublicApi(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing item index for gnap_client"):
                 api.inventory(Path(work))
 
+    def test_refusals_require_the_exact_site_role_and_diagnostic(self):
+        selected = tuple(role for role in consumers.ROLES if role != "client")
+        line = "pub use gnap::client;"
+
+        def verify(path, code="E0432", message="unresolved import `gnap::client`",
+                   source="src/lib.rs", site=1, status=101, count=1, target="downstream",
+                   text=line, primary=True, spans=1, lines=1, level="error"):
+            span = {"file_name": source, "is_primary": primary, "line_start": site,
+                    "text": [{"text": text}] * lines}
+            event = {"reason": "compiler-message", "target": {"name": target},
+                     "message": {"code": {"code": code}, "message": message, "level": level,
+                                 "spans": [span] * spans}}
+            result = subprocess.CompletedProcess([], status, stdout=(json.dumps(event) + "\n") * count, stderr="")
+            with patch.object(consumers.subprocess, "run", return_value=result) as invoke:
+                consumers.check_absent(path, selected)
+            self.assertIn(",".join(selected), invoke.call_args.args[0])
+            self.assertEqual((path / "src/lib.rs").read_text(), line + "\n")
+
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            (path / "src").mkdir()
+            verify(path)
+            for reason, changes in [
+                ("expected disabled imports", [dict(status=0), dict(status=1)]),
+                ("unexpected compiler error", [dict(code="E0433"), dict(target="dependency"),
+                                               dict(source="src/other.rs"), dict(primary=False),
+                                               dict(spans=2), dict(lines=2)]),
+                ("unexpected diagnostic", [dict(site=2), dict(text="pub use gnap::net;"),
+                                           dict(message="unresolved import `gnap::net`"), dict(count=2)]),
+                ("missing disabled imports", [dict(count=0), dict(level="warning")]),
+            ]:
+                for change in changes:
+                    with self.subTest(change=change), self.assertRaisesRegex(ValueError, reason):
+                        verify(path, **change)
+            with patch.object(consumers.subprocess, "run") as invoke:
+                consumers.check_absent(path, ("full",))
+                consumers.check_absent(path, tuple(consumers.ROLES))
+                invoke.assert_not_called()
+
     def test_consumer_manifests_forward_each_feature_individually(self):
         names = ("client", "server", "rs", "biscuit", "subject", "net", "conformance", "full")
         for version in (None, "0.3.0"):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as work:
                 root = Path(work)
-                with patch.object(consumers.subprocess, "run"), patch.object(consumers, "check"), patch.object(consumers, "resolved"):
+                with patch.object(consumers.subprocess, "run"), patch.object(consumers, "check"), \
+                        patch.object(consumers, "resolved"), patch.object(consumers, "check_absent"):
                     consumers.run(root, version)
                 facade = tomllib.loads((root / "gnap/Cargo.toml").read_text(encoding="utf-8"))
                 default = tomllib.loads((root / "default/Cargo.toml").read_text(encoding="utf-8"))
@@ -148,9 +190,12 @@ class PublicApi(unittest.TestCase):
 
     def test_all_subsets_and_full_check_their_own_imports(self):
         with patch.object(consumers, "project"), patch.object(consumers, "resolved"), \
-                patch.object(consumers, "check") as check:
+                patch.object(consumers, "check") as check, patch.object(consumers, "check_absent") as absent:
             consumers.run(Path("."), None)
         direct, default, *facade = check.call_args_list
+        self.assertEqual(absent.call_args_list[0].args, (default.args[0],))
+        self.assertEqual([call.args for call in absent.call_args_list[1:]],
+                         [(call.args[0], call.args[2]) for call in facade])
         self.assertIn("gnap_as::MemoryStorage", list(direct.args[1]))
         self.assertEqual(len(list(default.args[1])), 4)
         roles = {"client", "server", "rs", "biscuit", "subject", "net", "conformance"}

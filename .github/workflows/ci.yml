@@ -45,6 +45,7 @@ jobs:
           for app in delegation-demo conformance-web biscuit-files; do
             cargo fmt --manifest-path "apps/$app/Cargo.toml" --check
           done
+          rustfmt --edition 2024 --check compatibility/calls.rs
 
       - name: Install the tools pinned in mise.toml
         uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
