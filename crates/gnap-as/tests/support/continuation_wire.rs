@@ -59,8 +59,6 @@ fn return_from_owner(server: &Server, pending: &Step, now: u64) -> InteractCallb
 fn inspect_call(request: &HttpRequest, offer: &Value, method: &str) {
     assert_eq!(request.method, method);
     assert_eq!(request.url, TARGET);
-    assert_ne!(request.url, TARGET.replace("%2F", "%2E"));
-    assert_ne!(request.url, TARGET.replace("blue", "red"));
     let token = offer["access_token"]["value"].as_str().unwrap();
     let authorization = format!("GNAP {token}");
     assert_eq!(
@@ -129,6 +127,34 @@ fn the_current_offer_selects_the_exact_target_for_all_three_methods() {
     assert!(wire.response(2).get("interact").is_none());
     assert!(calls[3].0.body.is_none());
     assert_eq!(calls[3].1.status, 204);
+}
+
+#[test]
+fn each_changed_offer_changes_the_callback_post_target() {
+    for target in [TARGET.replace("%2F", "%2E"), TARGET.replace("blue", "red")] {
+        let (server, control) = server_with_target(&target);
+        control.choice.set(Choice::Interact);
+        let wire = Wire::new(&server);
+        let key = signer();
+        let mut client = Session::new(&wire, &key, GRANT);
+        let pending = client.start(&request(), 1_000).unwrap();
+        let reply = wire.response(0);
+        let offered = reply["continue"]["uri"].as_str().unwrap();
+        assert_eq!(offered, target);
+
+        let callback = return_from_owner(&server, &pending, 1_001);
+        client.accept_callback(&callback, 1_001).unwrap();
+        control.choice.set(Choice::Approve);
+        wire.now.set(1_005);
+        let result = client.continue_grant(1_005);
+        let calls = wire.calls.borrow();
+        assert_eq!(calls.len(), 2);
+        let posted = &calls[1].0;
+        assert_eq!(posted.method, "POST");
+        assert_eq!(posted.url, offered);
+        assert_ne!(posted.url, TARGET);
+        assert!(matches!(result, Ok(Step::Approved(_))));
+    }
 }
 
 #[test]
