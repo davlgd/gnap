@@ -83,8 +83,10 @@ def main():
         print(*lines, sep="\n")
     elif args.output == "delta":
         print(delta(lines), end="")
-    elif delta(lines) != (ROOT / "compatibility/changes.txt").read_text(encoding="utf-8"):
-        sys.exit("Public declarations changed. Compare --print delta with compatibility/changes.txt.")
+    elif (found := delta(lines)) != (ROOT / "compatibility/changes.txt").read_text(encoding="utf-8"):
+        sys.stderr.buffer.write(found.encode("utf-8"))
+        sys.stderr.buffer.flush()
+        sys.exit("Public declarations changed. Compare this delta with compatibility/changes.txt.")
     else:
         print(f"Matched {len(lines)} declaration records across {len(CRATES)} crates.")
 

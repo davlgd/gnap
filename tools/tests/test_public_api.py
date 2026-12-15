@@ -13,6 +13,20 @@ from tools import public_api as api
 
 
 class PublicApi(unittest.TestCase):
+    def test_failed_comparison_prints_the_actual_delta(self):
+        symbol = "gnap_rs::Authorized ⓘ"
+        stream = io.BytesIO()
+        with io.TextIOWrapper(stream, encoding="ascii") as output:
+            with patch.object(api.sys, "argv", ["public_api.py"]), patch.object(api.sys, "stderr", output), \
+                    patch.object(api.subprocess, "run"), patch.object(api, "inventory", return_value=[symbol]), \
+                    patch.object(Path, "read_text", return_value=""), self.assertRaisesRegex(SystemExit, "changed"):
+                api.main()
+            expected = f"--- 0.3.0\n+++ workspace\n@@ -0,0 +1 @@\n+{symbol}\n"
+            self.assertEqual(stream.getvalue(), expected.encode("utf-8"))
+
+    def test_published_requirement_is_exact(self):
+        self.assertEqual(consumers.dependency("gnap", "0.3.0"), 'version = "=0.3.0"')
+
     def test_redirected_index_is_utf8_with_lf(self):
         symbol = "gnap_rs::Authorized ⓘ"
         stream = io.BytesIO()
@@ -103,6 +117,13 @@ class PublicApi(unittest.TestCase):
     def test_requires_all_crates(self):
         with tempfile.TemporaryDirectory() as work:
             with self.assertRaisesRegex(ValueError, "gnap_client"):
+                api.inventory(Path(work))
+            for name in api.CRATES:
+                owner = Path(work) / name
+                owner.mkdir()
+                if name != "gnap_client":
+                    (owner / "all.html").touch()
+            with self.assertRaisesRegex(ValueError, "Missing item index for gnap_client"):
                 api.inventory(Path(work))
 
     def test_all_subsets_and_full_check_their_own_imports(self):
