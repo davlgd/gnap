@@ -60,21 +60,31 @@ class CliContract(unittest.TestCase):
     def test_probe_counts_all_requests_including_other_methods(self):
         def send(command, url, *_):
             target = urlsplit(url)
-            for method in methods:
+            for method, path, body in requests:
                 client = HTTPConnection(target.hostname, target.port, timeout=5)
                 try:
-                    client.request(method, target.path, b"{" if method == "POST" else None)
+                    client.request(method, path, body)
                     client.getresponse().read()
                 finally:
                     client.close()
             report = dict(self.network_report(command), target=url)
             return dict(self.saved, exit=1, stdout=json.dumps(report))
 
-        methods = ["POST"]
+        post = ("POST", "/tx", b"{")
+        requests = [post]
         cli.probe(send, "0.8.0")
-        for methods in ([], ["POST", "POST"], ["OPTIONS", "POST"], ["POST", "GET"]):
-            with self.subTest(methods=methods), self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
+        for requests in ([], [post, post], [("OPTIONS", "/tx", None), post], [post, ("GET", "/tx", None)],
+                         [("POST", "/other", b"{")], [("POST", "/tx", b"{}")]):
+            with self.subTest(requests=requests), self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
                 cli.probe(send, "0.8.0")
+
+    def test_bad_live_output_names_command_and_status_only(self):
+        for stdout in ("", cli.MARKER, '{"x":0,"x":1}'):
+            capture = {"exit": 2, "stdout": stdout, "stderr": cli.MARKER}
+            with self.subTest(stdout=stdout), patch.object(cli, "execute", return_value=capture), \
+                    self.assertRaises(cli.LedgerError) as failure:
+                cli.live("cli", ".", "discover")
+            self.assertEqual(str(failure.exception), "discover: invalid JSON report (exit 2)")
 
     def test_only_live_json_must_match_the_invocation_window(self):
         for started in (99, 100, 101, 102, 103, 100.0):
@@ -168,10 +178,35 @@ class CliContract(unittest.TestCase):
             with self.assertRaisesRegex(cli.LedgerError, "contradictory"):
                 self.network(report)
 
-    def test_network_header_and_profile(self):
+    def test_network_process_and_header(self):
+        report = self.network_report("probe")
+        capture = dict(self.saved, exit=1, stdout=json.dumps(report))
+        for change in ({"exit": 2}, {"exit": True}, {"stderr": "warning"}):
+            with self.subTest(change=change), self.assertRaisesRegex(cli.LedgerError, "probe: exit or stderr"):
+                cli.network(dict(capture, **change), "0.8.0", "probe", report["target"], 1)
+
+        for field, value in (("command", "discover"), ("target", "http://127.0.0.1:1234/other"),
+                             ("schema", "gnap-conformance/2"), ("version", "0.3.0"),
+                             ("tool", "other"), ("scope", cli.profiles.SCOPE)):
+            changed = dict(capture, stdout=json.dumps(dict(report, **{field: value})))
+            with self.subTest(field=field), self.assertRaisesRegex(cli.LedgerError, "probe: unexpected header"):
+                cli.network(changed, "0.8.0", "probe", report["target"], 1)
+
+    def test_network_finding_shape_and_uniqueness(self):
+        report = self.network_report()
+        row = report["findings"][0]
+        for rows, reason in [
+            ([], "missing findings"), ([row, row], "Unexpected finding"),
+            ([dict(row, id="")], "Unexpected finding"), ([dict(row, detail=" ")], "Unexpected finding"),
+            ([dict(row, reference=1)], "Unexpected finding"), ([dict(row, outcome="other")], "Unexpected finding"),
+            ([dict(row, extra="extra")], "Unexpected or missing fields in finding"),
+        ]:
+            with self.subTest(rows=rows), self.assertRaisesRegex(cli.LedgerError, reason):
+                self.network(dict(report, findings=rows))
+
+    def test_network_timestamp_and_required_fields(self):
         for change, reason in (({"started": -1}, "invalid start time"), ({"started": True}, "invalid start time"),
-                               ({"started": 2**64}, "invalid start time"), ({"scope": cli.profiles.SCOPE}, "unexpected header"),
-                               ({"profile": None}, "Unexpected or missing fields")):
+                               ({"started": 2**64}, "invalid start time"), ({"profile": None}, "Unexpected or missing fields")):
             with self.subTest(change=change), self.assertRaisesRegex(cli.LedgerError, reason):
                 self.network(dict(self.network_report(), **change))
         for field in ("started", "scope", "profile"):

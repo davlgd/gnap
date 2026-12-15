@@ -93,7 +93,10 @@ def live(binary, cwd, command, *args):
     before = int(time.time())
     capture = execute(binary, cwd, command, *args)
     after = int(time.time())
-    report = parse(capture["stdout"])
+    try:
+        report = parse(capture["stdout"])
+    except LedgerError:
+        raise LedgerError(f"{command}: invalid JSON report (exit {capture['exit']})") from None
     started = report.get("started") if isinstance(report, dict) else None
     require(type(started) is int and before <= started <= after,
             f"{command}: start time outside invocation")
