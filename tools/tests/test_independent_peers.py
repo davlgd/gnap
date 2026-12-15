@@ -1,0 +1,264 @@
+"""Synthetic examples of an offline agreement and a separate comparison."""
+
+from contextlib import redirect_stderr
+from copy import deepcopy
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools import independent_peers as comparison, peer_evidence as peers, peer_matrix as local
+
+REVISION = "a" * 40
+FIXTURE = b'["allow", "deny"]'
+ENV = {"os": "test", "node": "v26", "rust": "rustc", "cargo": "cargo", "openssl": "OpenSSL 3.1.0"}
+
+
+def example_plan():
+    return {
+        "schema": "gnap-peer-plan/1",
+        "run": {
+            "direction": ["client", "as"],
+            "roles": {
+                "client": {"owner": "davlgd", "repository": "github.com/davlgd/gnap",
+                           "implementation": "gnap-client", "revision": REVISION},
+                "as": {"owner": "example", "repository": "example.invalid/example/server",
+                       "implementation": "example-as", "revision": "b" * 40},
+            },
+            "profile": "C.1 redirect, httpsig PS256, pinned issuer, identity only, pipes",
+            "fixture": {"kind": "synthetic", "origin": "example.invalid/example/server/cases.json",
+                        "revision": "b" * 40, "license": "CC0-1.0",
+                        "sha256": hashlib.sha256(FIXTURE).hexdigest()},
+            "environment": {"os": "example", "adapter_revision": "c" * 40},
+            "commands": [["example-adapter", "--offline", "cases.json"]],
+        },
+        "expected": {"allow": "identity", "deny": "rejected"},
+    }
+
+
+def example_report(plan, pin):
+    return {
+        "schema": "gnap-peer-comparison/1",
+        "plan_sha256": pin,
+        "run": deepcopy(plan["run"]),
+        "outcomes": {
+            "allow": {"status": "observed", "actual": "identity", "difference": None},
+            "deny": {"status": "observed", "actual": "rejected", "difference": None},
+        },
+    }
+
+
+class ComparisonTests(unittest.TestCase):
+    def setUp(self):
+        self.reports = {key: peers.record(key, REVISION, "passed", ENV) for key in peers.SUITES}
+        self.matrix = local.matrix(self.reports, REVISION, ENV)
+        self.plan = example_plan()
+        self.pin_plan()
+        self.assertEqual(self.verify(), (True, {"observed": 2}))
+
+    def pin_plan(self):
+        self.raw = json.dumps(self.plan).encode()
+        self.pin = hashlib.sha256(self.raw).hexdigest()
+        self.report = example_report(self.plan, self.pin)
+
+    def verify(self, fixture=FIXTURE):
+        return comparison.verify(self.raw, self.pin, fixture, self.report, self.matrix, REVISION, ENV)
+
+    def test_independent_sender(self):
+        run = self.plan["run"]
+        run["roles"]["as"], run["roles"]["client"] = run["roles"]["client"], run["roles"]["as"]
+        run["roles"]["as"]["implementation"] = "gnap-as"
+        run["roles"]["client"]["implementation"] = "example-client"
+        self.pin_plan()
+        self.assertEqual(self.verify(), (True, {"observed": 2}))
+
+    def test_project_implementation_with_a_foreign_label(self):
+        server = self.plan["run"]["roles"]["as"]
+        server.update(owner="unrelated")
+        self.pin_plan()
+        with self.assertRaisesRegex(peers.EvidenceError, "repository and owner"):
+            self.verify()
+        server.update(repository="github.com/davlgd/gnap", implementation="c1_peer.mjs", revision=REVISION)
+        self.pin_plan()
+        with self.assertRaisesRegex(peers.EvidenceError, "repository and owner"):
+            self.verify()
+        server.update(repository="example.invalid/example/server", owner="example", revision="b" * 40)
+        self.pin_plan()
+        with self.assertRaisesRegex(peers.EvidenceError, "project peer"):
+            self.verify()
+        server.update(implementation="example-as", revision=REVISION)
+        self.pin_plan()
+        with self.assertRaisesRegex(peers.EvidenceError, "project peer"):
+            self.verify()
+
+    def test_project_paths_in_foreign_peer_names(self):
+        for name in (r"tools\interop\c1_peer.mjs", "tools/interop/C1_PEER.MJS",
+                     r"C:\src/identity\Client.MJS. ", " tools/interop/rs/files.mjs "):
+            with self.subTest(name=name):
+                self.plan["run"]["roles"]["as"]["implementation"] = name
+                self.pin_plan()
+                with self.assertRaisesRegex(peers.EvidenceError, "project peer"):
+                    self.verify()
+
+    def test_role_aliases_even_with_matching_keys(self):
+        for alias in ("client ", " client", "Client", "CLIENT", "other role"):
+            with self.subTest(alias=alias):
+                self.plan = example_plan()
+                run = self.plan["run"]
+                run["direction"][1] = alias
+                run["roles"][alias] = run["roles"].pop("as")
+                self.pin_plan()
+                with self.assertRaisesRegex(peers.EvidenceError, "distinct ordered roles"):
+                    self.verify()
+
+    def test_environment_pins_adapter(self):
+        env = self.plan["run"]["environment"]
+        env["adapter_revision"] = "d" * 64
+        self.pin_plan()
+        self.assertEqual(self.verify(), (True, {"observed": 2}))
+        for value in (None, "HEAD", "d" * 7, "0" * 40, "0" * 64):
+            with self.subTest(value=value):
+                if value is None:
+                    del env["adapter_revision"]
+                else:
+                    env["adapter_revision"] = value
+                self.pin_plan()
+                with self.assertRaisesRegex(peers.EvidenceError, "adapter revision"):
+                    self.verify()
+
+    def test_both_roles_project_owned(self):
+        self.plan["run"]["roles"]["as"].update(
+            owner="davlgd", repository="github.com/davlgd/gnap", implementation="c1_peer.mjs", revision=REVISION)
+        self.pin_plan()
+        with self.assertRaisesRegex(peers.EvidenceError, "one independent peer"):
+            self.verify()
+
+    def test_binding_of_the_run(self):
+        for key, value in (("direction", ["as", "client"]), ("profile", "different"),
+                           ("environment", {}), ("commands", [["changed"]]), ("fixture", {})):
+            with self.subTest(key=key):
+                self.report = example_report(self.plan, self.pin)
+                self.report["run"][key] = value
+                with self.assertRaisesRegex(peers.EvidenceError, "run differs"):
+                    self.verify()
+        self.report = example_report(self.plan, self.pin)
+        self.report["run"]["roles"]["as"]["owner"] = "other"
+        with self.assertRaisesRegex(peers.EvidenceError, "run differs"):
+            self.verify()
+
+    def test_separate_plan_and_fixture(self):
+        with self.assertRaisesRegex(peers.EvidenceError, "different fixture"):
+            self.verify(fixture=FIXTURE + b" ")
+        self.report["plan_sha256"] = "0" * 64
+        with self.assertRaisesRegex(peers.EvidenceError, "comparison schema or plan digest"):
+            self.verify()
+        original = self.pin
+        self.plan["run"]["direction"].reverse()
+        self.pin_plan()
+        self.pin = original
+        self.report["plan_sha256"] = original
+        with self.assertRaisesRegex(peers.EvidenceError, "reviewed digest"):
+            self.verify()
+
+    def test_local_directions_and_reports_still_required(self):
+        self.assertIn("Third-party peer", self.matrix["unverified"])
+        self.assertEqual(sum(len(row["checks"]) for row in self.matrix["directions"].values()), 35)
+        self.matrix["directions"].pop("C.1 Rust client to Node AS")
+        with self.assertRaisesRegex(peers.EvidenceError, "missing or inconsistent direction"):
+            self.verify()
+        self.reports.pop("c1-rust-client")
+        self.matrix = local.matrix(self.reports, REVISION, ENV)
+        self.assertEqual(self.verify(), (False, {"observed": 2}))
+
+    def test_missing_and_nonmatching_cases(self):
+        rows = self.report["outcomes"]
+        del rows["deny"]
+        self.assertEqual(self.verify(), (True, {"observed": 1, "missing": 1}))
+        for status in ("missing", "unavailable", "unsupported", "mismatched"):
+            with self.subTest(status=status):
+                actual = "unexpected" if status == "mismatched" else None
+                rows["deny"] = {"status": status, "actual": actual, "difference": "example reason"}
+                self.assertEqual(self.verify(), (True, {"observed": 1, status: 1}))
+        rows["extra"] = rows["deny"]
+        with self.assertRaisesRegex(peers.EvidenceError, "unexpected case"):
+            self.verify()
+
+    def test_inconsistent_status(self):
+        for status, actual, reason, error in (
+            ("passed", "identity", None, "unknown outcome"),
+            ("observed", "rejected", None, "disagrees"),
+            ("mismatched", "identity", "example", "disagrees"),
+            ("unsupported", "identity", "example", "unexpected observation"),
+            ("unavailable", None, "", "inconsistent difference"),
+        ):
+            with self.subTest(status=status):
+                self.report["outcomes"]["allow"] = {"status": status, "actual": actual, "difference": reason}
+                with self.assertRaisesRegex(peers.EvidenceError, error):
+                    self.verify()
+
+    def test_invalid_plans(self):
+        for keys, value, reason in (
+            (["expected"], {}, "named cases"),
+            (["run", "direction"], ["client", "client"], "distinct ordered roles"),
+            (["run", "roles", "client", "revision"], "c" * 40, "project role or revision"),
+            (["run", "roles", "as", "revision"], "HEAD", "invalid peer or revision"),
+            (["run", "roles", "as", "revision"], "0" * 40, "invalid peer or revision"),
+            (["run", "commands"], ["shell"], "argument lists"),
+            (["run", "environment"], {}, "profile or environment"),
+            (["run", "environment"], {"adapter_revision": REVISION}, "profile or environment"),
+            (["run", "fixture", "kind"], "live", "synthetic fixture"),
+        ):
+            with self.subTest(keys=keys):
+                self.plan = example_plan()
+                source = self.plan
+                for key in keys[:-1]:
+                    source = source[key]
+                source[keys[-1]] = value
+                self.pin_plan()
+                with self.assertRaisesRegex(peers.EvidenceError, reason):
+                    self.verify()
+
+    def cli(self, document):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "plan").write_bytes(self.raw)
+            (root / "fixture").write_bytes(FIXTURE)
+            (root / "matrix").write_text(json.dumps(self.matrix))
+            argv = ["independent_peers.py", "--plan", str(root / "plan"), "--sha256", self.pin,
+                    "--fixture", str(root / "fixture"), "--matrix", str(root / "matrix")]
+            with (patch.object(sys, "argv", argv), patch.object(sys, "stdin", io.StringIO(document)),
+                  patch.object(peers, "checkout", return_value=REVISION),
+                  patch.object(peers, "environment", return_value=ENV),
+                  patch.object(peers.subprocess, "Popen") as process, redirect_stderr(io.StringIO()) as err):
+                result = comparison.main()
+                process.assert_not_called()
+                return result, err.getvalue()
+
+    def test_cli_no_execution_and_separate_verdicts(self):
+        code, summary = self.cli(json.dumps(self.report))
+        self.assertEqual(code, 0)
+        self.assertIn("observed=2", summary)
+        self.assertNotIn("example-adapter", summary)
+        self.assertNotIn("identity", summary)
+        self.assertIn("cannot authenticate", summary)
+        with self.assertRaisesRegex(peers.EvidenceError, "duplicate report field"):
+            self.cli('{"run": {}, "run": {}}')
+        row = self.report["outcomes"].pop("deny")
+        code, summary = self.cli(json.dumps(self.report))
+        self.assertEqual(code, 1)
+        self.assertIn("missing=1", summary)
+        self.report["outcomes"]["deny"] = row
+        self.reports.pop("jose")
+        self.matrix = local.matrix(self.reports, REVISION, ENV)
+        code, summary = self.cli(json.dumps(self.report))
+        self.assertEqual(code, 1)
+        self.assertIn("Local matrix: incomplete", summary)
+
+
+if __name__ == "__main__":
+    unittest.main()
