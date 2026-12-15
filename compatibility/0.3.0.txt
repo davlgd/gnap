@@ -1,0 +1,2004 @@
+gnap mod
+gnap pub use gnap_as as server;
+gnap pub use gnap_biscuit as biscuit;
+gnap pub use gnap_client as client;
+gnap pub use gnap_conformance as conformance;
+gnap pub use gnap_core as core;
+gnap pub use gnap_crypto as crypto;
+gnap pub use gnap_net as net;
+gnap pub use gnap_registry as registry;
+gnap pub use gnap_rs as rs;
+gnap pub use gnap_subject as subject;
+gnap pub use gnap_types as types;
+gnap_as mod
+gnap_as pub use derivation::DerivationPolicy;
+gnap_as pub use derivation::DerivedAccess;
+gnap_as pub use derivation::DerivedToken;
+gnap_as pub use derivation::ParentToken;
+gnap_as pub use encoding::EncodedToken;
+gnap_as pub use encoding::OpaqueTokenEncoder;
+gnap_as pub use encoding::TokenEncoder;
+gnap_as pub use encoding::TokenEncodingContext;
+gnap_as pub use encoding::TokenEncodingError;
+gnap_as pub use nonce::NonceError;
+gnap_as pub use nonce::Nonces;
+gnap_as pub use nonce::OsNonces;
+gnap_as pub use policy::Decision;
+gnap_as pub use policy::EvaluationContext;
+gnap_as pub use policy::KeyResolver;
+gnap_as pub use policy::Policy;
+gnap_as pub use policy::ReleasedSubject;
+gnap_as pub use policy::ResolvedTokenKey;
+gnap_as pub use policy::SubjectGround;
+gnap_as pub use policy::TokenApproval;
+gnap_as pub use resource_sets::MemoryResourceSetStore;
+gnap_as pub use resource_sets::ResourceSet;
+gnap_as pub use resource_sets::ResourceSetError;
+gnap_as pub use resource_sets::ResourceSetLimits;
+gnap_as pub use resource_sets::ResourceSetStore;
+gnap_as pub use resource_sets::RsId;
+gnap_as pub use rs::IntrospectionDecision;
+gnap_as pub use rs::IntrospectionPolicy;
+gnap_as pub use rs::ResolvedResourceServer;
+gnap_as pub use rs::ResourceRegistrationPolicy;
+gnap_as pub use rs::ResourceServerApi;
+gnap_as pub use rs::ResourceServerResolver;
+gnap_as pub use server::AuthorizationServer;
+gnap_as pub use server::Endpoints;
+gnap_as pub use server::Finish;
+gnap_as pub use server::INTERACTION_LIFETIME;
+gnap_as pub use server::InteractionError;
+gnap_as pub use server::MAX_CLOCK_SKEW;
+gnap_as pub use server::MAX_GRANT_BODY_BYTES;
+gnap_as pub use storage::DerivedGrantStore;
+gnap_as pub use storage::GrantAggregate;
+gnap_as pub use storage::GrantId;
+gnap_as pub use storage::GrantRecord;
+gnap_as pub use storage::GrantSelector;
+gnap_as pub use storage::GrantSnapshot;
+gnap_as pub use storage::GrantStore;
+gnap_as pub use storage::JwsReplayStore;
+gnap_as pub use storage::MAX_JWS_PROOFS;
+gnap_as pub use storage::MemoryStorage;
+gnap_as pub use storage::NonceStore;
+gnap_as pub use storage::Revision;
+gnap_as pub use storage::RotationNonceStore;
+gnap_as pub use storage::Storage;
+gnap_as pub use storage::StoreError;
+gnap_as pub use storage::TokenRecord;
+gnap_as pub use storage::UserCodeStore;
+gnap_as::derivation mod
+gnap_as::derivation::DerivationPolicy pub trait DerivationPolicy { // Required method fn evaluate( &self, request: &GrantRequest, resource_server: &ResolvedResourceServer, parent: &GrantSnapshot, token: &TokenRecord, ) -> Option<DerivedAccess>; }
+gnap_as::derivation::DerivedAccess impl Clone for DerivedAccess
+gnap_as::derivation::DerivedAccess impl Debug for DerivedAccess
+gnap_as::derivation::DerivedAccess impl Eq for DerivedAccess
+gnap_as::derivation::DerivedAccess impl PartialEq for DerivedAccess
+gnap_as::derivation::DerivedAccess impl StructuralPartialEq for DerivedAccess
+gnap_as::derivation::DerivedAccess pub struct DerivedAccess { pub access: Vec<AccessItem>, pub audience: RsId, }
+gnap_as::derivation::DerivedToken impl Clone for DerivedToken
+gnap_as::derivation::DerivedToken impl Debug for DerivedToken
+gnap_as::derivation::DerivedToken impl Eq for DerivedToken
+gnap_as::derivation::DerivedToken impl PartialEq for DerivedToken
+gnap_as::derivation::DerivedToken impl StructuralPartialEq for DerivedToken
+gnap_as::derivation::DerivedToken pub struct DerivedToken { pub parent: ParentToken, pub audience: RsId, }
+gnap_as::derivation::MAX_DERIVED_CHILDREN pub const MAX_DERIVED_CHILDREN: usize = 8;
+gnap_as::derivation::MAX_DERIVED_GRANTS pub const MAX_DERIVED_GRANTS: usize = 256;
+gnap_as::derivation::MAX_DERIVED_LIFETIME pub const MAX_DERIVED_LIFETIME: u64 = 60;
+gnap_as::derivation::ParentToken impl Clone for ParentToken
+gnap_as::derivation::ParentToken impl Debug for ParentToken
+gnap_as::derivation::ParentToken impl Eq for ParentToken
+gnap_as::derivation::ParentToken impl Hash for ParentToken
+gnap_as::derivation::ParentToken impl ParentToken
+gnap_as::derivation::ParentToken impl PartialEq for ParentToken
+gnap_as::derivation::ParentToken impl StructuralPartialEq for ParentToken
+gnap_as::derivation::ParentToken pub fn new(grant_id: GrantId, value: &TokenValue) -> Self
+gnap_as::derivation::ParentToken pub struct ParentToken { pub grant_id: GrantId, pub value_hash: [u8; 32], }
+gnap_as::encoding mod
+gnap_as::encoding::EncodedToken pub struct EncodedToken { pub value: TokenValue, pub identifier: Option<Vec<u8>>, }
+gnap_as::encoding::OpaqueTokenEncoder impl Clone for OpaqueTokenEncoder
+gnap_as::encoding::OpaqueTokenEncoder impl Copy for OpaqueTokenEncoder
+gnap_as::encoding::OpaqueTokenEncoder impl Debug for OpaqueTokenEncoder
+gnap_as::encoding::OpaqueTokenEncoder impl Default for OpaqueTokenEncoder
+gnap_as::encoding::OpaqueTokenEncoder impl TokenEncoder for OpaqueTokenEncoder
+gnap_as::encoding::OpaqueTokenEncoder pub struct OpaqueTokenEncoder;
+gnap_as::encoding::TokenEncoder impl TokenEncoder for OpaqueTokenEncoder
+gnap_as::encoding::TokenEncoder pub trait TokenEncoder { // Required method fn encode( &self, context: &TokenEncodingContext<'_>, ) -> Result<EncodedToken, TokenEncodingError>; }
+gnap_as::encoding::TokenEncodingContext pub struct TokenEncodingContext<'a> { pub issuer: &'a str, pub client: &'a Client, pub binding: Option<&'a Key>, pub access: &'a [AccessItem], pub issued_at: u64, pub expires_in: Option<u64>, pub candidate_nonce: &'a str, }
+gnap_as::encoding::TokenEncodingError impl Clone for TokenEncodingError
+gnap_as::encoding::TokenEncodingError impl Copy for TokenEncodingError
+gnap_as::encoding::TokenEncodingError impl Debug for TokenEncodingError
+gnap_as::encoding::TokenEncodingError impl Display for TokenEncodingError
+gnap_as::encoding::TokenEncodingError impl Eq for TokenEncodingError
+gnap_as::encoding::TokenEncodingError impl Error for TokenEncodingError
+gnap_as::encoding::TokenEncodingError impl PartialEq for TokenEncodingError
+gnap_as::encoding::TokenEncodingError impl StructuralPartialEq for TokenEncodingError
+gnap_as::encoding::TokenEncodingError pub struct TokenEncodingError;
+gnap_as::nonce mod
+gnap_as::nonce::NonceError impl Clone for NonceError
+gnap_as::nonce::NonceError impl Copy for NonceError
+gnap_as::nonce::NonceError impl Debug for NonceError
+gnap_as::nonce::NonceError impl Display for NonceError
+gnap_as::nonce::NonceError impl Eq for NonceError
+gnap_as::nonce::NonceError impl Error for NonceError
+gnap_as::nonce::NonceError impl PartialEq for NonceError
+gnap_as::nonce::NonceError impl StructuralPartialEq for NonceError
+gnap_as::nonce::NonceError pub struct NonceError;
+gnap_as::nonce::Nonces impl Nonces for OsNonces
+gnap_as::nonce::Nonces pub trait Nonces { // Required method fn next(&self) -> Result<String, NonceError>; }
+gnap_as::nonce::OsNonces impl Clone for OsNonces
+gnap_as::nonce::OsNonces impl Copy for OsNonces
+gnap_as::nonce::OsNonces impl Debug for OsNonces
+gnap_as::nonce::OsNonces impl Default for OsNonces
+gnap_as::nonce::OsNonces impl Nonces for OsNonces
+gnap_as::nonce::OsNonces pub struct OsNonces;
+gnap_as::normalize_user_code pub fn normalize_user_code(input: &str) -> Option<String>
+gnap_as::policy mod
+gnap_as::policy::Decision impl Clone for Decision
+gnap_as::policy::Decision impl Debug for Decision
+gnap_as::policy::Decision impl Eq for Decision
+gnap_as::policy::Decision impl PartialEq for Decision
+gnap_as::policy::Decision impl StructuralPartialEq for Decision
+gnap_as::policy::Decision pub enum Decision { Approve { access: Vec<AccessItem>, subject: Option<ReleasedSubject>, }, ApproveTokens { tokens: Vec<TokenApproval>, subject: Option<ReleasedSubject>, }, RequireInteraction, Deny(ErrorCode), }
+gnap_as::policy::EvaluationContext impl<'a> Clone for EvaluationContext<'a>
+gnap_as::policy::EvaluationContext impl<'a> Copy for EvaluationContext<'a>
+gnap_as::policy::EvaluationContext impl<'a> Debug for EvaluationContext<'a>
+gnap_as::policy::EvaluationContext pub enum EvaluationContext<'a> { Initial, Modification(&'a GrantSnapshot), AfterInteraction(&'a GrantSnapshot), }
+gnap_as::policy::KeyResolver pub trait KeyResolver { // Required method fn resolve(&self, client: &Client) -> Option<Box<dyn Verifier>>; // Provided method fn resolve_token_key( &self, client: &Client, binding: Option<&Key>, ) -> Option<ResolvedTokenKey> { ... } }
+gnap_as::policy::Policy pub trait Policy { // Required method fn evaluate(&self, request: &GrantRequest) -> Decision; // Provided methods fn evaluate_context( &self, request: &GrantRequest, context: EvaluationContext<'_>, ) -> Decision { ... } fn keep_grant_open(&self, _request: &GrantRequest) -> bool { ... } fn token_lifetime(&self, _request: &GrantRequest) -> Option<NonZeroU64> { ... } fn may_rotate(&self, _token: &AccessToken) -> bool { ... } fn may_rotate_key( &self, _token: &TokenRecord, _replacement: &KeyObject, ) -> bool { ... } fn recognises_user(&self, _reference: &str) -> bool { ... } fn evaluate_after_interaction(&self, request: &GrantRequest) -> Decision { ... } }
+gnap_as::policy::ReleasedSubject impl Clone for ReleasedSubject
+gnap_as::policy::ReleasedSubject impl Debug for ReleasedSubject
+gnap_as::policy::ReleasedSubject impl Eq for ReleasedSubject
+gnap_as::policy::ReleasedSubject impl PartialEq for ReleasedSubject
+gnap_as::policy::ReleasedSubject impl StructuralPartialEq for ReleasedSubject
+gnap_as::policy::ReleasedSubject pub struct ReleasedSubject { pub ground: SubjectGround, pub subject: Box<SubjectResponse>, }
+gnap_as::policy::ResolvedTokenKey pub struct ResolvedTokenKey { pub key: KeyObject, pub verifier: Box<dyn Verifier>, }
+gnap_as::policy::SubjectGround impl Clone for SubjectGround
+gnap_as::policy::SubjectGround impl Debug for SubjectGround
+gnap_as::policy::SubjectGround impl Eq for SubjectGround
+gnap_as::policy::SubjectGround impl PartialEq for SubjectGround
+gnap_as::policy::SubjectGround impl StructuralPartialEq for SubjectGround
+gnap_as::policy::SubjectGround pub enum SubjectGround { RoInteractedHere, EstablishedOtherwise(&'static str), }
+gnap_as::policy::TokenApproval impl Clone for TokenApproval
+gnap_as::policy::TokenApproval impl Debug for TokenApproval
+gnap_as::policy::TokenApproval impl Eq for TokenApproval
+gnap_as::policy::TokenApproval impl PartialEq for TokenApproval
+gnap_as::policy::TokenApproval impl StructuralPartialEq for TokenApproval
+gnap_as::policy::TokenApproval pub struct TokenApproval { pub requested_label: Option<String>, pub access: Vec<AccessItem>, }
+gnap_as::resource_sets mod
+gnap_as::resource_sets::MemoryResourceSetStore impl Debug for MemoryResourceSetStore
+gnap_as::resource_sets::MemoryResourceSetStore impl MemoryResourceSetStore
+gnap_as::resource_sets::MemoryResourceSetStore impl ResourceSetStore for MemoryResourceSetStore
+gnap_as::resource_sets::MemoryResourceSetStore pub fn new(limits: ResourceSetLimits) -> Self
+gnap_as::resource_sets::MemoryResourceSetStore pub struct MemoryResourceSetStore { /* private fields */ }
+gnap_as::resource_sets::ResourceSet impl Clone for ResourceSet
+gnap_as::resource_sets::ResourceSet impl Debug for ResourceSet
+gnap_as::resource_sets::ResourceSet impl Eq for ResourceSet
+gnap_as::resource_sets::ResourceSet impl PartialEq for ResourceSet
+gnap_as::resource_sets::ResourceSet impl StructuralPartialEq for ResourceSet
+gnap_as::resource_sets::ResourceSet pub struct ResourceSet { pub reference: String, pub owner: RsId, pub access: Vec<AccessItem>, }
+gnap_as::resource_sets::ResourceSetError impl Clone for ResourceSetError
+gnap_as::resource_sets::ResourceSetError impl Copy for ResourceSetError
+gnap_as::resource_sets::ResourceSetError impl Debug for ResourceSetError
+gnap_as::resource_sets::ResourceSetError impl Display for ResourceSetError
+gnap_as::resource_sets::ResourceSetError impl Eq for ResourceSetError
+gnap_as::resource_sets::ResourceSetError impl Error for ResourceSetError
+gnap_as::resource_sets::ResourceSetError impl PartialEq for ResourceSetError
+gnap_as::resource_sets::ResourceSetError impl StructuralPartialEq for ResourceSetError
+gnap_as::resource_sets::ResourceSetError pub enum ResourceSetError { Collision, Capacity, InvalidAccessInput, Invalid, Unavailable, }
+gnap_as::resource_sets::ResourceSetLimits impl Clone for ResourceSetLimits
+gnap_as::resource_sets::ResourceSetLimits impl Copy for ResourceSetLimits
+gnap_as::resource_sets::ResourceSetLimits impl Debug for ResourceSetLimits
+gnap_as::resource_sets::ResourceSetLimits impl Default for ResourceSetLimits
+gnap_as::resource_sets::ResourceSetLimits pub struct ResourceSetLimits { pub max_sets: usize, pub max_sets_per_owner: usize, pub max_access_items: usize, pub max_record_bytes: usize, pub max_reference_bytes: usize, pub max_json_depth: usize, pub max_json_nodes: usize, }
+gnap_as::resource_sets::ResourceSetStore impl ResourceSetStore for MemoryResourceSetStore
+gnap_as::resource_sets::ResourceSetStore pub trait ResourceSetStore { // Required methods fn lookup( &self, reference: &str, ) -> Result<Option<ResourceSet>, ResourceSetError>; fn register_or_get( &self, owner: &RsId, candidate: &str, access: &[AccessItem], ) -> Result<ResourceSet, ResourceSetError>; }
+gnap_as::resource_sets::RsId impl Clone for RsId
+gnap_as::resource_sets::RsId impl Debug for RsId
+gnap_as::resource_sets::RsId impl Eq for RsId
+gnap_as::resource_sets::RsId impl Hash for RsId
+gnap_as::resource_sets::RsId impl PartialEq for RsId
+gnap_as::resource_sets::RsId impl StructuralPartialEq for RsId
+gnap_as::resource_sets::RsId pub struct RsId(pub String);
+gnap_as::rs mod
+gnap_as::rs::IntrospectionDecision impl Clone for IntrospectionDecision
+gnap_as::rs::IntrospectionDecision impl Debug for IntrospectionDecision
+gnap_as::rs::IntrospectionDecision impl Eq for IntrospectionDecision
+gnap_as::rs::IntrospectionDecision impl PartialEq for IntrospectionDecision
+gnap_as::rs::IntrospectionDecision impl StructuralPartialEq for IntrospectionDecision
+gnap_as::rs::IntrospectionDecision pub enum IntrospectionDecision { Inactive, InvalidAccess, Active { access: Vec<AccessItem>, key: Option<KeyObject>, }, }
+gnap_as::rs::IntrospectionPolicy pub trait IntrospectionPolicy { // Required method fn evaluate( &self, resource_server: &ResourceServer, token: &TokenRecord, access: Option<&[AccessItem]>, ) -> IntrospectionDecision; }
+gnap_as::rs::MAX_INTROSPECTION_BYTES pub const MAX_INTROSPECTION_BYTES: usize = _; // 65_536usize
+gnap_as::rs::MAX_REGISTRATION_BYTES pub const MAX_REGISTRATION_BYTES: usize = _; // 65_536usize
+gnap_as::rs::MAX_REGISTRATION_RIGHTS pub const MAX_REGISTRATION_RIGHTS: usize = 64;
+gnap_as::rs::ResolvedResourceServer impl Clone for ResolvedResourceServer
+gnap_as::rs::ResolvedResourceServer impl Debug for ResolvedResourceServer
+gnap_as::rs::ResolvedResourceServer impl Eq for ResolvedResourceServer
+gnap_as::rs::ResolvedResourceServer impl PartialEq for ResolvedResourceServer
+gnap_as::rs::ResolvedResourceServer impl StructuralPartialEq for ResolvedResourceServer
+gnap_as::rs::ResolvedResourceServer pub struct ResolvedResourceServer { pub id: RsId, pub key: KeyObject, }
+gnap_as::rs::ResourceRegistrationPolicy pub trait ResourceRegistrationPolicy { // Required method fn authorize( &self, resource_server: &ResolvedResourceServer, access: &[AccessItem], ) -> bool; }
+gnap_as::rs::ResourceServerApi impl<'a, R: ResourceServerResolver, P: IntrospectionPolicy, S: Storage> ResourceServerApi<'a, R, P, S>
+gnap_as::rs::ResourceServerApi pub fn handle(&self, request: &HttpRequest, now: u64) -> HttpResponse
+gnap_as::rs::ResourceServerApi pub fn with_resource_registration( self, endpoint: &'a str, policy: &'a dyn ResourceRegistrationPolicy, store: &'a dyn ResourceSetStore, references: &'a dyn Nonces, ) -> Result<Self, DiscoveryError>
+gnap_as::rs::ResourceServerApi pub struct ResourceServerApi<'a, R, P, S> { /* private fields */ }
+gnap_as::rs::ResourceServerResolver pub trait ResourceServerResolver { // Required method fn resolve( &self, resource_server: &ResourceServer, ) -> Option<ResolvedResourceServer>; }
+gnap_as::server mod
+gnap_as::server::AuthorizationServer impl<P: Policy, K: KeyResolver, S: Storage + DerivedGrantStore, N: Nonces> AuthorizationServer<P, K, S, N>
+gnap_as::server::AuthorizationServer impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder> AuthorizationServer<P, K, S, N, E>
+gnap_as::server::AuthorizationServer impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces> AuthorizationServer<P, K, S, N>
+gnap_as::server::AuthorizationServer pub const fn new( policy: P, keys: K, storage: S, nonces: N, endpoints: Endpoints, ) -> Self
+gnap_as::server::AuthorizationServer pub const fn storage(&self) -> &S
+gnap_as::server::AuthorizationServer pub const fn with_development_http_discovery(self) -> Self
+gnap_as::server::AuthorizationServer pub const fn with_jose_proofs(self, enabled: bool) -> Self where S: JwsReplayStore,
+gnap_as::server::AuthorizationServer pub const fn with_key_rotation(self, enabled: bool) -> Self where S: RotationNonceStore,
+gnap_as::server::AuthorizationServer pub fn complete_interaction( &self, handle: &str, now: u64, ) -> Result<Finish, InteractionError>
+gnap_as::server::AuthorizationServer pub fn handle(&self, request: &HttpRequest, now: u64) -> HttpResponse
+gnap_as::server::AuthorizationServer pub fn handle_continuation( &self, request: &HttpRequest, now: u64, ) -> HttpResponse
+gnap_as::server::AuthorizationServer pub fn handle_discovery(&self, request: &HttpRequest) -> HttpResponse
+gnap_as::server::AuthorizationServer pub fn handle_grant_request( &self, request: &HttpRequest, now: u64, ) -> HttpResponse
+gnap_as::server::AuthorizationServer pub fn handle_grant_with_derivation( &self, request: &HttpRequest, keys: &impl ResourceServerResolver, policy: &impl DerivationPolicy, nonces: &dyn NonceStore, clock: &dyn Fn() -> u64, ) -> HttpResponse
+gnap_as::server::AuthorizationServer pub fn handle_token_management( &self, request: &HttpRequest, now: u64, ) -> HttpResponse
+gnap_as::server::AuthorizationServer pub fn resolve_user_code( &self, input: &str, now: u64, ) -> Result<String, InteractionError>
+gnap_as::server::AuthorizationServer pub fn resource_server_api<'a, R: ResourceServerResolver, Q: IntrospectionPolicy>( &'a self, keys: &'a R, policy: &'a Q, nonces: &'a dyn NonceStore, endpoint: &'a str, ) -> Result<ResourceServerApi<'a, R, Q, S>, DiscoveryError>
+gnap_as::server::AuthorizationServer pub fn with_token_encoder<T: TokenEncoder>( self, encoder: T, ) -> AuthorizationServer<P, K, S, N, T>
+gnap_as::server::AuthorizationServer pub fn with_user_code_uri( self, uri: impl Into<String>, ) -> Result<Self, InteractionError> where S: UserCodeStore,
+gnap_as::server::AuthorizationServer pub struct AuthorizationServer<P, K, S, N, E = OpaqueTokenEncoder> { /* private fields */ }
+gnap_as::server::Endpoints impl Clone for Endpoints
+gnap_as::server::Endpoints impl Debug for Endpoints
+gnap_as::server::Endpoints pub struct Endpoints { pub grant: String, pub continuation: String, pub interaction: String, pub token_management: String, }
+gnap_as::server::Finish impl Clone for Finish
+gnap_as::server::Finish impl Debug for Finish
+gnap_as::server::Finish impl Eq for Finish
+gnap_as::server::Finish impl PartialEq for Finish
+gnap_as::server::Finish impl StructuralPartialEq for Finish
+gnap_as::server::Finish pub enum Finish { Redirect { uri: String, }, Push { uri: String, body: Vec<u8>, }, SendTheUserBack, }
+gnap_as::server::INTERACTION_LIFETIME pub const INTERACTION_LIFETIME: u64 = 600;
+gnap_as::server::InteractionError impl Clone for InteractionError
+gnap_as::server::InteractionError impl Debug for InteractionError
+gnap_as::server::InteractionError impl Display for InteractionError
+gnap_as::server::InteractionError impl Eq for InteractionError
+gnap_as::server::InteractionError impl Error for InteractionError
+gnap_as::server::InteractionError impl PartialEq for InteractionError
+gnap_as::server::InteractionError impl StructuralPartialEq for InteractionError
+gnap_as::server::InteractionError pub enum InteractionError { UnknownInteraction, NotPending(State), Expired, UnsupportedFinish(String), Misconfigured(&'static str), Hash(String), Serialization(String), Storage(StoreError), }
+gnap_as::server::MAX_CLOCK_SKEW pub const MAX_CLOCK_SKEW: u64 = 300;
+gnap_as::server::MAX_GRANT_BODY_BYTES pub const MAX_GRANT_BODY_BYTES: usize = _; // 65_536usize
+gnap_as::storage mod
+gnap_as::storage::DerivedGrantStore impl DerivedGrantStore for MemoryStorage
+gnap_as::storage::DerivedGrantStore impl<T: DerivedGrantStore + ?Sized> DerivedGrantStore for &T
+gnap_as::storage::DerivedGrantStore impl<T: DerivedGrantStore + ?Sized> DerivedGrantStore for Arc<T>
+gnap_as::storage::DerivedGrantStore pub trait DerivedGrantStore: GrantStore { // Required method fn create_derived( &self, parent: GrantId, revision: Revision, value: &TokenValue, child: GrantAggregate, clock: &dyn Fn() -> u64, ) -> Result<GrantSnapshot, StoreError>; }
+gnap_as::storage::GrantAggregate impl Clone for GrantAggregate
+gnap_as::storage::GrantAggregate impl Debug for GrantAggregate
+gnap_as::storage::GrantAggregate impl GrantAggregate
+gnap_as::storage::GrantAggregate pub fn new(record: GrantRecord) -> Self
+gnap_as::storage::GrantAggregate pub struct GrantAggregate { pub record: GrantRecord, pub tokens: HashMap<String, TokenRecord>, pub revoked: bool, }
+gnap_as::storage::GrantId impl Clone for GrantId
+gnap_as::storage::GrantId impl Copy for GrantId
+gnap_as::storage::GrantId impl Debug for GrantId
+gnap_as::storage::GrantId impl Eq for GrantId
+gnap_as::storage::GrantId impl Hash for GrantId
+gnap_as::storage::GrantId impl PartialEq for GrantId
+gnap_as::storage::GrantId impl StructuralPartialEq for GrantId
+gnap_as::storage::GrantId pub struct GrantId(pub u64);
+gnap_as::storage::GrantRecord impl Clone for GrantRecord
+gnap_as::storage::GrantRecord impl Debug for GrantRecord
+gnap_as::storage::GrantRecord pub struct GrantRecord { pub grant: Grant, pub request: GrantRequest, pub continuation_token: Option<String>, pub as_nonce: Option<String>, pub interact_handle: Option<String>, pub user_code: Option<String>, pub interact_expires_at: Option<u64>, pub interact_ref: Option<String>, pub interaction_completed: bool, }
+gnap_as::storage::GrantSelector impl<'a> Clone for GrantSelector<'a>
+gnap_as::storage::GrantSelector impl<'a> Copy for GrantSelector<'a>
+gnap_as::storage::GrantSelector impl<'a> Debug for GrantSelector<'a>
+gnap_as::storage::GrantSelector pub enum GrantSelector<'a> { Id(GrantId), Continuation(&'a str), Interaction(&'a str), Management(&'a str), AccessToken(&'a str), TokenIdentifier(&'a [u8]), }
+gnap_as::storage::GrantSnapshot impl Clone for GrantSnapshot
+gnap_as::storage::GrantSnapshot impl Debug for GrantSnapshot
+gnap_as::storage::GrantSnapshot pub struct GrantSnapshot { pub id: GrantId, pub revision: Revision, pub aggregate: GrantAggregate, }
+gnap_as::storage::GrantStore impl GrantStore for MemoryStorage
+gnap_as::storage::GrantStore impl<T: GrantStore + ?Sized> GrantStore for &T
+gnap_as::storage::GrantStore impl<T: GrantStore + ?Sized> GrantStore for Arc<T>
+gnap_as::storage::GrantStore pub trait GrantStore { // Required methods fn create( &self, aggregate: GrantAggregate, ) -> Result<GrantSnapshot, StoreError>; fn lookup( &self, selector: GrantSelector<'_>, ) -> Result<Option<GrantSnapshot>, StoreError>; fn compare_exchange( &self, id: GrantId, revision: Revision, replacement: GrantAggregate, ) -> Result<GrantSnapshot, StoreError>; fn remove(&self, id: GrantId, revision: Revision) -> Result<(), StoreError>; }
+gnap_as::storage::JwsReplayStore impl JwsReplayStore for MemoryStorage
+gnap_as::storage::JwsReplayStore impl<T: JwsReplayStore + ?Sized> JwsReplayStore for &T
+gnap_as::storage::JwsReplayStore impl<T: JwsReplayStore + ?Sized> JwsReplayStore for Arc<T>
+gnap_as::storage::JwsReplayStore pub trait JwsReplayStore { // Required method fn reserve_jws_proofs(&self, ids: &[ReplayId], now: u64) -> bool; }
+gnap_as::storage::MAX_JWS_PROOFS pub const MAX_JWS_PROOFS: usize = _; // 65_536usize
+gnap_as::storage::MemoryStorage impl Debug for MemoryStorage
+gnap_as::storage::MemoryStorage impl Default for MemoryStorage
+gnap_as::storage::MemoryStorage impl DerivedGrantStore for MemoryStorage
+gnap_as::storage::MemoryStorage impl GrantStore for MemoryStorage
+gnap_as::storage::MemoryStorage impl JwsReplayStore for MemoryStorage
+gnap_as::storage::MemoryStorage impl MemoryStorage
+gnap_as::storage::MemoryStorage impl NonceStore for MemoryStorage
+gnap_as::storage::MemoryStorage impl RotationNonceStore for MemoryStorage
+gnap_as::storage::MemoryStorage impl UserCodeStore for MemoryStorage
+gnap_as::storage::MemoryStorage pub fn is_empty(&self) -> Result<bool, StoreError>
+gnap_as::storage::MemoryStorage pub fn len(&self) -> Result<usize, StoreError>
+gnap_as::storage::MemoryStorage pub fn new() -> Self
+gnap_as::storage::MemoryStorage pub fn remembered_nonces(&self) -> Result<usize, StoreError>
+gnap_as::storage::MemoryStorage pub struct MemoryStorage { /* private fields */ }
+gnap_as::storage::NonceStore impl NonceStore for MemoryStorage
+gnap_as::storage::NonceStore impl<T: NonceStore + ?Sized> NonceStore for &T
+gnap_as::storage::NonceStore impl<T: NonceStore + ?Sized> NonceStore for Arc<T>
+gnap_as::storage::NonceStore pub trait NonceStore { // Required method fn remember_nonce(&self, nonce: &str, now: u64) -> bool; }
+gnap_as::storage::Revision impl Clone for Revision
+gnap_as::storage::Revision impl Copy for Revision
+gnap_as::storage::Revision impl Debug for Revision
+gnap_as::storage::Revision impl Eq for Revision
+gnap_as::storage::Revision impl PartialEq for Revision
+gnap_as::storage::Revision impl StructuralPartialEq for Revision
+gnap_as::storage::Revision pub struct Revision(pub u64);
+gnap_as::storage::RotationNonceStore impl RotationNonceStore for MemoryStorage
+gnap_as::storage::RotationNonceStore impl<T: RotationNonceStore + ?Sized> RotationNonceStore for &T
+gnap_as::storage::RotationNonceStore impl<T: RotationNonceStore + ?Sized> RotationNonceStore for Arc<T>
+gnap_as::storage::RotationNonceStore pub trait RotationNonceStore: NonceStore { // Required method fn remember_nonce_pair( &self, previous: Option<&str>, replacement: Option<&str>, now: u64, ) -> bool; }
+gnap_as::storage::Storage impl<T: GrantStore + NonceStore> Storage for T
+gnap_as::storage::Storage pub trait Storage: GrantStore + NonceStore { }
+gnap_as::storage::StoreError impl Clone for StoreError
+gnap_as::storage::StoreError impl Copy for StoreError
+gnap_as::storage::StoreError impl Debug for StoreError
+gnap_as::storage::StoreError impl Display for StoreError
+gnap_as::storage::StoreError impl Eq for StoreError
+gnap_as::storage::StoreError impl Error for StoreError
+gnap_as::storage::StoreError impl PartialEq for StoreError
+gnap_as::storage::StoreError impl StructuralPartialEq for StoreError
+gnap_as::storage::StoreError pub enum StoreError { Conflict, DerivationLimit, Collision, Invalid, Unavailable, Exhausted, }
+gnap_as::storage::TokenRecord impl Clone for TokenRecord
+gnap_as::storage::TokenRecord impl Debug for TokenRecord
+gnap_as::storage::TokenRecord impl TokenRecord
+gnap_as::storage::TokenRecord pub fn expires_at(&self) -> Option<u64>
+gnap_as::storage::TokenRecord pub fn is_valid_at(&self, now: u64) -> bool
+gnap_as::storage::TokenRecord pub fn new( token: AccessToken, client: Client, management_token: impl Into<String>, issued_at: u64, ) -> Self
+gnap_as::storage::TokenRecord pub struct TokenRecord { pub derivation: Option<DerivedToken>, pub identifier: Option<Vec<u8>>, pub issued_at: u64, pub token: AccessToken, pub client: Client, pub management_token: String, }
+gnap_as::storage::UserCodeStore impl UserCodeStore for MemoryStorage
+gnap_as::storage::UserCodeStore impl<T: UserCodeStore + ?Sized> UserCodeStore for &T
+gnap_as::storage::UserCodeStore impl<T: UserCodeStore + ?Sized> UserCodeStore for Arc<T>
+gnap_as::storage::UserCodeStore pub trait UserCodeStore: GrantStore { // Required method fn lookup_user_code( &self, code: &str, ) -> Result<Option<GrantSnapshot>, StoreError>; }
+gnap_biscuit mod
+gnap_biscuit::Error impl Clone for Error
+gnap_biscuit::Error impl Copy for Error
+gnap_biscuit::Error impl Debug for Error
+gnap_biscuit::Error impl Display for Error
+gnap_biscuit::Error impl Eq for Error
+gnap_biscuit::Error impl Error for Error
+gnap_biscuit::Error impl PartialEq for Error
+gnap_biscuit::Error impl StructuralPartialEq for Error
+gnap_biscuit::Error pub enum Error { Profile, Crypto, Denied, Unavailable, }
+gnap_biscuit::FileAction impl Clone for FileAction
+gnap_biscuit::FileAction impl Copy for FileAction
+gnap_biscuit::FileAction impl Debug for FileAction
+gnap_biscuit::FileAction impl Eq for FileAction
+gnap_biscuit::FileAction impl FileAction
+gnap_biscuit::FileAction impl PartialEq for FileAction
+gnap_biscuit::FileAction impl StructuralPartialEq for FileAction
+gnap_biscuit::FileAction pub const fn as_str(self) -> &'static str
+gnap_biscuit::FileAction pub enum FileAction { Read, Write, }
+gnap_biscuit::FileRight impl Clone for FileRight
+gnap_biscuit::FileRight impl Debug for FileRight
+gnap_biscuit::FileRight impl Eq for FileRight
+gnap_biscuit::FileRight impl FileRight
+gnap_biscuit::FileRight impl From<&FileRight> for AccessItem
+gnap_biscuit::FileRight impl PartialEq for FileRight
+gnap_biscuit::FileRight impl StructuralPartialEq for FileRight
+gnap_biscuit::FileRight impl TryFrom<&AccessItem> for FileRight
+gnap_biscuit::FileRight pub const fn action(&self) -> FileAction
+gnap_biscuit::FileRight pub fn new(resource: String, action: FileAction) -> Result<Self, Error>
+gnap_biscuit::FileRight pub fn resource(&self) -> &str
+gnap_biscuit::FileRight pub struct FileRight { /* private fields */ }
+gnap_biscuit::Inspection impl Clone for Inspection
+gnap_biscuit::Inspection impl Copy for Inspection
+gnap_biscuit::Inspection impl Debug for Inspection
+gnap_biscuit::Inspection impl Eq for Inspection
+gnap_biscuit::Inspection impl PartialEq for Inspection
+gnap_biscuit::Inspection impl StructuralPartialEq for Inspection
+gnap_biscuit::Inspection pub struct Inspection { pub decoded_bytes: usize, pub blocks: usize, pub root_key_id: u32, }
+gnap_biscuit::Issuer impl Issuer
+gnap_biscuit::Issuer pub fn mint( &self, rights: &[FileRight], client_jwk: &Map<String, Value>, issued_at: u64, expires_at: u64, ) -> Result<TokenValue, Error>
+gnap_biscuit::Issuer pub fn new( root: PrivateKey, root_key_id: u32, issuer: String, audience: String, ) -> Result<Self, Error>
+gnap_biscuit::Issuer pub struct Issuer { /* private fields */ }
+gnap_biscuit::LiveDecision impl Clone for LiveDecision
+gnap_biscuit::LiveDecision impl Copy for LiveDecision
+gnap_biscuit::LiveDecision impl Debug for LiveDecision
+gnap_biscuit::LiveDecision impl Eq for LiveDecision
+gnap_biscuit::LiveDecision impl PartialEq for LiveDecision
+gnap_biscuit::LiveDecision impl StructuralPartialEq for LiveDecision
+gnap_biscuit::LiveDecision pub enum LiveDecision { Allowed, Denied, Unavailable, }
+gnap_biscuit::PROFILE pub const PROFILE: &str = "gnap-biscuit-file-v1";
+gnap_biscuit::ReceivedParams impl Clone for ReceivedParams
+gnap_biscuit::ReceivedParams impl Debug for ReceivedParams
+gnap_biscuit::ReceivedParams impl Default for ReceivedParams
+gnap_biscuit::ReceivedParams impl Eq for ReceivedParams
+gnap_biscuit::ReceivedParams impl PartialEq for ReceivedParams
+gnap_biscuit::ReceivedParams impl StructuralPartialEq for ReceivedParams
+gnap_biscuit::ReceivedParams pub struct ReceivedParams { pub created: Option<u64>, pub keyid: Option<String>, pub nonce: Option<String>, pub tag: Option<String>, pub alg: Option<String>, pub expires: Option<u64>, }
+gnap_biscuit::RequestContext pub struct RequestContext<'a> { pub issuer: &'a str, pub audience: &'a str, pub max_clock_skew: u64, }
+gnap_biscuit::VerifiedToken impl VerifiedToken
+gnap_biscuit::VerifiedToken pub const fn value(&self) -> &TokenValue
+gnap_biscuit::VerifiedToken pub fn attenuate( &self, resource: Option<&str>, deadline: Option<u64>, ) -> Result<TokenValue, Error>
+gnap_biscuit::VerifiedToken pub fn authorize( &self, request: &SignedRequest<'_>, context: &RequestContext<'_>, nonces: &dyn NonceMemory, clock: &mut impl FnMut() -> Option<u64>, live: &mut impl FnMut(&[Vec<u8>], &ReceivedParams) -> LiveDecision, ) -> Result<(), Error>
+gnap_biscuit::VerifiedToken pub fn from_token( value: &TokenValue, roots: &BTreeMap<u32, PublicKey>, ) -> Result<Self, Error>
+gnap_biscuit::VerifiedToken pub fn revocation_identifiers(&self) -> Vec<Vec<u8>>
+gnap_biscuit::VerifiedToken pub struct VerifiedToken { /* private fields */ }
+gnap_biscuit::inspect pub fn inspect(value: &TokenValue) -> Result<Inspection, Error>
+gnap_client mod
+gnap_client pub use discovery::discover;
+gnap_client pub use error::ClientError;
+gnap_client pub use session::AttributedSubject;
+gnap_client pub use session::Session;
+gnap_client pub use session::SharedSigner;
+gnap_client pub use session::Step;
+gnap_client pub use session::VerifiedSubject;
+gnap_client pub use signing::sign_jose_request;
+gnap_client pub use signing::sign_request;
+gnap_client pub use signing::sign_request_with_key;
+gnap_client pub use transport::HttpTransport;
+gnap_client::HttpRequest impl Clone for HttpRequest
+gnap_client::HttpRequest impl Debug for HttpRequest
+gnap_client::HttpRequest impl Eq for HttpRequest
+gnap_client::HttpRequest impl HttpRequest
+gnap_client::HttpRequest impl PartialEq for HttpRequest
+gnap_client::HttpRequest impl StructuralPartialEq for HttpRequest
+gnap_client::HttpRequest pub fn combined_header_value(&self, name: &str) -> Option<String>
+gnap_client::HttpRequest pub fn has_json_content_type(&self) -> bool
+gnap_client::HttpRequest pub fn header( self, name: impl Into<String>, value: impl Into<String>, ) -> HttpRequest
+gnap_client::HttpRequest pub fn header_value(&self, name: &str) -> Option<&str>
+gnap_client::HttpRequest pub fn header_values(&self, name: &str) -> impl Iterator<Item = &str> + use<'_>
+gnap_client::HttpRequest pub fn json_body(self, body: Vec<u8>) -> HttpRequest
+gnap_client::HttpRequest pub fn new(method: impl Into<String>, url: impl Into<String>) -> HttpRequest
+gnap_client::HttpRequest pub struct HttpRequest { pub method: String, pub url: String, pub headers: Vec<(String, String)>, pub body: Option<Vec<u8>>, }
+gnap_client::HttpResponse impl Clone for HttpResponse
+gnap_client::HttpResponse impl Debug for HttpResponse
+gnap_client::HttpResponse impl Eq for HttpResponse
+gnap_client::HttpResponse impl HttpResponse
+gnap_client::HttpResponse impl PartialEq for HttpResponse
+gnap_client::HttpResponse impl StructuralPartialEq for HttpResponse
+gnap_client::HttpResponse pub fn combined_header_value(&self, name: &str) -> Option<String>
+gnap_client::HttpResponse pub fn has_json_content_type(&self) -> bool
+gnap_client::HttpResponse pub fn has_no_store(&self) -> bool
+gnap_client::HttpResponse pub fn header_value(&self, name: &str) -> Option<&str>
+gnap_client::HttpResponse pub fn header_values(&self, name: &str) -> impl Iterator<Item = &str> + use<'_>
+gnap_client::HttpResponse pub struct HttpResponse { pub status: u16, pub headers: Vec<(String, String)>, pub body: Vec<u8>, }
+gnap_client::challenge mod
+gnap_client::challenge::MAX_CHALLENGE_BYTES pub const MAX_CHALLENGE_BYTES: usize = 8192;
+gnap_client::challenge::ResourceChallenge impl Debug for ResourceChallenge
+gnap_client::challenge::ResourceChallenge impl ResourceChallenge
+gnap_client::challenge::ResourceChallenge pub fn access(&self) -> Option<&str>
+gnap_client::challenge::ResourceChallenge pub fn grant_endpoint(&self) -> &str
+gnap_client::challenge::ResourceChallenge pub fn parse( response: &HttpResponse, resource_uri: &str, trusted_grant_endpoint: &str, ) -> Result<Self, ClientError>
+gnap_client::challenge::ResourceChallenge pub fn referrer(&self) -> Option<&str>
+gnap_client::challenge::ResourceChallenge pub struct ResourceChallenge { /* private fields */ }
+gnap_client::discovery mod
+gnap_client::discovery::MAX_DISCOVERY_BYTES pub const MAX_DISCOVERY_BYTES: usize = 8192;
+gnap_client::discovery::discover pub fn discover( transport: &(impl HttpTransport + ?Sized), grant_endpoint: &str, ) -> Result<AsDiscovery, ClientError>
+gnap_client::error mod
+gnap_client::error::ClientError #[non_exhaustive] pub enum ClientError { Transport(String), Signing(ProofError), Parse(String), Server(GnapError), Protocol(String), Interaction(String), Usage(String), }
+gnap_client::error::ClientError impl ClientError
+gnap_client::error::ClientError impl Debug for ClientError
+gnap_client::error::ClientError impl Display for ClientError
+gnap_client::error::ClientError impl Error for ClientError
+gnap_client::error::ClientError impl From<ProofError> for ClientError
+gnap_client::error::ClientError pub fn as_callback_error(&self) -> Option<GnapError>
+gnap_client::rotation mod
+gnap_client::session mod
+gnap_client::session::AttributedSubject impl<'a> Clone for AttributedSubject<'a>
+gnap_client::session::AttributedSubject impl<'a> Copy for AttributedSubject<'a>
+gnap_client::session::AttributedSubject impl<'a> Debug for AttributedSubject<'a>
+gnap_client::session::AttributedSubject impl<'a> Eq for AttributedSubject<'a>
+gnap_client::session::AttributedSubject impl<'a> PartialEq for AttributedSubject<'a>
+gnap_client::session::AttributedSubject impl<'a> StructuralPartialEq for AttributedSubject<'a>
+gnap_client::session::AttributedSubject pub struct AttributedSubject<'a> { pub as_endpoint: &'a str, pub subject: &'a SubjectResponse, }
+gnap_client::session::Session impl<T, S: JwkSigner> Session<T, S>
+gnap_client::session::Session impl<T: HttpTransport, S: Signer> Session<T, S>
+gnap_client::session::Session pub const fn continuation(&self) -> Option<&Continue>
+gnap_client::session::Session pub const fn state(&self) -> State
+gnap_client::session::Session pub fn accept_callback( &mut self, callback: &InteractCallback, now: u64, ) -> Result<(), ClientError>
+gnap_client::session::Session pub fn accept_push(&mut self, body: &[u8], now: u64) -> Result<(), ClientError>
+gnap_client::session::Session pub fn accept_redirect( &mut self, uri: &str, now: u64, ) -> Result<(), ClientError>
+gnap_client::session::Session pub fn continue_grant(&mut self, now: u64) -> Result<Step, ClientError>
+gnap_client::session::Session pub fn modify_grant( &mut self, changes: &ContinueRequest, now: u64, ) -> Result<Step, ClientError>
+gnap_client::session::Session pub fn new(transport: T, signer: S, endpoint: impl Into<String>) -> Self
+gnap_client::session::Session pub fn revoke_grant(&mut self, now: u64) -> Result<(), ClientError>
+gnap_client::session::Session pub fn revoke_token( &mut self, label: Option<&str>, now: u64, ) -> Result<(), ClientError>
+gnap_client::session::Session pub fn rotate_key( &mut self, label: Option<&str>, replacement: SharedSigner, presented: &Key, now: u64, ) -> Result<AccessToken, ClientError>
+gnap_client::session::Session pub fn rotate_token( &mut self, label: Option<&str>, now: u64, ) -> Result<AccessToken, ClientError>
+gnap_client::session::Session pub fn signer_for( &self, label: Option<&str>, ) -> Result<&dyn Signer, ClientError>
+gnap_client::session::Session pub fn start( &mut self, request: &GrantRequest, now: u64, ) -> Result<Step, ClientError>
+gnap_client::session::Session pub fn start_from_challenge( &mut self, challenge: &ResourceChallenge, request: &GrantRequest, now: u64, ) -> Result<Step, ClientError>
+gnap_client::session::Session pub fn subject(&self) -> Option<AttributedSubject<'_>>
+gnap_client::session::Session pub fn supporting(self, modes: &[&str]) -> Self
+gnap_client::session::Session pub fn usable_tokens(&self, now: u64) -> Option<Vec<&AccessToken>>
+gnap_client::session::Session pub fn verify_subject( &self, trust: &Trust<'_>, now: u64, ) -> Result<VerifiedSubject<'_>, AssertionError>
+gnap_client::session::Session pub fn with_continuation_clock( self, clock: impl Fn() -> Duration + Send + Sync + 'static, ) -> Self
+gnap_client::session::Session pub fn with_finish_timeout(self, seconds: NonZeroU64) -> Self
+gnap_client::session::Session pub struct Session<T, S> { /* private fields */ }
+gnap_client::session::SharedSigner pub type SharedSigner = Arc<dyn Signer + Send + Sync>;
+gnap_client::session::Step impl Clone for Step
+gnap_client::session::Step impl Debug for Step
+gnap_client::session::Step impl Eq for Step
+gnap_client::session::Step impl PartialEq for Step
+gnap_client::session::Step impl Step
+gnap_client::session::Step impl StructuralPartialEq for Step
+gnap_client::session::Step pub enum Step { Approved(Box<GrantResponse>), Pending(Box<GrantResponse>), Recoverable(Box<GrantResponse>), }
+gnap_client::session::Step pub fn response(&self) -> &GrantResponse
+gnap_client::session::VerifiedSubject pub struct VerifiedSubject<'a> { pub as_endpoint: &'a str, pub identity: VerifiedIdentity, }
+gnap_client::signing mod
+gnap_client::signing::sign_jose_request pub fn sign_jose_request( request: HttpRequest, method: JwsMethod, signer: &dyn Signer, token: Option<&TokenValue>, now: u64, ) -> Result<HttpRequest, ClientError>
+gnap_client::signing::sign_request pub fn sign_request( request: HttpRequest, signer: &(impl Signer + ?Sized), token: Option<&TokenValue>, now: u64, ) -> Result<HttpRequest, ClientError>
+gnap_client::signing::sign_request_with_key pub fn sign_request_with_key( request: HttpRequest, signer: &(impl Signer + ?Sized), key: &KeyObject, token: Option<&TokenValue>, now: u64, ) -> Result<HttpRequest, ClientError>
+gnap_client::transport mod
+gnap_client::transport::HttpRequest impl Clone for HttpRequest
+gnap_client::transport::HttpRequest impl Debug for HttpRequest
+gnap_client::transport::HttpRequest impl Eq for HttpRequest
+gnap_client::transport::HttpRequest impl HttpRequest
+gnap_client::transport::HttpRequest impl PartialEq for HttpRequest
+gnap_client::transport::HttpRequest impl StructuralPartialEq for HttpRequest
+gnap_client::transport::HttpRequest pub fn combined_header_value(&self, name: &str) -> Option<String>
+gnap_client::transport::HttpRequest pub fn has_json_content_type(&self) -> bool
+gnap_client::transport::HttpRequest pub fn header( self, name: impl Into<String>, value: impl Into<String>, ) -> HttpRequest
+gnap_client::transport::HttpRequest pub fn header_value(&self, name: &str) -> Option<&str>
+gnap_client::transport::HttpRequest pub fn header_values(&self, name: &str) -> impl Iterator<Item = &str> + use<'_>
+gnap_client::transport::HttpRequest pub fn json_body(self, body: Vec<u8>) -> HttpRequest
+gnap_client::transport::HttpRequest pub fn new(method: impl Into<String>, url: impl Into<String>) -> HttpRequest
+gnap_client::transport::HttpRequest pub struct HttpRequest { pub method: String, pub url: String, pub headers: Vec<(String, String)>, pub body: Option<Vec<u8>>, }
+gnap_client::transport::HttpResponse impl Clone for HttpResponse
+gnap_client::transport::HttpResponse impl Debug for HttpResponse
+gnap_client::transport::HttpResponse impl Eq for HttpResponse
+gnap_client::transport::HttpResponse impl HttpResponse
+gnap_client::transport::HttpResponse impl PartialEq for HttpResponse
+gnap_client::transport::HttpResponse impl StructuralPartialEq for HttpResponse
+gnap_client::transport::HttpResponse pub fn combined_header_value(&self, name: &str) -> Option<String>
+gnap_client::transport::HttpResponse pub fn has_json_content_type(&self) -> bool
+gnap_client::transport::HttpResponse pub fn has_no_store(&self) -> bool
+gnap_client::transport::HttpResponse pub fn header_value(&self, name: &str) -> Option<&str>
+gnap_client::transport::HttpResponse pub fn header_values(&self, name: &str) -> impl Iterator<Item = &str> + use<'_>
+gnap_client::transport::HttpResponse pub struct HttpResponse { pub status: u16, pub headers: Vec<(String, String)>, pub body: Vec<u8>, }
+gnap_client::transport::HttpTransport impl<T: HttpTransport + ?Sized> HttpTransport for &T
+gnap_client::transport::HttpTransport impl<T: HttpTransport + ?Sized> HttpTransport for Arc<T>
+gnap_client::transport::HttpTransport impl<T: HttpTransport + ?Sized> HttpTransport for Box<T>
+gnap_client::transport::HttpTransport pub trait HttpTransport { type Error: Display; // Required method fn send(&self, request: HttpRequest) -> Result<HttpResponse, Self::Error>; }
+gnap_conformance mod
+gnap_conformance::Check impl Check
+gnap_conformance::Check impl Clone for Check
+gnap_conformance::Check impl Debug for Check
+gnap_conformance::Check impl From<Check> for Finding
+gnap_conformance::Check impl Serialize for Check
+gnap_conformance::Check pub fn new( id: &'static str, outcome: Option<bool>, detail: &'static str, reference: &'static str, ) -> Self
+gnap_conformance::Check pub struct Check { pub id: &'static str, pub status: Status, pub detail: &'static str, pub reference: &'static str, pub remediation: Option<&'static str>, pub undecided: bool, }
+gnap_conformance::Import impl Debug for Import
+gnap_conformance::Import impl<'de> Deserialize<'de> for Import
+gnap_conformance::Import pub struct Import { pub kind: MessageKind, pub body: String, pub headers: Option<Vec<(String, String)>>, pub content_digest: Option<String>, pub rs_context: Option<RsContext>, pub queried_endpoint: Option<String>, pub http_status: Option<u16>, }
+gnap_conformance::MAX_MESSAGE pub const MAX_MESSAGE: usize = 32_768;
+gnap_conformance::MAX_UPLOAD pub const MAX_UPLOAD: usize = 65_536;
+gnap_conformance::MessageKind impl Clone for MessageKind
+gnap_conformance::MessageKind impl Copy for MessageKind
+gnap_conformance::MessageKind impl Debug for MessageKind
+gnap_conformance::MessageKind impl Serialize for MessageKind
+gnap_conformance::MessageKind impl<'de> Deserialize<'de> for MessageKind
+gnap_conformance::MessageKind pub enum MessageKind { Show 13 variants GrantRequest, GrantResponse, ContinueRequest, AsDiscovery, RsDiscovery, IntrospectionRequest, IntrospectionResponse, RsErrorResponse, ResourceRegistrationRequest, ResourceRegistrationResponse, DerivationRequest, DerivationResponse, TokenExchange, }
+gnap_conformance::Observation impl Debug for Observation
+gnap_conformance::Observation impl Serialize for Observation
+gnap_conformance::Observation pub struct Observation { pub source: &'static str, pub harness_version: &'static str, pub revision: String, pub observed_at_unix_seconds_utc: u64, }
+gnap_conformance::Report impl Debug for Report
+gnap_conformance::Report impl Serialize for Report
+gnap_conformance::Report pub struct Report { pub schema_version: u8, pub profile: &'static str, pub kind: MessageKind, pub certification: bool, pub independence: &'static str, pub observation: Observation, pub checks: Vec<Check>, }
+gnap_conformance::RsContext impl Debug for Context
+gnap_conformance::RsContext impl Default for Context
+gnap_conformance::RsContext impl<'de> Deserialize<'de> for Context
+gnap_conformance::RsContext pub struct RsContext { pub grant_request_endpoint: Option<String>, pub discovery_url: Option<String>, pub token_binding: Option<Binding>, pub http_status: Option<u16>, }
+gnap_conformance::Status impl Clone for Status
+gnap_conformance::Status impl Copy for Status
+gnap_conformance::Status impl Debug for Status
+gnap_conformance::Status impl Eq for Status
+gnap_conformance::Status impl PartialEq for Status
+gnap_conformance::Status impl Serialize for Status
+gnap_conformance::Status impl StructuralPartialEq for Status
+gnap_conformance::Status pub enum Status { Pass, Fail, NotTested, }
+gnap_conformance::TokenBinding impl Clone for Binding
+gnap_conformance::TokenBinding impl Copy for Binding
+gnap_conformance::TokenBinding impl Debug for Binding
+gnap_conformance::TokenBinding impl<'de> Deserialize<'de> for Binding
+gnap_conformance::TokenBinding pub enum TokenBinding { Bound, Bearer, }
+gnap_conformance::analyze pub fn analyze(input: &Import) -> Result<Report, &'static str>
+gnap_conformance::cli mod
+gnap_conformance::cli::Finding impl Clone for Finding
+gnap_conformance::cli::Finding impl Debug for Finding
+gnap_conformance::cli::Finding impl From<Check> for Finding
+gnap_conformance::cli::Finding impl Serialize for Finding
+gnap_conformance::cli::Finding pub struct Finding { pub id: &'static str, pub outcome: Outcome, pub reference: &'static str, pub detail: &'static str, }
+gnap_conformance::cli::Outcome impl Clone for Outcome
+gnap_conformance::cli::Outcome impl Copy for Outcome
+gnap_conformance::cli::Outcome impl Debug for Outcome
+gnap_conformance::cli::Outcome impl Eq for Outcome
+gnap_conformance::cli::Outcome impl PartialEq for Outcome
+gnap_conformance::cli::Outcome impl Serialize for Outcome
+gnap_conformance::cli::Outcome impl StructuralPartialEq for Outcome
+gnap_conformance::cli::Outcome pub enum Outcome { Passed, Failed, Inconclusive, Skipped, NotApplicable, }
+gnap_conformance::cli::Profile impl Clone for Profile
+gnap_conformance::cli::Profile impl Copy for Profile
+gnap_conformance::cli::Profile impl Debug for Profile
+gnap_conformance::cli::Profile impl Eq for Profile
+gnap_conformance::cli::Profile impl PartialEq for Profile
+gnap_conformance::cli::Profile impl Serialize for Profile
+gnap_conformance::cli::Profile impl StructuralPartialEq for Profile
+gnap_conformance::cli::Profile pub struct Profile { pub proof: &'static str, pub alg: &'static str, pub access: usize, pub resource: bool, pub rotate_key: bool, pub wait: u64, }
+gnap_conformance::cli::Report impl Clone for Report
+gnap_conformance::cli::Report impl Debug for Report
+gnap_conformance::cli::Report impl Report
+gnap_conformance::cli::Report impl Serialize for Report
+gnap_conformance::cli::Report pub const fn exit_code(&self) -> u8
+gnap_conformance::cli::Report pub fn scenario( target: &str, started: u64, profile: Profile, findings: Vec<Finding>, ) -> Self
+gnap_conformance::cli::Report pub fn text(&self) -> String
+gnap_conformance::cli::Report pub struct Report { pub schema: &'static str, pub tool: &'static str, pub version: &'static str, pub command: &'static str, pub target: String, pub started: u64, pub profile: Option<Profile>, pub findings: Vec<Finding>, pub summary: Summary, pub scope: &'static str, }
+gnap_conformance::cli::SCHEMA pub const SCHEMA: &str = "gnap-conformance/1";
+gnap_conformance::cli::SCOPE pub const SCOPE: &str = "Selected checks only, each scoped by its detail. Passing them is not \ GNAP conformance or certification, and a failure is a deviation from the stated \ expectation, which its reference qualifies.";
+gnap_conformance::cli::Summary impl Clone for Summary
+gnap_conformance::cli::Summary impl Copy for Summary
+gnap_conformance::cli::Summary impl Debug for Summary
+gnap_conformance::cli::Summary impl Default for Summary
+gnap_conformance::cli::Summary impl Eq for Summary
+gnap_conformance::cli::Summary impl PartialEq for Summary
+gnap_conformance::cli::Summary impl Serialize for Summary
+gnap_conformance::cli::Summary impl StructuralPartialEq for Summary
+gnap_conformance::cli::Summary pub struct Summary { pub passed: usize, pub failed: usize, pub inconclusive: usize, pub skipped: usize, pub not_applicable: usize, }
+gnap_conformance::cli::c1 pub fn c1(started: u64) -> Report
+gnap_conformance::cli::discover pub fn discover( transport: &impl HttpTransport, endpoint: &str, started: u64, ) -> Report
+gnap_conformance::cli::probe pub fn probe( transport: &impl HttpTransport, endpoint: &str, started: u64, ) -> Report
+gnap_conformance::discovery mod
+gnap_conformance::discovery::INDEPENDENCE pub const INDEPENDENCE: &str = "Discovery HTTP/JSON/URL assertions do not use gnap-types validation. GNAP registry membership reuses gnap-registry data; Subject Identifier names use an IANA snapshot checked 2026-09-05. This is not an independent protocol implementation or certification.";
+gnap_conformance::discovery::checks pub fn checks( body: &[u8], headers: Option<&[(String, String)]>, status: Option<u16>, queried_endpoint: Option<&str>, ) -> Vec<Check>
+gnap_conformance::net mod
+gnap_conformance::net::Admitted impl Admitted
+gnap_conformance::net::Admitted impl Debug for Admitted
+gnap_conformance::net::Admitted impl Destinations for Admitted
+gnap_conformance::net::Admitted pub fn admit_same_origin(&self, method: &'static str, url: &str) -> bool
+gnap_conformance::net::Admitted pub fn allow(&self, method: &'static str, url: &str)
+gnap_conformance::net::Admitted pub fn new(grant: &str, local: bool) -> Result<Self, &'static str>
+gnap_conformance::net::Admitted pub struct Admitted { /* private fields */ }
+gnap_conformance::net::Bounded impl<D: Destinations> Bounded<D>
+gnap_conformance::net::Bounded impl<D: Destinations> HttpTransport for Bounded<D>
+gnap_conformance::net::Bounded pub const fn for_scenario( target: D, wait: Duration, local: bool, runtime: Handle, ) -> Self
+gnap_conformance::net::Bounded pub const fn with_limits( target: D, limits: Limits, local: bool, runtime: Handle, ) -> Self
+gnap_conformance::net::Bounded pub fn last(&self) -> Option<HttpResponse>
+gnap_conformance::net::Bounded pub struct Bounded<D> { pub target: D, pub observed: Mutex<Vec<HttpResponse>>, /* private fields */ }
+gnap_conformance::net::Destinations impl Destinations for Admitted
+gnap_conformance::net::Destinations impl Destinations for Exact
+gnap_conformance::net::Destinations impl<D: Destinations + ?Sized> Destinations for Arc<D>
+gnap_conformance::net::Destinations pub trait Destinations { // Required method fn permits(&self, method: &str, url: &str) -> bool; }
+gnap_conformance::net::Exact impl Clone for Exact
+gnap_conformance::net::Exact impl Debug for Exact
+gnap_conformance::net::Exact impl Destinations for Exact
+gnap_conformance::net::Exact pub struct Exact { pub method: &'static str, pub url: String, }
+gnap_conformance::net::Limits impl Clone for Limits
+gnap_conformance::net::Limits impl Copy for Limits
+gnap_conformance::net::Limits impl Debug for Limits
+gnap_conformance::net::Limits impl Limits
+gnap_conformance::net::Limits pub const CLEANUP: Self
+gnap_conformance::net::Limits pub const DIAGNOSTIC: Self
+gnap_conformance::net::Limits pub const LIFECYCLE: Self
+gnap_conformance::net::Limits pub const fn scenario(wait: Duration) -> Self
+gnap_conformance::net::Limits pub struct Limits { pub calls: usize, pub budget: Duration, pub exchange: Duration, pub connect: Duration, pub request: Duration, pub request_body: usize, pub response_body: usize, pub headers: usize, pub header_name: usize, pub header_value: usize, pub addresses: usize, }
+gnap_conformance::net::Phased impl<A, B> HttpTransport for Phased<A, B> where A: HttpTransport<Error = &'static str>, B: HttpTransport<Error = &'static str>,
+gnap_conformance::net::Phased impl<A, B> Phased<A, B>
+gnap_conformance::net::Phased pub const fn new(scenario: A, cleanup: B) -> Self
+gnap_conformance::net::Phased pub fn clean_up(&self)
+gnap_conformance::net::Phased pub struct Phased<A, B> { /* private fields */ }
+gnap_conformance::net::endpoint pub fn endpoint(raw: &str, local: bool) -> Result<Url, &'static str>
+gnap_conformance::net::loopback pub fn loopback(url: &Url) -> bool
+gnap_conformance::observation pub fn observation(source: &'static str) -> Observation
+gnap_conformance::probe mod
+gnap_conformance::probe::MALFORMED_GRANT pub const MALFORMED_GRANT: &[u8] = b"{";
+gnap_conformance::probe::rejection_checks pub fn rejection_checks( status: u16, headers: &[(String, String)], body: &[u8], ) -> Vec<Check>
+gnap_conformance::probe::unauthenticated_resource_checks pub fn unauthenticated_resource_checks(status: u16) -> Vec<Check>
+gnap_conformance::scenario mod
+gnap_conformance::scenario::Admission pub trait Admission { // Required methods fn admit(&self, method: &'static str, url: &str) -> bool; fn clean_up(&self); }
+gnap_conformance::scenario::Alg impl Clone for Alg
+gnap_conformance::scenario::Alg impl Copy for Alg
+gnap_conformance::scenario::Alg impl Debug for Alg
+gnap_conformance::scenario::Alg impl Eq for Alg
+gnap_conformance::scenario::Alg impl PartialEq for Alg
+gnap_conformance::scenario::Alg impl StructuralPartialEq for Alg
+gnap_conformance::scenario::Alg pub enum Alg { Ps256, Rs256, Es256, EdDsa, }
+gnap_conformance::scenario::CLEANUP_WAIT pub const CLEANUP_WAIT: u64 = 10;
+gnap_conformance::scenario::Clock pub trait Clock { // Required methods fn now(&self) -> u64; fn sleep_until(&self, at: u64) -> bool; fn interrupted(&self) -> bool; fn pause(&self, at: u64); fn elapsed(&self) -> u64; // Provided methods fn sleep_for(&self, seconds: u64) -> bool { ... } fn precise_elapsed_time(&self) -> bool { ... } fn sleep_duration(&self, delay: Duration) -> bool { ... } fn elapsed_duration(&self) -> Duration { ... } }
+gnap_conformance::scenario::FRESH_PROOF_WAIT pub const FRESH_PROOF_WAIT: u64 = 5;
+gnap_conformance::scenario::MAX_ACCESS pub const MAX_ACCESS: usize = 8;
+gnap_conformance::scenario::MAX_ACCESS_BYTES pub const MAX_ACCESS_BYTES: usize = 512;
+gnap_conformance::scenario::MAX_WAIT pub const MAX_WAIT: u64 = 600;
+gnap_conformance::scenario::Plan impl Clone for Plan
+gnap_conformance::scenario::Plan impl Debug for Plan
+gnap_conformance::scenario::Plan impl Plan
+gnap_conformance::scenario::Plan pub const fn profile(&self) -> Profile
+gnap_conformance::scenario::Plan pub fn new( endpoint: &str, proof: &str, alg: &str, access: &[String], resource: Option<&str>, rotate_key: bool, wait: u64, ) -> Result<Self, &'static str>
+gnap_conformance::scenario::Plan pub struct Plan { pub endpoint: String, pub proof: Proof, pub alg: Alg, pub access: Vec<AccessItem>, pub resource: Option<String>, pub rotate_key: bool, pub wait: u64, }
+gnap_conformance::scenario::Proof impl Clone for Proof
+gnap_conformance::scenario::Proof impl Copy for Proof
+gnap_conformance::scenario::Proof impl Debug for Proof
+gnap_conformance::scenario::Proof impl Eq for Proof
+gnap_conformance::scenario::Proof impl PartialEq for Proof
+gnap_conformance::scenario::Proof impl StructuralPartialEq for Proof
+gnap_conformance::scenario::Proof pub enum Proof { Httpsig, Jose(JwsMethod), }
+gnap_conformance::scenario::lifecycle pub fn lifecycle<T: HttpTransport>( transport: &T, admission: &dyn Admission, clock: &dyn Clock, notify: &dyn Fn(&str), plan: &Plan, local: bool, ) -> Report
+gnap_core mod
+gnap_core pub use event::Event;
+gnap_core pub use grant::Allowed;
+gnap_core pub use grant::DEFAULT_WAIT;
+gnap_core pub use grant::Grant;
+gnap_core pub use grant::TransitionError;
+gnap_core pub use response::Violation;
+gnap_core pub use response::check_response;
+gnap_core pub use state::State;
+gnap_core::event mod
+gnap_core::event::Event impl Clone for Event
+gnap_core::event::Event impl Debug for Event
+gnap_core::event::Event impl Display for Event
+gnap_core::event::Event impl Eq for Event
+gnap_core::event::Event impl Event
+gnap_core::event::Event impl PartialEq for Event
+gnap_core::event::Event impl StructuralPartialEq for Event
+gnap_core::event::Event pub const fn is_continuation(&self) -> bool
+gnap_core::event::Event pub const fn trigger(&self) -> &'static str
+gnap_core::event::Event pub enum Event { AsRequiresInteraction, AsNeedsNoInteraction, AsCannotProceed, ContinuePoll, ContinueWithInteractRef(String), OutOfBandRoDecision, Modify, Revoke, InteractionStartCompleted(String), }
+gnap_core::grant mod
+gnap_core::grant::Allowed impl Allowed
+gnap_core::grant::Allowed impl Clone for Allowed
+gnap_core::grant::Allowed impl Copy for Allowed
+gnap_core::grant::Allowed impl Debug for Allowed
+gnap_core::grant::Allowed impl Eq for Allowed
+gnap_core::grant::Allowed impl PartialEq for Allowed
+gnap_core::grant::Allowed impl StructuralPartialEq for Allowed
+gnap_core::grant::Allowed pub const NOTHING: Self
+gnap_core::grant::Allowed pub const fn for_state(state: State) -> Self
+gnap_core::grant::Allowed pub fn continuation_required(state: State) -> bool
+gnap_core::grant::Allowed pub struct Allowed { pub access_token: bool, pub subject: bool, pub interact: bool, pub continuation: bool, }
+gnap_core::grant::DEFAULT_WAIT pub const DEFAULT_WAIT: u64 = 5;
+gnap_core::grant::Grant impl Clone for Grant
+gnap_core::grant::Grant impl Debug for Grant
+gnap_core::grant::Grant impl Default for Grant
+gnap_core::grant::Grant impl Eq for Grant
+gnap_core::grant::Grant impl Grant
+gnap_core::grant::Grant impl PartialEq for Grant
+gnap_core::grant::Grant impl StructuralPartialEq for Grant
+gnap_core::grant::Grant pub const fn allowed(&self) -> Allowed
+gnap_core::grant::Grant pub const fn finalize_on_error(&mut self)
+gnap_core::grant::Grant pub const fn state(&self) -> State
+gnap_core::grant::Grant pub const fn withhold_continuation(&mut self)
+gnap_core::grant::Grant pub fn apply( &mut self, event: Event, now: u64, ) -> Result<State, TransitionError>
+gnap_core::grant::Grant pub fn check_continuation(&self, now: u64) -> Result<(), TransitionError>
+gnap_core::grant::Grant pub fn new() -> Self
+gnap_core::grant::Grant pub fn offer_continuation(&mut self, now: u64, wait: Option<u64>)
+gnap_core::grant::Grant pub struct Grant { /* private fields */ }
+gnap_core::grant::TransitionError impl Clone for TransitionError
+gnap_core::grant::TransitionError impl Debug for TransitionError
+gnap_core::grant::TransitionError impl Display for TransitionError
+gnap_core::grant::TransitionError impl Eq for TransitionError
+gnap_core::grant::TransitionError impl Error for TransitionError
+gnap_core::grant::TransitionError impl PartialEq for TransitionError
+gnap_core::grant::TransitionError impl StructuralPartialEq for TransitionError
+gnap_core::grant::TransitionError pub struct TransitionError { pub code: ErrorCode, pub reason: String, pub finalizes: bool, }
+gnap_core::response mod
+gnap_core::response::Violation impl Clone for Violation
+gnap_core::response::Violation impl Debug for Violation
+gnap_core::response::Violation impl Display for Violation
+gnap_core::response::Violation impl Eq for Violation
+gnap_core::response::Violation impl Error for Violation
+gnap_core::response::Violation impl PartialEq for Violation
+gnap_core::response::Violation impl StructuralPartialEq for Violation
+gnap_core::response::Violation pub struct Violation { pub field: &'static str, pub state: State, pub reason: &'static str, }
+gnap_core::response::check_response pub fn check_response(state: State, response: &GrantResponse) -> Vec<Violation>
+gnap_core::state mod
+gnap_core::state::State impl Clone for State
+gnap_core::state::State impl Copy for State
+gnap_core::state::State impl Debug for State
+gnap_core::state::State impl Display for State
+gnap_core::state::State impl Eq for State
+gnap_core::state::State impl Hash for State
+gnap_core::state::State impl PartialEq for State
+gnap_core::state::State impl State
+gnap_core::state::State impl StructuralPartialEq for State
+gnap_core::state::State pub const ALL: [Self; 4]
+gnap_core::state::State pub const fn is_terminal(&self) -> bool
+gnap_core::state::State pub const fn name(&self) -> &'static str
+gnap_core::state::State pub enum State { Processing, Pending, Approved, Finalized, }
+gnap_core::state::State pub fn from_name(name: &str) -> Option<Self>
+gnap_core::unix_now pub fn unix_now() -> u64
+gnap_crypto mod
+gnap_crypto pub use digest::DigestAlgorithm;
+gnap_crypto pub use digest::content_digest;
+gnap_crypto pub use digest::content_digest_algorithms;
+gnap_crypto pub use digest::verify_content_digest;
+gnap_crypto pub use ed25519::Ed25519Signer;
+gnap_crypto pub use ed25519::Ed25519Verifier;
+gnap_crypto pub use es256::Es256Signer;
+gnap_crypto pub use es256::Es256Verifier;
+gnap_crypto pub use hash::HashError;
+gnap_crypto pub use hash::HashMethod;
+gnap_crypto pub use hash::InteractionHashInput;
+gnap_crypto pub use hash::interaction_hash;
+gnap_crypto pub use hash::interaction_hash_named;
+gnap_crypto pub use hash::verify_interaction_hash;
+gnap_crypto pub use httpsig::LabelledSignature;
+gnap_crypto pub use httpsig::ReceivedParams;
+gnap_crypto pub use httpsig::parse_signature_params;
+gnap_crypto pub use httpsig::parse_signatures;
+gnap_crypto pub use jwk::HTTPSIG_ALGORITHMS;
+gnap_crypto pub use jwk::JWS_ALGORITHMS;
+gnap_crypto pub use jwk::PublicKey;
+gnap_crypto pub use jws::AcceptedJws;
+gnap_crypto pub use jws::JwsKey;
+gnap_crypto pub use jws::JwsMethod;
+gnap_crypto pub use jws::JwsParams;
+gnap_crypto pub use jws::JwsProof;
+gnap_crypto pub use jws::JwsReplayMemory;
+gnap_crypto pub use jws::ReplayCache;
+gnap_crypto pub use jws::ReplayId;
+gnap_crypto pub use jws::sign_jws;
+gnap_crypto pub use jws::sign_jws_rotation;
+gnap_crypto pub use jws::unverified_attached_payload;
+gnap_crypto pub use jws::unverified_rotation_content;
+gnap_crypto pub use jws::verify_jws_request;
+gnap_crypto pub use jws::verify_jws_rotation;
+gnap_crypto pub use proof::JwkSigner;
+gnap_crypto pub use proof::ProofError;
+gnap_crypto pub use proof::Signer;
+gnap_crypto pub use proof::Verifier;
+gnap_crypto pub use ps256::Ps256Signer;
+gnap_crypto pub use ps256::Ps256Verifier;
+gnap_crypto pub use rotation::AcceptedRotation;
+gnap_crypto pub use rotation::RotationNonceMemory;
+gnap_crypto pub use rotation::RotationProof;
+gnap_crypto pub use rotation::verify_key_rotation;
+gnap_crypto pub use rs256::Rs256Signer;
+gnap_crypto pub use rs256::Rs256Verifier;
+gnap_crypto pub use verify::Accepted;
+gnap_crypto pub use verify::Expectations;
+gnap_crypto pub use verify::NonceMemory;
+gnap_crypto pub use verify::SignedRequest;
+gnap_crypto pub use verify::VerifyError;
+gnap_crypto pub use verify::verify_request;
+gnap_crypto pub use verify::verify_request_with_policy;
+gnap_crypto::MAX_MODULUS_BITS pub const MAX_MODULUS_BITS: usize = 4096;
+gnap_crypto::MIN_MODULUS_BITS pub const MIN_MODULUS_BITS: usize = 2048;
+gnap_crypto::digest mod
+gnap_crypto::digest::DigestAlgorithm #[non_exhaustive] pub enum DigestAlgorithm { Sha256, Sha512, }
+gnap_crypto::digest::DigestAlgorithm impl Clone for DigestAlgorithm
+gnap_crypto::digest::DigestAlgorithm impl Copy for DigestAlgorithm
+gnap_crypto::digest::DigestAlgorithm impl Debug for DigestAlgorithm
+gnap_crypto::digest::DigestAlgorithm impl DigestAlgorithm
+gnap_crypto::digest::DigestAlgorithm impl Display for DigestAlgorithm
+gnap_crypto::digest::DigestAlgorithm impl Eq for DigestAlgorithm
+gnap_crypto::digest::DigestAlgorithm impl PartialEq for DigestAlgorithm
+gnap_crypto::digest::DigestAlgorithm impl StructuralPartialEq for DigestAlgorithm
+gnap_crypto::digest::DigestAlgorithm pub const fn name(&self) -> &'static str
+gnap_crypto::digest::DigestAlgorithm pub fn from_name(name: &str) -> Option<Self>
+gnap_crypto::digest::DigestError impl Clone for DigestError
+gnap_crypto::digest::DigestError impl Debug for DigestError
+gnap_crypto::digest::DigestError impl Display for DigestError
+gnap_crypto::digest::DigestError impl Eq for DigestError
+gnap_crypto::digest::DigestError impl Error for DigestError
+gnap_crypto::digest::DigestError impl PartialEq for DigestError
+gnap_crypto::digest::DigestError impl StructuralPartialEq for DigestError
+gnap_crypto::digest::DigestError pub enum DigestError { Malformed(String), UnsupportedAlgorithm(String), NotBase64, Mismatch { algorithm: &'static str, }, }
+gnap_crypto::digest::content_digest pub fn content_digest(content: &[u8], algorithm: DigestAlgorithm) -> String
+gnap_crypto::digest::content_digest_algorithms pub fn content_digest_algorithms( header_value: &str, ) -> Result<Vec<DigestAlgorithm>, DigestError>
+gnap_crypto::digest::verify_content_digest pub fn verify_content_digest( content: &[u8], header_value: &str, ) -> Result<(), DigestError>
+gnap_crypto::ed25519 mod
+gnap_crypto::ed25519::Ed25519Signer impl Ed25519Signer
+gnap_crypto::ed25519::Ed25519Signer impl JwkSigner for Ed25519Signer
+gnap_crypto::ed25519::Ed25519Signer impl Signer for Ed25519Signer
+gnap_crypto::ed25519::Ed25519Signer pub fn from_pkcs8_pem( pem: &str, key_id: impl Into<String>, ) -> Result<Self, ProofError>
+gnap_crypto::ed25519::Ed25519Signer pub fn generate(key_id: impl Into<String>) -> Result<Self, ProofError>
+gnap_crypto::ed25519::Ed25519Signer pub fn public_jwk(&self) -> Result<Map<String, Value>, ProofError>
+gnap_crypto::ed25519::Ed25519Signer pub fn thumbprint(&self) -> String
+gnap_crypto::ed25519::Ed25519Signer pub fn verifier(&self) -> Ed25519Verifier
+gnap_crypto::ed25519::Ed25519Signer pub struct Ed25519Signer { /* private fields */ }
+gnap_crypto::ed25519::Ed25519Verifier impl Clone for Ed25519Verifier
+gnap_crypto::ed25519::Ed25519Verifier impl Ed25519Verifier
+gnap_crypto::ed25519::Ed25519Verifier impl Verifier for Ed25519Verifier
+gnap_crypto::ed25519::Ed25519Verifier pub fn from_public_jwk(jwk: &Map<String, Value>) -> Result<Self, ProofError>
+gnap_crypto::ed25519::Ed25519Verifier pub fn from_public_key_pem(pem: &str) -> Result<Self, ProofError>
+gnap_crypto::ed25519::Ed25519Verifier pub fn thumbprint(&self) -> String
+gnap_crypto::ed25519::Ed25519Verifier pub fn with_key_id(self, key_id: impl Into<String>) -> Self
+gnap_crypto::ed25519::Ed25519Verifier pub struct Ed25519Verifier { /* private fields */ }
+gnap_crypto::es256 mod
+gnap_crypto::es256::Es256Signer impl Es256Signer
+gnap_crypto::es256::Es256Signer impl JwkSigner for Es256Signer
+gnap_crypto::es256::Es256Signer impl Signer for Es256Signer
+gnap_crypto::es256::Es256Signer pub fn from_pkcs8_pem( pem: &str, key_id: impl Into<String>, ) -> Result<Self, ProofError>
+gnap_crypto::es256::Es256Signer pub fn from_sec1_pem( pem: &str, key_id: impl Into<String>, ) -> Result<Self, ProofError>
+gnap_crypto::es256::Es256Signer pub fn generate(key_id: impl Into<String>) -> Result<Self, ProofError>
+gnap_crypto::es256::Es256Signer pub fn public_jwk(&self) -> Result<Map<String, Value>, ProofError>
+gnap_crypto::es256::Es256Signer pub fn thumbprint(&self) -> String
+gnap_crypto::es256::Es256Signer pub fn verifier(&self) -> Es256Verifier
+gnap_crypto::es256::Es256Signer pub struct Es256Signer { /* private fields */ }
+gnap_crypto::es256::Es256Verifier impl Clone for Es256Verifier
+gnap_crypto::es256::Es256Verifier impl Es256Verifier
+gnap_crypto::es256::Es256Verifier impl Verifier for Es256Verifier
+gnap_crypto::es256::Es256Verifier pub fn from_public_jwk(jwk: &Map<String, Value>) -> Result<Self, ProofError>
+gnap_crypto::es256::Es256Verifier pub fn from_public_key_pem(pem: &str) -> Result<Self, ProofError>
+gnap_crypto::es256::Es256Verifier pub fn thumbprint(&self) -> String
+gnap_crypto::es256::Es256Verifier pub fn with_key_id(self, key_id: impl Into<String>) -> Self
+gnap_crypto::es256::Es256Verifier pub struct Es256Verifier { /* private fields */ }
+gnap_crypto::hash mod
+gnap_crypto::hash::HashError impl Clone for HashError
+gnap_crypto::hash::HashError impl Debug for HashError
+gnap_crypto::hash::HashError impl Display for HashError
+gnap_crypto::hash::HashError impl Eq for HashError
+gnap_crypto::hash::HashError impl Error for HashError
+gnap_crypto::hash::HashError impl PartialEq for HashError
+gnap_crypto::hash::HashError impl StructuralPartialEq for HashError
+gnap_crypto::hash::HashError pub enum HashError { UnsupportedMethod(String), NewlineInInput(&'static str), NotAscii(&'static str), }
+gnap_crypto::hash::HashMethod #[non_exhaustive] pub enum HashMethod { Sha256, Sha384, Sha512, Sha3_224, Sha3_256, Sha3_384, Sha3_512, }
+gnap_crypto::hash::HashMethod impl Clone for HashMethod
+gnap_crypto::hash::HashMethod impl Copy for HashMethod
+gnap_crypto::hash::HashMethod impl Debug for HashMethod
+gnap_crypto::hash::HashMethod impl Display for HashMethod
+gnap_crypto::hash::HashMethod impl Eq for HashMethod
+gnap_crypto::hash::HashMethod impl HashMethod
+gnap_crypto::hash::HashMethod impl PartialEq for HashMethod
+gnap_crypto::hash::HashMethod impl StructuralPartialEq for HashMethod
+gnap_crypto::hash::HashMethod pub const DEFAULT: Self = Self::Sha256
+gnap_crypto::hash::HashMethod pub const fn name(&self) -> &'static str
+gnap_crypto::hash::HashMethod pub fn from_name(name: &str) -> Option<Self>
+gnap_crypto::hash::InteractionHashInput impl InteractionHashInput<'_>
+gnap_crypto::hash::InteractionHashInput impl<'a> Clone for InteractionHashInput<'a>
+gnap_crypto::hash::InteractionHashInput impl<'a> Debug for InteractionHashInput<'a>
+gnap_crypto::hash::InteractionHashInput impl<'a> Eq for InteractionHashInput<'a>
+gnap_crypto::hash::InteractionHashInput impl<'a> PartialEq for InteractionHashInput<'a>
+gnap_crypto::hash::InteractionHashInput impl<'a> StructuralPartialEq for InteractionHashInput<'a>
+gnap_crypto::hash::InteractionHashInput pub fn base(&self) -> Result<String, HashError>
+gnap_crypto::hash::InteractionHashInput pub struct InteractionHashInput<'a> { pub client_nonce: &'a str, pub as_nonce: &'a str, pub interact_ref: &'a str, pub grant_endpoint: &'a str, }
+gnap_crypto::hash::interaction_hash pub fn interaction_hash( input: &InteractionHashInput<'_>, method: HashMethod, ) -> Result<String, HashError>
+gnap_crypto::hash::interaction_hash_named pub fn interaction_hash_named( input: &InteractionHashInput<'_>, method_name: Option<&str>, ) -> Result<String, HashError>
+gnap_crypto::hash::verify_interaction_hash pub fn verify_interaction_hash( input: &InteractionHashInput<'_>, method: HashMethod, received: &str, ) -> Result<bool, HashError>
+gnap_crypto::httpsig mod
+gnap_crypto::httpsig::Component impl Clone for Component
+gnap_crypto::httpsig::Component impl Component
+gnap_crypto::httpsig::Component impl Debug for Component
+gnap_crypto::httpsig::Component impl Eq for Component
+gnap_crypto::httpsig::Component impl PartialEq for Component
+gnap_crypto::httpsig::Component impl StructuralPartialEq for Component
+gnap_crypto::httpsig::Component pub enum Component { Method, TargetUri, ContentDigest, Authorization, DictionaryMember { field: String, key: String, }, Field(String), }
+gnap_crypto::httpsig::Component pub fn identifier(&self) -> String
+gnap_crypto::httpsig::LabelledSignature impl Clone for LabelledSignature
+gnap_crypto::httpsig::LabelledSignature impl Debug for LabelledSignature
+gnap_crypto::httpsig::LabelledSignature impl Eq for LabelledSignature
+gnap_crypto::httpsig::LabelledSignature impl PartialEq for LabelledSignature
+gnap_crypto::httpsig::LabelledSignature impl StructuralPartialEq for LabelledSignature
+gnap_crypto::httpsig::LabelledSignature pub struct LabelledSignature { pub label: String, pub raw_params: String, pub signature: Vec<u8>, }
+gnap_crypto::httpsig::Message impl Message<'_>
+gnap_crypto::httpsig::Message impl<'a> Clone for Message<'a>
+gnap_crypto::httpsig::Message impl<'a> Debug for Message<'a>
+gnap_crypto::httpsig::Message impl<'a> Default for Message<'a>
+gnap_crypto::httpsig::Message pub fn with_dictionary_fields<'h, I>( self, components: &[Component], header_values: impl Fn(&str) -> I, ) -> Result<Self, ProofError> where I: IntoIterator<Item = &'h str>,
+gnap_crypto::httpsig::Message pub fn with_fields<'h, I>( self, components: &[Component], header_values: impl Fn(&str) -> I, ) -> Self where I: IntoIterator<Item = &'h str>,
+gnap_crypto::httpsig::Message pub struct Message<'a> { pub method: &'a str, pub target_uri: &'a str, pub content_digest: Option<&'a str>, pub authorization: Option<&'a str>, pub other: Vec<(String, String)>, }
+gnap_crypto::httpsig::ReceivedParams impl Clone for ReceivedParams
+gnap_crypto::httpsig::ReceivedParams impl Debug for ReceivedParams
+gnap_crypto::httpsig::ReceivedParams impl Default for ReceivedParams
+gnap_crypto::httpsig::ReceivedParams impl Eq for ReceivedParams
+gnap_crypto::httpsig::ReceivedParams impl PartialEq for ReceivedParams
+gnap_crypto::httpsig::ReceivedParams impl StructuralPartialEq for ReceivedParams
+gnap_crypto::httpsig::ReceivedParams pub struct ReceivedParams { pub created: Option<u64>, pub keyid: Option<String>, pub nonce: Option<String>, pub tag: Option<String>, pub alg: Option<String>, pub expires: Option<u64>, }
+gnap_crypto::httpsig::SignatureInput impl Clone for SignatureInput
+gnap_crypto::httpsig::SignatureInput impl Debug for SignatureInput
+gnap_crypto::httpsig::SignatureInput impl SignatureInput
+gnap_crypto::httpsig::SignatureInput pub fn serialize(&self) -> Result<String, ProofError>
+gnap_crypto::httpsig::SignatureInput pub struct SignatureInput { pub components: Vec<Component>, pub created: u64, pub keyid: String, pub nonce: Option<String>, pub tag: Tag, }
+gnap_crypto::httpsig::Tag impl Clone for Tag
+gnap_crypto::httpsig::Tag impl Copy for Tag
+gnap_crypto::httpsig::Tag impl Debug for Tag
+gnap_crypto::httpsig::Tag impl Display for Tag
+gnap_crypto::httpsig::Tag impl Eq for Tag
+gnap_crypto::httpsig::Tag impl PartialEq for Tag
+gnap_crypto::httpsig::Tag impl StructuralPartialEq for Tag
+gnap_crypto::httpsig::Tag impl Tag
+gnap_crypto::httpsig::Tag pub const fn as_str(&self) -> &'static str
+gnap_crypto::httpsig::Tag pub enum Tag { Gnap, GnapRotate, }
+gnap_crypto::httpsig::check_gnap_requirements pub fn check_gnap_requirements( input: &SignatureInput, message: &Message<'_>, ) -> Result<(), ProofError>
+gnap_crypto::httpsig::fresh_nonce pub fn fresh_nonce() -> Result<String, ProofError>
+gnap_crypto::httpsig::parse_covered_components pub fn parse_covered_components( raw_params: &str, ) -> Result<Vec<Component>, ProofError>
+gnap_crypto::httpsig::parse_signature_params pub fn parse_signature_params( raw_params: &str, ) -> Result<ReceivedParams, ProofError>
+gnap_crypto::httpsig::parse_signatures pub fn parse_signatures( signature_input: &str, signature: &str, ) -> Vec<Result<LabelledSignature, ProofError>>
+gnap_crypto::httpsig::sign pub fn sign( message: &Message<'_>, input: &SignatureInput, signer: &impl Signer, label: &str, ) -> Result<(String, String), ProofError>
+gnap_crypto::httpsig::signature_base pub fn signature_base( message: &Message<'_>, components: &[Component], raw_params: &str, ) -> Result<String, ProofError>
+gnap_crypto::httpsig::supports_parameters pub fn supports_parameters(key: &KeyObject, algorithm: &str) -> bool
+gnap_crypto::httpsig::verify pub fn verify( message: &Message<'_>, components: &[Component], raw_params: &str, signature: &[u8], verifier: &impl Verifier, ) -> Result<(), ProofError>
+gnap_crypto::jwk mod
+gnap_crypto::jwk::HTTPSIG_ALGORITHMS pub const HTTPSIG_ALGORITHMS: [&str; 3];
+gnap_crypto::jwk::JWS_ALGORITHMS pub const JWS_ALGORITHMS: [&str; 3];
+gnap_crypto::jwk::PublicKey #[non_exhaustive] pub enum PublicKey { Ps256(Ps256Verifier), Rs256(Rs256Verifier), Es256(Es256Verifier), Ed25519(Ed25519Verifier), }
+gnap_crypto::jwk::PublicKey impl Clone for PublicKey
+gnap_crypto::jwk::PublicKey impl PublicKey
+gnap_crypto::jwk::PublicKey impl Verifier for PublicKey
+gnap_crypto::jwk::PublicKey pub fn for_httpsig(jwk: &Map<String, Value>) -> Result<Self, ProofError>
+gnap_crypto::jwk::PublicKey pub fn for_jws(jwk: &Map<String, Value>) -> Result<Self, ProofError>
+gnap_crypto::jwk::PublicKey pub fn from_jwk(jwk: &Map<String, Value>) -> Result<Self, ProofError>
+gnap_crypto::jwk::PublicKey pub fn is_builtin(jwk: &Map<String, Value>) -> bool
+gnap_crypto::jwk::PublicKey pub fn is_builtin_for_httpsig(jwk: &Map<String, Value>) -> bool
+gnap_crypto::jwk::PublicKey pub fn thumbprint(&self) -> String
+gnap_crypto::jws mod
+gnap_crypto::jws::AcceptedJws impl Clone for AcceptedJws
+gnap_crypto::jws::AcceptedJws impl Debug for AcceptedJws
+gnap_crypto::jws::AcceptedJws impl Eq for AcceptedJws
+gnap_crypto::jws::AcceptedJws impl PartialEq for AcceptedJws
+gnap_crypto::jws::AcceptedJws impl StructuralPartialEq for AcceptedJws
+gnap_crypto::jws::AcceptedJws pub struct AcceptedJws { pub content: Vec<u8>, pub created: u64, }
+gnap_crypto::jws::DETACHED_JWS_HEADER pub const DETACHED_JWS_HEADER: &str = "Detached-JWS";
+gnap_crypto::jws::JOSE_MEDIA_TYPE pub const JOSE_MEDIA_TYPE: &str = "application/jose";
+gnap_crypto::jws::JwsKey impl<'a> JwsKey<'a>
+gnap_crypto::jws::JwsKey pub fn for_public_key(key: &'a PublicKey, now: u64, max_clock_skew: u64) -> Self
+gnap_crypto::jws::JwsKey pub struct JwsKey<'a> { pub verifier: &'a dyn Verifier, pub identity: Cow<'a, str>, pub expectations: Expectations<'a>, }
+gnap_crypto::jws::JwsMethod impl Clone for JwsMethod
+gnap_crypto::jws::JwsMethod impl Copy for JwsMethod
+gnap_crypto::jws::JwsMethod impl Debug for JwsMethod
+gnap_crypto::jws::JwsMethod impl Eq for JwsMethod
+gnap_crypto::jws::JwsMethod impl Hash for JwsMethod
+gnap_crypto::jws::JwsMethod impl JwsMethod
+gnap_crypto::jws::JwsMethod impl PartialEq for JwsMethod
+gnap_crypto::jws::JwsMethod impl StructuralPartialEq for JwsMethod
+gnap_crypto::jws::JwsMethod pub const fn name(self) -> &'static str
+gnap_crypto::jws::JwsMethod pub enum JwsMethod { Jws, Jwsd, }
+gnap_crypto::jws::JwsParams impl Debug for JwsParams<'_>
+gnap_crypto::jws::JwsParams impl<'a> Clone for JwsParams<'a>
+gnap_crypto::jws::JwsParams impl<'a> Copy for JwsParams<'a>
+gnap_crypto::jws::JwsParams pub struct JwsParams<'a> { pub method: &'a str, pub target_uri: &'a str, pub created: u64, pub access_token: Option<&'a str>, }
+gnap_crypto::jws::JwsProof impl Clone for JwsProof
+gnap_crypto::jws::JwsProof impl Debug for JwsProof
+gnap_crypto::jws::JwsProof impl Eq for JwsProof
+gnap_crypto::jws::JwsProof impl PartialEq for JwsProof
+gnap_crypto::jws::JwsProof impl StructuralPartialEq for JwsProof
+gnap_crypto::jws::JwsProof pub enum JwsProof { Detached(String), Attached(String), }
+gnap_crypto::jws::JwsReplayMemory impl JwsReplayMemory for ReplayCache
+gnap_crypto::jws::JwsReplayMemory impl<F: Fn(&[ReplayId], u64) -> bool> JwsReplayMemory for F
+gnap_crypto::jws::JwsReplayMemory pub trait JwsReplayMemory { // Required method fn reserve(&self, ids: &[ReplayId], now: u64) -> bool; }
+gnap_crypto::jws::MAX_ATTACHED_JWS_BYTES pub const MAX_ATTACHED_JWS_BYTES: usize = _; // 262_144usize
+gnap_crypto::jws::MAX_DETACHED_JWS_BYTES pub const MAX_DETACHED_JWS_BYTES: usize = _; // 32_768usize
+gnap_crypto::jws::MAX_JWS_HEADER_BYTES pub const MAX_JWS_HEADER_BYTES: usize = _; // 8_192usize
+gnap_crypto::jws::MAX_JWS_SIGNATURE_BYTES pub const MAX_JWS_SIGNATURE_BYTES: usize = _; // 512usize
+gnap_crypto::jws::ReplayCache impl Debug for ReplayCache
+gnap_crypto::jws::ReplayCache impl JwsReplayMemory for ReplayCache
+gnap_crypto::jws::ReplayCache impl ReplayCache
+gnap_crypto::jws::ReplayCache pub fn is_empty(&self) -> bool
+gnap_crypto::jws::ReplayCache pub fn len(&self) -> usize
+gnap_crypto::jws::ReplayCache pub fn new(capacity: usize, max_clock_skew: u64) -> Self
+gnap_crypto::jws::ReplayCache pub struct ReplayCache { /* private fields */ }
+gnap_crypto::jws::ReplayId impl Clone for ReplayId
+gnap_crypto::jws::ReplayId impl Copy for ReplayId
+gnap_crypto::jws::ReplayId impl Debug for ReplayId
+gnap_crypto::jws::ReplayId impl Eq for ReplayId
+gnap_crypto::jws::ReplayId impl Hash for ReplayId
+gnap_crypto::jws::ReplayId impl PartialEq for ReplayId
+gnap_crypto::jws::ReplayId impl ReplayId
+gnap_crypto::jws::ReplayId pub const fn created(&self) -> u64
+gnap_crypto::jws::ReplayId pub const fn digest(&self) -> &[u8; 32]
+gnap_crypto::jws::ReplayId pub struct ReplayId { /* private fields */ }
+gnap_crypto::jws::sign_jws pub fn sign_jws( method: JwsMethod, params: &JwsParams<'_>, content: &[u8], signer: &dyn Signer, ) -> Result<JwsProof, ProofError>
+gnap_crypto::jws::sign_jws_rotation pub fn sign_jws_rotation( method: JwsMethod, params: &JwsParams<'_>, content: &[u8], previous: &dyn Signer, replacement: &dyn Signer, ) -> Result<JwsProof, ProofError>
+gnap_crypto::jws::unverified_attached_payload pub fn unverified_attached_payload( request: &SignedRequest<'_>, ) -> Result<Vec<u8>, VerifyError>
+gnap_crypto::jws::unverified_rotation_content pub fn unverified_rotation_content( request: &SignedRequest<'_>, ) -> Result<Vec<u8>, VerifyError>
+gnap_crypto::jws::verify_jws_request pub fn verify_jws_request( method: JwsMethod, request: &SignedRequest<'_>, key: &JwsKey<'_>, replay: &dyn JwsReplayMemory, ) -> Result<AcceptedJws, VerifyError>
+gnap_crypto::jws::verify_jws_rotation pub fn verify_jws_rotation( method: JwsMethod, request: &SignedRequest<'_>, previous: &JwsKey<'_>, replacement: &JwsKey<'_>, replay: &dyn JwsReplayMemory, ) -> Result<AcceptedJws, VerifyError>
+gnap_crypto::proof mod
+gnap_crypto::proof::JwkSigner impl JwkSigner for Ed25519Signer
+gnap_crypto::proof::JwkSigner impl JwkSigner for Es256Signer
+gnap_crypto::proof::JwkSigner impl JwkSigner for Ps256Signer
+gnap_crypto::proof::JwkSigner impl JwkSigner for Rs256Signer
+gnap_crypto::proof::JwkSigner impl<S: JwkSigner + ?Sized> JwkSigner for &S
+gnap_crypto::proof::JwkSigner impl<S: JwkSigner + ?Sized> JwkSigner for Arc<S>
+gnap_crypto::proof::JwkSigner impl<S: JwkSigner + ?Sized> JwkSigner for Box<S>
+gnap_crypto::proof::JwkSigner pub trait JwkSigner: Signer { // Required methods fn public_jwk(&self) -> Result<Map<String, Value>, ProofError>; fn thumbprint(&self) -> String; }
+gnap_crypto::proof::ProofError #[non_exhaustive] pub enum ProofError { Key(String), Signing(String), Verification(String), Base(String), Coverage(String), }
+gnap_crypto::proof::ProofError impl Debug for ProofError
+gnap_crypto::proof::ProofError impl Display for ProofError
+gnap_crypto::proof::ProofError impl Error for ProofError
+gnap_crypto::proof::Signer impl Signer for Ed25519Signer
+gnap_crypto::proof::Signer impl Signer for Es256Signer
+gnap_crypto::proof::Signer impl Signer for Ps256Signer
+gnap_crypto::proof::Signer impl Signer for Rs256Signer
+gnap_crypto::proof::Signer impl<S: Signer + ?Sized> Signer for &S
+gnap_crypto::proof::Signer impl<S: Signer + ?Sized> Signer for Arc<S>
+gnap_crypto::proof::Signer impl<S: Signer + ?Sized> Signer for Box<S>
+gnap_crypto::proof::Signer pub trait Signer { // Required methods fn sign(&self, data: &[u8]) -> Result<Vec<u8>, ProofError>; fn key_id(&self) -> &str; fn algorithm(&self) -> &'static str; }
+gnap_crypto::proof::Verifier impl Verifier for Ed25519Verifier
+gnap_crypto::proof::Verifier impl Verifier for Es256Verifier
+gnap_crypto::proof::Verifier impl Verifier for Ps256Verifier
+gnap_crypto::proof::Verifier impl Verifier for PublicKey
+gnap_crypto::proof::Verifier impl Verifier for Rs256Verifier
+gnap_crypto::proof::Verifier pub trait Verifier { // Required methods fn verify(&self, data: &[u8], signature: &[u8]) -> Result<(), ProofError>; fn algorithm(&self) -> &'static str; // Provided method fn expected_key_id(&self) -> Option<&str> { ... } }
+gnap_crypto::ps256 mod
+gnap_crypto::ps256::Ps256Signer impl JwkSigner for Ps256Signer
+gnap_crypto::ps256::Ps256Signer impl Ps256Signer
+gnap_crypto::ps256::Ps256Signer impl Signer for Ps256Signer
+gnap_crypto::ps256::Ps256Signer pub fn from_pkcs1_pem( pem: &str, key_id: impl Into<String>, ) -> Result<Self, ProofError>
+gnap_crypto::ps256::Ps256Signer pub fn from_pkcs8_pem( pem: &str, key_id: impl Into<String>, ) -> Result<Self, ProofError>
+gnap_crypto::ps256::Ps256Signer pub fn generate( bits: usize, key_id: impl Into<String>, ) -> Result<Self, ProofError>
+gnap_crypto::ps256::Ps256Signer pub fn modulus_bits(&self) -> usize
+gnap_crypto::ps256::Ps256Signer pub fn public_jwk(&self) -> Result<Map<String, Value>, ProofError>
+gnap_crypto::ps256::Ps256Signer pub fn thumbprint(&self) -> String
+gnap_crypto::ps256::Ps256Signer pub fn verifier(&self) -> Ps256Verifier
+gnap_crypto::ps256::Ps256Signer pub struct Ps256Signer { /* private fields */ }
+gnap_crypto::ps256::Ps256Verifier impl Clone for Ps256Verifier
+gnap_crypto::ps256::Ps256Verifier impl Ps256Verifier
+gnap_crypto::ps256::Ps256Verifier impl Verifier for Ps256Verifier
+gnap_crypto::ps256::Ps256Verifier pub fn from_public_jwk(jwk: &Map<String, Value>) -> Result<Self, ProofError>
+gnap_crypto::ps256::Ps256Verifier pub fn from_public_key_pem(pem: &str) -> Result<Self, ProofError>
+gnap_crypto::ps256::Ps256Verifier pub fn modulus_bits(&self) -> usize
+gnap_crypto::ps256::Ps256Verifier pub fn thumbprint(&self) -> String
+gnap_crypto::ps256::Ps256Verifier pub fn with_key_id(self, key_id: impl Into<String>) -> Self
+gnap_crypto::ps256::Ps256Verifier pub struct Ps256Verifier { /* private fields */ }
+gnap_crypto::rotation mod
+gnap_crypto::rotation::AcceptedRotation impl Clone for AcceptedRotation
+gnap_crypto::rotation::AcceptedRotation impl Debug for AcceptedRotation
+gnap_crypto::rotation::AcceptedRotation impl Eq for AcceptedRotation
+gnap_crypto::rotation::AcceptedRotation impl PartialEq for AcceptedRotation
+gnap_crypto::rotation::AcceptedRotation impl StructuralPartialEq for AcceptedRotation
+gnap_crypto::rotation::AcceptedRotation pub struct AcceptedRotation { pub previous: Accepted, pub replacement: Accepted, }
+gnap_crypto::rotation::MAX_ROTATION_SIGNATURES pub const MAX_ROTATION_SIGNATURES: usize = 16;
+gnap_crypto::rotation::MAX_ROTATION_SIGNATURE_BYTES pub const MAX_ROTATION_SIGNATURE_BYTES: usize = _; // 32_768usize
+gnap_crypto::rotation::RotationNonceMemory impl<F: Fn(Option<&str>, Option<&str>, u64) -> bool> RotationNonceMemory for F
+gnap_crypto::rotation::RotationNonceMemory pub trait RotationNonceMemory { // Required method fn remember_pair( &self, previous: Option<&str>, replacement: Option<&str>, now: u64, ) -> bool; }
+gnap_crypto::rotation::RotationProof pub struct RotationProof<'a> { pub verifier: &'a dyn Verifier, pub expectations: Expectations<'a>, pub policy: &'a dyn Fn(&ReceivedParams) -> bool, }
+gnap_crypto::rotation::verify_key_rotation pub fn verify_key_rotation( request: &SignedRequest<'_>, previous: &RotationProof<'_>, replacement: &RotationProof<'_>, nonces: &dyn RotationNonceMemory, ) -> Result<AcceptedRotation, VerifyError>
+gnap_crypto::rs256 mod
+gnap_crypto::rs256::Rs256Signer impl JwkSigner for Rs256Signer
+gnap_crypto::rs256::Rs256Signer impl Rs256Signer
+gnap_crypto::rs256::Rs256Signer impl Signer for Rs256Signer
+gnap_crypto::rs256::Rs256Signer pub fn from_pkcs1_pem( pem: &str, key_id: impl Into<String>, ) -> Result<Self, ProofError>
+gnap_crypto::rs256::Rs256Signer pub fn from_pkcs8_pem( pem: &str, key_id: impl Into<String>, ) -> Result<Self, ProofError>
+gnap_crypto::rs256::Rs256Signer pub fn generate( bits: usize, key_id: impl Into<String>, ) -> Result<Self, ProofError>
+gnap_crypto::rs256::Rs256Signer pub fn modulus_bits(&self) -> usize
+gnap_crypto::rs256::Rs256Signer pub fn public_jwk(&self) -> Result<Map<String, Value>, ProofError>
+gnap_crypto::rs256::Rs256Signer pub fn thumbprint(&self) -> String
+gnap_crypto::rs256::Rs256Signer pub fn verifier(&self) -> Rs256Verifier
+gnap_crypto::rs256::Rs256Signer pub struct Rs256Signer { /* private fields */ }
+gnap_crypto::rs256::Rs256Verifier impl Clone for Rs256Verifier
+gnap_crypto::rs256::Rs256Verifier impl Rs256Verifier
+gnap_crypto::rs256::Rs256Verifier impl Verifier for Rs256Verifier
+gnap_crypto::rs256::Rs256Verifier pub fn from_public_jwk(jwk: &Map<String, Value>) -> Result<Self, ProofError>
+gnap_crypto::rs256::Rs256Verifier pub fn from_public_key_pem(pem: &str) -> Result<Self, ProofError>
+gnap_crypto::rs256::Rs256Verifier pub fn modulus_bits(&self) -> usize
+gnap_crypto::rs256::Rs256Verifier pub fn thumbprint(&self) -> String
+gnap_crypto::rs256::Rs256Verifier pub fn with_key_id(self, key_id: impl Into<String>) -> Self
+gnap_crypto::rs256::Rs256Verifier pub struct Rs256Verifier { /* private fields */ }
+gnap_crypto::verify mod
+gnap_crypto::verify::Accepted impl Clone for Accepted
+gnap_crypto::verify::Accepted impl Debug for Accepted
+gnap_crypto::verify::Accepted impl Eq for Accepted
+gnap_crypto::verify::Accepted impl PartialEq for Accepted
+gnap_crypto::verify::Accepted impl StructuralPartialEq for Accepted
+gnap_crypto::verify::Accepted pub struct Accepted { pub label: String, pub params: ReceivedParams, pub components: Vec<Component>, }
+gnap_crypto::verify::Expectations impl<'a> Clone for Expectations<'a>
+gnap_crypto::verify::Expectations impl<'a> Copy for Expectations<'a>
+gnap_crypto::verify::Expectations impl<'a> Debug for Expectations<'a>
+gnap_crypto::verify::Expectations pub struct Expectations<'a> { pub now: u64, pub max_clock_skew: u64, pub key_id: Option<&'a str>, }
+gnap_crypto::verify::NonceMemory impl<F: Fn(&str, u64) -> bool> NonceMemory for F
+gnap_crypto::verify::NonceMemory pub trait NonceMemory { // Required method fn remember_nonce(&self, nonce: &str, now: u64) -> bool; }
+gnap_crypto::verify::SignedRequest impl<'a> Clone for SignedRequest<'a>
+gnap_crypto::verify::SignedRequest impl<'a> Copy for SignedRequest<'a>
+gnap_crypto::verify::SignedRequest impl<'a> Debug for SignedRequest<'a>
+gnap_crypto::verify::SignedRequest pub struct SignedRequest<'a> { pub method: &'a str, pub target_uri: &'a str, pub headers: &'a [(String, String)], pub body: Option<&'a [u8]>, }
+gnap_crypto::verify::VerifyError impl Clone for VerifyError
+gnap_crypto::verify::VerifyError impl Debug for VerifyError
+gnap_crypto::verify::VerifyError impl Display for VerifyError
+gnap_crypto::verify::VerifyError impl Eq for VerifyError
+gnap_crypto::verify::VerifyError impl Error for VerifyError
+gnap_crypto::verify::VerifyError impl PartialEq for VerifyError
+gnap_crypto::verify::VerifyError impl StructuralPartialEq for VerifyError
+gnap_crypto::verify::VerifyError pub enum VerifyError { Unsigned, Rejected(String), }
+gnap_crypto::verify::verify_request pub fn verify_request( request: &SignedRequest<'_>, verifier: &dyn Verifier, expectations: &Expectations<'_>, nonces: &dyn NonceMemory, ) -> Result<Accepted, VerifyError>
+gnap_crypto::verify::verify_request_with_policy pub fn verify_request_with_policy( request: &SignedRequest<'_>, verifier: &dyn Verifier, expectations: &Expectations<'_>, nonces: &dyn NonceMemory, policy: &dyn Fn(&ReceivedParams) -> bool, ) -> Result<Accepted, VerifyError>
+gnap_net mod
+gnap_net::public_ip pub fn public_ip(ip: IpAddr) -> bool
+gnap_registry mod
+gnap_registry::AS_DISCOVERY_FIELDS pub const AS_DISCOVERY_FIELDS: &[&str];
+gnap_registry::AccessTokenFlag impl AccessTokenFlag
+gnap_registry::AccessTokenFlag impl Clone for AccessTokenFlag
+gnap_registry::AccessTokenFlag impl Debug for AccessTokenFlag
+gnap_registry::AccessTokenFlag impl Display for AccessTokenFlag
+gnap_registry::AccessTokenFlag impl Eq for AccessTokenFlag
+gnap_registry::AccessTokenFlag impl From<&str> for AccessTokenFlag
+gnap_registry::AccessTokenFlag impl From<String> for AccessTokenFlag
+gnap_registry::AccessTokenFlag impl FromStr for AccessTokenFlag
+gnap_registry::AccessTokenFlag impl Hash for AccessTokenFlag
+gnap_registry::AccessTokenFlag impl PartialEq for AccessTokenFlag
+gnap_registry::AccessTokenFlag impl Serialize for AccessTokenFlag
+gnap_registry::AccessTokenFlag impl StructuralPartialEq for AccessTokenFlag
+gnap_registry::AccessTokenFlag impl<'de> Deserialize<'de> for AccessTokenFlag
+gnap_registry::AccessTokenFlag pub const REGISTERED: &'static [&'static str]
+gnap_registry::AccessTokenFlag pub const fn as_str(&self) -> &str
+gnap_registry::AccessTokenFlag pub const fn is_registered(&self) -> bool
+gnap_registry::AccessTokenFlag pub enum AccessTokenFlag { Bearer, Durable, Unregistered(String), }
+gnap_registry::AssertionFormat impl AssertionFormat
+gnap_registry::AssertionFormat impl Clone for AssertionFormat
+gnap_registry::AssertionFormat impl Debug for AssertionFormat
+gnap_registry::AssertionFormat impl Display for AssertionFormat
+gnap_registry::AssertionFormat impl Eq for AssertionFormat
+gnap_registry::AssertionFormat impl From<&str> for AssertionFormat
+gnap_registry::AssertionFormat impl From<String> for AssertionFormat
+gnap_registry::AssertionFormat impl FromStr for AssertionFormat
+gnap_registry::AssertionFormat impl Hash for AssertionFormat
+gnap_registry::AssertionFormat impl PartialEq for AssertionFormat
+gnap_registry::AssertionFormat impl Serialize for AssertionFormat
+gnap_registry::AssertionFormat impl StructuralPartialEq for AssertionFormat
+gnap_registry::AssertionFormat impl<'de> Deserialize<'de> for AssertionFormat
+gnap_registry::AssertionFormat pub const REGISTERED: &'static [&'static str]
+gnap_registry::AssertionFormat pub const fn as_str(&self) -> &str
+gnap_registry::AssertionFormat pub const fn is_registered(&self) -> bool
+gnap_registry::AssertionFormat pub enum AssertionFormat { IdToken, Saml2, Unregistered(String), }
+gnap_registry::CLIENT_DISPLAY_FIELDS pub const CLIENT_DISPLAY_FIELDS: &[&str];
+gnap_registry::CLIENT_INSTANCE_FIELDS pub const CLIENT_INSTANCE_FIELDS: &[&str];
+gnap_registry::ErrorCode impl Clone for ErrorCode
+gnap_registry::ErrorCode impl Debug for ErrorCode
+gnap_registry::ErrorCode impl Display for ErrorCode
+gnap_registry::ErrorCode impl Eq for ErrorCode
+gnap_registry::ErrorCode impl ErrorCode
+gnap_registry::ErrorCode impl From<&str> for ErrorCode
+gnap_registry::ErrorCode impl From<String> for ErrorCode
+gnap_registry::ErrorCode impl FromStr for ErrorCode
+gnap_registry::ErrorCode impl Hash for ErrorCode
+gnap_registry::ErrorCode impl PartialEq for ErrorCode
+gnap_registry::ErrorCode impl Serialize for ErrorCode
+gnap_registry::ErrorCode impl StructuralPartialEq for ErrorCode
+gnap_registry::ErrorCode impl<'de> Deserialize<'de> for ErrorCode
+gnap_registry::ErrorCode pub const REGISTERED: &'static [&'static str]
+gnap_registry::ErrorCode pub const fn as_str(&self) -> &str
+gnap_registry::ErrorCode pub const fn is_registered(&self) -> bool
+gnap_registry::ErrorCode pub enum ErrorCode { Show 14 variants InvalidRequest, InvalidClient, InvalidInteraction, InvalidFlag, InvalidRotation, KeyRotationNotSupported, InvalidContinuation, UserDenied, RequestDenied, UnknownInteraction, UnknownUser, TooFast, TooManyAttempts, Unregistered(String), }
+gnap_registry::GRANT_REQUEST_PARAMETERS pub const GRANT_REQUEST_PARAMETERS: &[&str];
+gnap_registry::GRANT_RESPONSE_PARAMETERS pub const GRANT_RESPONSE_PARAMETERS: &[&str];
+gnap_registry::INTERACTION_HINTS pub const INTERACTION_HINTS: &[&str];
+gnap_registry::INTERACTION_MODE_RESPONSES pub const INTERACTION_MODE_RESPONSES: &[&str];
+gnap_registry::INTROSPECTION_REQUEST_FIELDS pub const INTROSPECTION_REQUEST_FIELDS: &[&str];
+gnap_registry::INTROSPECTION_RESPONSE_FIELDS pub const INTROSPECTION_RESPONSE_FIELDS: &[&str];
+gnap_registry::InteractionFinishMethod impl Clone for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl Debug for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl Display for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl Eq for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl From<&str> for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl From<String> for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl FromStr for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl Hash for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl PartialEq for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl Serialize for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl StructuralPartialEq for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod impl<'de> Deserialize<'de> for InteractionFinishMethod
+gnap_registry::InteractionFinishMethod pub const REGISTERED: &'static [&'static str]
+gnap_registry::InteractionFinishMethod pub const fn as_str(&self) -> &str
+gnap_registry::InteractionFinishMethod pub const fn is_registered(&self) -> bool
+gnap_registry::InteractionFinishMethod pub enum InteractionFinishMethod { Redirect, Push, Unregistered(String), }
+gnap_registry::InteractionStartMode impl Clone for InteractionStartMode
+gnap_registry::InteractionStartMode impl Debug for InteractionStartMode
+gnap_registry::InteractionStartMode impl Display for InteractionStartMode
+gnap_registry::InteractionStartMode impl Eq for InteractionStartMode
+gnap_registry::InteractionStartMode impl From<&str> for InteractionStartMode
+gnap_registry::InteractionStartMode impl From<String> for InteractionStartMode
+gnap_registry::InteractionStartMode impl FromStr for InteractionStartMode
+gnap_registry::InteractionStartMode impl Hash for InteractionStartMode
+gnap_registry::InteractionStartMode impl InteractionStartMode
+gnap_registry::InteractionStartMode impl PartialEq for InteractionStartMode
+gnap_registry::InteractionStartMode impl Serialize for InteractionStartMode
+gnap_registry::InteractionStartMode impl StructuralPartialEq for InteractionStartMode
+gnap_registry::InteractionStartMode impl<'de> Deserialize<'de> for InteractionStartMode
+gnap_registry::InteractionStartMode pub const REGISTERED: &'static [&'static str]
+gnap_registry::InteractionStartMode pub const fn as_str(&self) -> &str
+gnap_registry::InteractionStartMode pub const fn is_registered(&self) -> bool
+gnap_registry::InteractionStartMode pub enum InteractionStartMode { Redirect, App, UserCode, UserCodeUri, Unregistered(String), }
+gnap_registry::KeyFormat impl Clone for KeyFormat
+gnap_registry::KeyFormat impl Debug for KeyFormat
+gnap_registry::KeyFormat impl Display for KeyFormat
+gnap_registry::KeyFormat impl Eq for KeyFormat
+gnap_registry::KeyFormat impl From<&str> for KeyFormat
+gnap_registry::KeyFormat impl From<String> for KeyFormat
+gnap_registry::KeyFormat impl FromStr for KeyFormat
+gnap_registry::KeyFormat impl Hash for KeyFormat
+gnap_registry::KeyFormat impl KeyFormat
+gnap_registry::KeyFormat impl PartialEq for KeyFormat
+gnap_registry::KeyFormat impl Serialize for KeyFormat
+gnap_registry::KeyFormat impl StructuralPartialEq for KeyFormat
+gnap_registry::KeyFormat impl<'de> Deserialize<'de> for KeyFormat
+gnap_registry::KeyFormat pub const REGISTERED: &'static [&'static str]
+gnap_registry::KeyFormat pub const fn as_str(&self) -> &str
+gnap_registry::KeyFormat pub const fn is_registered(&self) -> bool
+gnap_registry::KeyFormat pub enum KeyFormat { Jwk, Cert, CertS256, Unregistered(String), }
+gnap_registry::KeyProofingMethod impl Clone for KeyProofingMethod
+gnap_registry::KeyProofingMethod impl Debug for KeyProofingMethod
+gnap_registry::KeyProofingMethod impl Display for KeyProofingMethod
+gnap_registry::KeyProofingMethod impl Eq for KeyProofingMethod
+gnap_registry::KeyProofingMethod impl From<&str> for KeyProofingMethod
+gnap_registry::KeyProofingMethod impl From<String> for KeyProofingMethod
+gnap_registry::KeyProofingMethod impl FromStr for KeyProofingMethod
+gnap_registry::KeyProofingMethod impl Hash for KeyProofingMethod
+gnap_registry::KeyProofingMethod impl KeyProofingMethod
+gnap_registry::KeyProofingMethod impl PartialEq for KeyProofingMethod
+gnap_registry::KeyProofingMethod impl Serialize for KeyProofingMethod
+gnap_registry::KeyProofingMethod impl StructuralPartialEq for KeyProofingMethod
+gnap_registry::KeyProofingMethod impl<'de> Deserialize<'de> for KeyProofingMethod
+gnap_registry::KeyProofingMethod pub const REGISTERED: &'static [&'static str]
+gnap_registry::KeyProofingMethod pub const fn as_str(&self) -> &str
+gnap_registry::KeyProofingMethod pub const fn is_registered(&self) -> bool
+gnap_registry::KeyProofingMethod pub enum KeyProofingMethod { Httpsig, Mtls, Jwsd, Jws, Unregistered(String), }
+gnap_registry::REGISTRY_COUNT_RFC9635 pub const REGISTRY_COUNT_RFC9635: usize = 16;
+gnap_registry::REGISTRY_COUNT_RFC9767 pub const REGISTRY_COUNT_RFC9767: usize = 7;
+gnap_registry::RESOURCE_SET_REQUEST_PARAMETERS pub const RESOURCE_SET_REQUEST_PARAMETERS: &[&str];
+gnap_registry::RESOURCE_SET_RESPONSE_PARAMETERS pub const RESOURCE_SET_RESPONSE_PARAMETERS: &[&str];
+gnap_registry::RS_DISCOVERY_FIELDS pub const RS_DISCOVERY_FIELDS: &[&str];
+gnap_registry::RsErrorCode impl Clone for RsErrorCode
+gnap_registry::RsErrorCode impl Debug for RsErrorCode
+gnap_registry::RsErrorCode impl Display for RsErrorCode
+gnap_registry::RsErrorCode impl Eq for RsErrorCode
+gnap_registry::RsErrorCode impl From<&str> for RsErrorCode
+gnap_registry::RsErrorCode impl From<String> for RsErrorCode
+gnap_registry::RsErrorCode impl FromStr for RsErrorCode
+gnap_registry::RsErrorCode impl Hash for RsErrorCode
+gnap_registry::RsErrorCode impl PartialEq for RsErrorCode
+gnap_registry::RsErrorCode impl RsErrorCode
+gnap_registry::RsErrorCode impl Serialize for RsErrorCode
+gnap_registry::RsErrorCode impl StructuralPartialEq for RsErrorCode
+gnap_registry::RsErrorCode impl<'de> Deserialize<'de> for RsErrorCode
+gnap_registry::RsErrorCode pub const REGISTERED: &'static [&'static str]
+gnap_registry::RsErrorCode pub const fn as_str(&self) -> &str
+gnap_registry::RsErrorCode pub const fn is_registered(&self) -> bool
+gnap_registry::RsErrorCode pub enum RsErrorCode { InvalidRequest, InvalidResourceServer, InvalidAccess, Unregistered(String), }
+gnap_registry::SUBJECT_REQUEST_FIELDS pub const SUBJECT_REQUEST_FIELDS: &[&str];
+gnap_registry::SUBJECT_RESPONSE_FIELDS pub const SUBJECT_RESPONSE_FIELDS: &[&str];
+gnap_registry::TokenFormat impl Clone for TokenFormat
+gnap_registry::TokenFormat impl Debug for TokenFormat
+gnap_registry::TokenFormat impl Display for TokenFormat
+gnap_registry::TokenFormat impl Eq for TokenFormat
+gnap_registry::TokenFormat impl From<&str> for TokenFormat
+gnap_registry::TokenFormat impl From<String> for TokenFormat
+gnap_registry::TokenFormat impl FromStr for TokenFormat
+gnap_registry::TokenFormat impl Hash for TokenFormat
+gnap_registry::TokenFormat impl PartialEq for TokenFormat
+gnap_registry::TokenFormat impl Serialize for TokenFormat
+gnap_registry::TokenFormat impl StructuralPartialEq for TokenFormat
+gnap_registry::TokenFormat impl TokenFormat
+gnap_registry::TokenFormat impl<'de> Deserialize<'de> for TokenFormat
+gnap_registry::TokenFormat pub const REGISTERED: &'static [&'static str]
+gnap_registry::TokenFormat pub const fn as_str(&self) -> &str
+gnap_registry::TokenFormat pub const fn is_registered(&self) -> bool
+gnap_registry::TokenFormat pub enum TokenFormat { JwtSigned, JwtEncrypted, Macaroon, Biscuit, Zcap, Unregistered(String), }
+gnap_registry::is_registered_field pub fn is_registered_field(registry: &[&str], name: &str) -> bool
+gnap_rs mod
+gnap_rs::AccessPolicy impl<F: Fn(&TokenInfo<'_>) -> Result<(), AuthorizationError>> AccessPolicy for F
+gnap_rs::AccessPolicy pub trait AccessPolicy { // Required method fn validate(&self, token: &TokenInfo<'_>) -> Result<(), AuthorizationError>; }
+gnap_rs::Audience impl Audience<'_>
+gnap_rs::Audience impl<'a> Clone for Audience<'a>
+gnap_rs::Audience impl<'a> Debug for Audience<'a>
+gnap_rs::Audience impl<'a> Eq for Audience<'a>
+gnap_rs::Audience impl<'a> PartialEq for Audience<'a>
+gnap_rs::Audience impl<'a> StructuralPartialEq for Audience<'a>
+gnap_rs::Audience pub enum Audience<'a> { Single(&'a str), Multiple(Vec<&'a str>), }
+gnap_rs::Audience pub fn contains(&self, audience: &str) -> bool
+gnap_rs::AudiencePolicy impl Clone for AudiencePolicy
+gnap_rs::AudiencePolicy impl Debug for AudiencePolicy
+gnap_rs::AudiencePolicy impl Eq for AudiencePolicy
+gnap_rs::AudiencePolicy impl PartialEq for AudiencePolicy
+gnap_rs::AudiencePolicy impl StructuralPartialEq for AudiencePolicy
+gnap_rs::AudiencePolicy pub enum AudiencePolicy { IntrospectionContext, Exact(String), }
+gnap_rs::AuthorizationError impl Clone for AuthorizationError
+gnap_rs::AuthorizationError impl Copy for AuthorizationError
+gnap_rs::AuthorizationError impl Debug for AuthorizationError
+gnap_rs::AuthorizationError impl Display for AuthorizationError
+gnap_rs::AuthorizationError impl Eq for AuthorizationError
+gnap_rs::AuthorizationError impl Error for AuthorizationError
+gnap_rs::AuthorizationError impl PartialEq for AuthorizationError
+gnap_rs::AuthorizationError impl StructuralPartialEq for AuthorizationError
+gnap_rs::AuthorizationError pub enum AuthorizationError { Denied, Unavailable, }
+gnap_rs::Authorized impl Authorized
+gnap_rs::Authorized impl Clone for Authorized
+gnap_rs::Authorized impl Debug for Authorized
+gnap_rs::Authorized impl Eq for Authorized
+gnap_rs::Authorized impl PartialEq for Authorized
+gnap_rs::Authorized impl StructuralPartialEq for Authorized
+gnap_rs::Authorized pub fn content(&self) -> &[u8] ⓘ
+gnap_rs::Authorized pub fn into_content(self) -> Vec<u8> ⓘ
+gnap_rs::Authorized pub struct Authorized { /* private fields */ }
+gnap_rs::Authorizer impl<'a, T: HttpTransport + ?Sized> Authorizer<'a, T>
+gnap_rs::Authorizer pub const fn new( trusted: &'a TrustedAs, identity: &'a ResourceServer, transport: &'a T, signer: &'a dyn Signer, nonces: &'a dyn NonceMemory, audience: &'a AudiencePolicy, ) -> Self
+gnap_rs::Authorizer pub const fn with_jose_proofs(self, replay: &'a dyn JwsReplayMemory) -> Self
+gnap_rs::Authorizer pub fn authorize( &self, request: &HttpRequest, required_access: &[AccessItem], policy: &(impl AccessPolicy + ?Sized), clock: impl Fn() -> u64, ) -> Result<Authorized, AuthorizationError>
+gnap_rs::Authorizer pub struct Authorizer<'a, T: HttpTransport + ?Sized> { /* private fields */ }
+gnap_rs::MAX_CLOCK_SKEW pub const MAX_CLOCK_SKEW: u64 = 300;
+gnap_rs::MAX_RESPONSE_BYTES pub const MAX_RESPONSE_BYTES: usize = 8192;
+gnap_rs::TokenInfo pub struct TokenInfo<'a> { pub access: &'a [AccessItem], pub issued_at: u64, pub expires_at: u64, pub not_before: Option<u64>, pub audience: Option<Audience<'a>>, pub subject: Option<&'a str>, pub instance_id: Option<&'a str>, }
+gnap_rs::TrustedAs impl Clone for TrustedAs
+gnap_rs::TrustedAs impl Debug for TrustedAs
+gnap_rs::TrustedAs impl TrustedAs
+gnap_rs::TrustedAs pub fn discovery_endpoint(&self) -> &str
+gnap_rs::TrustedAs pub fn for_local_development( grant_endpoint: impl Into<String>, introspection_endpoint: impl Into<String>, ) -> Result<Self, DiscoveryError>
+gnap_rs::TrustedAs pub fn grant_endpoint(&self) -> &str
+gnap_rs::TrustedAs pub fn introspection_endpoint(&self) -> &str
+gnap_rs::TrustedAs pub fn new( grant_endpoint: impl Into<String>, introspection_endpoint: impl Into<String>, ) -> Result<Self, DiscoveryError>
+gnap_rs::TrustedAs pub struct TrustedAs { /* private fields */ }
+gnap_subject mod
+gnap_subject::AssertionError impl Clone for AssertionError
+gnap_subject::AssertionError impl Copy for AssertionError
+gnap_subject::AssertionError impl Debug for AssertionError
+gnap_subject::AssertionError impl Display for AssertionError
+gnap_subject::AssertionError impl Eq for AssertionError
+gnap_subject::AssertionError impl Error for AssertionError
+gnap_subject::AssertionError impl PartialEq for AssertionError
+gnap_subject::AssertionError impl StructuralPartialEq for AssertionError
+gnap_subject::AssertionError pub enum AssertionError { Configuration, Format, Header, Signature, Claims, Recipient, Nonce, Time, Context, }
+gnap_subject::Expectations pub struct Expectations<'a> { pub issuer: &'a str, pub audience: &'a str, pub nonce: &'a str, pub now: u64, pub max_age: u64, pub clock_skew: u64, }
+gnap_subject::Issuance pub struct Issuance<'a> { pub issuer: &'a str, pub subject: &'a str, pub audience: &'a str, pub nonce: &'a str, pub authenticated_at: u64, pub issued_at: u64, pub expires_at: u64, }
+gnap_subject::MAX_ASSERTION_BYTES pub const MAX_ASSERTION_BYTES: usize = 8192;
+gnap_subject::MAX_CLOCK_SKEW_SECONDS pub const MAX_CLOCK_SKEW_SECONDS: u64 = 300;
+gnap_subject::MAX_SUBJECT_BYTES pub const MAX_SUBJECT_BYTES: usize = 255;
+gnap_subject::Trust impl Trust<'_>
+gnap_subject::Trust pub fn verify_subject( &self, response: &SubjectResponse, actual_endpoint: &str, audience: &str, nonce: &str, now: u64, ) -> Result<VerifiedIdentity, AssertionError>
+gnap_subject::Trust pub struct Trust<'a> { pub as_endpoint: &'a str, pub issuer: &'a str, pub key: &'a Ps256Verifier, pub max_age: u64, pub clock_skew: u64, }
+gnap_subject::VerifiedIdentity impl Clone for VerifiedIdentity
+gnap_subject::VerifiedIdentity impl Debug for VerifiedIdentity
+gnap_subject::VerifiedIdentity impl Eq for VerifiedIdentity
+gnap_subject::VerifiedIdentity impl PartialEq for VerifiedIdentity
+gnap_subject::VerifiedIdentity impl StructuralPartialEq for VerifiedIdentity
+gnap_subject::VerifiedIdentity impl VerifiedIdentity
+gnap_subject::VerifiedIdentity pub const fn authenticated_at(&self) -> u64
+gnap_subject::VerifiedIdentity pub const fn expires_at(&self) -> u64
+gnap_subject::VerifiedIdentity pub const fn issued_at(&self) -> u64
+gnap_subject::VerifiedIdentity pub fn issuer(&self) -> &str
+gnap_subject::VerifiedIdentity pub fn subject(&self) -> &str
+gnap_subject::VerifiedIdentity pub struct VerifiedIdentity { /* private fields */ }
+gnap_subject::issue pub fn issue( signer: &Ps256Signer, input: &Issuance<'_>, ) -> Result<Assertion, AssertionError>
+gnap_subject::verify pub fn verify( assertion: &Assertion, key: &Ps256Verifier, expected: &Expectations<'_>, ) -> Result<VerifiedIdentity, AssertionError>
+gnap_types mod
+gnap_types pub use error::GnapError;
+gnap_types pub use message::ContinueRequest;
+gnap_types pub use message::GrantRequest;
+gnap_types pub use message::GrantResponse;
+gnap_types pub use token::Cardinality;
+gnap_types::access mod
+gnap_types::access::AccessItem impl AccessItem
+gnap_types::access::AccessItem impl Clone for AccessItem
+gnap_types::access::AccessItem impl Debug for AccessItem
+gnap_types::access::AccessItem impl Eq for AccessItem
+gnap_types::access::AccessItem impl PartialEq for AccessItem
+gnap_types::access::AccessItem impl Serialize for AccessItem
+gnap_types::access::AccessItem impl StructuralPartialEq for AccessItem
+gnap_types::access::AccessItem impl<'de> Deserialize<'de> for AccessItem
+gnap_types::access::AccessItem pub enum AccessItem { Reference(String), Described(Box<AccessObject>), }
+gnap_types::access::AccessItem pub fn kind(&self) -> Option<&str>
+gnap_types::access::AccessObject impl Clone for AccessObject
+gnap_types::access::AccessObject impl Debug for AccessObject
+gnap_types::access::AccessObject impl Default for AccessObject
+gnap_types::access::AccessObject impl Eq for AccessObject
+gnap_types::access::AccessObject impl PartialEq for AccessObject
+gnap_types::access::AccessObject impl Serialize for AccessObject
+gnap_types::access::AccessObject impl StructuralPartialEq for AccessObject
+gnap_types::access::AccessObject impl<'de> Deserialize<'de> for AccessObject
+gnap_types::access::AccessObject pub struct AccessObject { pub kind: String, pub actions: Option<Vec<String>>, pub locations: Option<Vec<String>>, pub datatypes: Option<Vec<String>>, pub identifier: Option<String>, pub privileges: Option<Vec<String>>, pub extra: Map<String, Value>, }
+gnap_types::client mod
+gnap_types::client::Client impl Client
+gnap_types::client::Client impl Clone for Client
+gnap_types::client::Client impl Debug for Client
+gnap_types::client::Client impl Eq for Client
+gnap_types::client::Client impl PartialEq for Client
+gnap_types::client::Client impl Serialize for Client
+gnap_types::client::Client impl StructuralPartialEq for Client
+gnap_types::client::Client impl<'de> Deserialize<'de> for Client
+gnap_types::client::Client pub const fn as_reference(&self) -> Option<&str>
+gnap_types::client::Client pub enum Client { ByValue(Box<ClientObject>), ByReference(String), }
+gnap_types::client::Client pub fn as_value(&self) -> Option<&ClientObject>
+gnap_types::client::ClientDisplay impl ClientDisplay
+gnap_types::client::ClientDisplay impl Clone for ClientDisplay
+gnap_types::client::ClientDisplay impl Debug for ClientDisplay
+gnap_types::client::ClientDisplay impl Default for ClientDisplay
+gnap_types::client::ClientDisplay impl Eq for ClientDisplay
+gnap_types::client::ClientDisplay impl PartialEq for ClientDisplay
+gnap_types::client::ClientDisplay impl Serialize for ClientDisplay
+gnap_types::client::ClientDisplay impl StructuralPartialEq for ClientDisplay
+gnap_types::client::ClientDisplay impl<'de> Deserialize<'de> for ClientDisplay
+gnap_types::client::ClientDisplay pub fn validate(&self) -> Result<(), DisplayError>
+gnap_types::client::ClientDisplay pub struct ClientDisplay { pub name: Option<String>, pub uri: Option<String>, pub logo_uri: Option<String>, pub extra: Map<String, Value>, }
+gnap_types::client::ClientObject impl Clone for ClientObject
+gnap_types::client::ClientObject impl Debug for ClientObject
+gnap_types::client::ClientObject impl Eq for ClientObject
+gnap_types::client::ClientObject impl PartialEq for ClientObject
+gnap_types::client::ClientObject impl Serialize for ClientObject
+gnap_types::client::ClientObject impl StructuralPartialEq for ClientObject
+gnap_types::client::ClientObject impl<'de> Deserialize<'de> for ClientObject
+gnap_types::client::ClientObject pub struct ClientObject { pub key: Key, pub class_id: Option<String>, pub display: Option<ClientDisplay>, pub extra: Map<String, Value>, }
+gnap_types::client::DisplayError impl Clone for DisplayError
+gnap_types::client::DisplayError impl Debug for DisplayError
+gnap_types::client::DisplayError impl Display for DisplayError
+gnap_types::client::DisplayError impl Eq for DisplayError
+gnap_types::client::DisplayError impl Error for DisplayError
+gnap_types::client::DisplayError impl PartialEq for DisplayError
+gnap_types::client::DisplayError impl StructuralPartialEq for DisplayError
+gnap_types::client::DisplayError pub enum DisplayError { NotAbsolute { field: &'static str, uri: String, }, }
+gnap_types::error mod
+gnap_types::error::GnapError impl Clone for GnapError
+gnap_types::error::GnapError impl Debug for GnapError
+gnap_types::error::GnapError impl Display for GnapError
+gnap_types::error::GnapError impl Eq for GnapError
+gnap_types::error::GnapError impl Error for GnapError
+gnap_types::error::GnapError impl GnapError
+gnap_types::error::GnapError impl PartialEq for GnapError
+gnap_types::error::GnapError impl Serialize for GnapError
+gnap_types::error::GnapError impl StructuralPartialEq for GnapError
+gnap_types::error::GnapError impl<'de> Deserialize<'de> for GnapError
+gnap_types::error::GnapError pub const fn new(code: ErrorCode) -> Self
+gnap_types::error::GnapError pub fn with_description(code: ErrorCode, description: impl Into<String>) -> Self
+gnap_types::error::GnapError pub struct GnapError { pub code: ErrorCode, pub description: Option<String>, }
+gnap_types::http mod
+gnap_types::http::HttpRequest impl Clone for HttpRequest
+gnap_types::http::HttpRequest impl Debug for HttpRequest
+gnap_types::http::HttpRequest impl Eq for HttpRequest
+gnap_types::http::HttpRequest impl HttpRequest
+gnap_types::http::HttpRequest impl PartialEq for HttpRequest
+gnap_types::http::HttpRequest impl StructuralPartialEq for HttpRequest
+gnap_types::http::HttpRequest pub fn combined_header_value(&self, name: &str) -> Option<String>
+gnap_types::http::HttpRequest pub fn has_json_content_type(&self) -> bool
+gnap_types::http::HttpRequest pub fn header(self, name: impl Into<String>, value: impl Into<String>) -> Self
+gnap_types::http::HttpRequest pub fn header_value(&self, name: &str) -> Option<&str>
+gnap_types::http::HttpRequest pub fn header_values(&self, name: &str) -> impl Iterator<Item = &str> + use<'_>
+gnap_types::http::HttpRequest pub fn json_body(self, body: Vec<u8>) -> Self
+gnap_types::http::HttpRequest pub fn new(method: impl Into<String>, url: impl Into<String>) -> Self
+gnap_types::http::HttpRequest pub struct HttpRequest { pub method: String, pub url: String, pub headers: Vec<(String, String)>, pub body: Option<Vec<u8>>, }
+gnap_types::http::HttpResponse impl Clone for HttpResponse
+gnap_types::http::HttpResponse impl Debug for HttpResponse
+gnap_types::http::HttpResponse impl Eq for HttpResponse
+gnap_types::http::HttpResponse impl HttpResponse
+gnap_types::http::HttpResponse impl PartialEq for HttpResponse
+gnap_types::http::HttpResponse impl StructuralPartialEq for HttpResponse
+gnap_types::http::HttpResponse pub fn combined_header_value(&self, name: &str) -> Option<String>
+gnap_types::http::HttpResponse pub fn has_json_content_type(&self) -> bool
+gnap_types::http::HttpResponse pub fn has_no_store(&self) -> bool
+gnap_types::http::HttpResponse pub fn header_value(&self, name: &str) -> Option<&str>
+gnap_types::http::HttpResponse pub fn header_values(&self, name: &str) -> impl Iterator<Item = &str> + use<'_>
+gnap_types::http::HttpResponse pub struct HttpResponse { pub status: u16, pub headers: Vec<(String, String)>, pub body: Vec<u8>, }
+gnap_types::interact mod
+gnap_types::interact::CallbackError impl Clone for CallbackError
+gnap_types::interact::CallbackError impl Debug for CallbackError
+gnap_types::interact::CallbackError impl Display for CallbackError
+gnap_types::interact::CallbackError impl Eq for CallbackError
+gnap_types::interact::CallbackError impl Error for CallbackError
+gnap_types::interact::CallbackError impl PartialEq for CallbackError
+gnap_types::interact::CallbackError impl StructuralPartialEq for CallbackError
+gnap_types::interact::CallbackError pub enum CallbackError { Missing(&'static str), Repeated, Malformed(String), }
+gnap_types::interact::FinishError impl Clone for FinishError
+gnap_types::interact::FinishError impl Copy for FinishError
+gnap_types::interact::FinishError impl Debug for FinishError
+gnap_types::interact::FinishError impl Display for FinishError
+gnap_types::interact::FinishError impl Eq for FinishError
+gnap_types::interact::FinishError impl Error for FinishError
+gnap_types::interact::FinishError impl PartialEq for FinishError
+gnap_types::interact::FinishError impl StructuralPartialEq for FinishError
+gnap_types::interact::FinishError pub enum FinishError { MissingUri, Fragment, Relative, ReservedQueryParameter, UnusableNonce, }
+gnap_types::interact::InteractCallback impl Clone for InteractCallback
+gnap_types::interact::InteractCallback impl Debug for InteractCallback
+gnap_types::interact::InteractCallback impl Eq for InteractCallback
+gnap_types::interact::InteractCallback impl InteractCallback
+gnap_types::interact::InteractCallback impl PartialEq for InteractCallback
+gnap_types::interact::InteractCallback impl Serialize for InteractCallback
+gnap_types::interact::InteractCallback impl StructuralPartialEq for InteractCallback
+gnap_types::interact::InteractCallback impl<'de> Deserialize<'de> for InteractCallback
+gnap_types::interact::InteractCallback pub fn from_push(body: &[u8]) -> Result<Self, CallbackError>
+gnap_types::interact::InteractCallback pub fn from_redirect(uri: &str) -> Result<Self, CallbackError>
+gnap_types::interact::InteractCallback pub struct InteractCallback { pub hash: String, pub interact_ref: String, }
+gnap_types::interact::InteractFinish impl Clone for InteractFinish
+gnap_types::interact::InteractFinish impl Debug for InteractFinish
+gnap_types::interact::InteractFinish impl Eq for InteractFinish
+gnap_types::interact::InteractFinish impl InteractFinish
+gnap_types::interact::InteractFinish impl PartialEq for InteractFinish
+gnap_types::interact::InteractFinish impl Serialize for InteractFinish
+gnap_types::interact::InteractFinish impl StructuralPartialEq for InteractFinish
+gnap_types::interact::InteractFinish impl<'de> Deserialize<'de> for InteractFinish
+gnap_types::interact::InteractFinish pub fn effective_hash_method(&self) -> &str
+gnap_types::interact::InteractFinish pub fn validate(&self) -> Result<(), FinishError>
+gnap_types::interact::InteractFinish pub struct InteractFinish { pub method: InteractionFinishMethod, pub uri: Option<String>, pub nonce: String, pub hash_method: Option<String>, pub extra: Map<String, Value>, }
+gnap_types::interact::InteractHints impl Clone for InteractHints
+gnap_types::interact::InteractHints impl Debug for InteractHints
+gnap_types::interact::InteractHints impl Default for InteractHints
+gnap_types::interact::InteractHints impl Eq for InteractHints
+gnap_types::interact::InteractHints impl PartialEq for InteractHints
+gnap_types::interact::InteractHints impl Serialize for InteractHints
+gnap_types::interact::InteractHints impl StructuralPartialEq for InteractHints
+gnap_types::interact::InteractHints impl<'de> Deserialize<'de> for InteractHints
+gnap_types::interact::InteractHints pub struct InteractHints { pub ui_locales: Option<Vec<String>>, pub extra: Map<String, Value>, }
+gnap_types::interact::InteractRequest impl Clone for InteractRequest
+gnap_types::interact::InteractRequest impl Debug for InteractRequest
+gnap_types::interact::InteractRequest impl Default for InteractRequest
+gnap_types::interact::InteractRequest impl Eq for InteractRequest
+gnap_types::interact::InteractRequest impl PartialEq for InteractRequest
+gnap_types::interact::InteractRequest impl Serialize for InteractRequest
+gnap_types::interact::InteractRequest impl StructuralPartialEq for InteractRequest
+gnap_types::interact::InteractRequest impl<'de> Deserialize<'de> for InteractRequest
+gnap_types::interact::InteractRequest pub struct InteractRequest { pub start: Vec<StartMode>, pub finish: Option<InteractFinish>, pub hints: Option<InteractHints>, pub extra: Map<String, Value>, }
+gnap_types::interact::InteractResponse impl Clone for InteractResponse
+gnap_types::interact::InteractResponse impl Debug for InteractResponse
+gnap_types::interact::InteractResponse impl Default for InteractResponse
+gnap_types::interact::InteractResponse impl Eq for InteractResponse
+gnap_types::interact::InteractResponse impl PartialEq for InteractResponse
+gnap_types::interact::InteractResponse impl Serialize for InteractResponse
+gnap_types::interact::InteractResponse impl StructuralPartialEq for InteractResponse
+gnap_types::interact::InteractResponse impl<'de> Deserialize<'de> for InteractResponse
+gnap_types::interact::InteractResponse pub struct InteractResponse { pub redirect: Option<String>, pub app: Option<String>, pub user_code: Option<String>, pub user_code_uri: Option<UserCodeUri>, pub finish: Option<String>, pub expires_in: Option<u64>, pub extra: Map<String, Value>, }
+gnap_types::interact::StartMode pub type StartMode = MethodOrObject<InteractionStartMode>;
+gnap_types::interact::UserCodeUri impl Clone for UserCodeUri
+gnap_types::interact::UserCodeUri impl Debug for UserCodeUri
+gnap_types::interact::UserCodeUri impl Eq for UserCodeUri
+gnap_types::interact::UserCodeUri impl PartialEq for UserCodeUri
+gnap_types::interact::UserCodeUri impl Serialize for UserCodeUri
+gnap_types::interact::UserCodeUri impl StructuralPartialEq for UserCodeUri
+gnap_types::interact::UserCodeUri impl<'de> Deserialize<'de> for UserCodeUri
+gnap_types::interact::UserCodeUri pub struct UserCodeUri { pub code: String, pub uri: String, }
+gnap_types::key mod
+gnap_types::key::Key impl Clone for Key
+gnap_types::key::Key impl Debug for Key
+gnap_types::key::Key impl Eq for Key
+gnap_types::key::Key impl Key
+gnap_types::key::Key impl PartialEq for Key
+gnap_types::key::Key impl Serialize for Key
+gnap_types::key::Key impl StructuralPartialEq for Key
+gnap_types::key::Key impl<'de> Deserialize<'de> for Key
+gnap_types::key::Key pub const fn as_reference(&self) -> Option<&str>
+gnap_types::key::Key pub enum Key { ByValue(Box<KeyObject>), ByReference(String), }
+gnap_types::key::Key pub fn as_value(&self) -> Option<&KeyObject>
+gnap_types::key::KeyError impl Clone for KeyError
+gnap_types::key::KeyError impl Debug for KeyError
+gnap_types::key::KeyError impl Display for KeyError
+gnap_types::key::KeyError impl Eq for KeyError
+gnap_types::key::KeyError impl Error for KeyError
+gnap_types::key::KeyError impl PartialEq for KeyError
+gnap_types::key::KeyError impl StructuralPartialEq for KeyError
+gnap_types::key::KeyError pub enum KeyError { NoFormat, MultipleFormats(Vec<&'static str>), JwkMissing(&'static str), JwkNotAString(&'static str), JwkAlgNone, SymmetricByValue, PrivateByValue(&'static str), }
+gnap_types::key::KeyObject impl Clone for KeyObject
+gnap_types::key::KeyObject impl Debug for KeyObject
+gnap_types::key::KeyObject impl Eq for KeyObject
+gnap_types::key::KeyObject impl KeyObject
+gnap_types::key::KeyObject impl PartialEq for KeyObject
+gnap_types::key::KeyObject impl Serialize for KeyObject
+gnap_types::key::KeyObject impl StructuralPartialEq for KeyObject
+gnap_types::key::KeyObject impl<'de> Deserialize<'de> for KeyObject
+gnap_types::key::KeyObject pub fn jwk_algorithm(&self) -> Option<&str>
+gnap_types::key::KeyObject pub fn jwk_key_id(&self) -> Option<&str>
+gnap_types::key::KeyObject pub fn validate(&self) -> Result<(), KeyError>
+gnap_types::key::KeyObject pub struct KeyObject { pub proof: Proof, pub jwk: Option<Map<String, Value>>, pub cert: Option<String>, pub cert_s256: Option<String>, }
+gnap_types::key::PRIVATE_MEMBERS pub const PRIVATE_MEMBERS: [&str; 8];
+gnap_types::key::Proof pub type Proof = MethodOrObject<KeyProofingMethod>;
+gnap_types::message mod
+gnap_types::message::AsDiscovery impl AsDiscovery
+gnap_types::message::AsDiscovery impl Clone for AsDiscovery
+gnap_types::message::AsDiscovery impl Debug for AsDiscovery
+gnap_types::message::AsDiscovery impl Eq for AsDiscovery
+gnap_types::message::AsDiscovery impl PartialEq for AsDiscovery
+gnap_types::message::AsDiscovery impl Serialize for AsDiscovery
+gnap_types::message::AsDiscovery impl StructuralPartialEq for AsDiscovery
+gnap_types::message::AsDiscovery impl<'de> Deserialize<'de> for AsDiscovery
+gnap_types::message::AsDiscovery pub fn validate_for(&self, queried_endpoint: &str) -> Result<(), DiscoveryError>
+gnap_types::message::AsDiscovery pub fn validate_for_local_development( &self, queried_endpoint: &str, ) -> Result<(), DiscoveryError>
+gnap_types::message::AsDiscovery pub struct AsDiscovery { pub grant_request_endpoint: String, pub interaction_start_modes_supported: Option<Vec<InteractionStartMode>>, pub interaction_finish_methods_supported: Option<Vec<InteractionFinishMethod>>, pub key_proofs_supported: Option<Vec<KeyProofingMethod>>, pub sub_id_formats_supported: Option<Vec<String>>, pub assertion_formats_supported: Option<Vec<AssertionFormat>>, pub key_rotation_supported: Option<bool>, pub extra: Map<String, Value>, }
+gnap_types::message::Continue impl Clone for Continue
+gnap_types::message::Continue impl Continue
+gnap_types::message::Continue impl Debug for Continue
+gnap_types::message::Continue impl Eq for Continue
+gnap_types::message::Continue impl PartialEq for Continue
+gnap_types::message::Continue impl Serialize for Continue
+gnap_types::message::Continue impl StructuralPartialEq for Continue
+gnap_types::message::Continue impl<'de> Deserialize<'de> for Continue
+gnap_types::message::Continue pub const DEFAULT_WAIT: u64 = 5
+gnap_types::message::Continue pub fn effective_wait(&self) -> u64
+gnap_types::message::Continue pub fn validate(&self) -> Result<(), ContinueError>
+gnap_types::message::Continue pub struct Continue { pub uri: String, pub access_token: BoundToken, pub wait: Option<u64>, pub extra: Map<String, Value>, }
+gnap_types::message::ContinueError impl Clone for ContinueError
+gnap_types::message::ContinueError impl Debug for ContinueError
+gnap_types::message::ContinueError impl Display for ContinueError
+gnap_types::message::ContinueError impl Eq for ContinueError
+gnap_types::message::ContinueError impl Error for ContinueError
+gnap_types::message::ContinueError impl PartialEq for ContinueError
+gnap_types::message::ContinueError impl StructuralPartialEq for ContinueError
+gnap_types::message::ContinueError pub enum ContinueError { UriNotAbsolute(String), }
+gnap_types::message::ContinueRequest impl Clone for ContinueRequest
+gnap_types::message::ContinueRequest impl Debug for ContinueRequest
+gnap_types::message::ContinueRequest impl Default for ContinueRequest
+gnap_types::message::ContinueRequest impl Eq for ContinueRequest
+gnap_types::message::ContinueRequest impl PartialEq for ContinueRequest
+gnap_types::message::ContinueRequest impl Serialize for ContinueRequest
+gnap_types::message::ContinueRequest impl StructuralPartialEq for ContinueRequest
+gnap_types::message::ContinueRequest impl<'de> Deserialize<'de> for ContinueRequest
+gnap_types::message::ContinueRequest pub struct ContinueRequest { pub interact_ref: Option<String>, pub access_token: Option<AccessTokenRequest>, pub subject: Option<SubjectRequest>, pub interact: Option<InteractRequest>, pub user: Option<User>, pub extra: Map<String, Value>, }
+gnap_types::message::DiscoveryError impl Clone for DiscoveryError
+gnap_types::message::DiscoveryError impl Copy for DiscoveryError
+gnap_types::message::DiscoveryError impl Debug for DiscoveryError
+gnap_types::message::DiscoveryError impl Display for DiscoveryError
+gnap_types::message::DiscoveryError impl Eq for DiscoveryError
+gnap_types::message::DiscoveryError impl Error for DiscoveryError
+gnap_types::message::DiscoveryError impl PartialEq for DiscoveryError
+gnap_types::message::DiscoveryError impl StructuralPartialEq for DiscoveryError
+gnap_types::message::DiscoveryError pub enum DiscoveryError { InvalidEndpoint, HttpsRequired, EndpointMismatch, }
+gnap_types::message::GrantRequest impl Clone for GrantRequest
+gnap_types::message::GrantRequest impl Debug for GrantRequest
+gnap_types::message::GrantRequest impl Eq for GrantRequest
+gnap_types::message::GrantRequest impl PartialEq for GrantRequest
+gnap_types::message::GrantRequest impl Serialize for GrantRequest
+gnap_types::message::GrantRequest impl StructuralPartialEq for GrantRequest
+gnap_types::message::GrantRequest impl<'de> Deserialize<'de> for GrantRequest
+gnap_types::message::GrantRequest pub struct GrantRequest { pub client: Client, pub access_token: Option<AccessTokenRequest>, pub existing_access_token: Option<TokenValue>, pub subject: Option<SubjectRequest>, pub user: Option<User>, pub interact: Option<InteractRequest>, pub extra: Map<String, Value>, }
+gnap_types::message::GrantResponse impl Clone for GrantResponse
+gnap_types::message::GrantResponse impl Debug for GrantResponse
+gnap_types::message::GrantResponse impl Default for GrantResponse
+gnap_types::message::GrantResponse impl Eq for GrantResponse
+gnap_types::message::GrantResponse impl PartialEq for GrantResponse
+gnap_types::message::GrantResponse impl Serialize for GrantResponse
+gnap_types::message::GrantResponse impl StructuralPartialEq for GrantResponse
+gnap_types::message::GrantResponse impl<'de> Deserialize<'de> for GrantResponse
+gnap_types::message::GrantResponse pub struct GrantResponse { pub continue: Option<Continue>, pub access_token: Option<AccessTokenResponse>, pub interact: Option<InteractResponse>, pub subject: Option<SubjectResponse>, pub instance_id: Option<String>, pub error: Option<GnapError>, pub extra: Map<String, Value>, }
+gnap_types::polymorphic mod
+gnap_types::polymorphic::MethodOrObject impl<'de, T> Deserialize<'de> for MethodOrObject<T> where T: From<String>,
+gnap_types::polymorphic::MethodOrObject impl<T: Clone> Clone for MethodOrObject<T>
+gnap_types::polymorphic::MethodOrObject impl<T: Debug> Debug for MethodOrObject<T>
+gnap_types::polymorphic::MethodOrObject impl<T: Eq> Eq for MethodOrObject<T>
+gnap_types::polymorphic::MethodOrObject impl<T: PartialEq> PartialEq for MethodOrObject<T>
+gnap_types::polymorphic::MethodOrObject impl<T: Serialize> Serialize for MethodOrObject<T>
+gnap_types::polymorphic::MethodOrObject impl<T> MethodOrObject<T>
+gnap_types::polymorphic::MethodOrObject impl<T> StructuralPartialEq for MethodOrObject<T>
+gnap_types::polymorphic::MethodOrObject pub const fn method(&self) -> &T
+gnap_types::polymorphic::MethodOrObject pub enum MethodOrObject<T> { Named(T), Detailed { method: T, params: Map<String, Value>, }, }
+gnap_types::polymorphic::MethodOrObject pub fn param(&self, name: &str) -> Option<&Value>
+gnap_types::rs mod
+gnap_types::rs::ActiveIntrospection impl ActiveIntrospection
+gnap_types::rs::ActiveIntrospection impl Clone for ActiveIntrospection
+gnap_types::rs::ActiveIntrospection impl Debug for ActiveIntrospection
+gnap_types::rs::ActiveIntrospection impl Eq for ActiveIntrospection
+gnap_types::rs::ActiveIntrospection impl PartialEq for ActiveIntrospection
+gnap_types::rs::ActiveIntrospection impl Serialize for ActiveIntrospection
+gnap_types::rs::ActiveIntrospection impl StructuralPartialEq for ActiveIntrospection
+gnap_types::rs::ActiveIntrospection impl<'de> Deserialize<'de> for ActiveIntrospection
+gnap_types::rs::ActiveIntrospection pub fn validate(&self) -> Result<(), &'static str>
+gnap_types::rs::ActiveIntrospection pub struct ActiveIntrospection { pub access: Vec<AccessItem>, pub iss: String, pub key: Option<Key>, pub flags: Option<Vec<AccessTokenFlag>>, pub exp: Option<u64>, pub iat: Option<u64>, pub extra: Map<String, Value>, }
+gnap_types::rs::IntrospectionRequest impl Clone for IntrospectionRequest
+gnap_types::rs::IntrospectionRequest impl Debug for IntrospectionRequest
+gnap_types::rs::IntrospectionRequest impl Eq for IntrospectionRequest
+gnap_types::rs::IntrospectionRequest impl PartialEq for IntrospectionRequest
+gnap_types::rs::IntrospectionRequest impl Serialize for IntrospectionRequest
+gnap_types::rs::IntrospectionRequest impl StructuralPartialEq for IntrospectionRequest
+gnap_types::rs::IntrospectionRequest impl<'de> Deserialize<'de> for IntrospectionRequest
+gnap_types::rs::IntrospectionRequest pub struct IntrospectionRequest { pub access_token: TokenValue, pub resource_server: ResourceServer, pub proof: Option<KeyProofingMethod>, pub access: Option<Vec<AccessItem>>, pub extra: Map<String, Value>, }
+gnap_types::rs::IntrospectionResponse impl Clone for IntrospectionResponse
+gnap_types::rs::IntrospectionResponse impl Debug for IntrospectionResponse
+gnap_types::rs::IntrospectionResponse impl Eq for IntrospectionResponse
+gnap_types::rs::IntrospectionResponse impl PartialEq for IntrospectionResponse
+gnap_types::rs::IntrospectionResponse impl Serialize for IntrospectionResponse
+gnap_types::rs::IntrospectionResponse impl StructuralPartialEq for IntrospectionResponse
+gnap_types::rs::IntrospectionResponse impl<'de> Deserialize<'de> for IntrospectionResponse
+gnap_types::rs::IntrospectionResponse pub enum IntrospectionResponse { Inactive, Active(ActiveIntrospection), }
+gnap_types::rs::ResourceRegistrationRequest impl Clone for ResourceRegistrationRequest
+gnap_types::rs::ResourceRegistrationRequest impl Debug for ResourceRegistrationRequest
+gnap_types::rs::ResourceRegistrationRequest impl Eq for ResourceRegistrationRequest
+gnap_types::rs::ResourceRegistrationRequest impl PartialEq for ResourceRegistrationRequest
+gnap_types::rs::ResourceRegistrationRequest impl Serialize for ResourceRegistrationRequest
+gnap_types::rs::ResourceRegistrationRequest impl StructuralPartialEq for ResourceRegistrationRequest
+gnap_types::rs::ResourceRegistrationRequest impl<'de> Deserialize<'de> for ResourceRegistrationRequest
+gnap_types::rs::ResourceRegistrationRequest pub struct ResourceRegistrationRequest { pub access: Vec<AccessItem>, pub resource_server: ResourceServer, pub token_formats_supported: Option<Vec<TokenFormat>>, pub token_introspection_required: Option<bool>, pub extra: Map<String, Value>, }
+gnap_types::rs::ResourceRegistrationResponse impl Clone for ResourceRegistrationResponse
+gnap_types::rs::ResourceRegistrationResponse impl Debug for ResourceRegistrationResponse
+gnap_types::rs::ResourceRegistrationResponse impl Eq for ResourceRegistrationResponse
+gnap_types::rs::ResourceRegistrationResponse impl PartialEq for ResourceRegistrationResponse
+gnap_types::rs::ResourceRegistrationResponse impl Serialize for ResourceRegistrationResponse
+gnap_types::rs::ResourceRegistrationResponse impl StructuralPartialEq for ResourceRegistrationResponse
+gnap_types::rs::ResourceRegistrationResponse impl<'de> Deserialize<'de> for ResourceRegistrationResponse
+gnap_types::rs::ResourceRegistrationResponse pub struct ResourceRegistrationResponse { pub resource_reference: String, pub instance_id: Option<String>, pub introspection_endpoint: Option<String>, pub extra: Map<String, Value>, }
+gnap_types::rs::ResourceServer impl Clone for ResourceServer
+gnap_types::rs::ResourceServer impl Debug for ResourceServer
+gnap_types::rs::ResourceServer impl Eq for ResourceServer
+gnap_types::rs::ResourceServer impl PartialEq for ResourceServer
+gnap_types::rs::ResourceServer impl ResourceServer
+gnap_types::rs::ResourceServer impl Serialize for ResourceServer
+gnap_types::rs::ResourceServer impl StructuralPartialEq for ResourceServer
+gnap_types::rs::ResourceServer impl<'de> Deserialize<'de> for ResourceServer
+gnap_types::rs::ResourceServer pub const fn as_reference(&self) -> Option<&str>
+gnap_types::rs::ResourceServer pub enum ResourceServer { ByValue(Box<ResourceServerObject>), ByReference(String), }
+gnap_types::rs::ResourceServer pub fn as_value(&self) -> Option<&ResourceServerObject>
+gnap_types::rs::ResourceServerObject impl Clone for ResourceServerObject
+gnap_types::rs::ResourceServerObject impl Debug for ResourceServerObject
+gnap_types::rs::ResourceServerObject impl Eq for ResourceServerObject
+gnap_types::rs::ResourceServerObject impl PartialEq for ResourceServerObject
+gnap_types::rs::ResourceServerObject impl Serialize for ResourceServerObject
+gnap_types::rs::ResourceServerObject impl StructuralPartialEq for ResourceServerObject
+gnap_types::rs::ResourceServerObject impl<'de> Deserialize<'de> for ResourceServerObject
+gnap_types::rs::ResourceServerObject pub struct ResourceServerObject { pub key: Key, pub extra: Map<String, Value>, }
+gnap_types::rs::RsDiscovery impl Clone for RsDiscovery
+gnap_types::rs::RsDiscovery impl Debug for RsDiscovery
+gnap_types::rs::RsDiscovery impl Eq for RsDiscovery
+gnap_types::rs::RsDiscovery impl PartialEq for RsDiscovery
+gnap_types::rs::RsDiscovery impl RsDiscovery
+gnap_types::rs::RsDiscovery impl Serialize for RsDiscovery
+gnap_types::rs::RsDiscovery impl StructuralPartialEq for RsDiscovery
+gnap_types::rs::RsDiscovery impl<'de> Deserialize<'de> for RsDiscovery
+gnap_types::rs::RsDiscovery pub fn discovery_url(&self) -> Result<String, DiscoveryError>
+gnap_types::rs::RsDiscovery pub fn discovery_url_for_local_development( &self, ) -> Result<String, DiscoveryError>
+gnap_types::rs::RsDiscovery pub struct RsDiscovery { pub grant_request_endpoint: String, pub introspection_endpoint: Option<String>, pub token_formats_supported: Option<Vec<TokenFormat>>, pub resource_registration_endpoint: Option<String>, pub key_proofs_supported: Option<Vec<KeyProofingMethod>>, pub extra: Map<String, Value>, }
+gnap_types::rs::RsError impl Clone for RsError
+gnap_types::rs::RsError impl Debug for RsError
+gnap_types::rs::RsError impl Eq for RsError
+gnap_types::rs::RsError impl PartialEq for RsError
+gnap_types::rs::RsError impl Serialize for RsError
+gnap_types::rs::RsError impl StructuralPartialEq for RsError
+gnap_types::rs::RsError impl<'de> Deserialize<'de> for RsError
+gnap_types::rs::RsError pub struct RsError { pub code: RsErrorCode, pub description: Option<String>, }
+gnap_types::rs::RsErrorResponse impl Clone for RsErrorResponse
+gnap_types::rs::RsErrorResponse impl Debug for RsErrorResponse
+gnap_types::rs::RsErrorResponse impl Eq for RsErrorResponse
+gnap_types::rs::RsErrorResponse impl PartialEq for RsErrorResponse
+gnap_types::rs::RsErrorResponse impl Serialize for RsErrorResponse
+gnap_types::rs::RsErrorResponse impl StructuralPartialEq for RsErrorResponse
+gnap_types::rs::RsErrorResponse impl<'de> Deserialize<'de> for RsErrorResponse
+gnap_types::rs::RsErrorResponse pub struct RsErrorResponse { pub error: RsError, }
+gnap_types::token mod
+gnap_types::token::AccessToken impl AccessToken
+gnap_types::token::AccessToken impl Clone for AccessToken
+gnap_types::token::AccessToken impl Debug for AccessToken
+gnap_types::token::AccessToken impl Eq for AccessToken
+gnap_types::token::AccessToken impl PartialEq for AccessToken
+gnap_types::token::AccessToken impl Serialize for AccessToken
+gnap_types::token::AccessToken impl StructuralPartialEq for AccessToken
+gnap_types::token::AccessToken impl<'de> Deserialize<'de> for AccessToken
+gnap_types::token::AccessToken pub fn is_bearer(&self) -> bool
+gnap_types::token::AccessToken pub fn is_durable(&self) -> bool
+gnap_types::token::AccessToken pub fn validate(&self) -> Result<(), AccessTokenError>
+gnap_types::token::AccessToken pub struct AccessToken { pub value: TokenValue, pub label: Option<String>, pub manage: Option<TokenManage>, pub access: Option<Vec<AccessItem>>, pub expires_in: Option<u64>, pub key: Option<Key>, pub flags: Vec<AccessTokenFlag>, pub extra: Map<String, Value>, }
+gnap_types::token::AccessTokenError impl Clone for AccessTokenError
+gnap_types::token::AccessTokenError impl Debug for AccessTokenError
+gnap_types::token::AccessTokenError impl Display for AccessTokenError
+gnap_types::token::AccessTokenError impl Eq for AccessTokenError
+gnap_types::token::AccessTokenError impl Error for AccessTokenError
+gnap_types::token::AccessTokenError impl PartialEq for AccessTokenError
+gnap_types::token::AccessTokenError impl StructuralPartialEq for AccessTokenError
+gnap_types::token::AccessTokenError pub enum AccessTokenError { BearerWithKey, DuplicateFlag(String), MissingAccess, ManageUriNotAbsolute(String), ManageUriLeaksToken(&'static str), ManageTokenIsTheManagedToken, }
+gnap_types::token::AccessTokenRequest impl Clone for AccessTokenRequest
+gnap_types::token::AccessTokenRequest impl Debug for AccessTokenRequest
+gnap_types::token::AccessTokenRequest impl Eq for AccessTokenRequest
+gnap_types::token::AccessTokenRequest impl PartialEq for AccessTokenRequest
+gnap_types::token::AccessTokenRequest impl Serialize for AccessTokenRequest
+gnap_types::token::AccessTokenRequest impl StructuralPartialEq for AccessTokenRequest
+gnap_types::token::AccessTokenRequest impl<'de> Deserialize<'de> for AccessTokenRequest
+gnap_types::token::AccessTokenRequest pub struct AccessTokenRequest { pub cardinality: Cardinality, pub tokens: Vec<TokenRequest>, }
+gnap_types::token::AccessTokenResponse impl AccessTokenResponse
+gnap_types::token::AccessTokenResponse impl Clone for AccessTokenResponse
+gnap_types::token::AccessTokenResponse impl Debug for AccessTokenResponse
+gnap_types::token::AccessTokenResponse impl Eq for AccessTokenResponse
+gnap_types::token::AccessTokenResponse impl PartialEq for AccessTokenResponse
+gnap_types::token::AccessTokenResponse impl Serialize for AccessTokenResponse
+gnap_types::token::AccessTokenResponse impl StructuralPartialEq for AccessTokenResponse
+gnap_types::token::AccessTokenResponse impl<'de> Deserialize<'de> for AccessTokenResponse
+gnap_types::token::AccessTokenResponse pub fn check_cardinality( &self, requested: Cardinality, ) -> Result<(), CardinalityError>
+gnap_types::token::AccessTokenResponse pub fn validate(&self) -> Result<(), AccessTokenError>
+gnap_types::token::AccessTokenResponse pub struct AccessTokenResponse { pub cardinality: Cardinality, pub tokens: Vec<AccessToken>, }
+gnap_types::token::BoundToken impl BoundToken
+gnap_types::token::BoundToken impl Clone for BoundToken
+gnap_types::token::BoundToken impl Debug for BoundToken
+gnap_types::token::BoundToken impl Eq for BoundToken
+gnap_types::token::BoundToken impl PartialEq for BoundToken
+gnap_types::token::BoundToken impl Serialize for BoundToken
+gnap_types::token::BoundToken impl StructuralPartialEq for BoundToken
+gnap_types::token::BoundToken impl<'de> Deserialize<'de> for BoundToken
+gnap_types::token::BoundToken pub fn new(value: TokenValue) -> Self
+gnap_types::token::BoundToken pub struct BoundToken { pub value: TokenValue, pub flags: Vec<AccessTokenFlag>, pub extra: Map<String, Value>, }
+gnap_types::token::Cardinality impl Clone for Cardinality
+gnap_types::token::Cardinality impl Copy for Cardinality
+gnap_types::token::Cardinality impl Debug for Cardinality
+gnap_types::token::Cardinality impl Eq for Cardinality
+gnap_types::token::Cardinality impl PartialEq for Cardinality
+gnap_types::token::Cardinality impl StructuralPartialEq for Cardinality
+gnap_types::token::Cardinality pub enum Cardinality { Single, Multiple, }
+gnap_types::token::CardinalityError impl Clone for CardinalityError
+gnap_types::token::CardinalityError impl Debug for CardinalityError
+gnap_types::token::CardinalityError impl Display for CardinalityError
+gnap_types::token::CardinalityError impl Eq for CardinalityError
+gnap_types::token::CardinalityError impl Error for CardinalityError
+gnap_types::token::CardinalityError impl PartialEq for CardinalityError
+gnap_types::token::CardinalityError impl StructuralPartialEq for CardinalityError
+gnap_types::token::CardinalityError pub struct CardinalityError { pub requested: Cardinality, pub answered: Cardinality, }
+gnap_types::token::TokenManage impl Clone for TokenManage
+gnap_types::token::TokenManage impl Debug for TokenManage
+gnap_types::token::TokenManage impl Eq for TokenManage
+gnap_types::token::TokenManage impl PartialEq for TokenManage
+gnap_types::token::TokenManage impl Serialize for TokenManage
+gnap_types::token::TokenManage impl StructuralPartialEq for TokenManage
+gnap_types::token::TokenManage impl TokenManage
+gnap_types::token::TokenManage impl<'de> Deserialize<'de> for TokenManage
+gnap_types::token::TokenManage pub fn validate(&self, managed: &TokenValue) -> Result<(), AccessTokenError>
+gnap_types::token::TokenManage pub struct TokenManage { pub uri: String, pub access_token: BoundToken, }
+gnap_types::token::TokenRequest impl Clone for TokenRequest
+gnap_types::token::TokenRequest impl Debug for TokenRequest
+gnap_types::token::TokenRequest impl Eq for TokenRequest
+gnap_types::token::TokenRequest impl PartialEq for TokenRequest
+gnap_types::token::TokenRequest impl Serialize for TokenRequest
+gnap_types::token::TokenRequest impl StructuralPartialEq for TokenRequest
+gnap_types::token::TokenRequest impl<'de> Deserialize<'de> for TokenRequest
+gnap_types::token::TokenRequest pub struct TokenRequest { pub access: Vec<AccessItem>, pub label: Option<String>, pub flags: Vec<AccessTokenFlag>, pub extra: Map<String, Value>, }
+gnap_types::token::TokenValue impl Clone for TokenValue
+gnap_types::token::TokenValue impl Debug for TokenValue
+gnap_types::token::TokenValue impl Eq for TokenValue
+gnap_types::token::TokenValue impl Hash for TokenValue
+gnap_types::token::TokenValue impl PartialEq for TokenValue
+gnap_types::token::TokenValue impl Serialize for TokenValue
+gnap_types::token::TokenValue impl StructuralPartialEq for TokenValue
+gnap_types::token::TokenValue impl TokenValue
+gnap_types::token::TokenValue impl<'de> Deserialize<'de> for TokenValue
+gnap_types::token::TokenValue pub fn as_str(&self) -> &str
+gnap_types::token::TokenValue pub fn new(v: impl Into<String>) -> Result<Self, TokenValueError>
+gnap_types::token::TokenValue pub struct TokenValue(/* private fields */);
+gnap_types::token::TokenValueError impl Clone for TokenValueError
+gnap_types::token::TokenValueError impl Debug for TokenValueError
+gnap_types::token::TokenValueError impl Display for TokenValueError
+gnap_types::token::TokenValueError impl Eq for TokenValueError
+gnap_types::token::TokenValueError impl Error for TokenValueError
+gnap_types::token::TokenValueError impl PartialEq for TokenValueError
+gnap_types::token::TokenValueError impl StructuralPartialEq for TokenValueError
+gnap_types::token::TokenValueError pub enum TokenValueError { Empty, InvalidChar(char), }
+gnap_types::unix_now pub fn unix_now() -> u64
+gnap_types::uri mod
+gnap_types::uri::is_absolute pub fn is_absolute(uri: &str) -> bool
+gnap_types::user mod
+gnap_types::user::Assertion impl Assertion
+gnap_types::user::Assertion impl Clone for Assertion
+gnap_types::user::Assertion impl Debug for Assertion
+gnap_types::user::Assertion impl Eq for Assertion
+gnap_types::user::Assertion impl PartialEq for Assertion
+gnap_types::user::Assertion impl Serialize for Assertion
+gnap_types::user::Assertion impl StructuralPartialEq for Assertion
+gnap_types::user::Assertion impl<'de> Deserialize<'de> for Assertion
+gnap_types::user::Assertion pub fn issuer_subject(&self) -> Option<(String, String)>
+gnap_types::user::Assertion pub struct Assertion { pub format: AssertionFormat, pub value: String, }
+gnap_types::user::SubjectIdentifier impl Clone for SubjectIdentifier
+gnap_types::user::SubjectIdentifier impl Debug for SubjectIdentifier
+gnap_types::user::SubjectIdentifier impl Eq for SubjectIdentifier
+gnap_types::user::SubjectIdentifier impl PartialEq for SubjectIdentifier
+gnap_types::user::SubjectIdentifier impl Serialize for SubjectIdentifier
+gnap_types::user::SubjectIdentifier impl StructuralPartialEq for SubjectIdentifier
+gnap_types::user::SubjectIdentifier impl SubjectIdentifier
+gnap_types::user::SubjectIdentifier impl<'de> Deserialize<'de> for SubjectIdentifier
+gnap_types::user::SubjectIdentifier pub fn issuer_subject(&self) -> Option<(&str, &str)>
+gnap_types::user::SubjectIdentifier pub struct SubjectIdentifier { pub format: String, pub value: Map<String, Value>, }
+gnap_types::user::SubjectMismatch impl Clone for SubjectMismatch
+gnap_types::user::SubjectMismatch impl Debug for SubjectMismatch
+gnap_types::user::SubjectMismatch impl Display for SubjectMismatch
+gnap_types::user::SubjectMismatch impl Eq for SubjectMismatch
+gnap_types::user::SubjectMismatch impl Error for SubjectMismatch
+gnap_types::user::SubjectMismatch impl PartialEq for SubjectMismatch
+gnap_types::user::SubjectMismatch impl StructuralPartialEq for SubjectMismatch
+gnap_types::user::SubjectMismatch pub struct SubjectMismatch { pub first: String, pub second: String, }
+gnap_types::user::SubjectRequest impl Clone for SubjectRequest
+gnap_types::user::SubjectRequest impl Debug for SubjectRequest
+gnap_types::user::SubjectRequest impl Default for SubjectRequest
+gnap_types::user::SubjectRequest impl Eq for SubjectRequest
+gnap_types::user::SubjectRequest impl PartialEq for SubjectRequest
+gnap_types::user::SubjectRequest impl Serialize for SubjectRequest
+gnap_types::user::SubjectRequest impl StructuralPartialEq for SubjectRequest
+gnap_types::user::SubjectRequest impl<'de> Deserialize<'de> for SubjectRequest
+gnap_types::user::SubjectRequest pub struct SubjectRequest { pub sub_id_formats: Option<Vec<String>>, pub assertion_formats: Option<Vec<AssertionFormat>>, pub sub_ids: Option<Vec<SubjectIdentifier>>, pub extra: Map<String, Value>, }
+gnap_types::user::SubjectResponse impl Clone for SubjectResponse
+gnap_types::user::SubjectResponse impl Debug for SubjectResponse
+gnap_types::user::SubjectResponse impl Default for SubjectResponse
+gnap_types::user::SubjectResponse impl Eq for SubjectResponse
+gnap_types::user::SubjectResponse impl PartialEq for SubjectResponse
+gnap_types::user::SubjectResponse impl Serialize for SubjectResponse
+gnap_types::user::SubjectResponse impl StructuralPartialEq for SubjectResponse
+gnap_types::user::SubjectResponse impl SubjectResponse
+gnap_types::user::SubjectResponse impl<'de> Deserialize<'de> for SubjectResponse
+gnap_types::user::SubjectResponse pub fn validate(&self) -> Result<(), SubjectMismatch>
+gnap_types::user::SubjectResponse pub struct SubjectResponse { pub sub_ids: Option<Vec<SubjectIdentifier>>, pub assertions: Option<Vec<Assertion>>, pub updated_at: Option<String>, pub extra: Map<String, Value>, }
+gnap_types::user::User impl Clone for User
+gnap_types::user::User impl Debug for User
+gnap_types::user::User impl Eq for User
+gnap_types::user::User impl PartialEq for User
+gnap_types::user::User impl Serialize for User
+gnap_types::user::User impl StructuralPartialEq for User
+gnap_types::user::User impl User
+gnap_types::user::User impl<'de> Deserialize<'de> for User
+gnap_types::user::User pub const fn as_reference(&self) -> Option<&str>
+gnap_types::user::User pub enum User { ByValue(Box<UserObject>), ByReference(String), }
+gnap_types::user::User pub fn as_value(&self) -> Option<&UserObject>
+gnap_types::user::UserObject impl Clone for UserObject
+gnap_types::user::UserObject impl Debug for UserObject
+gnap_types::user::UserObject impl Default for UserObject
+gnap_types::user::UserObject impl Eq for UserObject
+gnap_types::user::UserObject impl PartialEq for UserObject
+gnap_types::user::UserObject impl Serialize for UserObject
+gnap_types::user::UserObject impl StructuralPartialEq for UserObject
+gnap_types::user::UserObject impl UserObject
+gnap_types::user::UserObject impl<'de> Deserialize<'de> for UserObject
+gnap_types::user::UserObject pub fn validate(&self) -> Result<(), SubjectMismatch>
+gnap_types::user::UserObject pub struct UserObject { pub sub_ids: Option<Vec<SubjectIdentifier>>, pub assertions: Option<Vec<Assertion>>, pub extra: Map<String, Value>, }
