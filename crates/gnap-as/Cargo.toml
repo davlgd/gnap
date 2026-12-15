@@ -1,6 +1,6 @@
 [package]
 name = "gnap-as"
-version = "0.8.0"
+version = "0.9.0"
 description = "The GNAP authorization server role (RFC 9635), free of any HTTP framework"
 keywords = ["gnap", "rfc9635", "oauth", "authorization", "server"]
 categories = ["authentication", "web-programming::http-server"]

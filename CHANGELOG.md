@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+The public SDK API is unchanged from 0.8.0. The [upgrade guide](docs/getting-started.md#upgrade-from-030-or-later) covers direct and incremental upgrades from 0.3.0, including the 0.7.0 changes to detailed interaction starts and custom Serde types.
+
+The [SDK comparison](docs/releasing.md#compare-the-sdk) tracks public declarations and checks every combination of role features on Rust 1.95. [Downstream tests](docs/architecture.md#external-adapters) exercise wire formats and adapters. The [CLI guide](docs/verification.md#installed-cli-and-automation) documents JSON reports, exit codes and version checks for automation.
+
 ## 0.8.0
 
 The [operational guide](docs/operational-controls.md) maps data, retention and deployment checks to each role. The [verification guide](docs/verification.md#operational-checks) covers input limits, competing grant decisions, deadlines, lost acknowledgements and recovery with a fresh session.
