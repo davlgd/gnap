@@ -121,7 +121,7 @@ class MeasurementTests(unittest.TestCase):
             ({"biscuit": dict(valid["biscuit"], bytes=2001)}, "biscuit: inconsistent input sizes"),
             ({"biscuit": dict(valid["biscuit"], decoded_bytes=1101)}, "biscuit: inconsistent input sizes"),
         ]:
-            with patch.object(measure, "observe", side_effect=[valid] * measure.WARMUP + [bad]):
+            with patch.object(measure, "observe", side_effect=[valid] * measure.WARMUP + [bad] * measure.SAMPLES):
                 result = measure.batch("file_profile", "fixture", 1)
             self.assertEqual(len(result["samples"]), 1)
             self.assertEqual(result["failures"], [reason])
