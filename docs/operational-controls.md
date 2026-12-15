@@ -70,7 +70,7 @@ The checks below describe project policy. For each deployment, record the owner,
 
 **Retention** — Keep replay state throughout the verifier's acceptance interval. The examples hold it in memory. Application key material can outlive that state. Token rotation and signing-key replacement have distinct lifecycles.
 
-**Check** — Run the [proof comparisons](jose-interop.md) and [key rotation tests](../crates/gnap-as/tests/key_rotation.rs). Confirm each incomplete change preserves the current binding. Inventory which applications share a signing key.
+**Check** — Run the [proof comparisons](jose-interop.md) and [key rotation tests](../crates/gnap-as/tests/key_rotation.rs). Confirm that a rotation refused before commit preserves the current binding. If the [rotation reply is lost or truncated](../crates/gnap-conformance/tests/scenario.rs), the replacement may already be active. Check the committed state with the AS before retrying. Inventory which applications share a signing key.
 
 **Follow-up** — Allocate keys by trust domain. Establish replacement and retirement procedures. Bearer issuance, symmetric proofs and client-certificate authentication are outside these profiles.
 

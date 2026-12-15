@@ -55,6 +55,8 @@ The supervisor sets the clock and drives the test cases over private pipes. Nega
 
 ## Evidence and remaining limits
 
-[SDK tests](../crates/gnap-as/tests/derivation.rs) cover parent retirement, concurrent creation, exact key binding, uniform refusals and storage bounds. [Lab tests](../apps/delegation-demo/src/derivation_tests.rs) send actual HTTP requests through client, RS1, AS and RS2, including cross-audience, wrong-key and replay refusals, finite lifetimes and parent rotation/revocation. The [acceptance script](../tools/smoke_ecosystem.py) also drives the visible metadata action. [Imported-message tests](../apps/conformance-web/tests/derivation_imports.rs) check selected JSON rules, but can't establish these authenticated state or policy properties.
+[SDK tests](../crates/gnap-as/tests/derivation.rs) cover parent retirement, exact key binding, uniform refusals and storage bounds. One test revokes the parent during child creation and checks that the AS refuses the request.
+
+[Lab tests](../apps/delegation-demo/src/derivation_tests.rs) send actual HTTP requests through client, RS1, AS and RS2, including cross-audience, wrong-key and replay refusals, finite lifetimes and parent rotation/revocation. The [acceptance script](../tools/smoke_ecosystem.py) also drives the visible metadata action. [Imported-message tests](../apps/conformance-web/tests/derivation_imports.rs) check selected JSON rules, but can't establish these authenticated state or policy properties.
 
 The incoming token, child token, management credential and private keys mustn't appear in browser results, logs or published evidence. Co-located roles using HTTP are useful integration evidence, not independently deployed services or third-party interoperability. Synthetic data and volatile storage don't establish production readiness.
