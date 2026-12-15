@@ -90,7 +90,7 @@ SUITES = {
 
 
 class EvidenceError(ValueError):
-    """Fixed diagnostic safe to print without quoting private input."""
+    """Diagnostics may name repository paths but never quote file or report contents."""
 
 
 class DirtyInputs(EvidenceError):

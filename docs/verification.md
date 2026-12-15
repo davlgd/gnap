@@ -188,6 +188,8 @@ python3 -B tools/operational_review.py --verify "$REPORT"
 
 Both commands require every file in the recorded Git revision to be present as a regular file with its committed contents, including documentation. They also reject uncommitted changes and untracked files visible to Git in `crates`, `apps`, `tools`, `vectors`, `registries` and the build inputs listed in the [checkout check](../tools/peer_evidence.py). Remove local build overrides even if Git ignores them.
 
+Both commands check [build overrides](../tools/operational_review.py) by name. Unset compiler, wrapper, target, incremental, Rust flag and profile overrides, including target-specific flags, runners and linkers. The collector supplies its own build and target directories. Check host configuration separately. This comparison cannot establish that two machines produce identical binaries.
+
 The collector checks the tracked bytes again while copying them into a fresh directory. It checks the installed and copied Playwright driver versions against the tracked package manifest. The browser and its installation remain host dependencies. Keep the checkout and those dependencies unchanged during the run.
 
 The collector checks the toolchain again inside the copy and compares Node.js and OpenSSL in the lab directory before building. The browser journeys require OpenSSL 3 or later. The Python suite checks that the twelve selected Rust functions and the browser feature still exist in the source. Only the live run confirms that Cargo executes each selection.
