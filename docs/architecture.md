@@ -15,6 +15,23 @@ Neither the client nor the authorization server imposes an HTTP framework or an 
 
 The [delegation lab](../apps/delegation-demo/README.md) runs its roles in one process, but uses authenticated HTTP introspection for protected reads. The [Biscuit files application](../apps/biscuit-files/README.md) runs three processes, linked by a signed live-decision channel of its own, which isn't the introspection API of RFC 9767.
 
+## External adapters
+
+Run `python3 -B tools/check_contracts.py` with Rust 1.95.0 installed through rustup. The [runner](../tools/check_contracts.py) builds a fresh downstream project with the [wire cases](../compatibility/wire.rs) and selected integration tests. It copies public RFC fixtures and uses the SDK through normal dependencies. The tests have no access to private modules.
+
+| Example | Contract exercised |
+| --- | --- |
+| [Client and AS](../crates/gnap-conformance/tests/scenario.rs) | The transport carries signed requests. A test clock controls polling and interruption. Owner approval leads to issuance. Denial or no answer has a distinct outcome. After interruption only cleanup can send another request. |
+| [Signing and token management](../crates/gnap-as/tests/key_types.rs) | The AS policy permits rotation in this example. The client continues, changes the token's key, selects the replacement signer and revokes the token. |
+| [Grant store](../crates/gnap-as/tests/storage_failures.rs) | A lost acknowledgement after issuance leaves the write committed. Retrying the spent continuation fails. A new session can obtain an independent grant. |
+| [Resource server](../crates/gnap-rs/tests/authorize.rs) | Distinguish denial from unavailability. Policy refusal leaves the nonce unused. Transport errors and unusable responses produce the same public unavailability error without the underlying details. |
+| [Subject](../crates/gnap-subject/tests/id_token.rs) | Verify issuer, subject and time claims against local expectations. The verified identity's debug view omits the subject and session. |
+| [File service](../crates/gnap-biscuit/tests/file_profile.rs) | A live decision allows the first request. Revoking the parent denies a fresh request with the attenuated token. |
+
+Keep the transport's error messages safe to display. Treat cancellation and a missing acknowledgement separately. The client owns its session and retains shared signers for rotated tokens. Use `Session::signer_for` for the selected token. Retain the original signer for grant operations.
+
+The [comparison since 0.3.0](releasing.md#changes-since-030) found no change to the integration trait signatures or ownership requirements in these examples. The new Serde bound on custom names is a separate [wire compatibility change](support-matrix.md#rust-and-json-compatibility). The sample policies, synthetic clocks and volatile stores are choices for these fixtures.
+
 ## Messages and extensibility
 
 `gnap-types` represents GNAP's object/reference and single/multiple forms with dedicated types. Its diagnostics name the field and the RFC rule. Checking a message's shape is distinct from verifying its signature, matching a response to its request, and authorizing it.
@@ -23,7 +40,7 @@ Continuation and management credentials use a separate `BoundToken` type that re
 
 The client counts the continuation wait from the time supplied with the request. Install a monotonic clock with `Session::with_continuation_clock` to enforce the full wait from receipt as well. This check applies to POST, PATCH and DELETE. Without that clock the caller must wait the full period after the response arrives.
 
-Unknown message fields and unregistered registry values are retained for extensions. Carrying an extension doesn't implement its meaning or authorize its use: the selected handler and application policy still determine acceptance. The code of the [23 IANA registries](../registries) is generated from vendored CSV files, so that each change can be reproduced and reviewed.
+Messages with an `extra` map retain extension data. Registry enums preserve unregistered strings. Carrying an extension doesn't implement its meaning or authorize its use. The selected handler and application policy determine acceptance. The code of the [23 IANA registries](../registries) is generated from vendored CSV files, so that each change can be reproduced and reviewed.
 
 ## Grants, tokens and storage
 

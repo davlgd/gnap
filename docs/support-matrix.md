@@ -14,6 +14,23 @@ The project maintains both sides of the exchanges below. Separate Node.js peers 
 
 Use the [interoperability matrix](interop.md) to replay each direction and check the evidence against its revision. The matrix lists the missing comparisons separately.
 
+## Rust and JSON compatibility
+
+The [declaration inventory](releasing.md#compare-the-sdk) covers public paths, including low-level constructors, traits, fields, variants and re-exports. Review removals, new bounds, ownership changes and new required fields as potential source breaks. Document each accepted break and its replacement in the [changelog](../CHANGELOG.md). During 0.x, check each minor upgrade before changing a version requirement.
+
+Use the [facade](../crates/gnap/README.md) or the corresponding component crate at the same resolved version. The modules re-export the crates themselves. The [external consumer](../compatibility/wire.rs) passes a direct grant request into the facade and matches a facade error through the component crate.
+
+| Boundary | What to rely on |
+| --- | --- |
+| Registry values | Preserve unrecognized strings with `Unregistered`. A later registry can give a string its own variant. Compare wire names for stored values and review exhaustive matches when upgrading. |
+| Errors | Match typed variants and GNAP codes. Keep a fallback for `#[non_exhaustive]` errors such as `ClientError`. Diagnostic wording and debug output can change. |
+| Error representations | A code with a description uses an object. A code alone serializes as a string, even when read from an object. `GnapError` drops unknown members. |
+| Optional fields | Check the field's own contract. A grant request accepts a null `subject` as absent and omits it on output. An explicit null `existing_access_token` is invalid. |
+| Extensions | The grant request's `extra` map and a detailed start's parameters preserve unknown JSON values. Keep the distinction between an unknown string and a malformed value. |
+| Detailed names | Since 0.7.0 a detailed start uses `mode`. Proofs still use `method`. Custom names need [`NameField`](../crates/gnap-types/src/polymorphic.rs) for Serde. |
+
+Run `python3 -B tools/check_contracts.py` for the [downstream examples](architecture.md#external-adapters). The wire cases compare JSON values independently of the parser and exercise malformed and duplicate members separately. They don't promise preservation of whitespace, object order or the input spelling of equivalent forms.
+
 ## Decisions
 
 See [optional mechanisms](optional-profiles.md) for the consumers, trust conditions and activation criteria of options such as JWT access tokens and mTLS. The application smoke tests check what the lab actually advertises.
