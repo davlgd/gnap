@@ -12,7 +12,9 @@ from time import monotonic
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import conformance_ledger as ledger
-from tools.peer_evidence import checked_files, checkout as peer_checkout, exits, install_exit_handlers, run_process, unique_fields
+from tools.peer_evidence import (
+    checked_files, checkout as peer_checkout, environment, exits, install_exit_handlers, run_process, unique_fields,
+)
 from tools.normative_review import diagnostics, workspace
 from tools.sdk_evidence import check_output
 
@@ -45,9 +47,18 @@ CHECKS = {
 }
 
 
+def host():
+    versions = environment()
+    fields = ("os", "arch", "python", "node", "rust", "cargo")
+    for field in fields:
+        ledger.require(versions.get(field), f"missing operational environment field: {field}")
+    return {field: versions[field] for field in fields}
+
+
 def verify(report, revision):
-    ledger.fields(report, {"revision", "observations"}, "operational report")
+    ledger.fields(report, {"revision", "environment", "observations"}, "operational report")
     ledger.require(report["revision"] == revision, "different source revision")
+    ledger.require(report["environment"] == host(), "different operational environment")
     records = report["observations"]
     ledger.fields(records, set(CHECKS), "operational observations")
     for label, (_, test) in CHECKS.items():
@@ -78,6 +89,17 @@ def checkout():
     return revision
 
 
+def check_driver(browser, driver):
+    try:
+        manifest = json.loads((browser / "package.json").read_text(encoding="utf-8"))
+        installed = json.loads((driver / "package.json").read_text(encoding="utf-8"))
+        pin = manifest["dependencies"]["playwright-core"]
+        matches = installed["name"] == "playwright-core" and installed["version"] == pin
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise ledger.LedgerError("cannot read playwright-core manifests") from error
+    ledger.require(isinstance(pin, str) and pin and matches, "playwright-core differs from tracked pin")
+
+
 def snapshot(revision, source):
     for relative, data, mode in tracked_files(revision):
         path = ledger.local_path(source, relative)
@@ -87,7 +109,10 @@ def snapshot(revision, source):
             path.chmod(0o755)
     # This installed dependency belongs to the host, like Chromium itself.
     driver = Path("apps/delegation-demo/tests/browser/node_modules/playwright-core")
+    browser = (source / driver).parents[1]
+    check_driver(browser, ROOT / driver)
     shutil.copytree(ROOT / driver, source / driver)
+    check_driver(browser, source / driver)
 
 
 def cargo(label, phase, command, source, env, deadline, limit):
@@ -107,8 +132,10 @@ def cargo(label, phase, command, source, env, deadline, limit):
 
 def collect(revision):
     observations = {}
+    versions = host()
     deadline = monotonic() + REVIEW_SECONDS
-    with exits.defer(True), workspace() as directory:
+    # Accept interrupts during copying and between commands. Protect setup and teardown.
+    with exits.defer(True), workspace() as directory, exits.defer(False):
         source = Path(directory) / "source"
         snapshot(revision, source)
         env = {**os.environ, "CARGO_TARGET_DIR": directory, "CARGO_BUILD_BUILD_DIR": directory,
@@ -124,7 +151,7 @@ def collect(revision):
             with diagnostics(job):
                 check_observation(label, test, result)
             observations[label] = result
-    return {"revision": revision, "observations": observations}
+    return {"revision": revision, "environment": versions, "observations": observations}
 
 
 def read_report(path):

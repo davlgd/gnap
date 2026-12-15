@@ -50,7 +50,10 @@ class OperationalReviewTests(unittest.TestCase):
             output = (f"running 1 test\ntest {name} ... ok\n\n"
                       "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.02s")
             observations[label] = {"exit": 0, "stdout": output}
-        self.report = {"revision": "local", "observations": observations}
+        self.versions = {"os": "Linux", "arch": "x86_64", "python": "3.11",
+                         "node": "v22", "rust": "rustc 1.98", "cargo": "cargo 1.98"}
+        self.enterContext(patch.object(review, "environment", return_value=self.versions))
+        self.report = {"revision": "local", "environment": self.versions.copy(), "observations": observations}
 
     def test_complete_report(self):
         review.verify(self.report, "local")
@@ -72,6 +75,37 @@ class OperationalReviewTests(unittest.TestCase):
         records["approval"]["exit"] = 1
         with self.assertRaisesRegex(ValueError, "Cargo failed"):
             review.verify(self.report, "local")
+
+    def test_host_or_toolchain_changes_invalidate_the_report(self):
+        for key in self.versions:
+            with self.subTest(field=key):
+                report = copy.deepcopy(self.report)
+                report["environment"][key] = "different"
+                with self.assertRaisesRegex(ValueError, "different operational environment"):
+                    review.verify(report, "local")
+                with patch.dict(self.versions, {key: None}):
+                    with self.assertRaisesRegex(ValueError, "missing operational environment field: " + key):
+                        review.collect("local")
+
+    def test_signal_during_copy_or_between_commands_stops_before_the_next_launch(self):
+        for phase in ("copy", "build", "test"):
+            signals = type(review.exits)()
+            jobs = []
+            def stop(*_, **kwargs):
+                jobs.append(kwargs["cwd"])
+                if len(jobs) == 1 and phase == "test":
+                    return subprocess.CompletedProcess([], 0, "")
+                signals.stop(15, None)
+                return subprocess.CompletedProcess([], 0, self.report["observations"]["approval"]["stdout"])
+
+            self.snapshot.side_effect = (lambda *_: signals.stop(15, None)) if phase == "copy" else None
+            with (self.subTest(phase=phase), patch.object(review, "exits", signals),
+                  patch.object(review, "run_process", side_effect=stop),
+                  redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised):
+                review.collect("local")
+            self.assertEqual(raised.exception.code, 143)
+            self.assertEqual(len(jobs), {"copy": 0, "build": 1, "test": 2}[phase])
+            self.assertFalse(self.snapshot.call_args.args[1].parent.exists())
 
     def test_inventory(self):
         self.assertEqual(review.CHECKS, EXPECTED)
@@ -215,16 +249,39 @@ class SnapshotTests(unittest.TestCase):
             driver = Path("apps/delegation-demo/tests/browser/node_modules/playwright-core")
             (root / driver).mkdir(parents=True)
             (root / driver / "index.js").write_bytes(b"fixture")
+            package = driver.parents[1] / "package.json"
+            manifest = b'{"dependencies":{"playwright-core":"1.0.0"}}'
+            (root / package).write_bytes(manifest)
+            installed = root / driver / "package.json"
+            installed.write_text('{"name":"playwright-core","version":"1.0.0"}')
             (root / "tracked").write_bytes(b"one")
             (root / "executable").write_bytes(b"one")
             (root / "untracked").write_bytes(b"extra")
             digest = hashlib.sha1(b"blob 3\0one").hexdigest().encode()
             tree = b"100644 blob " + digest + b"\ttracked\0"
             tree += b"100755 blob " + digest + b"\texecutable\0"
+            header = f"blob {len(manifest)}\0".encode()
+            blob = hashlib.sha1(header + manifest).hexdigest().encode()
+            tree += b"100644 blob " + blob + b"\t" + package.as_posix().encode() + b"\0"
             with patch.object(review, "ROOT", root), patch.object(subprocess, "check_output", return_value=tree) as git:
                 review.snapshot("revision", source)
                 git.assert_called_once_with(
                     ["git", "--no-replace-objects", "ls-tree", "-r", "-z", "revision"], cwd=root)
+                def stale_copy(_, destination):
+                    destination.mkdir(parents=True)
+                    (destination / "package.json").write_text('{"name":"playwright-core","version":"0.9.0"}')
+
+                with patch.object(review.shutil, "copytree", side_effect=stale_copy):
+                    with self.assertRaisesRegex(ValueError, "playwright-core differs from tracked pin"):
+                        review.snapshot("revision", Path(work) / "changed-copy")
+                installed.write_text('{"name":"playwright-core","version":"0.9.0"}')
+                stale = Path(work) / "stale"
+                with self.assertRaisesRegex(ValueError, "playwright-core differs from tracked pin"):
+                    review.snapshot("revision", stale)
+                self.assertFalse((stale / driver).exists())
+                installed.unlink()
+                with self.assertRaisesRegex(ValueError, "cannot read playwright-core manifests"):
+                    review.snapshot("revision", Path(work) / "missing")
                 (root / "tracked").write_bytes(b"two")
                 self.assertEqual((source / "tracked").read_bytes(), b"one")
                 if os.name == "posix":
