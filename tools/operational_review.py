@@ -10,9 +10,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import conformance_ledger as ledger
-from tools.peer_evidence import checkout
+from tools.peer_evidence import checkout, install_exit_handlers, run_process
+from tools.normative_review import diagnostics
 from tools.sdk_evidence import check_output
 
+CARGO_TIMEOUT_SECONDS = 600
 LAB = "--manifest-path apps/delegation-demo/Cargo.toml --bin gnap-delegation-demo"
 # Keep recovery and cleanup independently observable even if all successes pass.
 CHECKS = {
@@ -54,15 +56,22 @@ def verify(report, revision):
 def collect(revision):
     observations = {}
     with tempfile.TemporaryDirectory(prefix="gnap-review-") as directory:
-        env = {**os.environ, "CARGO_TARGET_DIR": directory, "CARGO_BUILD_BUILD_DIR": directory}
+        env = {**os.environ, "CARGO_TARGET_DIR": directory, "CARGO_BUILD_BUILD_DIR": directory,
+               "TMPDIR": directory, "TEMP": directory, "TMP": directory}
         for label, (args, test) in CHECKS.items():
             print(f"Checking {label}", file=sys.stderr)
-            job = subprocess.run(
-                ["cargo", "test", "--locked", *args.split(), "--", "--exact", test],
-                cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, timeout=600,
-            )
+            try:
+                job = run_process(
+                    ["cargo", "test", "--locked", *args.split(), "--", "--exact", "--format", "pretty", test],
+                    cwd=ROOT, env=env, encoding="utf-8", timeout=CARGO_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired as error:
+                if error.stdout:
+                    print(error.stdout.decode("utf-8", errors="replace"), file=sys.stderr)
+                raise
             result = {"exit": job.returncode, "stdout": job.stdout}
-            check_output([test], result)
+            with diagnostics(job):
+                check_output([test], result)
             observations[label] = result
     return {"revision": revision, "observations": observations}
 
@@ -71,6 +80,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", type=Path, help="check a saved local report without rerunning tests")
     args = parser.parse_args()
+    if not args.verify:
+        install_exit_handlers()
     revision = checkout()
     report = ledger.read_json(args.verify) if args.verify else collect(revision)
     verify(report, revision)

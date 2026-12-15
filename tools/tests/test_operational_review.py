@@ -1,6 +1,10 @@
 """Successful operations cannot stand in for recovery or cleanup."""
 
 import copy
+from contextlib import redirect_stderr
+import io
+import subprocess
+from unittest.mock import patch
 from pathlib import Path
 import sys
 import unittest
@@ -36,3 +40,28 @@ class OperationalReviewTests(unittest.TestCase):
         records["approval"]["exit"] = 1
         with self.assertRaisesRegex(ValueError, "Cargo failed"):
             review.verify(self.report, "local")
+
+    def test_inventory(self):
+        self.assertEqual(set(review.CHECKS), {
+            "approval", "cleanup", "recovery", "receipt", "resource", "interrupt",
+            "registration", "downstream", "identity", "secondary", "workbench", "outage",
+        })
+
+    def test_collection_retains_local_diagnostics_and_cleans_the_directory(self):
+        for result in (subprocess.CompletedProcess([], 101, "failed assertion"),
+                       subprocess.TimeoutExpired("cargo", 600, output=b"failed assertion")):
+            errors = io.StringIO()
+            with patch.object(review, "run_process", side_effect=[result]) as run, redirect_stderr(errors):
+                with self.assertRaises((ValueError, subprocess.TimeoutExpired)):
+                    review.collect("local")
+            self.assertIn("failed assertion", errors.getvalue())
+            env = run.call_args.kwargs["env"]
+            self.assertEqual(env["CARGO_TARGET_DIR"], env["TMPDIR"])
+            self.assertFalse(Path(env["TMPDIR"]).exists())
+
+    def test_verification_does_not_repeat_input_diagnostics(self):
+        self.report["observations"]["cleanup"]["stdout"] = "private diagnostic"
+        errors = io.StringIO()
+        with redirect_stderr(errors), self.assertRaises(ValueError):
+            review.verify(self.report, "local")
+        self.assertEqual(errors.getvalue(), "")
