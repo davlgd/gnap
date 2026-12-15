@@ -186,6 +186,41 @@ The [cleanup workload](../crates/gnap-as/tests/storage.rs) runs eight cycles on 
 
 Investigate any failed case or retained grant. If p95 doubles across two comparable batches, repeat on an idle host before changing capacity. This is a local investigation threshold. Establish deployment budgets with representative traffic before enforcing latency in CI.
 
+### Integrated operational review
+
+On the proposed revision, install the browser dependencies and export `PLAYWRIGHT_BROWSERS_PATH` as for the [browser journeys](../apps/delegation-demo/README.md). Run the [operational review](../tools/operational_review.py) with local loopback available. Set `REPORT` to a new file outside the checkout.
+
+Use an absolute, existing directory for `PLAYWRIGHT_BROWSERS_PATH`. The collector also recognizes Playwright's `0` setting for a browser installed under the driver. It excludes that cache from the copy and gives the child processes its absolute path on the host. If unset or empty, Playwright chooses its default cache. An explicit directory check runs before copying sources. Only the live browser tests establish that Chromium starts.
+
+```bash
+python3 -B tools/operational_review.py > "$REPORT"
+python3 -B tools/operational_review.py --verify "$REPORT"
+```
+
+Both commands require every file in the recorded Git revision to be present as a regular file with its committed contents, including documentation. They also reject uncommitted changes and untracked files visible to Git in `crates`, `apps`, `tools`, `vectors`, `registries` and the build inputs listed in the [checkout check](../tools/peer_evidence.py). Remove local build overrides even if Git ignores them.
+
+Both commands check [build overrides](../tools/operational_review.py) by name. Unset compiler, wrapper, target, incremental, Rust flag and profile overrides, including target-specific flags, runners and linkers. The collector supplies its own build and target directories. Check host configuration separately. This comparison cannot establish that two machines produce identical binaries.
+
+The collector checks the tracked bytes again while copying them into a fresh directory. It checks the installed and copied Playwright driver versions against the tracked package manifest. The browser and its installation remain host dependencies. Keep the checkout and those dependencies unchanged during the run.
+
+The collector checks the toolchain again inside the copy and compares Node.js and OpenSSL in the lab directory before building. The browser journeys require OpenSSL 3 or later. The Python suite checks that the twelve selected Rust functions and the browser feature still exist in the source. Only the live run confirms that Cargo executes each selection.
+
+The collector requires twelve named observations. It runs one Rust test at a time with a single test thread so that slow successes retain the expected output format. Each selection allows 15 minutes for compilation and five minutes for the test command. The collector shares a one-hour budget across those commands.
+
+The `--verify` command checks the revision, complete inventory and exact test output in a trusted local report. The OS name, architecture and versions of Python, Node.js, OpenSSL, rustc and Cargo must match the verifying environment. The `--verify` command cannot authenticate the file. Repeat the run to establish a new observation.
+
+| Boundary | Required observations |
+| --- | --- |
+| AS and client | A single approval or cancellation, an independent grant after expired-code cleanup, a new session after lost acknowledgement and each method at the receipt deadline |
+| RS and delegation | Policy refusal before acceptance, registration retry without duplicate sets, one cleanup attempt despite downstream failure |
+| CLI and workbench | After interruption, check one successful grant DELETE if a grant was created and no further request if interrupted at OPTIONS. A rejected import keeps its synthetic marker out of the response. |
+| Browser | Redirect and Secondary Device journeys exercise approval and denial in Chromium. |
+| Biscuit | Interrupt the AS, observe unavailable service, restart it, refuse old access and obtain new access in a fresh session. |
+
+Run `cargo test --workspace --locked` for the CLI binary tests. The interruption case above simulates the signal at the scenario layer. Also run the full application suites, the workbench import and download, the [separated HTTPS example](resource-server-sdk.md), the [peer matrix](interop.md) and the [audit backlog](gnap-audit/backlog.md). Record the same revision for the release review and CI. A missing cleanup or recovery observation blocks the review even when the approval cases pass.
+
+Use the [support matrix](support-matrix.md) for supported combinations and [operational controls](operational-controls.md) for deployment checks. The local results cover synthetic identities, configured peers and volatile adapters. Confirm upstream deadlines, time synchronization, durable recovery, certificate policy and log deletion on the intended deployment. Neither hosted capacity nor third-party interoperability follows from these checks.
+
 ### Destinations and recipients
 
 Run the SDK and application suites above and below. Distinguish the address classifier in [gnap-net](../crates/gnap-net/src/lib.rs) from the caller that actually opens a connection. Confirm your deployment uses authenticated TLS, approved DNS and a trusted proxy. Use loopback exceptions only for explicit local fixtures.

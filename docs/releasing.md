@@ -8,6 +8,8 @@ Publishing is a separate decision of the maintainer. Don't upload a package, cre
 
 Review the combined changes on `main` against the issues selected for the release. Ask an independent reviewer to challenge interactions between changes, including failure paths outside the individual diffs. For each additional fix, follow the [reporting and review process](../CONTRIBUTING.md#open-a-pull-request) and the [merge rules](../CONTRIBUTING.md#review-and-merge).
 
+Run the [integrated operational review](verification.md#integrated-operational-review) on the proposed revision. Check the report for cleanup and recovery, then keep it with the other local results.
+
 Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval of that revision and confirm who will push the release commit.
 
 Create the release commit directly on the approved `main` revision. If `main` advances before you can do so, repeat the combined review and obtain approval of the new revision.

@@ -15,6 +15,7 @@ import sys
 import tempfile
 
 COMPARISON_TIMEOUT_SECONDS = 570
+MIN_OPENSSL_MAJOR = 3
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_FILES = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml", "mise.toml")
 INPUTS = (*BUILD_FILES, "crates", "apps", "tools", "vectors", "registries")
@@ -89,7 +90,13 @@ SUITES = {
 
 
 class EvidenceError(ValueError):
-    """Fixed diagnostic safe to print without quoting private input."""
+    """Diagnostics may name repository paths but never quote file or report contents."""
+
+
+class DirtyInputs(EvidenceError):
+    def __init__(self, path):
+        super().__init__("commit the peer inputs before recording evidence")
+        self.path = path
 
 
 def checkout():
@@ -98,33 +105,44 @@ def checkout():
 
     head = git("rev-parse", "HEAD").decode().strip()
     # Local excludes can hide build overrides even with all untracked files requested.
-    overrides = git("ls-files", "--others", "--", *BUILD_FILES,
+    overrides = git("ls-files", "--others", "-z", "--", *BUILD_FILES,
                     ":(glob)crates/*/build.rs", ":(glob)apps/*/build.rs")
-    if overrides or git("status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
-        raise EvidenceError("commit the peer inputs before recording evidence")
+    if overrides:
+        raise DirtyInputs(os.fsdecode(overrides.split(b"\0", 1)[0]))
+    changes = git("status", "--porcelain", "-z", "--untracked-files=all", "--", *INPUTS)
+    if changes:
+        raise DirtyInputs(os.fsdecode(changes.split(b"\0", 1)[0][3:]))
     # Check raw bytes too. Index flags and filters can hide changes from status.
     tree = git("ls-tree", "-r", "-z", head, "--", *INPUTS)
+    for _ in checked_files(ROOT, tree):
+        pass
+    return head
+
+
+def checked_files(root, tree, *, label="peer input"):
+    """Yield the exact bytes checked against each Git blob."""
     if not tree:
-        raise EvidenceError("missing peer inputs")
+        raise EvidenceError(f"missing {label}s")
     for entry in tree.rstrip(b"\0").split(b"\0"):
         meta, path = entry.split(b"\t", 1)
         mode, kind, digest = meta.split()
-        file = ROOT / path.decode()
-        if mode not in (b"100644", b"100755") or kind != b"blob" or file.is_symlink():
-            raise EvidenceError("expected a regular source file")
+        relative = path.decode()
+        file = root / relative
+        if mode not in (b"100644", b"100755") or kind != b"blob" or file.is_symlink() or not file.is_file():
+            raise EvidenceError(f"{relative!r}: expected a regular source file")
         data = file.read_bytes()
         algorithm = "sha1" if len(digest) == 40 else "sha256"
         blob = hashlib.new(algorithm, f"blob {len(data)}\0".encode() + data)
         if blob.hexdigest().encode() != digest:
-            raise EvidenceError("peer input differs from revision")
-    return head
+            raise EvidenceError(f"{relative!r}: {label} differs from revision")
+        yield relative, data, mode
 
 
-def environment():
+def environment(cwd=None, env=None):
     def version(program, flag="--version"):
         try:
             return subprocess.check_output(
-                (program, flag), cwd=ROOT, stderr=subprocess.DEVNULL, text=True
+                (program, flag), cwd=cwd or ROOT, env=env, stderr=subprocess.DEVNULL, text=True
             ).strip() or None
         except (OSError, subprocess.SubprocessError):
             return None
@@ -134,14 +152,18 @@ def environment():
             "openssl": version("openssl", "version")}
 
 
+def supports_openssl(version):
+    match = re.match(r"OpenSSL ([0-9]+)\.", version or "")
+    return bool(match and int(match[1]) >= MIN_OPENSSL_MAJOR)
+
+
 def available(name, env):
     if not env.get("rust") or not env.get("cargo"):
         return False
     if name != "biscuit" and not env.get("node"):
         return False
     if name == "files-node-rs":
-        match = re.match(r"OpenSSL ([0-9]+)\.", env.get("openssl") or "")
-        return bool(match and int(match[1]) >= 3)
+        return supports_openssl(env.get("openssl"))
     return True
 
 
