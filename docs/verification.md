@@ -186,7 +186,9 @@ python3 -B tools/operational_review.py > "$REPORT"
 python3 -B tools/operational_review.py --verify "$REPORT"
 ```
 
-The first command builds the selected tests in a fresh directory. It requires twelve named observations. Each selection allows 15 minutes for compilation and five minutes for the test command. The collector shares a one-hour budget across those commands. The second checks the revision, complete inventory and exact test output in a trusted local report. It cannot authenticate the file. Repeat the run to establish a new observation.
+The first command copies tracked files into a fresh directory after checking each file against the recorded Git revision. It uses the installed Playwright driver and Chromium as host dependencies. Keep the checkout and those dependencies unchanged during the run.
+
+The collector requires twelve named observations. It runs one Rust test at a time with a single test thread so that slow successes retain the expected output format. Each selection allows 15 minutes for compilation and five minutes for the test command. The collector shares a one-hour budget across those commands. The second checks the revision, complete inventory and exact test output in a trusted local report. It cannot authenticate the file. Repeat the run to establish a new observation.
 
 | Boundary | Required observations |
 | --- | --- |
