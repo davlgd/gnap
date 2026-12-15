@@ -6,6 +6,8 @@ The checks below describe project policy. For each deployment, record the owner,
 
 ## Client and owner
 
+**Sections** — RFC 9635 11.11, 11.13, 11.14, 11.15, 11.16, 12.1.1, 12.3
+
 **Owner** — The client integrator chooses the AS and the requested rights. The AS operator authenticates the resource owner and shows the actual request. A signed client request alone establishes neither identity nor entitlement.
 
 **Data** — The client sees the AS, requested rights and later the granted subset. The owner sees a consent screen and the requesting application. The AS sees both parties, requested resources and any subject hints. Treat hints, labels and logos as unverified. Keep owner credentials at the AS.
@@ -18,17 +20,21 @@ The checks below describe project policy. For each deployment, record the owner,
 
 ## Interaction and callback
 
+**Sections** — RFC 9635 11.12, 11.17, 11.18, 11.19, 11.20, 11.23, 11.24, 11.25, 11.29, 11.36
+
 **Owner** — The AS operator controls interaction URIs. The client operator owns the callback origin, polling clock and session binding for web redirection and secondary devices.
 
 **Data** — The browser carries the interaction URI or user code. The redirect receiver sees a hash and reference. The push receiver gets a notification at its configured destination. Polling uses the private continuation channel. Browser history and access logs can retain the front-channel URI.
 
 **Retention** — The lab accepts callbacks for at most five minutes. Internal AS interactions and code entry sessions each have a ten-minute limit. For the external workbench client, local consent expires five minutes after the grant starts. A replacement owner session cannot extend it. Distinguish a consumed reference from a pending request.
 
-**Check** — Run the [browser journeys](../apps/delegation-demo/src/identity/tests/browser.rs) and [push checks](../apps/delegation-demo/src/push_finish/https/tests.rs). Check both code forms, refusal and one notification after lost acknowledgement. Confirm the exact origin and the receiving session before continuing.
+**Check** — Run the [browser journeys](../apps/delegation-demo/src/identity/tests/browser.rs) and [push checks](../apps/delegation-demo/src/push_finish/https/tests.rs). Check both code forms, refusal and one notification after lost acknowledgement. Confirm the exact origin and the receiving session before continuing. For a redirect after credential submission, check for HTTP 303. A 307 would forward the POST body to the next destination.
 
 **Follow-up** — After an origin change, replace the registration and start a fresh interaction. Remove query strings from access logs. Reconcile uncertain delivery before taking another action.
 
 ## Subject and identity
+
+**Sections** — RFC 9635 11.30, 12.4.1
 
 **Owner** — The issuer selects approved claims. The consuming client pins its issuer, recipient, verification key and session nonce.
 
@@ -42,6 +48,8 @@ The checks below describe project policy. For each deployment, record the owner,
 
 ## Authorization server and storage
 
+**Sections** — RFC 9635 11.6, 11.8, 11.26, 11.27, 11.28, 11.33, 12.1.2, 12.2, 12.4.3
+
 **Owner** — The AS integrator chooses policy, entropy, state storage and cleanup. The operator assigns write authority and controls store access.
 
 **Data** — The AS holds client bindings, decisions, request identifiers, nonces, rights and token indexes. Continuation and management operations link these records. The AS can observe when a client changes or relinquishes access.
@@ -53,6 +61,8 @@ The checks below describe project policy. For each deployment, record the owner,
 **Follow-up** — Reconcile against committed state before retrying. Define backup retention, restoration of indexes and replay state, clock monitoring and a procedure for outstanding grants after a restart.
 
 ## Proofs and keys
+
+**Sections** — RFC 9635 11.2, 11.5, 11.7, 11.9, 11.10, 11.21, 11.22, 11.31, 11.35, 11.38 and RFC 9767 6.4, 6.11
 
 **Owner** — Each signer controls its private keys. Each verifier resolves the trusted public key, algorithm and method for that role. The deployment operator maintains the trust configuration.
 
@@ -66,6 +76,8 @@ The checks below describe project policy. For each deployment, record the owner,
 
 ## Resource server and discovery
 
+**Sections** — RFC 9635 12.4.2, 12.5 and RFC 9767 6.2, 6.3, 6.5, 6.8, 6.9, 6.12, 7.2, 7.3
+
 **Owner** — The resource operator pins the issuer, audience, destination and local rights policy. The AS decides what each registered RS can learn.
 
 **Data** — The RS sees the presentation, operation and resource. The AS learns which RS makes each introspection request. Shared references can correlate services. Starting from a detailed challenge can disclose the resource URI to the AS.
@@ -77,6 +89,8 @@ The checks below describe project policy. For each deployment, record the owner,
 **Follow-up** — Audit registration ownership and remove sensitive queries from resource identifiers. If you cache an answer, set and measure the accepted revocation delay. Never turn unavailability into authorization.
 
 ## Downstream services
+
+**Sections** — RFC 9635 11.37 and RFC 9767 6.6, 6.10
 
 **Owner** — The requesting RS controls its service key. The AS owns the explicit rights mapping. The downstream RS checks its own audience and request proof.
 
@@ -90,6 +104,8 @@ The checks below describe project policy. For each deployment, record the owner,
 
 ## Biscuit files
 
+**Sections** — RFC 9635 11.32 and RFC 9767 6.7, 7.1
+
 **Owner** — The issuer controls the root and live authority state. The file service configures its trusted root and check channel. The client chooses local attenuation.
 
 **Data** — The client and file service can read embedded facts and restrictions. The AS receives a live decision request with the authority identifier and request binding. The file service receives file contents. Local attenuation alone offers no confidentiality.
@@ -101,6 +117,8 @@ The checks below describe project policy. For each deployment, record the owner,
 **Follow-up** — Review data in facts before issuance. Define file backup policy independently of token storage. Reconcile lost authority state before reopening service.
 
 ## Diagnostics and reports
+
+**Sections** — RFC 9635 11.34
 
 **Owner** — The workbench operator selects reachable targets. The person importing a message controls its contents and any exported report. The CLI operator approves the destination.
 
@@ -114,7 +132,9 @@ The checks below describe project policy. For each deployment, record the owner,
 
 ## Transport and operations
 
-**Owner** — The operator controls TLS termination, certificate roots, proxies, DNS, access logs, quotas and service recovery. SDK callers supply the actual HTTP adapter.
+**Sections** — RFC 9635 11, 11.1, 11.3, 11.4, 12, 12.1, 12.4 and RFC 9767 6, 6.1, 7
+
+**Owner** — The operator controls TLS termination, certificate roots, proxies, DNS, access logs, quotas and service recovery. SDK callers supply the actual HTTP adapter. The SDK has no built-in mTLS proof verifier. An integrator adding one must bind each message to the authenticated connection and validate the client certificate against the chosen trust policy.
 
 **Data** — A terminating proxy can see body bytes, headers, callbacks and client addresses. Network observers can correlate traffic timing. The operator can link events even when the application omits message bodies.
 
@@ -126,6 +146,6 @@ The checks below describe project policy. For each deployment, record the owner,
 
 ## Scope of the review
 
-The [operational checks](verification.md#operational-checks) exercise local examples. The [section inventory](../tools/tests/test_operational_controls.py) assigns each security and privacy section to a primary control, including unmarked prose. It checks that each control retains its fields. It cannot verify deployment practice.
+The [operational checks](verification.md#operational-checks) exercise local examples. The [inventory check](../tools/tests/test_operational_controls.py) compares the sections above with both RFCs. It requires one assignment per section and nonempty fields. Human review still determines whether each control addresses its assigned prose and how it works in a deployment.
 
 Residual risks include correlation by shared infrastructure, stale observations during concurrent changes, disclosure through user-managed copies and loss of volatile state. Record any accepted risk with an operator and a review date. The example limits do not establish service capacity.
