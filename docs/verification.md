@@ -224,6 +224,14 @@ The [cleanup workload](../crates/gnap-as/tests/storage.rs) runs eight cycles on 
 
 Investigate any failed case or retained grant. If p95 doubles across two comparable batches, repeat on an idle host before changing capacity. This is a local investigation threshold. Establish deployment budgets with representative traffic before enforcing latency in CI.
 
+### Repeat the Biscuit example
+
+From a clean checkout run `python3 -B tools/check_biscuit.py --count 5`. Save standard output in a fresh file for each run. Keep build diagnostics separately. Record the revision and any compiler overrides. The first JSON line identifies the toolchain, lockfile digest, trial count and process timeout.
+
+Expect five runs of [file_access](../crates/gnap-biscuit/examples/file_access.rs) in each of the development and release profiles. Each process creates its own keys and uses the system clock. The two phases report the result, live decision and elapsed nanoseconds inside authorization. Look for `allowed` followed by `revoked`. An earlier refusal leaves the callback `unreached` and fails the example even after parent revocation.
+
+The final five rows cover [sample_biscuit](../crates/gnap-biscuit/tests/file_profile.rs) in the release profile. This fixture uses a fixed time and checks one allowed operation. Compare its timings separately. Any failure makes the command fail even if later trials pass. Successful repetitions cannot identify the cause of an earlier refusal.
+
 ### Integrated operational review
 
 On the proposed revision, install the browser dependencies and export `PLAYWRIGHT_BROWSERS_PATH` as for the [browser journeys](../apps/delegation-demo/README.md). Run the [operational review](../tools/operational_review.py) with local loopback available. Set `REPORT` to a new file outside the checkout.
