@@ -96,6 +96,13 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(peers.EvidenceError, "project peer"):
             self.verify()
 
+    def test_foreign_repository_with_project_owner(self):
+        # Keep the independent implementation name and revision from the passing plan.
+        self.plan["run"]["roles"]["as"].update(repository="example.invalid/davlgd/server", owner="davlgd")
+        self.pin_plan()
+        with self.assertRaisesRegex(peers.EvidenceError, "project peer"):
+            self.verify()
+
     def test_project_paths_in_foreign_peer_names(self):
         for name in (r"tools\interop\c1_peer.mjs", "tools/interop/C1_PEER.MJS",
                      r"C:\src/identity\Client.MJS. ", " tools/interop/rs/files.mjs "):
@@ -165,6 +172,17 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(peers.EvidenceError, "reviewed digest"):
             self.verify()
 
+    def test_empty_fixture_with_matching_digest(self):
+        self.plan["run"]["fixture"]["sha256"] = hashlib.sha256(b"").hexdigest()
+        self.pin_plan()
+        with self.assertRaisesRegex(peers.EvidenceError, "empty or different fixture"):
+            self.verify(fixture=b"")
+
+    def test_wrong_report_schema_with_correct_digest(self):
+        self.report["schema"] = "gnap-peer-comparison/2"
+        with self.assertRaisesRegex(peers.EvidenceError, "comparison schema or plan digest"):
+            self.verify()
+
     def test_local_directions_and_reports_still_required(self):
         self.assertIn("Third-party peer", self.matrix["unverified"])
         self.assertEqual(sum(len(row["checks"]) for row in self.matrix["directions"].values()), 35)
@@ -192,28 +210,40 @@ class ComparisonTests(unittest.TestCase):
         for status, actual, reason, error in (
             ("passed", "identity", None, "unknown outcome"),
             ("observed", "rejected", None, "disagrees"),
+            ("observed", "identity", "example", "inconsistent difference"),
+            ("mismatched", "", "example", "disagrees"),
             ("mismatched", "identity", "example", "disagrees"),
             ("unsupported", "identity", "example", "unexpected observation"),
             ("unavailable", None, "", "inconsistent difference"),
         ):
-            with self.subTest(status=status):
+            with self.subTest(status=status, actual=actual):
                 self.report["outcomes"]["allow"] = {"status": status, "actual": actual, "difference": reason}
                 with self.assertRaisesRegex(peers.EvidenceError, error):
                     self.verify()
 
     def test_invalid_plans(self):
         for keys, value, reason in (
+            (["schema"], "gnap-peer-plan/2", "versioned plan"),
             (["expected"], {}, "named cases"),
+            (["run", "profile"], " ", "profile or environment"),
             (["run", "direction"], ["client", "client"], "distinct ordered roles"),
+            (["run", "roles", "client", "implementation"], "gnap-as", "project role or revision"),
+            (["run", "roles", "client", "owner"], "davlgd/gnap", "repository and owner disagree"),
+            (["run", "roles", "as", "repository"], "EXAMPLE.invalid/example/server", "repository and owner"),
+            (["run", "roles", "as", "implementation"], ".", "project peer"),
             (["run", "roles", "client", "revision"], "c" * 40, "project role or revision"),
             (["run", "roles", "as", "revision"], "HEAD", "invalid peer or revision"),
             (["run", "roles", "as", "revision"], "0" * 40, "invalid peer or revision"),
             (["run", "commands"], ["shell"], "argument lists"),
+            (["run", "commands"], [], "argument lists"),
+            (["run", "commands"], [[]], "argument lists"),
+            (["run", "commands"], [["adapter", ""]], "argument lists"),
             (["run", "environment"], {}, "profile or environment"),
             (["run", "environment"], {"adapter_revision": REVISION}, "profile or environment"),
             (["run", "fixture", "kind"], "live", "synthetic fixture"),
+            (["run", "fixture", "revision"], "HEAD", "invalid synthetic fixture provenance"),
         ):
-            with self.subTest(keys=keys):
+            with self.subTest(keys=keys, value=value):
                 self.plan = example_plan()
                 source = self.plan
                 for key in keys[:-1]:
@@ -223,7 +253,7 @@ class ComparisonTests(unittest.TestCase):
                 with self.assertRaisesRegex(peers.EvidenceError, reason):
                     self.verify()
 
-    def cli(self, document):
+    def cli(self, document, *, final_revision=REVISION, final_environment=ENV):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "plan").write_bytes(self.raw)
@@ -232,12 +262,17 @@ class ComparisonTests(unittest.TestCase):
             argv = ["independent_peers.py", "--plan", str(root / "plan"), "--sha256", self.pin,
                     "--fixture", str(root / "fixture"), "--matrix", str(root / "matrix")]
             with (patch.object(sys, "argv", argv), patch.object(sys, "stdin", io.StringIO(document)),
-                  patch.object(peers, "checkout", return_value=REVISION),
-                  patch.object(peers, "environment", return_value=ENV),
+                  patch.object(peers, "checkout", side_effect=[REVISION, final_revision]),
+                  patch.object(peers, "environment", side_effect=[ENV, final_environment]),
                   patch.object(peers.subprocess, "Popen") as process, redirect_stderr(io.StringIO()) as err):
                 result = comparison.main()
                 process.assert_not_called()
                 return result, err.getvalue()
+
+    def test_cli_rechecks_revision_and_environment(self):
+        for changed in ({"final_revision": "e" * 40}, {"final_environment": dict(ENV, node="other")}):
+            with self.subTest(changed=changed), self.assertRaisesRegex(peers.EvidenceError, "changed during"):
+                self.cli(json.dumps(self.report), **changed)
 
     def test_cli_no_execution_and_separate_verdicts(self):
         code, summary = self.cli(json.dumps(self.report))
