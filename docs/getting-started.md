@@ -82,13 +82,13 @@ The crates are published on [crates.io](https://crates.io/crates/gnap-client), a
 
 ```toml
 [dependencies]
-gnap-client = "0.7"
-gnap-crypto = "0.7"
-gnap-types = "0.7"
+gnap-client = "0.8"
+gnap-crypto = "0.8"
+gnap-types = "0.8"
 serde_json = "1"
 ```
 
-The `gnap` crate gathers the same crates behind a feature per role: `gnap = { version = "0.7", features = ["client"] }` gives `gnap::client`, `gnap::crypto`, and `gnap::types`.
+The `gnap` crate gathers the same crates behind a feature per role: `gnap = { version = "0.8", features = ["client"] }` gives `gnap::client`, `gnap::crypto`, and `gnap::types`.
 
 ### Build a client
 
@@ -112,6 +112,32 @@ Choose the path that matches your agreement with the authorization server:
 - Biscuit tokens: the [file-profile verifier](../crates/gnap-biscuit/README.md), shown in the [Biscuit files application](../apps/biscuit-files/README.md)
 
 A token format doesn't replace the checks of the request proof, the rights, the lifetime, and revocation. The [architecture](architecture.md) shows how the responsibilities split, and the [support matrix](support-matrix.md) gives the exact profiles.
+
+## Upgrade from 0.3.0 or later
+
+Update the facade and every direct SDK requirement together. Check `cargo tree -d` for duplicate SDK crates. A 0.3.0 `gnap-types` value can't pass as the matching type from the 0.8.0 facade. Keep your old lockfile for comparison, resolve the new requirements, review the lockfile changes and run your tests with `--locked`.
+
+For an incremental upgrade, repeat those steps at each minor release. The seven role features and `full` remain available. The [API comparison](releasing.md#changes-since-030) covers the additions. If you parse CLI reports, check the command and finding IDs. The C.2 command first appeared in 0.4.0.
+
+When moving from 0.3.0 through 0.6.0 to 0.7.0 or later, make these changes once. For a direct upgrade, apply them before switching. For an incremental upgrade, apply them at the 0.7.0 step.
+
+- Change a detailed `interact.start` entry such as `{"method":"custom"}` to `{"mode":"custom"}`. Keep string entries, proofs and finish methods as they are. In Rust the field of `StartMode::Detailed` is still named `method`.
+- To serialize or deserialize a custom name in `MethodOrObject<T>`, implement `gnap_types::polymorphic::NameField` on your type. Set `const FIELD: &'static str = "method";` to keep its old encoding. Wrap a foreign type locally. See the [compilable example](../compatibility/upgrade.rs).
+
+Coordinate the change with peers that read detailed starts. Back up stored requests, resolve any existing extension named `mode` with its owner and migrate only known start objects. Drain pending work or restart it under the new version. A binary rollback alone can't read the new objects. Preserve revocations and other decisions made since the backup when recovering state.
+
+### Rehearse the upgrade
+
+Run these commands from the checkout with Rust 1.95.0 installed through rustup.
+
+```bash
+python3 -B tools/check_upgrade.py
+cargo +1.95.0 run --locked -p gnap-conformance -- c1 --json
+```
+
+The [runner](../tools/check_upgrade.py) builds seven separate consumer projects against 0.3.0 through 0.8.0 and the workspace. Each resolves dependencies afresh and runs with its own lockfile. It also checks for the expected compiler errors when you omit the trait or mix incompatible versions.
+
+Inspect `c1-deny-as-decision` and `c1-deny-client-decision` in the local CLI report. Both should pass. The server returns `user_denied` and the client retains neither access nor a continuation. This synthetic exercise uses volatile state. Test your own storage and recovery procedures separately.
 
 ## Run an HTTP application
 
