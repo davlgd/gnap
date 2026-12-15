@@ -4,15 +4,15 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
-import shutil
 from time import monotonic
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import conformance_ledger as ledger
-from tools.peer_evidence import checked_files, checkout, exits, install_exit_handlers, run_process, unique_fields
+from tools.peer_evidence import checked_files, checkout as peer_checkout, exits, install_exit_handlers, run_process, unique_fields
 from tools.normative_review import diagnostics, workspace
 from tools.sdk_evidence import check_output
 
@@ -64,11 +64,22 @@ def check_observation(label, test, result):
         raise ledger.LedgerError(f"{label}: {error}") from error
 
 
-def snapshot(revision, source):
+def tracked_files(revision):
     tree = subprocess.check_output(
         ["git", "--no-replace-objects", "ls-tree", "-r", "-z", revision], cwd=ROOT,
     )
-    for relative, data, mode in checked_files(ROOT, tree):
+    return checked_files(ROOT, tree, label="tracked file")
+
+
+def checkout():
+    revision = peer_checkout()
+    for _ in tracked_files(revision):
+        pass
+    return revision
+
+
+def snapshot(revision, source):
+    for relative, data, mode in tracked_files(revision):
         path = ledger.local_path(source, relative)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)

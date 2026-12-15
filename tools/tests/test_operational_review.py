@@ -5,6 +5,7 @@ from contextlib import redirect_stderr
 import hashlib
 import io
 import json
+import os
 import tempfile
 import subprocess
 from unittest.mock import Mock, patch
@@ -215,16 +216,43 @@ class SnapshotTests(unittest.TestCase):
             (root / driver).mkdir(parents=True)
             (root / driver / "index.js").write_bytes(b"fixture")
             (root / "tracked").write_bytes(b"one")
+            (root / "executable").write_bytes(b"one")
             (root / "untracked").write_bytes(b"extra")
             digest = hashlib.sha1(b"blob 3\0one").hexdigest().encode()
             tree = b"100644 blob " + digest + b"\ttracked\0"
+            tree += b"100755 blob " + digest + b"\texecutable\0"
             with patch.object(review, "ROOT", root), patch.object(subprocess, "check_output", return_value=tree) as git:
                 review.snapshot("revision", source)
                 git.assert_called_once_with(
                     ["git", "--no-replace-objects", "ls-tree", "-r", "-z", "revision"], cwd=root)
                 (root / "tracked").write_bytes(b"two")
                 self.assertEqual((source / "tracked").read_bytes(), b"one")
+                if os.name == "posix":
+                    self.assertTrue((source / "executable").stat().st_mode & 0o100)
+                    self.assertFalse((source / "tracked").stat().st_mode & 0o111)
                 self.assertFalse((source / "untracked").exists())
                 self.assertEqual((source / driver / "index.js").read_bytes(), b"fixture")
-                with self.assertRaisesRegex(ValueError, "differs from revision"):
+                with self.assertRaisesRegex(ValueError, "'tracked': tracked file differs from revision"):
                     review.snapshot("revision", Path(work) / "second")
+
+    def test_collection_and_verification_both_require_unchanged_documentation(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            path = root / "CHANGELOG.md"
+            path.write_bytes(b"two")
+            digest = hashlib.sha1(b"blob 3\0one").hexdigest().encode()
+            tree = b"100644 blob " + digest + b"\tCHANGELOG.md\0"
+            with (patch.object(review, "ROOT", root), patch.object(review, "install_exit_handlers"),
+                  patch.object(review, "peer_checkout", return_value="revision"),
+                  patch.object(subprocess, "check_output", return_value=tree),
+                  patch.object(review, "collect") as collect, patch.object(review, "read_report") as read):
+                for args in ([], ["--verify", "saved.json"]):
+                    errors = io.StringIO()
+                    with redirect_stderr(errors):
+                        self.assertEqual(review.main(args), 1)
+                    self.assertIn("'CHANGELOG.md': tracked file differs from revision", errors.getvalue())
+                collect.assert_not_called()
+                read.assert_not_called()
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, "'CHANGELOG.md': expected a regular source file"):
+                    review.checkout()

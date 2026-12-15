@@ -109,22 +109,23 @@ def checkout():
     return head
 
 
-def checked_files(root, tree):
+def checked_files(root, tree, *, label="peer input"):
     """Yield the exact bytes checked against each Git blob."""
     if not tree:
-        raise EvidenceError("missing peer inputs")
+        raise EvidenceError(f"missing {label}s")
     for entry in tree.rstrip(b"\0").split(b"\0"):
         meta, path = entry.split(b"\t", 1)
         mode, kind, digest = meta.split()
-        file = root / path.decode()
-        if mode not in (b"100644", b"100755") or kind != b"blob" or file.is_symlink():
-            raise EvidenceError("expected a regular source file")
+        relative = path.decode()
+        file = root / relative
+        if mode not in (b"100644", b"100755") or kind != b"blob" or file.is_symlink() or not file.is_file():
+            raise EvidenceError(f"{relative!r}: expected a regular source file")
         data = file.read_bytes()
         algorithm = "sha1" if len(digest) == 40 else "sha256"
         blob = hashlib.new(algorithm, f"blob {len(data)}\0".encode() + data)
         if blob.hexdigest().encode() != digest:
-            raise EvidenceError("peer input differs from revision")
-        yield path.decode(), data, mode
+            raise EvidenceError(f"{relative!r}: {label} differs from revision")
+        yield relative, data, mode
 
 
 def environment():
