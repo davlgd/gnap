@@ -104,12 +104,19 @@ def checkout():
         raise EvidenceError("commit the peer inputs before recording evidence")
     # Check raw bytes too. Index flags and filters can hide changes from status.
     tree = git("ls-tree", "-r", "-z", head, "--", *INPUTS)
+    for _ in checked_files(ROOT, tree):
+        pass
+    return head
+
+
+def checked_files(root, tree):
+    """Yield the exact bytes checked against each Git blob."""
     if not tree:
         raise EvidenceError("missing peer inputs")
     for entry in tree.rstrip(b"\0").split(b"\0"):
         meta, path = entry.split(b"\t", 1)
         mode, kind, digest = meta.split()
-        file = ROOT / path.decode()
+        file = root / path.decode()
         if mode not in (b"100644", b"100755") or kind != b"blob" or file.is_symlink():
             raise EvidenceError("expected a regular source file")
         data = file.read_bytes()
@@ -117,7 +124,7 @@ def checkout():
         blob = hashlib.new(algorithm, f"blob {len(data)}\0".encode() + data)
         if blob.hexdigest().encode() != digest:
             raise EvidenceError("peer input differs from revision")
-    return head
+        yield path.decode(), data, mode
 
 
 def environment():
