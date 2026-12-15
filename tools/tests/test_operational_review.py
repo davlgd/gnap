@@ -112,6 +112,7 @@ class OperationalReviewTests(unittest.TestCase):
             self.assertFalse(self.snapshot.call_args.args[1].parent.exists())
 
     def test_build_overrides_are_refused_by_name_without_values(self):
+        self.snapshot.side_effect = AssertionError("unexpected source copy with a build override")
         for key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER",
                     "RUSTC_WORKSPACE_WRAPPER", "CARGO_INCREMENTAL", "CARGO_BUILD_TARGET",
                     "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
