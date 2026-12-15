@@ -45,7 +45,7 @@ def project(path, dependencies, features):
     (path / "Cargo.toml").write_text(
         '[workspace]\n[package]\nname = "downstream"\nversion = "0.0.0"\n'
         'edition = "2024"\nrust-version = "1.95"\n[dependencies]\n'
-        + dependencies + "\n[features]\n" + features
+        + dependencies + "\n[features]\n" + features, encoding="utf-8"
     )
     (path / "src/lib.rs").touch()
     subprocess.run([*CARGO, "generate-lockfile"], cwd=path, check=True)

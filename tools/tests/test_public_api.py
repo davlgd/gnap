@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -125,6 +126,21 @@ class PublicApi(unittest.TestCase):
                     (owner / "all.html").touch()
             with self.assertRaisesRegex(ValueError, "Missing item index for gnap_client"):
                 api.inventory(Path(work))
+
+    def test_consumer_manifests_forward_each_feature_individually(self):
+        names = ("client", "server", "rs", "biscuit", "subject", "net", "conformance", "full")
+        for version in (None, "0.3.0"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                with patch.object(consumers.subprocess, "run"), patch.object(consumers, "check"):
+                    consumers.run(root, version)
+                facade = tomllib.loads((root / "gnap/Cargo.toml").read_text(encoding="utf-8"))
+                default = tomllib.loads((root / "default/Cargo.toml").read_text(encoding="utf-8"))
+                source = ({"version": "=0.3.0"} if version else
+                          {"path": str(consumers.ROOT / "crates/gnap")})
+                self.assertEqual(default["dependencies"], {"gnap": source})
+                self.assertEqual(facade["dependencies"], {"gnap": {**source, "default-features": False}})
+                self.assertEqual(facade["features"], {name: [f"gnap/{name}"] for name in names})
 
     def test_all_subsets_and_full_check_their_own_imports(self):
         with patch.object(consumers, "project"), patch.object(consumers, "check") as check:
