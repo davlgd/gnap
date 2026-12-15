@@ -128,10 +128,15 @@ class MeasurementTests(unittest.TestCase):
 
     def test_invalid_output_preserves_only_a_fixed_reason(self):
         job = subprocess.CompletedProcess([], 0, "private text")
-        with patch.object(measure.subprocess, "run", return_value=job):
+        with patch.object(measure.subprocess, "run", return_value=job) as run:
             self.assertEqual(measure.observe("file_profile", "test"), {
                 "error": "invalid output", "reason": "test was not executed exactly once",
             })
+        self.assertEqual(measure.TIMEOUT, 15)
+        run.assert_called_once_with(
+            ["test", "--exact", "sample_biscuit", "--show-output", "--test-threads=1"],
+            cwd=measure.ROOT, text=True, capture_output=True, timeout=15, check=True,
+        )
 
     def test_sample_failures_stop_the_batch_and_discard_the_distribution(self):
         valid = {"biscuit": {"ns": 1500, "bytes": 2000, "decoded_bytes": 1100}}
@@ -167,7 +172,7 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(report["failures"], ["process timeout"])
         self.assertNotIn("latency_ns", report)
 
-    def collect(self, args, revisions=("same", "same"), host="linux", failure=None):
+    def collect(self, args, revisions=("same", "same"), host="linux", failure=None, changes=None):
         def command(*args):
             if args[0] == "sysctl":
                 raise failure
@@ -183,7 +188,13 @@ class MeasurementTests(unittest.TestCase):
                 warmups -= int(warm)
             if case == "verify_request":
                 return {"proof": {"ns": 9000 if warm else 5000, "bytes": 600}}
-            return {"biscuit": {"ns": 9000 if warm else 2000, "bytes": 1966, "decoded_bytes": 1080}}
+            sample = {"biscuit": {"ns": 9000 if warm else 2000, "bytes": 1966, "decoded_bytes": 1080}}
+            change = (changes or {}).get(len(batches))
+            if change == "timeout":
+                return {"error": "process timeout"}
+            if change:
+                sample["biscuit"][change] += 1
+            return sample
 
         cases = {name: measure.CASES[name] for name in ("verify_request", "file_profile")}
         batches = []
@@ -246,6 +257,23 @@ class MeasurementTests(unittest.TestCase):
             self.collect(["--biscuit-p95-us", "0"])
         self.assertEqual(invalid.exception.code, 2)
         self.assertIn("must be positive", errors.getvalue())
+
+    def test_biscuit_batches_must_use_matching_input_and_decoded_sizes(self):
+        # The proof batch precedes the three Biscuit batches in this fixture.
+        for index, name in [(3, "repeat"), (4, "parallel")]:
+            for field in ("bytes", "decoded_bytes"):
+                with self.subTest(batch=name, field=field):
+                    code, report = self.collect([], changes={index: field})
+                    self.assertEqual(code, 1)
+                    self.assertFalse(report["ok"])
+                    failed = {k: v["failures"] for k, v in report["runs"].items() if v["failures"]}
+                    self.assertEqual(failed, {name: ["biscuit: input sizes differ across batches"]})
+        code, report = self.collect(["--biscuit-p95-us", "1"], changes={2: "timeout", 4: "bytes"})
+        self.assertEqual(code, 1)
+        self.assertEqual(report["runs"]["file_profile"]["failures"], ["process timeout"])
+        self.assertEqual(report["runs"]["repeat"]["failures"], ["p95 exceeds limit"])
+        self.assertEqual(report["runs"]["parallel"]["failures"],
+                         ["p95 exceeds limit", "biscuit: input sizes differ across batches"])
 
     def test_restricted_cpu_metadata_uses_machine_architecture(self):
         for error in (OSError("missing"), subprocess.CalledProcessError(1, "sysctl")):

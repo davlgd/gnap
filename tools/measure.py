@@ -159,6 +159,21 @@ def batch(case, binary, workers, limit_ns=None):
     return result
 
 
+def compare_biscuit_sizes(runs):
+    # Each complete batch already agrees with its own first observation.
+    reference = None
+    for label in ("file_profile", "repeat", "parallel"):
+        run = runs[label]
+        if "latency_ns" not in run:
+            continue
+        sample = run["samples"][0]["biscuit"]
+        sizes = sample["bytes"], sample["decoded_bytes"]
+        if reference is None:
+            reference = sizes
+        elif sizes != reference:
+            run["failures"].append("biscuit: input sizes differ across batches")
+
+
 def build_settings():
     overridden = {"CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"}
     names = {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_INCREMENTAL", "RUSTC",
@@ -208,6 +223,7 @@ def main(argv=None):
         unchanged = False
     if not unchanged:
         raise ValueError("sources changed during the run")
+    compare_biscuit_sizes(runs)
     report["runs"] = runs
     report["ok"] = not any(run["failures"] for run in runs.values())
     print(json.dumps(report, sort_keys=True), flush=True)
