@@ -175,6 +175,7 @@ jobs:
           python3 -B tools/normative_review.py run > "$result"
           python3 -B tools/normative_review.py verify < "$result"
           python3 -B tools/qualify.py check
+          # Require a byte-for-byte deterministic report and exercise the verifier on the CLI output.
           python3 -B tools/qualify.py report --sdk "$result" | python3 -B tools/qualify.py verify --sdk "$result"
 
   msrv:

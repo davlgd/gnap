@@ -234,6 +234,10 @@ class Qualifications(unittest.TestCase):
             self.assertEqual(web["control"]["execution"], "unobserved", "missing control")
             self.assertEqual(browser["kind"], "browser")
             self.assertEqual(browser["execution"], "unobserved", "browser journey")
+            direct_cli = rows["rfc9635:section-appendix.c-3:bcp14-1", "AS"]["acceptance"]
+            self.assertEqual(direct_cli["kind"], "cli")
+            self.assertEqual(direct_cli["reference"], "tools/tests/test_normative_profiles.py")
+            self.assertEqual(direct_cli["execution"], "unobserved", "direct CLI source")
             path.write_text(q.ledger.canonical(dict(fixture.sample, revision="older")))
             with self.assertRaisesRegex(Error, "inconsistent local observation"):
                 q.report(idx.ROOT, path)

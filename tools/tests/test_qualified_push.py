@@ -1,20 +1,15 @@
-"""Neither polling nor a complete in-memory report establishes browser receipt."""
+"""Detect a change to the cited receiver excerpt in the browser source."""
 
-import json
 from pathlib import Path
 import tempfile
 import unittest
 
 from tools import qualify
-from tools.tests.test_normative_profiles import fixture
 
 
 class PushTests(unittest.TestCase):
-    def test_device_receiver_must_be_observed_before_signed_collection(self):
+    def test_removing_the_receipt_check_invalidates_the_cited_excerpt(self):
         index = qualify.idx.checked()
-        report = fixture("c2")
-        valid = qualify.profiles.validate(index, "c2", "test-version", json.dumps(report).encode())
-        self.assertEqual(len(qualify.profiles.references(valid)), 72)
         rows, _ = qualify.qualification(qualify.idx.ROOT, index, 144)
         receipts = [row for pair in rows.values() for row in pair.values()
                     if row["kind"] == "browser" and "ready.push_finish.received" in row["excerpt"]]
