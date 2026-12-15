@@ -722,3 +722,33 @@ fn resource_node_count_item_count_and_serialized_input_budgets_are_bad_requests(
         assert_eq!(store.lookup("rsr_reference1").unwrap(), None);
     }
 }
+
+#[test]
+fn registration_does_not_change_the_advertised_token_formats() {
+    let fixture = Fixture::new();
+    let disabled = fixture
+        .server
+        .resource_server_api(&Keys, &NoIntrospection, &fixture.nonces, INTROSPECT)
+        .unwrap();
+    for (enabled, api) in [(true, fixture.api()), (false, disabled)] {
+        let reply = api.handle(&HttpRequest::new("GET", DISCOVERY), 1000);
+        assert_eq!(reply.status, 200);
+        let document: Value = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(document["introspection_endpoint"], INTROSPECT);
+        assert_eq!(
+            document.get("resource_registration_endpoint").is_some(),
+            enabled
+        );
+        assert!(
+            document.get("token_formats_supported").is_none(),
+            "registration enabled={enabled}"
+        );
+    }
+    let fragment = format!("{INTROSPECT}#fragment");
+    assert!(
+        fixture
+            .server
+            .resource_server_api(&Keys, &NoIntrospection, &fixture.nonces, &fragment)
+            .is_err()
+    );
+}

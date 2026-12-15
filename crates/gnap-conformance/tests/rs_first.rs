@@ -471,3 +471,27 @@ fn the_example_route_offers_no_read_reference_for_a_write() {
     assert_eq!(response.header_value("www-authenticate"), Some("GNAP"));
     assert_eq!(response.body, b"");
 }
+
+#[test]
+fn the_challenged_reference_can_share_a_request_with_another_right() {
+    let exchange = Exchange::new();
+    let reference = exchange.register();
+    let challenge = discover_for_read(&exchange, &reference, true);
+    let key = Ed25519Signer::generate("reader").unwrap();
+    let rights = json!([reference, "other-right"]);
+    let message: GrantRequest = serde_json::from_value(json!({
+        "client":{"key":{"proof":"httpsig","jwk":key.public_jwk().unwrap()}},
+        "access_token":{"access":rights},
+        "interact":{"start":["redirect"]}
+    }))
+    .unwrap();
+    let mut session = Session::new(&exchange, &key, GRANT);
+    // Inspect the initial request independently of the AS policy for the added right.
+    let _outcome = session.start_from_challenge(&challenge, &message, 1000);
+    let calls = exchange.calls.borrow();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[2].url, GRANT);
+    assert_eq!(calls[2].method, "POST");
+    let posted: Value = serde_json::from_slice(calls[2].body.as_ref().unwrap()).unwrap();
+    assert_eq!(posted["access_token"]["access"], rights);
+}

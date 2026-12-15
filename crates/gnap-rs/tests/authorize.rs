@@ -1269,3 +1269,28 @@ fn sample_read() {
             .sum::<usize>();
     println!("sample read {bytes} {elapsed}");
 }
+
+#[test]
+fn an_omitted_introspection_endpoint_stops_the_resource_server() {
+    let mut transport = Scripted::new();
+    let mut metadata = discovery();
+    metadata
+        .as_object_mut()
+        .unwrap()
+        .remove("introspection_endpoint");
+    transport.discovery = response(&metadata);
+    assert_eq!(
+        authorize(
+            &transport,
+            &Replay::default(),
+            &request(),
+            &AudiencePolicy::IntrospectionContext,
+            &permit,
+            || 1000
+        ),
+        Err(AuthorizationError::Unavailable)
+    );
+    let calls = transport.calls.borrow();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].method, "GET");
+}

@@ -1483,3 +1483,35 @@ fn a_challenge_referrer_reaches_the_grant_post_with_each_proof() {
         }
     }
 }
+
+#[test]
+fn approval_separates_resource_continuation_and_management_values() {
+    const MANAGED: &str = r#"{
+        "access_token":{"value":"read-value","access":["dolphin-metadata"],
+        "manage":{"uri":"https://as.example/manage","access_token":{"value":"manage-value"}}}
+    }"#;
+    let transport = FakeAs::with(vec![POLLING, MANAGED, r#"{"error":"invalid_rotation"}"#]);
+    let key = signer();
+    let mut session = Session::new(&transport, &key, ENDPOINT);
+    session.start(&request(), 1000).unwrap();
+    assert!(session.usable_tokens(1000).is_none());
+    let approved = session.continue_grant(1001).unwrap();
+    assert!(matches!(approved, Step::Approved(_)));
+    let usable = session.usable_tokens(1001).unwrap();
+    assert_eq!(usable.len(), 1);
+    assert_eq!(usable[0].value.as_str(), "read-value");
+    let refused = session.rotate_token(None, 1002).unwrap_err();
+    assert!(refused.to_string().contains("invalid_rotation"));
+    let calls = transport.seen.borrow();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[1].url, "https://as.example/continue");
+    assert_eq!(
+        calls[1].header_value("authorization"),
+        Some("GNAP 80UPRY5NM33OMUKMKSKU")
+    );
+    assert_eq!(calls[2].url, "https://as.example/manage");
+    assert_eq!(
+        calls[2].header_value("authorization"),
+        Some("GNAP manage-value")
+    );
+}
