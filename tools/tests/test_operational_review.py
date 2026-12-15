@@ -48,6 +48,8 @@ class OperationalReviewTests(unittest.TestCase):
                       "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.02s")
             observations[label] = {"exit": 0, "stdout": output}
         self.report = {"revision": "local", "observations": observations}
+
+    def test_complete_report(self):
         review.verify(self.report, "local")
 
     def test_missing_cleanup_or_recovery_invalidates_the_review(self):
