@@ -291,6 +291,21 @@ class OperationalReviewTests(unittest.TestCase):
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_driver_requires_the_package_name_and_a_nonempty_string_pin(self):
+        with tempfile.TemporaryDirectory() as work:
+            browser = Path(work)
+            driver = browser / "driver"
+            driver.mkdir()
+            for name, pin in [("other", "1.0.0"), ("playwright-core", None),
+                              ("playwright-core", ""), ("playwright-core", 1)]:
+                with self.subTest(name=name, pin=pin):
+                    manifest = {"dependencies": {"playwright-core": pin}}
+                    installed = {"name": name, "version": pin}
+                    (browser / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+                    (driver / "package.json").write_text(json.dumps(installed), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "playwright-core differs from tracked pin"):
+                        review.check_driver(browser, driver)
+
     def test_snapshot_uses_checked_bytes_and_the_installed_driver(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work) / "original"
