@@ -224,4 +224,18 @@ fn padded_challenges_respect_the_published_limit_and_exact_uri() {
             );
         }
     }
+    let field = format!(r#"GNAP as_uri="{AS}", referrer="{RS}""#);
+    for (host, reason) in [
+        ("as.example", "unexpected grant endpoint in GNAP challenge"),
+        ("rs.example", "unexpected referrer in GNAP challenge"),
+    ] {
+        let changed = field.replace(host, &host.to_ascii_uppercase());
+        assert_ne!(changed, field);
+        let padded = format!("{changed:<8192}");
+        assert_eq!(padded.len(), 8192);
+        assert!(
+            matches!(parse(&padded), Err(ClientError::Parse(error)) if error == reason),
+            "{host}"
+        );
+    }
 }

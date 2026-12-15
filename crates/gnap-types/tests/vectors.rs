@@ -84,6 +84,7 @@ fn deserialization_corpus() {
         }
     }
 
+    assert_eq!((accepted, rejected), (6, 8));
     println!(
         "\n  {accepted} accepted, {rejected} rejected, {} total",
         vectors.len()
@@ -141,15 +142,9 @@ fn extensions_round_trip_on_every_accepted_vector() {
 }
 
 #[test]
-fn request_decoding_rejects_duplicate_typed_fields_and_excess_nesting() {
-    let nested = format!(
-        r#"{{"client":"c","example_extension":{}0{}}}"#,
-        "[".repeat(128),
-        "]".repeat(128)
-    );
+fn request_decoding_rejects_duplicate_clients_and_misplaced_references() {
     for (wire, reason) in [
         (r#"{"client":"c","client":"d"}"#, "duplicate field `client`"),
-        (nested.as_str(), "recursion limit exceeded"),
         (
             r#"{"client":"c","interact_ref":"other"}"#,
             "interact_ref belongs on a continuation request",
@@ -157,5 +152,28 @@ fn request_decoding_rejects_duplicate_typed_fields_and_excess_nesting() {
     ] {
         let error = serde_json::from_str::<GrantRequest>(wire).expect_err("invalid request");
         assert!(error.to_string().contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn extension_arrays_include_the_request_object_in_the_decoder_depth() {
+    // Pin the behavior of the locked JSON decoder, including the outer object.
+    for depth in [125, 126, 127, 128] {
+        let wire = format!(
+            r#"{{"client":"c","example_extension":{}0{}}}"#,
+            "[".repeat(depth),
+            "]".repeat(depth)
+        );
+        let result = serde_json::from_str::<GrantRequest>(&wire);
+        if depth <= 126 {
+            let request = result.expect("extension at an accepted depth");
+            assert_eq!(serde_json::to_string(&request).unwrap(), wire);
+        } else {
+            let error = result.expect_err("container limit");
+            assert!(
+                error.to_string().contains("recursion limit exceeded"),
+                "depth {depth}: {error}"
+            );
+        }
     }
 }
