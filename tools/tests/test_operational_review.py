@@ -97,6 +97,24 @@ class OperationalReviewTests(unittest.TestCase):
             with patch.dict(os.environ, {key: "absent"}):
                 self.assertIn("Verified", self.verify_file(json.dumps(self.report), 0))
 
+    def test_browser_processes_use_the_host_installation(self):
+        key = "PLAYWRIGHT_BROWSERS_PATH"
+        with tempfile.TemporaryDirectory() as work, patch.object(review, "ROOT", Path(work).resolve()):
+            local = review.ROOT / review.DRIVER / ".local-browsers"
+            local.mkdir(parents=True)
+            for value, expected in (("0", str(local)), (str(review.ROOT), str(review.ROOT)), ("", "")):
+                jobs = []
+                for record in self.report["observations"].values():
+                    jobs.extend([subprocess.CompletedProcess([], 0, ""),
+                                 subprocess.CompletedProcess([], 0, record["stdout"])])
+                with (self.subTest(value=value), patch.dict(os.environ, {key: value}),
+                      patch.object(review, "run_process", side_effect=jobs) as run, redirect_stderr(io.StringIO())):
+                    review.collect("local")
+                    self.assertEqual(os.environ[key], value)
+                    self.assertEqual(run.call_count, 24)
+                    for call in run.call_args_list:
+                        self.assertEqual(call.kwargs["env"][key], expected)
+
     def test_substituted_or_failed_observation_cannot_pass(self):
         with self.assertRaisesRegex(ValueError, "different source"):
             review.verify(self.report, "different")
@@ -374,6 +392,10 @@ class SnapshotTests(unittest.TestCase):
             driver = Path("apps/delegation-demo/tests/browser/node_modules/playwright-core")
             (root / driver).mkdir(parents=True)
             (root / driver / "index.js").write_bytes(b"fixture")
+            cache = root / driver / ".local-browsers"
+            cache.mkdir()
+            (cache / "fixture").write_bytes(b"browser")
+            (root / driver / "nested" / ".local-browsers").mkdir(parents=True)
             package = driver.parents[1] / "package.json"
             manifest = b'{"dependencies":{"playwright-core":"1.0.0"}}'
             (root / package).write_bytes(manifest)
@@ -392,7 +414,11 @@ class SnapshotTests(unittest.TestCase):
                 review.snapshot("revision", source)
                 git.assert_called_once_with(
                     ["git", "--no-replace-objects", "ls-tree", "-r", "-z", "revision"], cwd=root)
-                def stale_copy(_, destination):
+                self.assertFalse((source / driver / ".local-browsers").exists())
+                self.assertTrue((source / driver / "nested" / ".local-browsers").is_dir())
+                self.assertEqual((cache / "fixture").read_bytes(), b"browser")
+
+                def stale_copy(_, destination, **_kwargs):
                     destination.mkdir(parents=True)
                     (destination / "package.json").write_text('{"name":"playwright-core","version":"0.9.0"}')
 

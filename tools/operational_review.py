@@ -134,7 +134,11 @@ def snapshot(revision, source):
     driver = DRIVER
     browser = (source / driver).parents[1]
     check_driver(browser, ROOT / driver)
-    shutil.copytree(ROOT / driver, source / driver)
+
+    def ignore_host_browser(directory, _names):
+        return {".local-browsers"} if Path(directory) == ROOT / driver else set()
+
+    shutil.copytree(ROOT / driver, source / driver, ignore=ignore_host_browser)
     check_driver(browser, source / driver)
 
 
@@ -160,10 +164,11 @@ def check_browser_directory():
     directory = ROOT / DRIVER / ".local-browsers" if value == "0" else Path(value)
     ledger.require(directory.is_absolute() and directory.is_dir(),
                    "check PLAYWRIGHT_BROWSERS_PATH and use an existing absolute browser directory")
+    return directory
 
 
 def collect(revision):
-    check_browser_directory()
+    browsers = check_browser_directory()
     observations = {}
     versions = host()
     deadline = monotonic() + REVIEW_SECONDS
@@ -173,6 +178,8 @@ def collect(revision):
         snapshot(revision, source)
         env = {**os.environ, "CARGO_TARGET_DIR": directory, "CARGO_BUILD_BUILD_DIR": directory,
                "TMPDIR": directory, "TEMP": directory, "TMP": directory}
+        if browsers is not None:
+            env["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers)
         ledger.require(host(source, env) == versions, "different toolchain in isolated copy")
         lab = source / "apps/delegation-demo"
         browser = environment(cwd=lab, env=env)
