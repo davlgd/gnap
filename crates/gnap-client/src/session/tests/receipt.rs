@@ -165,3 +165,43 @@ fn a_new_clock_starts_a_full_wait_without_extending_an_issued_token() {
     second.store(55, Ordering::Relaxed);
     session.revoke_grant(25).unwrap();
 }
+
+#[test]
+fn each_method_can_use_the_offer_at_and_after_the_receipt_deadline() {
+    let key = signer();
+    for method in ["POST", "PATCH", "DELETE"] {
+        for elapsed in [5_000, 5_001] {
+            let reply = if method == "DELETE" {
+                response(204, "")
+            } else {
+                response(200, APPROVED)
+            };
+            let transport = Script::new(vec![Ok(response(200, OFFER)), Ok(reply)]);
+            let millis = Arc::new(AtomicU64::new(0));
+            let timed = Timed {
+                script: &transport,
+                millis: millis.clone(),
+                delay: 3_000,
+            };
+            let clock = millis.clone();
+            let mut session =
+                Session::new(timed, &key, ENDPOINT).with_continuation_clock(move || {
+                    Duration::from_millis(clock.load(Ordering::Relaxed))
+                });
+            session.start(&request(), 0).unwrap();
+            millis.store(3_000 + elapsed, Ordering::Relaxed);
+            match method {
+                "POST" => assert!(matches!(session.continue_grant(8), Ok(Step::Approved(_)))),
+                "PATCH" => assert!(matches!(
+                    session.modify_grant(&ContinueRequest::default(), 8),
+                    Ok(Step::Approved(_))
+                )),
+                _ => session.revoke_grant(8).unwrap(),
+            }
+            let sent = transport.seen.borrow();
+            assert_eq!(sent.len(), 2);
+            assert_eq!(sent[1].method, method);
+            assert_eq!(sent[1].header_value("authorization"), Some("GNAP old-cont"));
+        }
+    }
+}

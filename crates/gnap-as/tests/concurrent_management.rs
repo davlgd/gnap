@@ -393,6 +393,9 @@ impl Policy for Consent {
     fn evaluate(&self, _: &GrantRequest) -> Decision {
         Decision::RequireInteraction
     }
+    fn evaluate_after_interaction(&self, request: &GrantRequest) -> Decision {
+        OpenApprove.evaluate(request)
+    }
 }
 
 #[test]
@@ -411,8 +414,8 @@ fn completion_race(cancel_first: bool) {
         release: Arc::new(Gate::new()),
     });
     let server = AuthorizationServer::new(Consent, Keys, store.clone(), OsNonces, endpoints());
-    let (credential, original) = pending_grant(&server, "first");
-    let (_, sibling) = pending_grant(&server, "second");
+    let (credential, original) = pending_grant(&server, "first", false);
+    let (_, sibling) = pending_grant(&server, "second", false);
     assert_ne!(original.id, sibling.id);
     let cancel = sign_request(
         HttpRequest::new("DELETE", &credential.uri),
@@ -497,8 +500,12 @@ fn completion_race(cancel_first: bool) {
 fn pending_grant(
     server: &AuthorizationServer<Consent, Keys, Arc<PausedCas>, OsNonces>,
     client: &str,
+    finish: bool,
 ) -> (gnap_types::message::Continue, GrantSnapshot) {
-    let body = serde_json::json!({"client":client,"interact":{"start":["redirect"]}});
+    let mut body = serde_json::json!({"client":client, "access_token":{"access":["read"]},"interact":{"start":["redirect"]}});
+    if finish {
+        body["interact"]["finish"] = serde_json::json!({"method":"redirect","uri":"https://client.example/cb","nonce":"client-nonce"});
+    }
     let request =
         HttpRequest::new("POST", endpoints().grant).json_body(serde_json::to_vec(&body).unwrap());
     let reply = server.handle(&sign_request(request, &signer(), None, NOW).unwrap(), NOW);
@@ -513,4 +520,119 @@ fn pending_grant(
         .unwrap()
         .unwrap();
     (credential, saved)
+}
+
+type ConsentServer = AuthorizationServer<Consent, Keys, Arc<PausedCas>, OsNonces>;
+
+fn approval_requests(
+    server: &ConsentServer,
+    client: &str,
+) -> (GrantSnapshot, HttpRequest, HttpRequest) {
+    let (credential, pending) = pending_grant(server, client, true);
+    let handle = pending.aggregate.record.interact_handle.unwrap();
+    let gnap_as::Finish::Redirect { uri } = server.complete_interaction(&handle, NOW + 1).unwrap()
+    else {
+        panic!("expected redirect")
+    };
+    let reference = gnap_types::interact::InteractCallback::from_redirect(&uri)
+        .unwrap()
+        .interact_ref;
+    let saved = server
+        .storage()
+        .lookup(GrantSelector::Id(pending.id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved.aggregate.record.interact_ref.as_ref(),
+        Some(&reference)
+    );
+    let body = serde_json::json!({"interact_ref":reference});
+    let approve =
+        HttpRequest::new("POST", &credential.uri).json_body(serde_json::to_vec(&body).unwrap());
+    let sign = |request| {
+        sign_request(
+            request,
+            &signer(),
+            Some(&credential.access_token.value),
+            NOW + 5,
+        )
+        .unwrap()
+    };
+    (
+        saved,
+        sign(approve),
+        sign(HttpRequest::new("DELETE", &credential.uri)),
+    )
+}
+
+#[test]
+fn approval_and_cancellation_consume_the_same_revision() {
+    for cancel_first in [true, false] {
+        let store = Arc::new(PausedCas {
+            inner: MemoryStorage::new(),
+            pause: AtomicBool::new(false),
+            reached: Arc::new(Gate::new()),
+            release: Arc::new(Gate::new()),
+        });
+        let server = AuthorizationServer::new(Consent, Keys, store.clone(), OsNonces, endpoints());
+        let (before, approve, cancel) = approval_requests(&server, "first");
+        let (other, progress, _) = approval_requests(&server, "second");
+        assert_ne!(before.id, other.id);
+        let (first, last) = if cancel_first {
+            (cancel, approve)
+        } else {
+            (approve, cancel)
+        };
+        store.pause.store(true, Ordering::SeqCst);
+        let (winner, loser) = std::thread::scope(|scope| {
+            let delayed = scope.spawn(|| server.handle(&last, NOW + 5));
+            store.reached.wait();
+            let response = server.handle(&first, NOW + 5);
+            store.release.signal();
+            (response, delayed.join().unwrap())
+        });
+        assert_eq!(winner.status, if cancel_first { 204 } else { 200 });
+        assert_eq!(loser.status, 503, "stale decision must fail");
+        assert!(loser.body.is_empty() && loser.has_no_store());
+        let read = |id| store.lookup(GrantSelector::Id(id)).unwrap().unwrap();
+        let current = read(before.id);
+        assert_eq!(current.revision, Revision(before.revision.0 + 1));
+        assert_eq!(current.aggregate.revoked, cancel_first);
+        assert!(current.aggregate.record.interact_ref.is_none());
+        assert!(current.aggregate.record.continuation_token.is_none());
+        let old = before.aggregate.record.continuation_token.unwrap();
+        assert!(
+            store
+                .lookup(GrantSelector::Continuation(&old))
+                .unwrap()
+                .is_none()
+        );
+        if cancel_first {
+            assert!(current.aggregate.tokens.is_empty());
+        } else {
+            assert_issued(&store, &current, &winner.body);
+        }
+        assert_eq!(read(other.id).revision, other.revision);
+        let reply = server.handle(&progress, NOW + 5);
+        assert_eq!(reply.status, 200);
+        assert_issued(&store, &read(other.id), &reply.body);
+        assert_eq!(read(before.id).revision, current.revision);
+    }
+}
+
+fn assert_issued(store: &PausedCas, saved: &GrantSnapshot, body: &[u8]) {
+    let grant: gnap_types::message::GrantResponse = serde_json::from_slice(body).unwrap();
+    let tokens = grant.access_token.unwrap().tokens;
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(saved.aggregate.tokens.len(), 1);
+    let value = &tokens[0].value;
+    assert_eq!(
+        value,
+        &saved.aggregate.tokens.values().next().unwrap().token.value
+    );
+    let alias = store
+        .lookup(GrantSelector::AccessToken(value.as_str()))
+        .unwrap()
+        .unwrap();
+    assert_eq!((alias.id, alias.revision), (saved.id, saved.revision));
 }
