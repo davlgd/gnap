@@ -6,6 +6,8 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -62,7 +64,7 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(self.verify(), (True, {"observed": 2}))
 
     def pin_plan(self):
-        self.raw = json.dumps(self.plan).encode()
+        self.raw = json.dumps(self.plan, ensure_ascii=False).encode()
         self.pin = hashlib.sha256(self.raw).hexdigest()
         self.report = example_report(self.plan, self.pin)
 
@@ -143,6 +145,14 @@ class ComparisonTests(unittest.TestCase):
             owner="davlgd", repository="github.com/davlgd/gnap", implementation="c1_peer.mjs", revision=REVISION)
         self.pin_plan()
         with self.assertRaisesRegex(peers.EvidenceError, "one independent peer"):
+            self.verify()
+
+    def test_neither_role_project_owned(self):
+        self.plan["run"]["roles"]["client"].update(
+            owner="another", repository="example.invalid/another/client",
+            implementation="another-client", revision="d" * 40)
+        self.pin_plan()
+        with self.assertRaisesRegex(peers.EvidenceError, "expected one project peer and one independent peer"):
             self.verify()
 
     def test_binding_of_the_run(self):
@@ -241,6 +251,8 @@ class ComparisonTests(unittest.TestCase):
             (["run", "environment"], {}, "profile or environment"),
             (["run", "environment"], {"adapter_revision": REVISION}, "profile or environment"),
             (["run", "fixture", "kind"], "live", "synthetic fixture"),
+            (["run", "fixture", "origin"], "", "invalid synthetic fixture provenance"),
+            (["run", "fixture", "license"], "", "invalid synthetic fixture provenance"),
             (["run", "fixture", "revision"], "HEAD", "invalid synthetic fixture provenance"),
         ):
             with self.subTest(keys=keys, value=value):
@@ -253,26 +265,74 @@ class ComparisonTests(unittest.TestCase):
                 with self.assertRaisesRegex(peers.EvidenceError, reason):
                     self.verify()
 
-    def cli(self, document, *, final_revision=REVISION, final_environment=ENV):
+    def cli(self, document, *, pin=None, initial_revision=REVISION,
+            final_revision=REVISION, final_environment=ENV):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "plan").write_bytes(self.raw)
             (root / "fixture").write_bytes(FIXTURE)
-            (root / "matrix").write_text(json.dumps(self.matrix))
-            argv = ["independent_peers.py", "--plan", str(root / "plan"), "--sha256", self.pin,
-                    "--fixture", str(root / "fixture"), "--matrix", str(root / "matrix")]
-            with (patch.object(sys, "argv", argv), patch.object(sys, "stdin", io.StringIO(document)),
-                  patch.object(peers, "checkout", side_effect=[REVISION, final_revision]),
+            (root / "matrix").write_bytes(json.dumps(self.matrix).encode())
+            argv = ["independent_peers.py", "--plan", str(root / "plan"), "--sha256",
+                    self.pin if pin is None else pin, "--fixture", str(root / "fixture"),
+                    "--matrix", str(root / "matrix")]
+            # The process locale must not determine how any JSON input is decoded.
+            raw = document.encode() if isinstance(document, str) else document
+            with (io.TextIOWrapper(io.BytesIO(raw), encoding="latin-1") as stdin,
+                  patch.object(sys, "argv", argv), patch.object(sys, "stdin", stdin),
+                  patch.object(sys, "path", sys.path.copy()),
+                  patch.object(peers, "checkout", side_effect=[initial_revision, final_revision]),
                   patch.object(peers, "environment", side_effect=[ENV, final_environment]),
                   patch.object(peers.subprocess, "Popen") as process, redirect_stderr(io.StringIO()) as err):
-                result = comparison.main()
+                with self.assertRaises(SystemExit) as result:
+                    runpy.run_path(comparison.__file__, run_name="__main__")
                 process.assert_not_called()
-                return result, err.getvalue()
+                return result.exception.code, err.getvalue()
+
+    def test_cli_uppercase_digest(self):
+        upper = self.pin.upper()
+        self.assertNotEqual(upper, self.pin)
+        code, summary = self.cli(json.dumps(self.report), pin=upper)
+        self.assertEqual(code, 0)
+        self.assertIn("observed=2", summary)
+        wrong = ("0" if upper[0] != "0" else "1") + upper[1:]
+        self.assertEqual(self.cli(json.dumps(self.report), pin=wrong),
+                         (2, "plan differs from reviewed digest\n"))
+
+    def test_cli_decodes_json_bytes_independently_of_stdin_encoding(self):
+        self.plan["run"]["profile"] = "Délégation"
+        self.pin_plan()
+        document = json.dumps(self.report, ensure_ascii=False)
+        code, summary = self.cli(document.encode("utf-8"))
+        self.assertEqual(code, 0)
+        self.assertIn("observed=2", summary)
+        self.assertEqual(self.cli(document.encode("latin-1")),
+                         (2, "Invalid JSON or encoding in comparison inputs\n"))
+
+    def test_cli_rejects_reversed_direction(self):
+        self.report["run"]["direction"].reverse()
+        self.assertEqual(self.cli(json.dumps(self.report)), (2, "run differs from reviewed plan\n"))
+
+    def test_cli_rejects_swapped_peers(self):
+        roles = self.report["run"]["roles"]
+        roles["client"], roles["as"] = roles["as"], roles["client"]
+        self.assertEqual(self.cli(json.dumps(self.report)), (2, "run differs from reviewed plan\n"))
+
+    def test_cli_rejects_removed_local_direction(self):
+        direction = "C.1 Rust client to Node AS"
+        del self.matrix["directions"][direction]
+        self.assertEqual(self.cli(json.dumps(self.report)),
+                         (2, f"missing or inconsistent direction: {direction}\n"))
+
+    def test_cli_checkout_failure(self):
+        failure = subprocess.CalledProcessError(1, ["git", "rev-parse", "HEAD"])
+        self.assertEqual(self.cli(json.dumps(self.report), initial_revision=failure),
+                         (2, "Unable to read comparison inputs or checkout\n"))
 
     def test_cli_rechecks_revision_and_environment(self):
         for changed in ({"final_revision": "e" * 40}, {"final_environment": dict(ENV, node="other")}):
-            with self.subTest(changed=changed), self.assertRaisesRegex(peers.EvidenceError, "changed during"):
-                self.cli(json.dumps(self.report), **changed)
+            with self.subTest(changed=changed):
+                self.assertEqual(self.cli(json.dumps(self.report), **changed),
+                                 (2, "checkout or environment changed during verification\n"))
 
     def test_cli_no_execution_and_separate_verdicts(self):
         code, summary = self.cli(json.dumps(self.report))
@@ -281,8 +341,7 @@ class ComparisonTests(unittest.TestCase):
         self.assertNotIn("example-adapter", summary)
         self.assertNotIn("identity", summary)
         self.assertIn("cannot authenticate", summary)
-        with self.assertRaisesRegex(peers.EvidenceError, "duplicate report field"):
-            self.cli('{"run": {}, "run": {}}')
+        self.assertEqual(self.cli('{"run": {}, "run": {}}'), (2, "duplicate report field\n"))
         row = self.report["outcomes"].pop("deny")
         code, summary = self.cli(json.dumps(self.report))
         self.assertEqual(code, 1)
