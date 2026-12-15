@@ -114,11 +114,11 @@ fn cited_requirement_ids_are_well_formed() {
 fn extensions_round_trip_on_every_accepted_vector() {
     let mut cases = 0;
     for vector in load().into_iter().filter(|v| v.expect == "accept") {
-        for seed in [9635_u32, 9767] {
+        let object = serde_json::json!({"text": "é/%2F", "flags": [true, null]});
+        for extension in [Value::Null, object] {
             for depth in 0..=4 {
                 let mut input = vector.input.clone();
-                let mut value =
-                    serde_json::json!({"seed": seed, "text": "é/%2F", "flags": [true, null]});
+                let mut value = extension.clone();
                 for _ in 0..depth {
                     value = Value::Array(vec![value]);
                 }
