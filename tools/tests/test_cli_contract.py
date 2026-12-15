@@ -2,8 +2,11 @@
 
 import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import check_cli as cli
@@ -20,6 +23,29 @@ class CliContract(unittest.TestCase):
 
     def test_published_example(self):
         self.check(self.saved)
+
+    def test_only_live_json_must_match_the_invocation_window(self):
+        for started in (99, 100, 101, 102, 103, 100.0):
+            capture = {"stdout": json.dumps({"started": started})}
+            with self.subTest(started=started), patch.object(cli, "execute", return_value=capture), \
+                    patch.object(cli.time, "time", side_effect=[100.9, 102.1]):
+                if type(started) is int and started in (100, 101, 102):
+                    self.assertIs(cli.live("cli", ".", "c1"), capture)
+                else:
+                    with self.assertRaisesRegex(cli.LedgerError, "c1: start time outside invocation"):
+                        cli.live("cli", ".", "c1")
+
+    def test_verify_names_the_failure_without_printing_the_capture(self):
+        report = json.loads(self.saved["stdout"])
+        report["schema"] = cli.MARKER
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "capture.json"
+            path.write_text(json.dumps(dict(self.saved, stdout=json.dumps(report))))
+            result = subprocess.run([sys.executable, "-B", cli.__file__, "--verify", path],
+                                    cwd=work, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "CLI check failed: c1: wrong schema\n")
 
     def test_reports_require_the_right_schema_producer_and_findings(self):
         for field, value, reason in [
@@ -96,6 +122,14 @@ class CliContract(unittest.TestCase):
             report = self.network_report("lifecycle")
             del report[field]
             with self.subTest(field=field), self.assertRaises(cli.LedgerError):
+                self.network(report)
+
+    def test_lifecycle_plan_checks_each_value_and_type(self):
+        for key, value in (("proof", "jws"), ("alg", "RS256"), ("access", 2), ("access", True),
+                           ("resource", 1), ("rotate_key", False), ("rotate_key", 1), ("wait", 0.0)):
+            report = self.network_report("lifecycle")
+            report["profile"][key] = value
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(cli.LedgerError, "lifecycle plan"):
                 self.network(report)
 
     def test_consistent_counts_cannot_hide_missing_scenario_steps(self):

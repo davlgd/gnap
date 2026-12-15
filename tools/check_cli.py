@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,6 +74,18 @@ def execute(binary, cwd, *args):
     return {"exit": run.returncode, "stdout": run.stdout.decode(), "stderr": run.stderr.decode()}
 
 
+def live(binary, cwd, command, *args):
+    """Compare the CLI's second-resolution timestamp to the invocation window."""
+    before = int(time.time())
+    capture = execute(binary, cwd, command, *args)
+    after = int(time.time())
+    report = parse(capture["stdout"])
+    started = report.get("started") if isinstance(report, dict) else None
+    require(type(started) is int and before <= started <= after,
+            f"{command}: start time outside invocation")
+    return capture
+
+
 def network(capture, version, command, target, status):
     require(type(capture["exit"]) is int and capture["exit"] == status and capture["stderr"] == "", f"{command}: exit or stderr")
     report = parse(capture["stdout"])
@@ -127,11 +140,11 @@ class SyntheticPeer(BaseHTTPRequestHandler):
 
 def exercise(binary, cwd, version):
     def run(*args):
-        return execute(binary, cwd, *args)
+        return live(binary, cwd, *args)
 
-    require(run("--version") == {"exit": 0, "stdout": f"gnap-conformance {version}\n", "stderr": ""},
+    require(execute(binary, cwd, "--version") == {"exit": 0, "stdout": f"gnap-conformance {version}\n", "stderr": ""},
             "Unexpected CLI version")
-    bad = run("c1", "--" + MARKER, "--json")
+    bad = execute(binary, cwd, "c1", "--" + MARKER, "--json")
     require(bad["exit"] == 2 and not bad["stdout"] and bad["stderr"].startswith("gnap-conformance:"),
             "Invalid arguments must produce a usage error")
     index = idx.build()
@@ -184,5 +197,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, LedgerError, UnicodeError, subprocess.TimeoutExpired) as error:
+    except LedgerError as error:
+        sys.exit(f"CLI check failed: {error}")
+    except (OSError, UnicodeError, subprocess.TimeoutExpired) as error:
         sys.exit(f"CLI check failed ({type(error).__name__})")
