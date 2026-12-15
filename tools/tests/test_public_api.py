@@ -27,11 +27,11 @@ class PublicApi(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "gnap-types"):
             consumers.validate(packages)
         packages[-1]["rust_version"] = "1.95"
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            consumers.validate(packages[:-1])
         del facade["features"]["server"]
         with self.assertRaisesRegex(ValueError, "gnap:"):
             consumers.validate(packages)
-        with self.assertRaisesRegex(ValueError, "inventory"):
-            consumers.validate(packages[:-1])
 
     def test_cargo_receives_the_selected_features(self):
         with tempfile.TemporaryDirectory() as work:
