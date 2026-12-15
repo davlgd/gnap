@@ -61,13 +61,17 @@ Use the [CLI guide](../crates/gnap-conformance/README.md#read-the-report) for th
 | `discover`, `probe` | One grant endpoint. Check the OPTIONS response or the refusal of a fixed malformed request. |
 | `lifecycle` | One grant endpoint. Select `--proof`, `--alg`, repeated `--access` or `--access=value`, `--resource`, `--rotate-key` and `--wait`. The profile describes the plan, even when a step never runs. |
 
-The three endpoint commands accept `--json` and an explicit `--allow-loopback-http` for local tests. The installed check observes one failed probe, unavailable discovery and a lifecycle without a reachable AS. It also checks that a usage error leaves stdout empty and that synthetic option, right and resource markers stay out of both streams.
+The three endpoint commands accept `--json` and an explicit `--allow-loopback-http` for local tests. The installed check observes one POST to the probe fixture, unavailable discovery and a lifecycle without a reachable AS. It checks the start time against each live invocation and requires empty stdout on a usage error.
+
+The checker looks for a synthetic marker in both output streams. It supplies the marker as an invalid option and in the right and resource arguments of the unavailable lifecycle. That run stops before a grant response or resource call. It says nothing about output after a successful exchange.
 
 For `gnap-conformance/1`, read the tool and version, command, target, start time, optional lifecycle profile, scope, findings and summary together. A finding's ID, outcome, reference and detail qualify that result. Check all expected IDs once and recompute the five counts. Unknown schemas, missing observations, contradictory summaries and unexpected producer versions require review.
 
 Any failed finding gives exit 1. Otherwise an inconclusive finding or zero passes gives 2. Other reports give 0. Skipped and inapplicable findings don't count as passes. Usage or output errors can also give 2 without a usable report. Require evidence for the specific operation before accepting a successful exit.
 
-The [Appendix C consumer](../tools/normative_profiles.py) pins the IDs, references and details for these profiles. C.1 in 0.3.0 has the same 36 IDs as 0.8.0, but its approval check predates the AS store comparison. Keep that evidence historical. The ledger, normative review, peer matrix and operational reports use internal schemas and separate verifiers.
+The [Appendix C consumer](../tools/normative_profiles.py) pins the IDs, references and details for live profiles. C.1 in 0.3.0 has the same 36 IDs as 0.8.0, but its approval check predates the AS store comparison.
+
+For the saved example, `--verify` checks the exit status, empty stderr and the SHA-256 digest of the original stdout, including its timestamp and wording. It checks that specific capture independently of changes to live reports. The ledger, normative review, peer matrix and operational reports use internal schemas and separate verifiers.
 
 ### Secondary Device in memory
 
