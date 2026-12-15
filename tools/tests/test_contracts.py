@@ -10,13 +10,35 @@ from tools.conformance_ledger import LedgerError
 
 
 class ContractRun(unittest.TestCase):
+    def test_external_inventory_by_role(self):
+        self.assertCountEqual(contracts.WIRE, [
+            "direct_and_facade_share_identity_and_extension_data",
+            "detailed_start_has_an_independent_wire_oracle",
+            "malformed_forms_are_distinct_from_unknown_values",
+            "typed_errors_keep_codes_and_canonicalize_descriptions",
+            "local_name_type_preserves_method",
+        ])
+        self.assertEqual(contracts.ADAPTERS, {
+            "scenario": ("gnap-conformance", (
+                "a_pending_grant_is_polled_until_the_operator_approves",
+                "an_unanswered_or_denied_interaction_is_not_a_deviation",
+                "an_interrupt_stops_the_scenario_before_its_next_step",
+            )),
+            "key_types": ("gnap-as", ("every_key_type_runs_a_grant_and_changes_to_every_other",)),
+            "storage_failures": ("gnap-as", ("lost_commit_acknowledgement_cannot_reissue_an_approved_grant",)),
+            "authorize": ("gnap-rs", (
+                "policy_refusal_preserves_the_nonce_and_a_later_replay_is_refused",
+                "network_status_mime_json_and_body_limits_are_redacted_unavailability",
+            )),
+            "id_token": ("gnap-subject", ("issuance_verification_and_redacted_identity_agree",)),
+            "file_profile": ("gnap-biscuit", ("mint_attenuate_sign_authorize_then_revoke_parent",)),
+        })
+
     def test_selects_all_wire_cases_and_rejects_an_empty_result(self):
         names = contracts.WIRE
-        self.assertEqual(len(set(names)), 5)
-        self.assertEqual(sum(len(group) for _, group in contracts.ADAPTERS.values()), 9)
         result = CompletedProcess([], 0, stdout="running 0 tests\n")
         with patch.object(contracts.subprocess, "run", return_value=result) as invoke:
-            with self.assertRaisesRegex(LedgerError, "test count"):
+            with self.assertRaisesRegex(LedgerError, "wire.*local_name_type.*test count"):
                 contracts.run(Path("."), "wire", names)
         command = invoke.call_args.args[0]
         self.assertEqual(command[command.index("--exact") + 1:], list(names))

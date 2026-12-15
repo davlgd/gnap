@@ -10,6 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.check_consumers import CARGO, ROLES, SHARED, crate, dependency, project
+from tools.conformance_ledger import LedgerError
 from tools.sdk_evidence import check_output
 
 WIRE = (
@@ -71,7 +72,10 @@ def run(path, target, cases):
         # Report known test names, without echoing assertions or response data.
         failed = [name for name in cases if f"test {name} ... FAILED" in result.stdout.splitlines()]
         sys.exit(f"{target} failed (exit {result.returncode}): {', '.join(failed) or 'check build output'}")
-    check_output(cases, {"exit": result.returncode, "stdout": result.stdout})
+    try:
+        check_output(cases, {"exit": result.returncode, "stdout": result.stdout})
+    except LedgerError as error:
+        raise LedgerError(f"{target} ({', '.join(cases)}): {error}") from error
     print(f"{target}: {len(cases)} passed", flush=True)
 
 
