@@ -14,7 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.peer_evidence import checkout, exits, install_exit_handlers, run_process
+from tools.peer_evidence import EvidenceError, checkout as peer_checkout, exits, install_exit_handlers, run_process
 # Each harness must report exactly the named observations after checking the result.
 CASES = {
     "verify_request": ("sample_proof", ("proof",)),
@@ -160,10 +160,19 @@ def batch(case, binary, workers, limit_ns=None):
 
 
 def build_settings():
-    return sorted(key for key in os.environ
-                  if key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER",
-                             "RUSTC_WORKSPACE_WRAPPER"}
-                  or key.startswith(("CARGO_BUILD_", "CARGO_PROFILE_", "CARGO_TARGET_")))
+    overridden = {"CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"}
+    names = {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_INCREMENTAL", "RUSTC",
+             "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"}
+    return sorted(key for key in os.environ if key not in overridden and (
+        key in names or key.startswith(("CARGO_BUILD_", "CARGO_PROFILE_", "CARGO_TARGET_"))
+    ))
+
+
+def checkout():
+    try:
+        return peer_checkout()
+    except EvidenceError as error:
+        raise ValueError("commit the sources and remove local build overrides before measuring") from error
 
 
 def main(argv=None):
@@ -189,8 +198,8 @@ def main(argv=None):
     }
     with exits.defer(True), tempfile.TemporaryDirectory(prefix="gnap-workload-") as directory:
         binaries = build(directory)
-        runs = {case: batch(case, binary, 1, limit if case == "file_profile" else None)
-                for case, binary in binaries.items()}
+        runs = {case: batch(case, binaries[case], 1, limit if case == "file_profile" else None)
+                for case in CASES}
         for label, workers in [("repeat", 1), ("parallel", 2)]:
             runs[label] = batch("file_profile", binaries["file_profile"], workers, limit)
     if checkout() != sha:

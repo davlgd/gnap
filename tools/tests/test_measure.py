@@ -20,8 +20,9 @@ from tools import measure
 
 class MeasurementTests(unittest.TestCase):
     def test_distribution_requires_samples_and_uses_nearest_rank(self):
-        with self.assertRaisesRegex(ValueError, "empty"):
-            measure.distribution([])
+        for values in ([], [0], [-1], [1.5], [True]):
+            with self.assertRaisesRegex(ValueError, "empty or invalid sample"):
+                measure.distribution(values)
         result = measure.distribution(list(range(100, 0, -1)))
         self.assertEqual(result, dict(count=100, min=1, max=100, p50=50, p95=95, p99=99))
 
@@ -31,20 +32,35 @@ class MeasurementTests(unittest.TestCase):
             "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out"
         )
         self.assertEqual(measure.parse("derivation", valid)["downstream"]["ns"], 20)
-        for invalid in (
-            valid.replace("1 passed", "11 passed"),
-            valid.replace("test sample_downstream", "test another"),
-            valid.replace("sample downstream 713 20", ""),
-            valid.replace("713 20", "713 0"),
-            valid + "\nsample downstream 713 20",
+        execution = "test was not executed exactly once"
+        rows = "missing, duplicate or unexpected sample"
+        numbers = "invalid input size or duration"
+        for invalid, reason in (
+            (valid.replace("1 passed", "11 passed"), execution),
+            (valid.replace("test sample_downstream", "test another"), execution),
+            (valid.replace("sample downstream 713 20", ""), rows),
+            (valid.replace("713 20", "713"), rows),
+            (valid.replace("derivation 706 10\nsample downstream 713 20",
+                           "downstream 713 20\nsample derivation 706 10"), rows),
+            (valid.replace("713 20", "713 0"), numbers),
+            (valid.replace("713 20", "0 20"), numbers),
+            (valid.replace("713 20", "0713 20"), numbers),
+            (valid + "\nsample downstream 713 20", rows),
         ):
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, reason):
                 measure.parse("derivation", invalid)
+
+    def test_invalid_measurement_invalidates_the_distribution(self):
+        with patch.object(measure, "observe", return_value={"proof": {"bytes": 600, "ns": 0}}):
+            run = measure.batch("verify_request", "test", 1)
+        self.assertEqual(run["failures"], ["empty or invalid sample"])
+        self.assertNotIn("latency_ns", run)
 
     def test_timeout_and_test_failure_are_distinct(self):
         for failure, expected in (
             (subprocess.TimeoutExpired("test", 15), {"error": "process timeout"}),
             (subprocess.CalledProcessError(101, "test"), {"error": "test failure", "exit": 101}),
+            (UnicodeError("fixture"), {"error": "invalid output", "reason": "invalid text"}),
             (OSError(2, "absent"), {"error": "launch failure", "errno": 2}),
         ):
             with patch.object(measure.subprocess, "run", side_effect=failure):
@@ -69,7 +85,9 @@ class MeasurementTests(unittest.TestCase):
                 base += "sample biscuit 1966 10\n"
             self.assertTrue(measure.parse(case, base + valid))
             for suffix in ("", extra, valid + "\n" + extra):
-                with self.assertRaises(ValueError):
+                reason = "unexpected cleanup" if case == "storage" else (
+                    "invalid token size" if suffix == extra else "unexpected token count")
+                with self.assertRaisesRegex(ValueError, reason):
                     measure.parse(case, base + suffix)
 
     def test_build_checks_sources_profiles_and_execution_directory(self):
@@ -159,8 +177,18 @@ class MeasurementTests(unittest.TestCase):
                 return {"proof": {"ns": 5000, "bytes": 600}}
             return {"biscuit": {"ns": 2000, "bytes": 1966, "decoded_bytes": 1080}}
 
+        cases = {name: measure.CASES[name] for name in ("verify_request", "file_profile")}
+        batches = []
+        batch = measure.batch
+
+        def record(*args):
+            batches.append((args[0], args[2]))
+            return batch(*args)
+
         out = io.StringIO()
         with (patch.object(measure, "checkout", side_effect=revisions),
+              patch.object(measure, "CASES", cases),
+              patch.object(measure, "batch", side_effect=record),
               patch.object(measure, "command", side_effect=command) as commands,
               patch.object(measure, "build", return_value={"file_profile": "test", "verify_request": "proof"}),
               patch.object(measure, "observe", side_effect=observe),
@@ -170,6 +198,8 @@ class MeasurementTests(unittest.TestCase):
               patch.dict(os.environ, {"RUSTFLAGS": "private text"}),
               redirect_stdout(out)):
             code = measure.main(args)
+        self.assertEqual(batches, [("verify_request", 1), ("file_profile", 1),
+                                   ("file_profile", 1), ("file_profile", 2)])
         if host == "darwin":
             commands.assert_any_call("sysctl", "-n", "machdep.cpu.brand_string")
         self.assertNotIn("private text", out.getvalue())
@@ -205,31 +235,63 @@ class MeasurementTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(report["cpu"], "fixture")
 
+    def test_inherited_settings_exclude_overridden_paths(self):
+        with patch.dict(os.environ, {"CARGO_TARGET_DIR": "target", "CARGO_BUILD_BUILD_DIR": "build",
+                                     "CARGO_INCREMENTAL": "1", "CARGO_PROFILE_RELEASE_LTO": "true"}, clear=True):
+            self.assertEqual(measure.build_settings(), ["CARGO_INCREMENTAL", "CARGO_PROFILE_RELEASE_LTO"])
+
+    def test_dirty_inputs_name_the_measurement(self):
+        with patch.object(measure, "peer_checkout", side_effect=measure.EvidenceError("peer input")):
+            with self.assertRaisesRegex(ValueError, "commit the sources.*before measuring"):
+                measure.checkout()
+
     @unittest.skipUnless(os.name == "posix", "requires POSIX exit signals")
-    def test_interrupted_build_unwinds_the_temporary_directory(self):
+    def test_interrupt_stops_the_build_wait_or_the_first_sampling_wave(self):
         program = """
-import signal, sys
+import os, signal, sys, threading
 from tools import measure
+phase = sys.argv.pop()
 signum = int(sys.argv.pop())
 signal.signal(signum, signal.SIG_DFL)
+handled = threading.Event()
+stop = measure.exits.stop
+def acknowledge(number, frame):
+    try:
+        stop(number, frame)
+    finally:
+        handled.set()
+measure.exits.stop = acknowledge
 def interrupt(directory):
     print(directory, flush=True)
-    signal.raise_signal(signum)
-    return {"file_profile": "unused"}
+    if phase == "build":
+        with measure.exits.defer(False):
+            signal.raise_signal(signum)
+            print("continued building", flush=True)
+    return {"file_profile": "fixture"}
+def observe(*_):
+    print("sample", flush=True)
+    os.kill(os.getpid(), signum)
+    assert handled.wait(timeout=5)
+    return {"biscuit": {"ns": 1, "bytes": 2}}
 measure.checkout = lambda: "fixture"
 measure.command = lambda *args: "fixture"
+measure.CASES = {"file_profile": measure.CASES["file_profile"]}
 measure.build = interrupt
+measure.observe = observe
 sys.exit(measure.cli())
 """
         for signum in (signal.SIGTERM, signal.SIGHUP):
-            with tempfile.TemporaryDirectory() as root:
-                result = subprocess.run(
-                    [sys.executable, "-B", "-c", program, str(int(signum))],
-                    cwd=measure.ROOT, capture_output=True, text=True, timeout=15,
-                    env={**os.environ, "TMPDIR": root},
-                )
-                self.assertEqual(result.returncode, 128 + signum, result.stderr)
-                path = Path(result.stdout.strip())
-                self.assertEqual(path.parent.resolve(), Path(root).resolve())
-                self.assertTrue(path.name.startswith("gnap-workload-"))
-                self.assertFalse(path.exists())
+            for phase in ("build", "sampling"):
+                with self.subTest(signal=signum, phase=phase), tempfile.TemporaryDirectory() as root:
+                    result = subprocess.run(
+                        [sys.executable, "-B", "-c", program, str(int(signum)), phase],
+                        cwd=measure.ROOT, capture_output=True, text=True, timeout=15,
+                        env={**os.environ, "TMPDIR": root},
+                    )
+                    self.assertEqual(result.returncode, 128 + signum, result.stderr)
+                    directory, *events = result.stdout.splitlines()
+                    self.assertEqual(events, [] if phase == "build" else ["sample"])
+                    path = Path(directory)
+                    self.assertEqual(path.parent.resolve(), Path(root).resolve())
+                    self.assertTrue(path.name.startswith("gnap-workload-"))
+                    self.assertFalse(path.exists())
