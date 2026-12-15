@@ -41,6 +41,7 @@ jobs:
         # The three applications are separate workspaces, which --all doesn't reach
         run: |
           cargo fmt --all --check
+          rustfmt --edition 2024 --check compatibility/registry.rs
           rustfmt --edition 2024 --check compatibility/wire.rs
           for app in delegation-demo conformance-web biscuit-files; do
             cargo fmt --manifest-path "apps/$app/Cargo.toml" --check
@@ -188,13 +189,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust 1.95.0
-        run: rustup toolchain install 1.95.0 --profile minimal
+        run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
         # Verify the minimum version against the committed dependency graph.
         run: cargo +1.95.0 build --workspace --locked
       - name: Compare all-feature declarations with the reviewed SDK inventory
         run: python3 -B tools/public_api.py
+      - name: Rehearse a registry promotion outside the workspace
+        run: rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py
       - name: Rehearse upgrades from published releases and check mixed versions
         timeout-minutes: 10
         run: python3 -B tools/check_upgrade.py
