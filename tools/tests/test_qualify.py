@@ -109,6 +109,8 @@ class Qualifications(unittest.TestCase):
     def test_sdk_source_is_distinct_from_a_linked_case(self):
         path = self.index["cases"]["rs-publish"]["path"]
         row = accepted(kind="sdk", reference=path, excerpt='metadata.get("token_formats_supported").is_none()',
+                       assertion="The enabled response omits the token format list.",
+                       limit="Only the enabled response is checked here.",
                        reproduce="cargo test --locked -p gnap-as --test resource_registration")
         # Select a specific occurrence when a second test checks the same field.
         lines = (idx.ROOT / path).read_text().splitlines()
