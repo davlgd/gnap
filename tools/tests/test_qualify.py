@@ -106,7 +106,7 @@ class Qualifications(unittest.TestCase):
         with self.assertRaisesRegex(Error, "Expected an Appendix C acceptance check"):
             q.read_slice(idx.ROOT, self.index, 143, [row, dict(row, criterion="control")])
 
-    def test_sdk_source_is_distinct_from_a_linked_case(self):
+    def sdk_source(self):
         path = self.index["cases"]["rs-publish"]["path"]
         row = accepted(kind="sdk", reference=path, excerpt='metadata.get("token_formats_supported").is_none()',
                        assertion="The enabled response omits the token format list.",
@@ -116,6 +116,10 @@ class Qualifications(unittest.TestCase):
         lines = (idx.ROOT / path).read_text().splitlines()
         number = next(i for i, line in enumerate(lines, 1) if row["excerpt"] in line)
         row["reference"] = f"{path}#{number}"
+        return row, number
+
+    def test_sdk_source_is_distinct_from_a_linked_case(self):
+        row, number = self.sdk_source()
         with self.assertRaisesRegex(Error, "must cite a linked case"):
             q.read_slice(idx.ROOT, self.index, 148, [dict(row, kind="rust"), missing()])
         with self.assertRaisesRegex(Error, "Expected an SDK source under crates/"):
@@ -171,19 +175,39 @@ class Qualifications(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         path = root / "replay.json"
         path.write_text(q.ledger.canonical(fixture.sample))
+        # Keep the real inventory, substituting two pairs with known evidence.
+        # The direct excerpt and the linked case even share the same source file.
+        direct, _ = self.sdk_source()
+        profile = accepted(WEB, kind="cli", reference="profile:c1:AS", excerpt="c1-allow-as-start",
+                           assertion="The AS reports redirect on approval.", reproduce="gnap-conformance c1 --json",
+                           limit="Local C.1 approval only.")
+        pairs = {143: [profile, missing(WEB)],
+                 148: [accepted(), dict(direct, criterion="control")]}
+        original = q.qualification
+
+        def examples(root, index, topic):
+            batch, seal = original(root, index, topic)
+            if topic in pairs:
+                batch.update(q.read_slice(root, index, topic, pairs[topic]))
+            return batch, seal
+
         with (patch.object(q.subprocess, "check_output", return_value=fixture.inputs["revision"]),
+              patch.object(q, "qualification", side_effect=examples),
               patch.object(q.review, "snapshot", return_value=(fixture.index, fixture.inputs)),
               patch.object(q.review, "environment", return_value=fixture.host),
               patch.object(q.ledger, "apply_evidence"), patch.object(q, "committed")):
             result = q.report(idx.ROOT, path)
             self.assertEqual(result["sdk_sha256"], q.ledger.digest(path.read_bytes()))
-            for item in result["decisions"]:
-                for criterion in q.CRITERIA:
-                    row = item[criterion]
-                    if row.get("reference", "").startswith(("case:", "profile:")):
-                        self.assertEqual(row["execution"], "SDK test passed")
-                    else:
-                        self.assertEqual(row["execution"], "unobserved")
+            rows = {(r["occurrence"], r["role"]): r for r in result["decisions"]}
+            formats = rows[FORMATS, "AS"]
+            web = rows[WEB, "AS"]
+            browser = rows[DEVICE, "client"]["acceptance"]
+            self.assertEqual(formats["acceptance"]["execution"], "SDK test passed", "linked case")
+            self.assertEqual(formats["control"]["execution"], "unobserved", "direct SDK source")
+            self.assertEqual(web["acceptance"]["execution"], "SDK test passed", "C.1 AS observation")
+            self.assertEqual(web["control"]["execution"], "unobserved", "missing control")
+            self.assertEqual(browser["kind"], "browser")
+            self.assertEqual(browser["execution"], "unobserved", "browser journey")
             path.write_text(q.ledger.canonical(dict(fixture.sample, revision="older")))
             with self.assertRaisesRegex(Error, "inconsistent local observation"):
                 q.report(idx.ROOT, path)
