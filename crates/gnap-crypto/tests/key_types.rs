@@ -475,3 +475,31 @@ fn rs256_and_ps256_signatures_are_not_interchangeable() {
     rs.verifier().verify(data, &rs.sign(data).unwrap()).unwrap();
     assert_eq!(rs.thumbprint(), ps.thumbprint());
 }
+
+#[test]
+fn public_key_metadata_obeys_byte_and_operation_limits() {
+    for size in [1023, 1024, 1025] {
+        let mut key = ed25519_jwk();
+        let text = format!("é{}", "a".repeat(size - 2));
+        key.insert("kid".into(), json!(text));
+        check_import(&key, size <= 1024, "kid must contain");
+        let mut key = ed25519_jwk();
+        key.insert("key_ops".into(), json!(["verify", text]));
+        check_import(&key, size <= 1024, "oversized operation");
+    }
+    for count in [31, 32, 33] {
+        let mut key = ed25519_jwk();
+        let mut operations = vec![String::from("verify")];
+        operations.extend((1..count).map(|n| format!("synthetic-{n}")));
+        key.insert("key_ops".into(), json!(operations));
+        check_import(&key, count <= 32, "32-operation limit");
+    }
+}
+
+fn check_import(key: &Map<String, Value>, allowed: bool, reason: &str) {
+    match PublicKey::from_jwk(key) {
+        Ok(PublicKey::Ed25519(_)) => assert!(allowed, "expected {reason}"),
+        Ok(_) => panic!("unexpected key type"),
+        Err(error) => assert!(!allowed && error.to_string().contains(reason), "{error}"),
+    }
+}

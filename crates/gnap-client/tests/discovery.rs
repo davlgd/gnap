@@ -194,3 +194,22 @@ fn discovery_extensions_cannot_announce_reserved_metadata() {
         doc.extra.remove(*name);
     }
 }
+
+#[test]
+fn padded_documents_keep_extensions_through_the_last_allowed_byte() {
+    for octets in [8191, 8192, 8193] {
+        let mut response = reply();
+        assert!(response.body.len() < octets);
+        response.body.resize(octets, b' ');
+        let result = exchange(response);
+        if octets <= 8192 {
+            let metadata = result.expect("discovery within 8192 bytes");
+            assert_eq!(metadata.grant_request_endpoint, URL);
+            assert_eq!(metadata.extra["extension"], 42);
+        } else {
+            assert!(
+                matches!(result, Err(ClientError::Protocol(reason)) if reason == "AS discovery document exceeds the size limit")
+            );
+        }
+    }
+}

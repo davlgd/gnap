@@ -108,3 +108,54 @@ fn cited_requirement_ids_are_well_formed() {
         }
     }
 }
+
+#[test]
+fn extensions_round_trip_on_every_accepted_vector() {
+    let mut cases = 0;
+    for vector in load().into_iter().filter(|v| v.expect == "accept") {
+        for seed in [9635_u32, 9767] {
+            for depth in 0..=4 {
+                let mut input = vector.input.clone();
+                let mut value =
+                    serde_json::json!({"seed": seed, "text": "é/%2F", "flags": [true, null]});
+                for _ in 0..depth {
+                    value = Value::Array(vec![value]);
+                }
+                input["example_extension"] = value;
+                let wire = serde_json::to_vec(&input).unwrap();
+                let result = match vector.kind.as_str() {
+                    "GrantRequest" => {
+                        serde_json::to_value(serde_json::from_slice::<GrantRequest>(&wire).unwrap())
+                    }
+                    "GrantResponse" => serde_json::to_value(
+                        serde_json::from_slice::<GrantResponse>(&wire).unwrap(),
+                    ),
+                    _ => panic!("missing round trip for {}", vector.kind),
+                };
+                assert_eq!(result.unwrap(), input, "{} at depth {depth}", vector.id);
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, 60);
+}
+
+#[test]
+fn request_decoding_rejects_duplicate_typed_fields_and_excess_nesting() {
+    let nested = format!(
+        r#"{{"client":"c","example_extension":{}0{}}}"#,
+        "[".repeat(128),
+        "]".repeat(128)
+    );
+    for (wire, reason) in [
+        (r#"{"client":"c","client":"d"}"#, "duplicate field `client`"),
+        (nested.as_str(), "recursion limit exceeded"),
+        (
+            r#"{"client":"c","interact_ref":"other"}"#,
+            "interact_ref belongs on a continuation request",
+        ),
+    ] {
+        let error = serde_json::from_str::<GrantRequest>(wire).expect_err("invalid request");
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+}
