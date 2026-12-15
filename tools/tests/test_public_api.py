@@ -1,5 +1,6 @@
 """Contract checks for the SDK inventory and downstream import matrix."""
 
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -12,6 +13,17 @@ from tools import public_api as api
 
 
 class PublicApi(unittest.TestCase):
+    def test_redirected_index_is_utf8_with_lf(self):
+        symbol = "gnap_rs::Authorized ⓘ"
+        stream = io.BytesIO()
+        with io.TextIOWrapper(stream, encoding="ascii", newline="\r\n") as output:
+            with patch.object(api.sys, "argv", ["public_api.py", "--print", "index"]), \
+                    patch.object(api.sys, "stdout", output), patch.object(api.subprocess, "run"), \
+                    patch.object(api, "inventory", return_value=[symbol]):
+                api.main()
+            output.flush()
+            self.assertEqual(stream.getvalue(), (symbol + "\n").encode("utf-8"))
+
     def test_inventory_comparison_uses_utf8_for_both_files(self):
         symbol = "gnap_rs::Authorized ⓘ"
 
