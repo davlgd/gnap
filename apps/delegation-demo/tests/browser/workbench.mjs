@@ -119,11 +119,10 @@ async function exercise(page) {
   const [refusal] = await Promise.all([
     page.waitForResponse(endpoint), page.locator('#analyze').click(),
   ]);
-  const reason = await refusal.text();
-  check(refusal.status() === 400 && reason.includes('Invalid import envelope'), 'invalid envelope');
+  check(refusal.status() === 400, 'rejected header status');
   check(imports.length === 2 && JSON.parse(imports[1]).body === input &&
     isDeepStrictEqual(JSON.parse(imports[1]).headers, {}), 'rejected input reached route');
-  inspect([reason, refusal.headers()], 'error');
+  inspect(refusal.headers(), 'refusal headers');
   stage = 'checking the displayed refusal';
   await page.locator('#analyze:enabled').waitFor();
   check((await page.locator('#summary').innerText()).includes('Import rejected (HTTP 400)'),
@@ -137,9 +136,22 @@ async function exercise(page) {
   await checkCleared(page);
   check(await page.locator('#headers').inputValue() === '', 'cleared headers');
 
+  // The editor never reads the error body. Repeat that exact request to inspect it.
+  stage = 'reading the rejected envelope response';
+  const error = await page.evaluate(async body => {
+    const response = await fetch('/api/analyze', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body, signal: AbortSignal.timeout(10000),
+    });
+    return { status: response.status, text: await response.text(), headers: [...response.headers] };
+  }, imports[1]);
+  check(error.status === 400 && error.text.includes('Invalid import envelope'), 'invalid envelope');
+  check(imports.length === 3 && imports[2] === imports[1], 'same rejected input');
+  inspect(error, 'error');
+  await browserState(page, true);
   await interruptImport(page, input, { status: 200, json: report });
-  await interruptImport(page, input, { status: 400, body: reason });
-  check(imports.length === 4 && imports.slice(2).every(raw => JSON.parse(raw).body === input),
+  await interruptImport(page, input, { status: 400, body: error.text });
+  check(imports.length === 5 && imports.slice(3).every(raw => JSON.parse(raw).body === input),
     'interrupted input');
   inspect(consoleMessages, 'browser console');
   inspect(otherRequests, 'other requests or headers');
