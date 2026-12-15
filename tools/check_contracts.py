@@ -1,0 +1,87 @@
+"""Run wire and integration cases as a standalone Rust 1.95 consumer."""
+
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools.check_consumers import CARGO, ROLES, SHARED, crate, dependency, project
+from tools.sdk_evidence import check_output
+
+WIRE = (
+    "direct_and_facade_share_identity_and_extension_data",
+    "detailed_start_has_an_independent_wire_oracle",
+    "malformed_forms_are_distinct_from_unknown_values",
+    "typed_errors_keep_codes_and_canonicalize_descriptions",
+    "local_name_type_preserves_method",
+)
+
+# Reuse the public integration examples, without their workspace, dev dependencies
+# or any crate-private modules. Each selected test must run by its exact name.
+ADAPTERS = {
+    "scenario": ("gnap-conformance", (
+        "a_pending_grant_is_polled_until_the_operator_approves",
+        "an_unanswered_or_denied_interaction_is_not_a_deviation",
+        "an_interrupt_stops_the_scenario_before_its_next_step",
+    )),
+    "key_types": ("gnap-as", ("every_key_type_runs_a_grant_and_changes_to_every_other",)),
+    "storage_failures": ("gnap-as", ("lost_commit_acknowledgement_cannot_reissue_an_approved_grant",)),
+    "authorize": ("gnap-rs", (
+        "policy_refusal_preserves_the_nonce_and_a_later_replay_is_refused",
+        "network_status_mime_json_and_body_limits_are_redacted_unavailability",
+    )),
+    "id_token": ("gnap-subject", ("issuance_verification_and_redacted_identity_agree",)),
+    "file_profile": ("gnap-biscuit", ("mint_attenuate_sign_authorize_then_revoke_parent",)),
+}
+
+
+def prepare(path, published):
+    dependencies = f'gnap = {{ {dependency("gnap", published)}, features = ["full"] }}\n'
+    for m in SHARED | ROLES:
+        name = crate(m)
+        dependencies += f"{name} = {{ {dependency(name, published)} }}\n"
+    dependencies += """serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.23"
+prost = "0.14"
+biscuit-auth = { version = "=7.0.0", default-features = false, features = ["regex-full", "datalog-macro", "unsafe-protobuf-access"] }
+"""
+    project(path, dependencies, "")
+    tests = path / "tests"
+    fixtures = tests / "fixtures"
+    fixtures.mkdir(parents=True)
+    for name in ("rfc9421-b12.pkcs1.pem", "rfc9421-b12.spki.pem"):
+        shutil.copyfile(ROOT / "crates/gnap-crypto/tests" / name, fixtures / name)
+    shutil.copyfile(ROOT / "compatibility/wire.rs", tests / "wire.rs")
+    for target, (owner, _) in ADAPTERS.items():
+        name = target + ".rs"
+        shutil.copyfile(ROOT / "crates" / owner / "tests" / name, tests / name)
+
+
+def run(path, target, cases):
+    result = subprocess.run(
+        [*CARGO, "test", "--locked", "--test", target, "--", "--test-threads=1", "--exact", *cases],
+        cwd=path, text=True, stdout=subprocess.PIPE,
+    )
+    if result.returncode:
+        # Report known test names, without echoing assertions or response data.
+        failed = [name for name in cases if f"test {name} ... FAILED" in result.stdout.splitlines()]
+        sys.exit(f"{target} failed (exit {result.returncode}): {', '.join(failed) or 'check build output'}")
+    check_output(cases, {"exit": result.returncode, "stdout": result.stdout})
+    print(f"{target}: {len(cases)} passed", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--published", choices=("0.7.0", "0.8.0"))
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "downstream"
+        prepare(path, args.published)
+        run(path, "wire", WIRE)
+        for target, (_, cases) in ADAPTERS.items():
+            run(path, target, cases)
