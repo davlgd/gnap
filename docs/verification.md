@@ -152,6 +152,10 @@ The client restarts a full receipt wait when attaching a new clock. It must pres
 
 Run `python3 -B tools/measure.py` from a clean checkout and keep its JSON output outside the checkout. The [collector](../tools/measure.py) builds seven optimized test binaries in a fresh directory, checks the exact test and observations, and records the revision and environment. Each invocation starts a fresh process. Warm-up exercises the host and filesystem caches. Key and fixture setup happen outside the measured interval.
 
+Keep the default run free of latency thresholds. To exercise a local cutoff, pass `--biscuit-p95-us 1` for a deliberately small one-microsecond threshold. The collector records each batch above that p95 limit as failed and exits unsuccessfully. This option leaves the Datalog budget unchanged.
+
+The collector checks input sizes within each batch and stops scheduling new work in a batch after a failed wave. Each wave launches one process per worker. The report lists inherited build variable names without their values. Check effective compiler flags and Cargo configuration separately before comparing machines.
+
 One local run of [386c854](https://github.com/davlgd/gnap/commit/386c854dbd3c07f2b1254d6f9f5700bfbe3bbc74) used Rust and Cargo 1.100.1, Darwin 27.2 arm64 and an Apple M3 Pro with 12 logical CPUs. Each serial batch had three warm-ups and 30 measured cases. Times below are microseconds rounded to one decimal. Percentiles use nearest rank, so p99 is the maximum at this sample size.
 
 | Operation | Input bytes | Minimum | p50 | p95 | p99 |
