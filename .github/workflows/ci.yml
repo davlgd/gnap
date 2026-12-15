@@ -172,6 +172,9 @@ jobs:
     timeout-minutes: 20
     needs: quick
     runs-on: ubuntu-latest
+    env:
+      # Reuse dependency builds while keeping each consumer lockfile and rustdoc tree fresh.
+      CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
