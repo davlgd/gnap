@@ -113,6 +113,40 @@ To keep a private SDK receipt, run `python3 -B tools/sdk_evidence.py` without an
 
 The [review by role](../conformance/review/README.md) reconciles the 611 normative occurrences with individual decisions. Run `python3 -B tools/normative_index.py check` to validate the tables. The separate replay runs the selected Rust cases and both Appendix C scenarios against committed sources. It records the toolchain and checks each role independently.
 
+## Operational checks
+
+Review [who sees each value](operational-controls.md) for your profile. The Python suite checks the control headings, owners, retention, data, procedures and follow-up fields. It compares assigned sections with both pinned RFCs. A missing check fails even when the next control has one. Read the procedures yourself to judge their adequacy.
+
+### Destinations and recipients
+
+Run the SDK and application suites above and below. Distinguish the address classifier in [gnap-net](../crates/gnap-net/src/lib.rs) from the caller that actually opens a connection. Confirm your deployment uses authenticated TLS, approved DNS and a trusted proxy. Use loopback exceptions only for explicit local fixtures.
+
+| Path | Recipient and limits | Local evidence |
+| --- | --- | --- |
+| SDK client and RS | Operator transport, pinned issuer and exact endpoint | [Discovery](../crates/gnap-client/tests/discovery.rs) and [authorization](../crates/gnap-rs/tests/authorize.rs) |
+| Lab grant and callback | Configured AS and one browser session, ten-second client timeout | [Session trace](../apps/delegation-demo/src/trace_session_tests.rs) |
+| Push | Registered destination, one attempt, four seconds, 1,024 response bytes | [HTTP](../apps/delegation-demo/src/push_finish/transport.rs) and [TLS](../apps/delegation-demo/src/push_finish/https/tests.rs) |
+| Introspection | Configured AS, two seconds, 8,192 response bytes | [Local HTTP](../apps/delegation-demo/src/introspection_tests.rs) |
+| Biscuit | Fixed role origins, two seconds per outgoing request, 32 KiB bodies | [HTTP checks](../apps/biscuit-files/tests/http_guards.rs) |
+| CLI | Exact admitted calls, up to 608 scenario calls plus two cleanup calls | [Transport tests](../crates/gnap-conformance/src/net.rs) |
+| Workbench | Operator targets, one shared start per minute, four lifecycle runs | [Probes](../apps/conformance-web/src/probe.rs) and [lifecycle](../apps/conformance-web/src/lifecycle/tests.rs) |
+
+The lab checks a callback against an exact origin and session. The push fixture counts one attempt on a slow reply and distinguishes an untrusted certificate from a refused destination. The introspection and Biscuit adapters return the redirect status without following it. The Biscuit test counts requests and reads replies just below, at and above 32 KiB.
+
+The diagnostic CLI allows 32 KiB discovery responses. Ordinary lifecycle replies have an 8 KiB limit. The lifecycle transport has a separate 16-call budget in the workbench. A full worker pool can refuse admission before contacting a service. Check the [registration retry policy](../apps/delegation-demo/README.md) separately from callback delivery and grant changes.
+
+### Workbench disclosure
+
+The [Chromium check](../apps/delegation-demo/tests/browser/workbench.mjs) uses the local workbench from the HTTP application step in [CI](../.github/workflows/ci.yml). Install Chromium as for the [lab browser tests](../apps/delegation-demo/README.md). Run the workbench with connectors disabled on port 18082 and capture its output in a fresh file. Set `PLAYWRIGHT_BROWSERS_PATH` to the same installation and `WORKBENCH_LOG` to that file.
+
+```bash
+node apps/delegation-demo/tests/browser/workbench.mjs "$WORKBENCH_LOG"
+```
+
+The test puts a synthetic reference in the editor. The analysis route receives the exact body and checks its digest. A second request with an invalid envelope must receive HTTP 400. The marker must stay out of the response, download, rendered results, console, other observed requests, cookies, web storage and process output sampled during the check.
+
+Clearing the page removes the input and disables the download. The check looks for the literal marker. It makes no claim about transformed values, proxy logs, browser history, all application paths or later log writes. Repeat the operator review for each additional sink.
+
 ## Applications
 
 Each application is a separate workspace with its own lockfile and tested toolchain, documented in its guide. The delegation lab needs OpenSSL 3 or later on `PATH` for the [HTTPS push tests](push-finish.md#check-delivery-on-a-second-origin) and the [three-process example](resource-server-sdk.md#run-three-local-processes). Check `openssl version` before running the suite. Biscuit files needs Rust 1.98 and Unix, because its key files rely on Unix permission modes.

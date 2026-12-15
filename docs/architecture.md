@@ -42,3 +42,5 @@ A valid client key and signature prove possession, not the client's identity or 
 Likewise, decoded subject information isn't a verified identity assertion. The [subject profile](subject-assertions.md) verifies a pinned issuer signature, audience, time and session binding. Its ID Tokens are identity assertions, not JWT access tokens.
 
 The [support matrix](support-matrix.md) describes exact implemented profiles and limitations. The [verification guide](verification.md) separates local tests, observations of hosted applications, and interoperability with independent implementations.
+
+Use the [operational controls](operational-controls.md) to trace disclosure, retention and responsibility at each boundary. Check the deployment steps separately from the local examples.
