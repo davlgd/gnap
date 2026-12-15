@@ -267,3 +267,53 @@ fn origins_reject_remote_http_credentials_and_noncanonical_forms() {
     }
     assert!(Origin::parse("http://[::1]:18080").is_ok());
 }
+
+#[tokio::test]
+async fn outbound_reads_stop_at_the_configured_origin_and_response_limit() {
+    use gnap_biscuit_files::MAX_BODY;
+    use gnap_client::{HttpRequest, HttpTransport};
+    use std::sync::Mutex;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let origin = Origin::parse(&base).unwrap();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let calls = log.clone();
+    let service = Router::new().fallback(move |uri: axum::http::Uri| {
+        let calls = calls.clone();
+        async move {
+            use axum::response::IntoResponse;
+            calls.lock().unwrap().push(uri.path().to_owned());
+            match uri.path() {
+                "/redirect" => axum::response::Redirect::temporary("/next").into_response(),
+                "/small" => vec![1u8; MAX_BODY - 1].into_response(),
+                "/exact" => vec![2u8; MAX_BODY].into_response(),
+                "/large" => vec![3u8; MAX_BODY + 1].into_response(),
+                _ => axum::http::StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    tokio::task::spawn_blocking(move || {
+        let transport = http::Network::new(origin).unwrap();
+        let other = base.replace("127.0.0.1", "localhost");
+        assert_eq!(
+            transport
+                .send(HttpRequest::new("GET", format!("{other}/other")))
+                .unwrap_err(),
+            "destination outside fixed origin"
+        );
+        let get = |path| transport.send(HttpRequest::new("GET", format!("{base}/{path}")));
+        assert_eq!(get("redirect").unwrap().status, 307);
+        assert_eq!(get("small").unwrap().body, vec![1; MAX_BODY - 1]);
+        assert_eq!(get("exact").unwrap().body, vec![2; MAX_BODY]);
+        assert_eq!(get("large").unwrap_err(), "upstream response too large");
+    })
+    .await
+    .unwrap();
+    server.abort();
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["/redirect", "/small", "/exact", "/large"]
+    );
+}
