@@ -6,7 +6,7 @@ Start with the [review by role](../review/README.md). Find the occurrence and ro
 
 `full` means the cited assertion covers that criterion under the stated conditions. `partial` identifies the part it checks and the part still open. `missing` means the review gives no evidence for that criterion. A link to a Rust test alone establishes none of these outcomes.
 
-For example, find `rfc9635:section-3.3.4-5:bcp14-1` for the client. The [Chromium journey](../../apps/delegation-demo/tests/browser/secondary-device.mjs) compares the displayed address with the returned URI. It opens that address in another browser context. The control starts with the locally configured address. Neither branch needs a Rust case label to locate its browser assertion.
+For example, find `rfc9635:section-3.3.4-5:bcp14-1` for the client. The [Chromium journey](../../apps/delegation-demo/tests/browser/secondary-device.mjs) opens the displayed address in another browser context. The server returns the same address the client already knows. A client that always displayed its own address would also pass, so the acceptance evidence is partial.
 
 Compare `rfc9767:section-3.1-3.6.1:bcp14-2` for the AS in [148.tsv](148.tsv). In 0.9.0, `rs-publish` checked format omission only when registration was enabled. The same test inspected a different field in the disabled response. Check which response each assertion inspects before crediting both.
 
