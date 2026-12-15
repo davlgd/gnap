@@ -61,7 +61,7 @@ def build(directory, profile, sample):
             continue
         binary = Path(item["executable"]).resolve()
         expected = "3" if profile == "release" else "0"
-        if (item["profile"]["opt_level"] != expected or item["profile"]["test"] != sample
+        if (item["profile"]["opt_level"] != expected or item["profile"]["test"] is not sample
                 or Path(item["target"]["src_path"]) != source or not binary.is_relative_to(Path(directory).resolve())):
             raise ValueError("unexpected artifact")
         matches.append(binary)
@@ -70,17 +70,24 @@ def build(directory, profile, sample):
     return matches[0]
 
 
-def repeat(directory, count):
+def unchanged(commit):
+    if measure.checkout() != commit:
+        raise ValueError("sources changed during the Biscuit run")
+
+
+def repeat(directory, count, commit):
     ok = True
     for profile, sample in [("dev", False), ("release", False), ("release", True)]:
         label = "sample_biscuit" if sample else "file_access"
         metadata = {"case": label, "profile": profile}
+        unchanged(commit)
         try:
             binary = build(directory, profile, sample)
         except (OSError, ValueError, subprocess.CalledProcessError):
             print(json.dumps({**metadata, "error": "build failed"}), flush=True)
             ok = False
             continue
+        unchanged(commit)
         for trial in range(1, count + 1):
             result = measure.observe("file_profile", binary) if sample else example(binary)
             print(json.dumps({**metadata, "trial": trial, **result}), flush=True)
@@ -89,16 +96,29 @@ def repeat(directory, count):
     return ok
 
 
-if __name__ == "__main__":
+def main(argv=None):
+    measure.install_exit_handlers()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, required=True, help="processes per case and build profile")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.count < 1:
         parser.error("count must be positive")
-    print(json.dumps({"count": args.count, "rustc": measure.command("rustc", "--version"),
+    commit = measure.checkout()
+    print(json.dumps({"commit": commit, "build_environment_names": measure.build_settings(),
+                      "count": args.count, "rustc": measure.command("rustc", "--version"),
                       "cargo": measure.command("cargo", "--version"),
                       "timeout_seconds": measure.TIMEOUT,
                       "lock_sha256": hashlib.sha256((measure.ROOT / "Cargo.lock").read_bytes()).hexdigest()}),
           flush=True)
-    with tempfile.TemporaryDirectory(prefix="gnap-biscuit-") as work:
-        sys.exit(0 if repeat(work, args.count) else 1)
+    with measure.exits.defer(True), tempfile.TemporaryDirectory(prefix="gnap-biscuit-") as work, \
+            measure.exits.defer(False):
+        ok = repeat(work, args.count, commit)
+    unchanged(commit)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(f"Biscuit run failed: {error}")
