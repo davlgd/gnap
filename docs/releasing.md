@@ -77,7 +77,7 @@ No public path was removed. The compiler floor and feature map stayed the same. 
 
 On macOS arm64, we matched 72 archive checksums to Cargo's crates.io resolutions and their source revisions to six release tags. The workspace and post-publication checks compare features and compiler floors with the inventory.
 
-The published check pins the direct SDK dependencies to the selected release. Both checks inspect Cargo’s resolved SDK versions and sources with all features enabled. The workspace check uses paths to the local crates. Both resolve transitive dependencies afresh in temporary consumer projects. Each `--locked` import check uses that consumer's new lockfile. Upstream changes can affect this result even on the same SDK commit.
+Both checks inspect the SDK versions and sources Cargo resolves with all features defined by each temporary consumer enabled. The workspace check uses paths to the local crates. The published check pins direct and transitive SDK packages in each temporary lockfile, including for the installation examples. The mixed upgrade case keeps two SDK versions. Each `--locked` import check uses that consumer’s lockfile. Third-party dependencies resolve afresh and can change the result on the same SDK commit.
 
 ```bash
 python3 -B tools/check_consumers.py --published 0.3.0
@@ -206,7 +206,7 @@ Recompute this order when the dependencies change, and check that each dependenc
 
 Once all twelve crates are published, verify their versions, package contents and docs.rs builds. With the maintainer's approval, tag the exact commit used for all uploads and confirm who will push the tag. Publish the release notes for that tag.
 
-After publication and tagging, add the release to `PUBLISHED` in the [consumer runner](../tools/check_consumers.py). Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
+After publication and tagging, add the release to `PUBLISHED` in version order in the [consumer runner](../tools/check_consumers.py). Keep earlier patch versions in the list. For a new patch, keep the same minor version in both installation examples and pass the full patch version and commit to the publication check. Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
 
 Run these checks with the published version and its full release commit. For example, to check 0.9.0 from the checkout that lists it last:
 
