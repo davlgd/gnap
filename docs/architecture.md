@@ -25,7 +25,7 @@ Run `python3 -B tools/check_contracts.py` with Rust 1.95.0 installed through rus
 | [Signing and token management](../crates/gnap-as/tests/key_types.rs) | The AS policy permits rotation in this example. The client continues, changes the token's key, selects the replacement signer and revokes the token. |
 | [Grant store](../crates/gnap-as/tests/storage_failures.rs) | A lost acknowledgement after issuance leaves the write committed. Retrying the spent continuation fails. A new session can obtain an independent grant. |
 | [Resource server](../crates/gnap-rs/tests/authorize.rs) | Distinguish denial from unavailability. Policy refusal leaves the nonce unused. Transport errors and unusable responses produce the same public unavailability error without the underlying details. |
-| [Subject](../crates/gnap-subject/tests/id_token.rs) | Verify issuer, subject and time claims against local expectations. The verified identity's debug view omits the subject and session. |
+| [Subject](../crates/gnap-subject/tests/id_token.rs) | Verify the assertion with the configured issuer, audience, session nonce and clock. Compare the returned subject and timestamps with the fixture. The debug view omits the subject and nonce. |
 | [File service](../crates/gnap-biscuit/tests/file_profile.rs) | A live decision allows the first request. Revoking the parent denies a fresh request with the attenuated token. |
 
 Keep the transport's error messages safe to display. Treat cancellation and a missing acknowledgement separately. The client owns its session and retains shared signers for rotated tokens. Use `Session::signer_for` for the selected token. Retain the original signer for grant operations.
