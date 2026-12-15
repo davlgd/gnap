@@ -38,7 +38,7 @@ def command(*args, env=None):
 
 def build(directory):
     env = {**os.environ, "CARGO_TARGET_DIR": directory, "CARGO_BUILD_BUILD_DIR": directory}
-    args = ["cargo", "test", "--release", "--locked", "--no-run", "--message-format=json"]
+    args = ["cargo", "test", "--release", "--locked", "--no-run", "--message-format=json-render-diagnostics"]
     for package in ("gnap-rs", "gnap-as", "gnap-biscuit", "gnap-crypto"):
         args.extend(["-p", package])
     for name in CASES:

@@ -106,6 +106,7 @@ class MeasurementTests(unittest.TestCase):
                 lines = "\n".join(map(json.dumps, rows))
                 with patch.object(measure, "command", return_value=lines) as command:
                     result = measure.build(root)
+                self.assertIn("--message-format=json-render-diagnostics", command.call_args.args)
                 for key in ("CARGO_BUILD_BUILD_DIR", "CARGO_TARGET_DIR"):
                     self.assertEqual(command.call_args.kwargs["env"][key], root)
                 return result
