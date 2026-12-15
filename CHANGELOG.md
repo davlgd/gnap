@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
+
+The [review by role](conformance/review/README.md) connects 611 normative occurrences in RFC 9635 and RFC 9767 with role decisions, acceptance procedures and controls. The local replay checks 165 SDK tests and both Appendix C scenarios. The [registry check](docs/verification.md#iana-registries) compares all 110 vendored records with the RFCs before generating Rust.
 
 `gnap-types` reads and writes a detailed interaction start with the required `mode` field. String starts, proof methods and finish methods keep their wire formats.
 
