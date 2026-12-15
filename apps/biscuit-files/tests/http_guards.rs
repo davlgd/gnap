@@ -325,3 +325,49 @@ async fn outbound_reads_stop_at_the_configured_origin_and_response_limit() {
         ["/redirect", "/small", "/exact", "/large", "/slow"]
     );
 }
+
+#[tokio::test]
+async fn outbound_body_timeout_applies_to_each_read_after_headers() {
+    use axum::body::Bytes;
+    use futures_util::{StreamExt, stream};
+    use gnap_client::{HttpRequest, HttpTransport};
+    use std::time::Instant;
+
+    fn chunks(pause: Duration) -> Body {
+        let chunks = stream::iter(0..5u8).then(move |index| async move {
+            if index != 0 {
+                tokio::time::sleep(pause).await;
+            }
+            Ok::<_, std::convert::Infallible>(Bytes::from(vec![index]))
+        });
+        Body::from_stream(chunks)
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let origin = Origin::parse(&base).unwrap();
+    let service = Router::new()
+        .route("/stall", get(|| async { chunks(Duration::from_secs(5)) }))
+        .route(
+            "/stream",
+            get(|| async { chunks(Duration::from_millis(750)) }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+    tokio::task::spawn_blocking(move || {
+        let transport = http::Network::new(origin).unwrap();
+        let get = |path| transport.send(HttpRequest::new("GET", format!("{base}/{path}")));
+        let started = Instant::now();
+        assert_eq!(get("stall").unwrap_err(), "upstream body unavailable");
+        assert!(
+            (Duration::from_millis(1_800)..Duration::from_secs(4)).contains(&started.elapsed())
+        );
+        let started = Instant::now();
+        let response = get("stream").unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, [0, 1, 2, 3, 4]);
+        assert!(started.elapsed() > Duration::from_secs(2));
+    })
+    .await
+    .unwrap();
+    server.abort();
+}
