@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import conformance_ledger as ledger
 from tools.peer_evidence import (
-    checked_files, checkout as peer_checkout, environment, exits, install_exit_handlers, run_process, unique_fields,
+    DirtyInputs, checked_files, checkout as peer_checkout, environment, exits, install_exit_handlers, run_process, unique_fields,
 )
 from tools.normative_review import diagnostics, workspace
 from tools.sdk_evidence import check_output
@@ -47,8 +47,8 @@ CHECKS = {
 }
 
 
-def host():
-    versions = environment()
+def host(cwd=None, env=None):
+    versions = environment(cwd=cwd or ROOT, env=env)
     fields = ("os", "arch", "python", "node", "rust", "cargo")
     for field in fields:
         ledger.require(versions.get(field), f"missing operational environment field: {field}")
@@ -83,7 +83,12 @@ def tracked_files(revision):
 
 
 def checkout():
-    revision = peer_checkout()
+    try:
+        revision = peer_checkout()
+    except DirtyInputs as error:
+        raise ledger.LedgerError(
+            f"operational review requires clean inputs, check {error.path!r}"
+        ) from error
     for _ in tracked_files(revision):
         pass
     return revision
@@ -140,6 +145,10 @@ def collect(revision):
         snapshot(revision, source)
         env = {**os.environ, "CARGO_TARGET_DIR": directory, "CARGO_BUILD_BUILD_DIR": directory,
                "TMPDIR": directory, "TEMP": directory, "TMP": directory}
+        ledger.require(host(source, env) == versions, "different toolchain in isolated copy")
+        lab = source / "apps/delegation-demo"
+        ledger.require(environment(cwd=lab, env=env)["node"] == versions["node"],
+                       "different Node.js in browser test directory")
         for label, (args, test) in CHECKS.items():
             print(f"Checking {label}", file=sys.stderr)
             command = ["cargo", "test", "--locked", *args.split()]

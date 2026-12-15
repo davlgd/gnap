@@ -6,6 +6,8 @@ import hashlib
 import io
 import json
 import os
+import re
+import tomllib
 import tempfile
 import subprocess
 from unittest.mock import Mock, patch
@@ -14,7 +16,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools import operational_review as review
+from tools import operational_review as review, peer_evidence
+from tools.tests.git_fixture import GitTestCase
 
 
 LAB = "--manifest-path apps/delegation-demo/Cargo.toml --bin gnap-delegation-demo"
@@ -52,7 +55,7 @@ class OperationalReviewTests(unittest.TestCase):
             observations[label] = {"exit": 0, "stdout": output}
         self.versions = {"os": "Linux", "arch": "x86_64", "python": "3.11",
                          "node": "v22", "rust": "rustc 1.98", "cargo": "cargo 1.98"}
-        self.enterContext(patch.object(review, "environment", return_value=self.versions))
+        self.environment = self.enterContext(patch.object(review, "environment", return_value=self.versions))
         self.report = {"revision": "local", "environment": self.versions.copy(), "observations": observations}
 
     def test_complete_report(self):
@@ -107,8 +110,54 @@ class OperationalReviewTests(unittest.TestCase):
             self.assertEqual(len(jobs), {"copy": 0, "build": 1, "test": 2}[phase])
             self.assertFalse(self.snapshot.call_args.args[1].parent.exists())
 
+    def test_scoped_toolchains_must_match_before_the_first_build(self):
+        for location, key, reason in [
+            ("copy", "rust", "different toolchain in isolated copy"),
+            ("lab", "node", "different Node.js in browser test directory"),
+        ]:
+            def versions(*, cwd, env):
+                if cwd == review.ROOT:
+                    return self.versions
+                source = self.snapshot.call_args.args[1]
+                target = source if location == "copy" else source / "apps/delegation-demo"
+                self.assertEqual(env["CARGO_TARGET_DIR"], str(source.parent))
+                return dict(self.versions, **{key: "changed"}) if cwd == target else self.versions
+
+            self.environment.side_effect = versions
+            with self.subTest(location=location), patch.object(review, "run_process") as run:
+                with self.assertRaisesRegex(ValueError, reason):
+                    review.collect("local")
+                run.assert_not_called()
+
     def test_inventory(self):
         self.assertEqual(review.CHECKS, EXPECTED)
+
+    def test_inventory_points_to_test_functions_and_features(self):
+        # Catch a renamed fixture early. Only Cargo can confirm the compiled selection.
+        files = {
+            "approval": "crates/gnap-as/tests/concurrent_management.rs",
+            "cleanup": "crates/gnap-as/tests/user_codes.rs",
+            "recovery": "crates/gnap-as/tests/storage_failures.rs",
+            "receipt": "crates/gnap-client/src/session/tests/receipt.rs",
+            "resource": "crates/gnap-rs/tests/authorize.rs",
+            "interrupt": "crates/gnap-conformance/tests/scenario.rs",
+            "registration": "apps/delegation-demo/src/registration_tests.rs",
+            "downstream": "apps/delegation-demo/src/derivation_tests.rs",
+            "identity": "apps/delegation-demo/src/identity/tests/browser.rs",
+            "secondary": "apps/delegation-demo/src/identity/tests/browser.rs",
+            "workbench": "apps/conformance-web/src/lib.rs",
+            "outage": "apps/biscuit-files/tests/processes.rs",
+        }
+        self.assertEqual(files.keys(), review.CHECKS.keys())
+        for label, (args, test) in review.CHECKS.items():
+            text = (review.ROOT / files[label]).read_text(encoding="utf-8")
+            name = re.escape(test.split("::")[-1])
+            pattern = rf"(?m)^\s*#\[(?:tokio::)?test(?:\(.*\))?\]\s*(?:async )?fn {name}\("
+            self.assertEqual(len(re.findall(pattern, text)), 1, label)
+            if "--features" in args:
+                manifest = review.ROOT / args.split("--manifest-path ")[1].split()[0]
+                features = tomllib.loads(manifest.read_text(encoding="utf-8"))["features"]
+                self.assertIn(args.split("--features ")[1], features, label)
 
     def test_collection_retains_local_diagnostics_and_cleans_the_directory(self):
         for result in (subprocess.CompletedProcess([], 101, "failed assertion"),
@@ -313,3 +362,36 @@ class SnapshotTests(unittest.TestCase):
                 path.unlink()
                 with self.assertRaisesRegex(ValueError, "'CHANGELOG.md': expected a regular source file"):
                     review.checkout()
+
+
+class OperationalCheckoutTests(GitTestCase):
+    def test_dirty_inputs_name_the_offending_path_in_both_modes(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "sample").write_text("tracked")
+        self.git("add", "tools")
+        self.git("commit", "-qm", "test fixture")
+        self.enterContext(patch.object(peer_evidence, "ROOT", self.root))
+        self.enterContext(patch.object(review, "ROOT", self.root))
+        self.enterContext(patch.object(review, "install_exit_handlers"))
+        self.assertEqual(review.checkout(), self.git("rev-parse", "HEAD"))
+        for relative in ("tools/scratch", "apps/demo/build.rs", "tools/sample"):
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("changed")
+            for args in ([], ["--verify", "saved.json"]):
+                errors = io.StringIO()
+                with redirect_stderr(errors):
+                    self.assertEqual(review.main(args), 1)
+                self.assertIn(f"operational review requires clean inputs, check '{relative}'", errors.getvalue())
+            if relative != "tools/sample":
+                path.unlink()
+
+    def test_version_commands_use_the_requested_directory_and_environment(self):
+        env = {"PROFILE": "fixture"}
+        with patch.object(subprocess, "check_output", return_value="version") as run:
+            peer_evidence.environment(cwd=self.root, env=env)
+        self.assertEqual({call.args[0][0] for call in run.call_args_list}, {"cargo", "rustc", "node", "openssl"})
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["cwd"], self.root)
+            self.assertEqual(call.kwargs["env"], env)

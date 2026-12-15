@@ -92,16 +92,25 @@ class EvidenceError(ValueError):
     """Fixed diagnostic safe to print without quoting private input."""
 
 
+class DirtyInputs(EvidenceError):
+    def __init__(self, path):
+        super().__init__("commit the peer inputs before recording evidence")
+        self.path = path
+
+
 def checkout():
     def git(*args):
         return subprocess.check_output(("git", "--no-replace-objects", *args), cwd=ROOT, stderr=subprocess.DEVNULL)
 
     head = git("rev-parse", "HEAD").decode().strip()
     # Local excludes can hide build overrides even with all untracked files requested.
-    overrides = git("ls-files", "--others", "--", *BUILD_FILES,
+    overrides = git("ls-files", "--others", "-z", "--", *BUILD_FILES,
                     ":(glob)crates/*/build.rs", ":(glob)apps/*/build.rs")
-    if overrides or git("status", "--porcelain", "--untracked-files=all", "--", *INPUTS):
-        raise EvidenceError("commit the peer inputs before recording evidence")
+    if overrides:
+        raise DirtyInputs(os.fsdecode(overrides.split(b"\0", 1)[0]))
+    changes = git("status", "--porcelain", "-z", "--untracked-files=all", "--", *INPUTS)
+    if changes:
+        raise DirtyInputs(os.fsdecode(changes.split(b"\0", 1)[0][3:]))
     # Check raw bytes too. Index flags and filters can hide changes from status.
     tree = git("ls-tree", "-r", "-z", head, "--", *INPUTS)
     for _ in checked_files(ROOT, tree):
@@ -128,11 +137,11 @@ def checked_files(root, tree, *, label="peer input"):
         yield relative, data, mode
 
 
-def environment():
+def environment(cwd=None, env=None):
     def version(program, flag="--version"):
         try:
             return subprocess.check_output(
-                (program, flag), cwd=ROOT, stderr=subprocess.DEVNULL, text=True
+                (program, flag), cwd=cwd or ROOT, env=env, stderr=subprocess.DEVNULL, text=True
             ).strip() or None
         except (OSError, subprocess.SubprocessError):
             return None
