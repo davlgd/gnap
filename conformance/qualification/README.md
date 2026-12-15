@@ -1,12 +1,14 @@
 # Check the evidence for one role
 
-Start with the [review by role](../review/README.md). Find the occurrence and role you need. Read its acceptance procedure, control and limits. Look up the same pair in the corresponding table here, such as [144.tsv](144.tsv) for Secondary Device. Each review covers both criteria separately. If the pair is absent, both remain unreviewed.
+Start with the [review by role](../review/README.md). Find the occurrence and role you need. Read its acceptance procedure, control and limits. Look up the same pair in the corresponding table here, such as [144.tsv](144.tsv) for Secondary Device. The checker requires both rows for all 468 selected decisions. If neither criterion has evidence, record two `missing` rows and explain each gap. Other roles without a pair remain unreviewed.
 
 ## Read the scope
 
 `full` means the cited assertion covers that criterion under the stated conditions. `partial` identifies the part it checks and the part still open. `missing` means the review gives no evidence for that criterion. A link to a Rust test alone establishes none of these outcomes.
 
-For example, find `rfc9635:section-3.3.4-5:bcp14-1` for the client. The [Chromium journey](../../apps/delegation-demo/tests/browser/secondary-device.mjs) compares the displayed address with the returned URI. It opens that address in another browser context. The control starts with the locally configured address. Neither branch needs a Rust case label to locate its browser assertion.
+For example, find `rfc9635:section-3.3.4-5:bcp14-1` for the client. The [Chromium journey](../../apps/delegation-demo/tests/browser/secondary-device.mjs) compares the displayed address with the returned URI. It opens that address in another browser context. Both modes use the same address in this deployment.
+
+The [application test](../../apps/delegation-demo/tests/ui/requested_rights.test.mjs) distinguishes the two sources in a simulated DOM. The client displays its own `/code` address for `user_code` and the server’s `/entry` address for `user_code_uri`.
 
 Compare `rfc9767:section-3.1-3.6.1:bcp14-2` for the AS in [148.tsv](148.tsv). In 0.9.0, `rs-publish` checked format omission only when registration was enabled. The same test inspected a different field in the disabled response. Check which response each assertion inspects before crediting both.
 
