@@ -33,6 +33,36 @@ async function browserState(page, cleared) {
   inspect(await page.context().cookies(), 'cookies');
 }
 
+async function checkCleared(page) {
+  check(await page.locator('#download').isDisabled(), 'cleared report');
+  check(await page.locator('#summary').textContent() === '', 'cleared summary');
+  check(await page.locator('#report > *, #tally > *').count() === 0, 'cleared rows and tally');
+  check(await page.locator('#report-empty').isVisible(), 'empty report prompt');
+  check(await page.locator('#filters').isHidden(), 'cleared filters');
+  await browserState(page, true);
+}
+
+// Replay the validated report and a refusal only after the user clears the editor.
+async function interruptImport(page, input, reply) {
+  stage = 'clearing a pending import with status ' + reply.status;
+  await page.locator('#body').fill(input);
+  let interrupted = false;
+  await page.route(endpoint, async route => {
+    if (await page.locator('#analyze').isDisabled()) {
+      await page.locator('#clear').click();
+      interrupted = await page.locator('#body').inputValue() === '';
+    }
+    await route.fulfill(reply);
+  }, { times: 1 });
+  const [response] = await Promise.all([
+    page.waitForResponse(endpoint), page.locator('#analyze').click(),
+  ]);
+  check(interrupted && response.status() === reply.status, 'interrupted import');
+  if (reply.status === 200) check(isDeepStrictEqual(await response.json(), reply.json), 'late report');
+  await page.locator('#analyze:enabled').waitFor();
+  await checkCleared(page);
+}
+
 async function exercise(page) {
   const consoleMessages = [];
   const imports = [];
@@ -79,12 +109,7 @@ async function exercise(page) {
   inspect(results, 'rendered result');
   await browserState(page, false);
   await page.locator('#clear').click();
-  check(await page.locator('#download').isDisabled(), 'cleared report');
-  check(await page.locator('#summary').textContent() === '', 'cleared summary');
-  check(await page.locator('#report > *, #tally > *').count() === 0, 'cleared rows and tally');
-  check(await page.locator('#report-empty').isVisible(), 'empty report prompt');
-  check(await page.locator('#filters').isHidden(), 'cleared filters');
-  await browserState(page, true);
+  await checkCleared(page);
 
   stage = 'checking rejected import';
   const error = await page.evaluate(async marker => {
@@ -99,6 +124,10 @@ async function exercise(page) {
   check(imports.length === 2 && JSON.parse(imports[1]).body.client === marker, 'rejected input reached route');
   inspect(error, 'error');
   await browserState(page, true);
+  await interruptImport(page, input, { status: 200, json: report });
+  await interruptImport(page, input, { status: 400, body: error.text });
+  check(imports.length === 4 && imports.slice(2).every(raw => JSON.parse(raw).body === input),
+    'interrupted input');
   inspect(consoleMessages, 'browser console');
   inspect(otherRequests, 'other requests or headers');
 }
