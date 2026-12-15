@@ -43,20 +43,63 @@ class CliContract(unittest.TestCase):
             with self.subTest(change=list(change)), self.assertRaises(cli.LedgerError):
                 self.check(dict(self.saved, **change))
 
-    def test_network_checks_recompute_status_and_summary(self):
+    def network_report(self, command="discover"):
         report = json.loads(self.saved["stdout"])
-        report.update(command="discover", target="http://127.0.0.1:1234/tx")
-        finding = report["findings"][0]
-        finding.update(id="discovery-exchange", outcome="inconclusive")
-        report["findings"] = [finding]
-        report["summary"].update(inconclusive=1, passed=0)
-        def check(status):
-            capture = dict(self.saved, exit=status, stdout=json.dumps(report))
-            cli.network(capture, "0.8.0", "discover", report["target"], status)
-        check(2)
+        report.update(command=command, target="http://127.0.0.1:1234/tx", scope=(
+            "Selected checks only, each scoped by its detail. Passing them is not GNAP conformance "
+            "or certification, and a failure is a deviation from the stated expectation, "
+            "which its reference qualifies."
+        ))
+        results = {
+            "discover": {"inconclusive": ["discovery-exchange"]},
+            "probe": {"failed": ["malformed-request-gnap-error-only", "malformed-request-http-4xx",
+                                 "error-response-json", "error-response-no-store"],
+                      "skipped": ["known-error-code", "authenticated-flow"]},
+            "lifecycle": {"inconclusive": ["key-rotation", "grant-request"],
+                          "skipped": ["token-issued", "resource-access", "token-rotation",
+                                      "resource-access-before-revocation", "token-revocation",
+                                      "revoked-token-refused"]},
+        }[command]
+        if command == "lifecycle":
+            report["profile"] = {"proof": "httpsig", "alg": "ES256", "access": 1,
+                                 "resource": True, "rotate_key": True, "wait": 0}
+        report["findings"] = [
+            {"id": name, "outcome": outcome, "reference": "fixture", "detail": "fixture"}
+            for outcome, names in results.items() for name in names
+        ]
+        report["summary"] = {key: len(results.get(key, [])) for key in cli.OUTCOMES}
+        return report
+
+    def network(self, report, status=2):
+        capture = dict(self.saved, exit=status, stdout=json.dumps(report))
+        cli.network(capture, "0.8.0", report["command"], report["target"], status)
+
+    def test_network_checks_recompute_status_and_summary(self):
+        report = self.network_report()
+        self.network(report)
         with self.assertRaisesRegex(cli.LedgerError, "inconsistent status"):
-            check(0)
+            self.network(report, 0)
         for value in (True, 0):
             report["summary"]["inconclusive"] = value
             with self.assertRaisesRegex(cli.LedgerError, "contradictory"):
-                check(2)
+                self.network(report)
+
+    def test_network_header_and_profile(self):
+        for change in ({"started": -1}, {"started": True}, {"started": 2**64},
+                       {"scope": cli.profiles.SCOPE}, {"profile": None}):
+            with self.subTest(change=change), self.assertRaises(cli.LedgerError):
+                self.network(dict(self.network_report(), **change))
+        for field in ("started", "scope", "profile"):
+            report = self.network_report("lifecycle")
+            del report[field]
+            with self.subTest(field=field), self.assertRaises(cli.LedgerError):
+                self.network(report)
+
+    def test_consistent_counts_cannot_hide_missing_scenario_steps(self):
+        for command, status in [("probe", 1), ("lifecycle", 2)]:
+            report = self.network_report(command)
+            self.network(report, status)
+            removed = report["findings"].pop()
+            report["summary"][removed["outcome"]] -= 1
+            with self.subTest(command=command), self.assertRaisesRegex(cli.LedgerError, "observations"):
+                self.network(report, status)

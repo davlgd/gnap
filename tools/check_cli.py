@@ -23,6 +23,34 @@ TIMEOUT = 90
 OUTCOMES = ("passed", "failed", "inconclusive", "skipped", "not_applicable")
 
 
+NETWORK_SCOPE = (
+    "Selected checks only, each scoped by its detail. Passing them is not GNAP conformance "
+    "or certification, and a failure is a deviation from the stated expectation, "
+    "which its reference qualifies."
+)
+EXPECTED = {
+    "discover": {"discovery-exchange": "inconclusive"},
+    "probe": {
+        "malformed-request-gnap-error-only": "failed",
+        "malformed-request-http-4xx": "failed",
+        "error-response-json": "failed",
+        "known-error-code": "skipped",
+        "error-response-no-store": "failed",
+        "authenticated-flow": "skipped",
+    },
+    "lifecycle": {
+        "key-rotation": "inconclusive",
+        "grant-request": "inconclusive",
+        "token-issued": "skipped",
+        "resource-access": "skipped",
+        "token-rotation": "skipped",
+        "resource-access-before-revocation": "skipped",
+        "token-revocation": "skipped",
+        "revoked-token-refused": "skipped",
+    },
+}
+
+
 def parse(raw):
     try:
         return json.loads(raw, object_pairs_hook=profiles.unique)
@@ -46,10 +74,16 @@ def execute(binary, cwd, *args):
 
 
 def network(capture, version, command, target, status):
-    require(capture["exit"] == status and capture["stderr"] == "", f"{command}: exit or stderr")
+    require(type(capture["exit"]) is int and capture["exit"] == status and capture["stderr"] == "", f"{command}: exit or stderr")
     report = parse(capture["stdout"])
     header = {"command": command, "schema": "gnap-conformance/1", "target": target,
-              "version": version, "tool": "gnap-conformance"}
+              "version": version, "tool": "gnap-conformance", "scope": NETWORK_SCOPE}
+    required = set(header) | {"started", "findings", "summary"}
+    if command == "lifecycle":
+        required.add("profile")
+    fields(report, required, command)
+    require(type(report["started"]) is int and 0 <= report["started"] < 2**64,
+            f"{command}: invalid start time")
     require(isinstance(report, dict) and all(report.get(k) == v for k, v in header.items()),
             f"{command}: unexpected header")
     rows = report.get("findings")
@@ -67,7 +101,14 @@ def network(capture, version, command, target, status):
             f"{command}: contradictory summary")
     expected = 1 if counts["failed"] else 2 if counts["inconclusive"] or not counts["passed"] else 0
     require(status == expected, f"{command}: inconsistent status")
-    return outcomes, report.get("profile")
+    require(outcomes == EXPECTED[command], f"{command}: inconsistent observations")
+    if command == "lifecycle":
+        profile = report["profile"]
+        require(profile == {"proof": "httpsig", "alg": "ES256", "access": 1,
+                            "resource": True, "rotate_key": True, "wait": 0}
+                and type(profile["access"]) is int and type(profile["wait"]) is int
+                and profile["resource"] is True and profile["rotate_key"] is True,
+                "Unexpected lifecycle plan")
 
 
 class SyntheticPeer(BaseHTTPRequestHandler):
@@ -103,18 +144,10 @@ def exercise(binary, cwd, version):
         sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}/tx"
         args = [url, "--allow-loopback-http", "--json"]
-        results, _ = network(run("discover", *args), version, "discover", url, 2)
-        require(results == {"discovery-exchange": "inconclusive"}, "Expected unavailable discovery")
+        network(run("discover", *args), version, "discover", url, 2)
         attempt = run("lifecycle", *args, "--wait", "0", "--access", MARKER,
                       "--rotate-key", "--resource", url + "/" + MARKER)
-        results, profile = network(attempt, version, "lifecycle", url, 2)
-        require(results.get("grant-request") == "inconclusive"
-                and results.get("token-issued") == "skipped", "Unexpected grant result")
-        require(profile == {"proof": "httpsig", "alg": "ES256", "access": 1,
-                            "resource": True, "rotate_key": True, "wait": 0}
-                and type(profile["access"]) is int and type(profile["wait"]) is int
-                and profile["resource"] is True and profile["rotate_key"] is True,
-                "Unexpected lifecycle plan")
+        network(attempt, version, "lifecycle", url, 2)
 
     with HTTPServer(("127.0.0.1", 0), SyntheticPeer) as peer:
         peer.observed = []
@@ -127,8 +160,7 @@ def exercise(binary, cwd, version):
             peer.shutdown()
             thread.join()
         require(peer.observed == [("/tx", b"{")], "Expected one fixed probe")
-        outcomes, _ = network(result, version, "probe", url, 1)
-        require(outcomes.get("malformed-request-gnap-error-only") == "failed", "Expected failed check")
+        network(result, version, "probe", url, 1)
     return first
 
 
