@@ -723,6 +723,12 @@ fn resource_node_count_item_count_and_serialized_input_budgets_are_bad_requests(
     }
 }
 
+fn omits_token_formats(document: &Value) -> bool {
+    document
+        .as_object()
+        .is_some_and(|fields| !fields.contains_key("token_formats_supported"))
+}
+
 #[test]
 fn registration_does_not_change_the_advertised_token_formats() {
     let fixture = Fixture::new();
@@ -740,9 +746,17 @@ fn registration_does_not_change_the_advertised_token_formats() {
             enabled
         );
         assert!(
-            document.get("token_formats_supported").is_none(),
+            omits_token_formats(&document),
             "registration enabled={enabled}"
         );
+        for formats in [json!([]), json!(["example"]), Value::Null] {
+            let mut changed = document.clone();
+            changed["token_formats_supported"] = formats;
+            assert!(
+                !omits_token_formats(&changed),
+                "registration enabled={enabled}, {changed}"
+            );
+        }
     }
     let fragment = format!("{INTROSPECT}#fragment");
     assert!(

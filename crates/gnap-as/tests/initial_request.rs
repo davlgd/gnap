@@ -241,6 +241,12 @@ fn only_the_presented_key_and_method_approve_the_request() {
     );
 }
 
+fn only_error_and_continuation(document: &Value) -> bool {
+    document.as_object().is_some_and(|members| {
+        members.len() == 2 && members.contains_key("error") && members.contains_key("continue")
+    })
+}
+
 #[test]
 fn a_pending_error_replaces_only_the_continuation() {
     let signer = Ed25519Signer::generate("registered").unwrap();
@@ -260,16 +266,20 @@ fn a_pending_error_replaces_only_the_continuation() {
     assert_eq!(response.status, 400);
     let wire: Value = from_slice(&response.body).unwrap();
     assert_eq!(wire["error"]["code"], "invalid_flag");
-    let keys = wire
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(
-        keys,
-        std::collections::BTreeSet::from(["continue", "error"])
-    );
+    assert!(only_error_and_continuation(&wire));
+    for (field, value) in [
+        ("subject", json!({"sub_ids":[]})),
+        ("access_token", json!({"value":"example","access":["read"]})),
+        (
+            "interact",
+            json!({"redirect":"https://as.example/interaction"}),
+        ),
+        ("instance_id", json!("example")),
+    ] {
+        let mut changed = wire.clone();
+        changed[field] = value;
+        assert!(!only_error_and_continuation(&changed), "{field}");
+    }
     let next = from_slice::<gnap_types::GrantResponse>(&response.body)
         .unwrap()
         .r#continue
