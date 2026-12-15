@@ -31,6 +31,14 @@ Use the [facade](../crates/gnap/README.md) or the corresponding component crate 
 
 Run `python3 -B tools/check_contracts.py` for the [downstream examples](architecture.md#external-adapters). The wire cases compare JSON values independently of the parser and exercise malformed and duplicate members separately. They don't promise preservation of whitespace, object order or the input spelling of equivalent forms.
 
+### Upgrade a registry enum
+
+All nine generated enums support exhaustive matches. Adding `#[non_exhaustive]` to an existing enum would itself break those matches by requiring a wildcard. The proposal for 0.10 and 0.11 keeps the current API. It reserves promotion to a named variant for a breaking release.
+
+Run `python3 -B tools/check_registry_upgrade.py`. The [consumer](../compatibility/registry.rs) matches each enum. In a temporary copy, the generator adds `example-future` to the access token flags. Rust then reports a missing match arm for `AccessTokenFlag::ExampleFuture`. The stored JSON string still round-trips, but its value no longer matches `Unregistered(_)`.
+
+When upgrading, add a match arm for the promoted value. If your application groups names by policy, compare `flag.as_str()` and keep a fallback for other names. The [example reader](../tools/check_registry_upgrade.py) shows how the same JSON can change categories.
+
 ## Decisions
 
 See [optional mechanisms](optional-profiles.md) for the consumers, trust conditions and activation criteria of options such as JWT access tokens and mTLS. The application smoke tests check what the lab actually advertises.
