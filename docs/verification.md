@@ -150,7 +150,7 @@ The client restarts a full receipt wait when attaching a new clock. It must pres
 
 ### Local workloads
 
-Run `python3 -B tools/measure.py` from a clean checkout and keep its JSON output outside the checkout. The [collector](../tools/measure.py) builds seven optimized test binaries in a fresh directory, checks the exact test and observations, and records the revision and environment. Each invocation starts a fresh process. Warm-up exercises the host and filesystem caches. Each fixture prepares the initial input before timing. The RS read and derivation fixtures generate a fresh 2,048-bit RSA key per process before starting the timer. The timed handlers include resolver and policy calls. The RS read builds its authorizer and performs scripted discovery and introspection within the interval.
+Run `python3 -B tools/measure.py` from a clean checkout and keep its JSON output outside the checkout. The [collector](../tools/measure.py) builds seven optimized test binaries in a fresh directory, checks the exact test and observations, and records the revision and environment. Each invocation starts a fresh process. Warm-up exercises the host and filesystem caches. Each fixture prepares the initial input before timing. The RS read, opaque introspection and derivation fixtures generate a fresh 2,048-bit RSA key per process before timing those operations. Each Biscuit process generates a fresh root key. The timed handlers include resolver and policy calls. The RS read builds its authorizer and performs scripted discovery and introspection within the interval.
 
 Keep the default run free of latency thresholds. To exercise a local cutoff, pass `--biscuit-p95-us 1` for a deliberately small one-microsecond threshold. The collector records each Biscuit batch above that p95 limit as failed, preserves its distribution and exits unsuccessfully. This option leaves the Datalog budget unchanged.
 
@@ -170,6 +170,8 @@ The [local report](measurements/01302b7.json) for [01302b7](https://github.com/d
 | Biscuit authorization | 1,966 | 91.0 | 115.8 | 127.7 | 127.8 |
 | Biscuit repeat | 1,966 | 88.4 | 97.1 | 200.9 | 215.3 |
 | Biscuit with two workers | 1,966 | 92.9 | 108.3 | 124.3 | 134.5 |
+
+The first serial batch still shows start-up drift after three warm-ups. The first eight PS256 samples fall from 79.4 to 58.0 microseconds. The first sample sets p95, well above the 52.3 microsecond median. Inspect the sample order before interpreting upper percentiles as steady-state latency.
 
 The [previous run](measurements/f30b29c.json) followed Cargo's artifact order and listed `CARGO_TARGET_DIR` even though the collector replaced its value. Keep those observations separate from the table.
 
