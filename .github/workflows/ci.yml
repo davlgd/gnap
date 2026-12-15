@@ -181,6 +181,10 @@ jobs:
       - name: Build
         # Verify the minimum version against the committed dependency graph.
         run: cargo +1.95.0 build --workspace --locked
+      - name: Compare all-feature declarations with the reviewed SDK inventory
+        run: python3 -B tools/public_api.py
+      - name: Compile fresh consumers across the facade feature combinations
+        run: python3 -B tools/check_consumers.py
 
   ecosystem:
     name: Real application consumers
