@@ -186,15 +186,15 @@ python3 -B tools/operational_review.py > "$REPORT"
 python3 -B tools/operational_review.py --verify "$REPORT"
 ```
 
-Both commands require every file in the recorded Git revision to be present as a regular file with its committed contents, including documentation. The first command checks those bytes again while copying them into a fresh directory. It uses the installed Playwright driver and Chromium as host dependencies. Keep the checkout and those dependencies unchanged during the run.
+Both commands require every file in the recorded Git revision to be present as a regular file with its committed contents, including documentation. The first command checks those bytes again while copying them into a fresh directory. It checks the installed and copied Playwright driver versions against the tracked package manifest. The browser and its installation remain host dependencies. Keep the checkout and those dependencies unchanged during the run.
 
-The collector requires twelve named observations. It runs one Rust test at a time with a single test thread so that slow successes retain the expected output format. Each selection allows 15 minutes for compilation and five minutes for the test command. The collector shares a one-hour budget across those commands. The second checks the revision, complete inventory and exact test output in a trusted local report. It cannot authenticate the file. Repeat the run to establish a new observation.
+The collector requires twelve named observations. It runs one Rust test at a time with a single test thread so that slow successes retain the expected output format. Each selection allows 15 minutes for compilation and five minutes for the test command. The collector shares a one-hour budget across those commands. The second checks the revision, complete inventory and exact test output in a trusted local report. The OS, architecture, Python, Node.js, rustc and Cargo versions recorded by the collector must match the verifying environment. It cannot authenticate the file. Repeat the run to establish a new observation.
 
 | Boundary | Required observations |
 | --- | --- |
 | AS and client | A single approval or cancellation, an independent grant after expired-code cleanup, a new session after lost acknowledgement and each method at the receipt deadline |
 | RS and delegation | Policy refusal before acceptance, registration retry without duplicate sets, one cleanup attempt despite downstream failure |
-| CLI and workbench | Interruption stops ordinary operations but allows cleanup. A rejected import keeps its synthetic marker out of the response. |
+| CLI and workbench | After interruption, check one successful grant DELETE if a grant was created and no further request if interrupted at OPTIONS. A rejected import keeps its synthetic marker out of the response. |
 | Browser | Redirect and Secondary Device journeys exercise approval and denial in Chromium. |
 | Biscuit | Interrupt the AS, observe unavailable service, restart it, refuse old access and obtain new access in a fresh session. |
 
