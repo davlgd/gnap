@@ -202,7 +202,11 @@ def main(argv=None):
                 for case in CASES}
         for label, workers in [("repeat", 1), ("parallel", 2)]:
             runs[label] = batch("file_profile", binaries["file_profile"], workers, limit)
-    if checkout() != sha:
+    try:
+        unchanged = peer_checkout() == sha
+    except EvidenceError:
+        unchanged = False
+    if not unchanged:
         raise ValueError("sources changed during the run")
     report["runs"] = runs
     report["ok"] = not any(run["failures"] for run in runs.values())

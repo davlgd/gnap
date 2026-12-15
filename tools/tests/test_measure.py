@@ -172,21 +172,30 @@ class MeasurementTests(unittest.TestCase):
                 raise failure
             return "version"
 
+        lock = Lock()
+        warmups = 0
+
         def observe(case, _):
+            nonlocal warmups
+            with lock:
+                warm = warmups > 0
+                warmups -= int(warm)
             if case == "verify_request":
-                return {"proof": {"ns": 5000, "bytes": 600}}
-            return {"biscuit": {"ns": 2000, "bytes": 1966, "decoded_bytes": 1080}}
+                return {"proof": {"ns": 9000 if warm else 5000, "bytes": 600}}
+            return {"biscuit": {"ns": 9000 if warm else 2000, "bytes": 1966, "decoded_bytes": 1080}}
 
         cases = {name: measure.CASES[name] for name in ("verify_request", "file_profile")}
         batches = []
         batch = measure.batch
 
         def record(*args):
+            nonlocal warmups
+            warmups = measure.WARMUP * args[2]
             batches.append((args[0], args[2]))
             return batch(*args)
 
         out = io.StringIO()
-        with (patch.object(measure, "checkout", side_effect=revisions),
+        with (patch.object(measure, "peer_checkout", side_effect=revisions),
               patch.object(measure, "CASES", cases),
               patch.object(measure, "batch", side_effect=record),
               patch.object(measure, "command", side_effect=command) as commands,
@@ -216,6 +225,12 @@ class MeasurementTests(unittest.TestCase):
             proof = report["runs"]["verify_request"]
             self.assertEqual(proof["failures"], [])
             self.assertEqual(proof["latency_ns"]["proof"]["p95"], 5000)
+            for name, run in report["runs"].items():
+                key = "proof" if name == "verify_request" else "biscuit"
+                self.assertEqual(len(run["warmup"]), measure.WARMUP * run["workers"])
+                self.assertTrue(all(row[key]["ns"] == 9000 for row in run["warmup"]))
+                self.assertEqual(run["latency_ns"][key]["count"], measure.SAMPLES * run["workers"])
+                self.assertEqual(run["latency_ns"][key]["max"], 5000 if key == "proof" else 2000)
             for name in ("file_profile", "repeat", "parallel"):
                 run = report["runs"][name]
                 self.assertEqual(run["failures"], ["p95 exceeds limit"] if expected else [])
@@ -223,6 +238,8 @@ class MeasurementTests(unittest.TestCase):
                 self.assertEqual(len(run["samples"]), measure.SAMPLES * run["workers"])
         with self.assertRaisesRegex(ValueError, "sources changed"):
             self.collect([], ["first", "second"])
+        with self.assertRaisesRegex(ValueError, "sources changed during the run"):
+            self.collect([], ["first", measure.EvidenceError("dirty")])
         errors = io.StringIO()
         with redirect_stderr(errors), self.assertRaises(SystemExit) as invalid:
             self.collect(["--biscuit-p95-us", "0"])
