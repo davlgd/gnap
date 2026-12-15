@@ -24,7 +24,7 @@ Run `mise run lint:commits` while the release commit is ahead of `origin/main` a
 
 Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
-For 0.10 and 0.11, use the [proposed compatibility policy](compatibility.md). Record the cumulative results on the [0.10 review](https://github.com/davlgd/gnap/issues/224) or the [0.11 review](https://github.com/davlgd/gnap/issues/236). Carry forward the evidence below and report changes in scope.
+For 0.10 and 0.11, use the [proposed compatibility policy](compatibility.md). Record the cumulative results on the [0.10 review](https://github.com/davlgd/gnap/issues/224) or the [0.11 review](https://github.com/davlgd/gnap/issues/236). Repeat the checks below on the integrated revision of each release and report any change in scope. Earlier results apply only to their recorded revisions.
 
 ### Evidence for the 0.9.0 decision
 

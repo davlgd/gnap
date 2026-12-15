@@ -23,7 +23,7 @@ Within a 0.x minor, expect patch updates to preserve the following contracts. Th
 
 Use the direct crate or its re-export at the same resolved version. The four shared modules stay available without role features. Each role module requires its feature, including when Cargo combines features from several dependents. A transitive crate can still appear in the build.
 
-Keep public paths, constructors, fields, exhaustive variants, trait implementations, bounds and associated types usable by existing callers. Treat a dependency type in a public signature as part of that signature. For example, changing the major version of an exposed `serde_json::Value` can force callers to convert their data. Preserve `Send` and `Sync` on owned grant requests and responses.
+Keep public paths, constructors, fields, exhaustive variants, trait implementations, bounds and associated types usable by existing callers. Treat a dependency type in a public signature as part of that signature. For example, changing the major version of an exposed `serde_json::Value` can force callers to convert their data. Preserve [`Send` and `Sync` on owned grant requests and responses](../crates/gnap-types/tests/compatibility.rs).
 
 Match errors by typed variant or protocol code. Keep a fallback for non-exhaustive types. Human diagnostics, debug formatting, example configuration and internal test fixtures can change. Use the documented JSON representation for interchange. Field order, whitespace and in-memory layout carry no compatibility promise.
 
