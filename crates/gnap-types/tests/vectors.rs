@@ -177,3 +177,23 @@ fn extension_arrays_include_the_request_object_in_the_decoder_depth() {
         }
     }
 }
+
+#[test]
+fn duplicate_extension_handling_depends_on_the_message() {
+    use gnap_types::message::AsDiscovery;
+
+    // Decode raw JSON directly so an intermediate Value cannot collapse duplicates.
+    let grant = r#"{"client":"c","x":1,"x":2}"#;
+    let request = serde_json::from_str::<GrantRequest>(grant).unwrap();
+    assert_eq!(request.extra["x"], 2);
+
+    let single = r#"{"grant_request_endpoint":"https://as.example/gnap","x":1}"#;
+    let discovery = serde_json::from_str::<AsDiscovery>(single).unwrap();
+    assert_eq!(discovery.extra["x"], 1);
+    let duplicate = r#"{"grant_request_endpoint":"https://as.example/gnap","x":1,"x":2}"#;
+    let error = serde_json::from_str::<AsDiscovery>(duplicate).unwrap_err();
+    assert!(
+        error.to_string().contains("duplicate discovery field"),
+        "{error}"
+    );
+}
