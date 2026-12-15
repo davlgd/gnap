@@ -72,13 +72,27 @@ class Installation(unittest.TestCase):
         packages = [self.package("gnap"), self.package("gnap-types")]
         self.assertEqual(self.resolve(packages), packages)
         for change in ({"source": None}, {"source": "git+https://example.org"},
-                       {"version": "0.8.0"}, {"manifest_path": "/vendor/gnap-types-0.9.0/Cargo.toml"}):
+                       {"version": "0.8.0"}):
             with self.assertRaisesRegex(ValueError, "crates.io|resolution"):
                 self.resolve([packages[0], packages[1] | change])
         with self.assertRaisesRegex(ValueError, "unexpected SDK resolution"):
             self.resolve(packages[:1])
         with self.assertRaisesRegex(ValueError, "duplicate SDK resolution"):
             self.resolve(packages + packages[:1])
+
+    def test_published_source_layout_checks_each_component(self):
+        facade = self.package("gnap")
+        types = self.package("gnap-types")
+        for index in ("index.crates.io-abc", "github.com-abc"):
+            path = f"/registry/src/{index}/gnap-types-0.9.0/Cargo.toml"
+            rows = [facade, types | {"manifest_path": path}]
+            self.assertEqual(self.resolve(rows), rows)
+        for directory in ("/registry/src/index.crates.io-abc/other-0.9.0",
+                          "/registry/src/vendor/gnap-types-0.9.0",
+                          "/registry/vendor/index.crates.io-abc/gnap-types-0.9.0",
+                          "/cache/src/index.crates.io-abc/gnap-types-0.9.0"):
+            with self.subTest(directory=directory), self.assertRaisesRegex(ValueError, "crates.io source"):
+                self.resolve([facade, types | {"manifest_path": f"{directory}/Cargo.toml"}])
 
     def test_workspace_sources_must_be_unique_and_local(self):
         packages = [dict(self.package(name), source=None,
