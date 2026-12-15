@@ -3,6 +3,8 @@
 import copy
 from contextlib import redirect_stderr
 import io
+import json
+import tempfile
 import subprocess
 from unittest.mock import patch
 from pathlib import Path
@@ -13,10 +15,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import operational_review as review
 
 
+LAB = "--manifest-path apps/delegation-demo/Cargo.toml --bin gnap-delegation-demo"
+# An independent inventory. A selection change must also update the expected test.
+EXPECTED = {
+    "approval": ("-p gnap-as --test concurrent_management",
+                 "approval_and_cancellation_consume_the_same_revision"),
+    "cleanup": ("-p gnap-as --test user_codes",
+                "removing_an_expired_interaction_leaves_the_later_session_usable"),
+    "recovery": ("-p gnap-as --test storage_failures",
+                 "lost_commit_acknowledgement_cannot_reissue_an_approved_grant"),
+    "receipt": ("-p gnap-client --lib",
+                "session::tests::receipt::each_method_can_use_the_offer_at_and_after_the_receipt_deadline"),
+    "resource": ("-p gnap-rs --test authorize",
+                 "policy_refusal_preserves_the_nonce_and_a_later_replay_is_refused"),
+    "interrupt": ("-p gnap-conformance --test scenario",
+                  "an_interrupt_stops_the_scenario_before_its_next_step"),
+    "registration": (LAB, "registration_tests::bootstrap_retries_lost_commit_without_duplicate_sets_or_reused_signatures"),
+    "downstream": (LAB, "derivation_tests::failed_downstream_still_deletes_once_and_lost_cleanup_is_not_success"),
+    "identity": (LAB + " --features browser-tests", "identity::tests::browser::identity_redirect"),
+    "secondary": (LAB + " --features browser-tests", "identity::tests::browser::secondary_device_push"),
+    "workbench": ("--manifest-path apps/conformance-web/Cargo.toml --lib",
+                  "tests::http_bad_envelope_does_not_echo_secret"),
+    "outage": ("--manifest-path apps/biscuit-files/Cargo.toml --test processes",
+               "three_process_flow_and_authority_outage_fail_closed"),
+}
+
 class OperationalReviewTests(unittest.TestCase):
     def setUp(self):
         observations = {}
-        for label, (_, name) in review.CHECKS.items():
+        for label, (_, name) in EXPECTED.items():
             output = (f"running 1 test\ntest {name} ... ok\n\n"
                       "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.02s")
             observations[label] = {"exit": 0, "stdout": output}
@@ -42,26 +69,71 @@ class OperationalReviewTests(unittest.TestCase):
             review.verify(self.report, "local")
 
     def test_inventory(self):
-        self.assertEqual(set(review.CHECKS), {
-            "approval", "cleanup", "recovery", "receipt", "resource", "interrupt",
-            "registration", "downstream", "identity", "secondary", "workbench", "outage",
-        })
+        self.assertEqual(review.CHECKS, EXPECTED)
 
     def test_collection_retains_local_diagnostics_and_cleans_the_directory(self):
         for result in (subprocess.CompletedProcess([], 101, "failed assertion"),
                        subprocess.TimeoutExpired("cargo", 600, output=b"failed assertion")):
             errors = io.StringIO()
             with patch.object(review, "run_process", side_effect=[result]) as run, redirect_stderr(errors):
-                with self.assertRaises((ValueError, subprocess.TimeoutExpired)):
+                with self.assertRaisesRegex(ValueError, "approval: build"):
                     review.collect("local")
             self.assertIn("failed assertion", errors.getvalue())
             env = run.call_args.kwargs["env"]
             self.assertEqual(env["CARGO_TARGET_DIR"], env["TMPDIR"])
             self.assertFalse(Path(env["TMPDIR"]).exists())
 
-    def test_verification_does_not_repeat_input_diagnostics(self):
-        self.report["observations"]["cleanup"]["stdout"] = "private diagnostic"
+    def verify_file(self, contents, expected, revisions=("local", "local")):
         errors = io.StringIO()
-        with redirect_stderr(errors), self.assertRaises(ValueError):
-            review.verify(self.report, "local")
-        self.assertEqual(errors.getvalue(), "")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            path.write_text(contents, encoding="utf-8")
+            with patch.object(review, "checkout", side_effect=revisions), redirect_stderr(errors):
+                self.assertEqual(review.main(["--verify", str(path)]), expected)
+        self.assertNotIn("private marker", errors.getvalue())
+        self.assertNotIn("Traceback", errors.getvalue())
+        return errors.getvalue()
+
+    def test_verifier_handles_malformed_files_without_echoing_input(self):
+        for wire in ('{"nested":{"private marker":1,"private marker":2}}', "[" * 10000, "{"):
+            self.assertIn("cannot read operational report", self.verify_file(wire, 1))
+        for value in ("private marker", {"stdout": ["private marker"]}):
+            self.report["observations"]["cleanup"] = value
+            self.assertIn("invalid output for cleanup", self.verify_file(json.dumps(self.report), 1))
+
+    def test_verifier_checks_revision_and_names_the_failed_observation(self):
+        wire = json.dumps(self.report)
+        self.assertIn("not authenticated or replayed", self.verify_file(wire, 0))
+        self.assertIn("sources changed", self.verify_file(wire, 1, ("local", "changed")))
+        self.report["observations"]["recovery"]["stdout"] = "private marker"
+        self.assertIn("recovery: Unexpected", self.verify_file(json.dumps(self.report), 1))
+
+    def test_signal_is_deferred_until_directory_removal(self):
+        signals = type(review.exits)()
+        removed = []
+
+        class InterruptedDirectory(tempfile.TemporaryDirectory):
+            def cleanup(self):
+                signals.stop(15, None)
+                super().cleanup()
+                removed.append(not Path(self.name).exists())
+
+        with patch.object(review, "exits", signals), patch.object(review.tempfile, "TemporaryDirectory", InterruptedDirectory):
+            with patch.object(review, "CHECKS", {}), self.assertRaises(SystemExit) as raised:
+                review.collect("local")
+        self.assertEqual(raised.exception.code, 143)
+        self.assertEqual(removed, [True])
+
+    def test_cold_build_and_test_have_separate_budgets(self):
+        built = subprocess.CompletedProcess([], 0, "")
+        with patch.object(review, "run_process", side_effect=[built, subprocess.TimeoutExpired("cargo", 1)]) as run:
+            with self.assertRaisesRegex(ValueError, "approval: test timeout"):
+                review.collect("local")
+        build, execute = run.call_args_list
+        self.assertIn("--no-run", build.args[0])
+        self.assertEqual(build.kwargs["timeout"], review.BUILD_SECONDS)
+        self.assertIn("--exact", execute.args[0])
+        self.assertEqual(execute.kwargs["timeout"], review.TEST_SECONDS)
+        with patch.object(review, "monotonic", side_effect=[0, review.REVIEW_SECONDS]):
+            with self.assertRaisesRegex(ValueError, "review deadline"):
+                review.collect("local")
