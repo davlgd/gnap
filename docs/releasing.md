@@ -54,7 +54,7 @@ An unchanged index can hide a change to an associated constant or to the type be
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
-For the historical comparison on macOS arm64, we matched the checksums of the 72 downloaded archives to Cargo's crates.io resolutions and their source revisions to the six release tags. Only the workspace check compares the feature declarations and compiler floors with the inventory.
+On macOS arm64, we matched 72 archive checksums to Cargo's crates.io resolutions and their source revisions to six release tags. Only the workspace check compares features and compiler floors with the inventory.
 
 The published check pins the direct SDK dependencies to the selected release. The workspace check uses paths to the local crates. Both resolve transitive dependencies afresh in temporary consumer projects. Each `--locked` import check uses that consumer's new lockfile. Upstream changes can affect this result even on the same SDK commit.
 
