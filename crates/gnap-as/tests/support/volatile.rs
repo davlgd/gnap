@@ -74,7 +74,8 @@ fn volatile_store_contract() {
 }
 
 fn exercise<S: GrantStore + Default>() {
-    let now = gnap_types::unix_now();
+    // App adapters re-read wall time. Leave slack for a small clock adjustment.
+    let now = gnap_types::unix_now().saturating_sub(60);
     let store = S::default();
     let first = store.create(session("first", "old", now)).unwrap();
     let other = store.create(session("second", "sibling", now)).unwrap();

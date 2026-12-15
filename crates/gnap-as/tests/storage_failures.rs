@@ -350,3 +350,88 @@ fn lost_commit_acknowledgement_cannot_reissue_an_approved_grant() {
     }
     assert_eq!(read(id).revision, committed.revision);
 }
+
+#[test]
+fn lost_completion_and_delete_acknowledgements_leave_the_decisions_committed() {
+    use gnap_as::InteractionError;
+    let server = server(Consent);
+    let store = server.storage();
+    let body = serde_json::json!({
+        "client":"first", "access_token":{"access":["read"]},
+        "interact":{"start":["redirect"], "finish":{
+            "method":"redirect", "uri":"https://client.example/cb","nonce":"client-nonce"
+        }}
+    });
+    let grant = HttpRequest::new("POST", "https://as.example/gnap")
+        .json_body(serde_json::to_vec(&body).unwrap());
+    let reply = server.handle(&sign_request(grant, &signer(), None, 1_000).unwrap(), 1_000);
+    assert_eq!(reply.status, 200);
+    let pending: GrantResponse = serde_json::from_slice(&reply.body).unwrap();
+    let credential = pending.r#continue.unwrap();
+    let selector = GrantSelector::Continuation(credential.access_token.value.as_str());
+    let original = store.lookup(selector).unwrap().unwrap();
+    let handle = original.aggregate.record.interact_handle.unwrap();
+    let current = || {
+        store
+            .lookup(GrantSelector::Id(original.id))
+            .unwrap()
+            .unwrap()
+    };
+    store.fault.set(Fault::LostAcknowledgement);
+    assert!(matches!(
+        server.complete_interaction(&handle, 1_001),
+        Err(InteractionError::Storage(StoreError::Unavailable))
+    ));
+    store.fault.set(Fault::None);
+    let completed = current();
+    assert_eq!(completed.revision, Revision(original.revision.0 + 1));
+    assert!(completed.aggregate.record.interaction_completed);
+    assert!(completed.aggregate.record.interact_ref.is_some());
+    assert!(completed.aggregate.tokens.is_empty());
+    assert!(
+        store
+            .lookup(GrantSelector::Interaction(&handle))
+            .unwrap()
+            .is_none()
+    );
+    assert!(matches!(
+        server.complete_interaction(&handle, 1_002),
+        Err(InteractionError::UnknownInteraction)
+    ));
+    assert_eq!(current().revision, completed.revision);
+    assert_eq!(
+        store.lookup(selector).unwrap().unwrap().revision,
+        completed.revision
+    );
+
+    let delete = |now| {
+        let request = HttpRequest::new("DELETE", &credential.uri);
+        server.handle(
+            &sign_request(
+                request,
+                &signer(),
+                Some(&credential.access_token.value),
+                now,
+            )
+            .unwrap(),
+            now,
+        )
+    };
+    store.fault.set(Fault::LostAcknowledgement);
+    let failed = delete(1_005);
+    assert_eq!(failed.status, 503);
+    assert!(failed.body.is_empty() && failed.has_no_store());
+    store.fault.set(Fault::None);
+    let deleted = current();
+    assert_eq!(deleted.revision, Revision(completed.revision.0 + 1));
+    assert!(deleted.aggregate.revoked);
+    assert!(deleted.aggregate.tokens.is_empty());
+    assert!(deleted.aggregate.record.interact_ref.is_none());
+    assert!(store.lookup(selector).unwrap().is_none());
+    let retry = delete(1_010);
+    assert_eq!(retry.status, 400);
+    let error: GrantResponse = serde_json::from_slice(&retry.body).unwrap();
+    assert_eq!(error.error.unwrap().code.as_str(), "invalid_continuation");
+    assert!(error.access_token.is_none() && error.r#continue.is_none());
+    assert_eq!(current().revision, deleted.revision);
+}
