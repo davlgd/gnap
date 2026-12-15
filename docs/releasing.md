@@ -42,7 +42,7 @@ Only `gnap` declares features. Its default and minimal configurations expose `co
 
 The [indexer](../tools/public_api.py) reads rustdoc HTML with all features enabled. Each line names a public path and a declaration, re-export, inherent method or implementation heading. Rustdoc inlines some private-module exports at the public path. The index merges identical headings and omits links, synthetic and blanket sections, associated types in implementations and the link from a method to its implementation.
 
-An unchanged index can hide a change to an associated constant or to the type behind a short name. The 131 checks compile imports. They don't call every method or check that disabled roles are absent. Review calls and wire behavior against the [support matrix](support-matrix.md).
+An unchanged index can hide a change to an associated constant or to the type behind a short name. It can also miss the loss of an auto trait such as `Send` or `Sync`, because rustdoc lists those implementations in the omitted synthetic section. The 131 checks compile imports. They don't call every method or check that disabled roles are absent. Review calls and wire behavior against the [support matrix](support-matrix.md).
 
 ### Changes since 0.3.0
 
@@ -54,7 +54,9 @@ An unchanged index can hide a change to an associated constant or to the type be
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
-For the historical comparison on macOS arm64, we matched the checksums of the 72 downloaded archives to Cargo's crates.io resolutions and their source revisions to the six release tags. The published check pins the direct dependencies to the selected release and resolves transitive dependencies afresh. Only the workspace check compares the feature declarations and compiler floors with the inventory.
+For the historical comparison on macOS arm64, we matched the checksums of the 72 downloaded archives to Cargo's crates.io resolutions and their source revisions to the six release tags. Only the workspace check compares the feature declarations and compiler floors with the inventory.
+
+The published check pins the direct SDK dependencies to the selected release. The workspace check uses paths to the local crates. Both resolve transitive dependencies afresh in temporary consumer projects. Each `--locked` import check uses that consumer's new lockfile. Upstream changes can affect this result even on the same SDK commit.
 
 ```bash
 python3 -B tools/check_consumers.py --published 0.3.0
