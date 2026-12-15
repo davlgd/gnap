@@ -441,7 +441,7 @@ fn lost_completion_and_delete_acknowledgements_leave_the_decisions_committed() {
 }
 
 #[test]
-fn lost_initial_reply_leaves_an_independent_grant_on_retry() {
+fn retrying_after_a_lost_create_acknowledgement_adds_an_independent_grant() {
     check_lost_create(Approve, false);
     check_lost_create(Consent, true);
 }
