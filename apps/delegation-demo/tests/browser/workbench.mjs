@@ -102,30 +102,43 @@ async function exercise(page) {
   const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
   inspect(exported, 'download');
   check(isDeepStrictEqual(report, exported), 'download contents');
+  stage = 'checking the rendered report';
   const results = await page.locator('#results').innerText();
   check(results.includes('Source: import'), 'rendered result');
   check(await page.locator('#report > *').count() === report.checks.length, 'rendered rows');
   check(await page.locator('#tally > *').count() > 0, 'rendered tally');
   inspect(results, 'rendered result');
   await browserState(page, false);
+  stage = 'clearing the rendered report';
   await page.locator('#clear').click();
   await checkCleared(page);
 
-  stage = 'checking rejected import';
-  const error = await page.evaluate(async marker => {
-    const response = await fetch('/api/analyze', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: 'grant_request', body: { client: marker } }),
-      signal: AbortSignal.timeout(10000),
-    });
-    return { status: response.status, text: await response.text(), headers: [...response.headers] };
-  }, marker);
-  check(error.status === 400 && error.text.includes('Invalid import envelope'), 'invalid envelope');
-  check(imports.length === 2 && JSON.parse(imports[1]).body.client === marker, 'rejected input reached route');
-  inspect(error, 'error');
-  await browserState(page, true);
+  stage = 'submitting malformed headers from the editor';
+  await page.locator('#body').fill(input);
+  await page.locator('#headers').fill('{}');
+  const [refusal] = await Promise.all([
+    page.waitForResponse(endpoint), page.locator('#analyze').click(),
+  ]);
+  const reason = await refusal.text();
+  check(refusal.status() === 400 && reason.includes('Invalid import envelope'), 'invalid envelope');
+  check(imports.length === 2 && JSON.parse(imports[1]).body === input &&
+    isDeepStrictEqual(JSON.parse(imports[1]).headers, {}), 'rejected input reached route');
+  inspect([reason, refusal.headers()], 'error');
+  stage = 'checking the displayed refusal';
+  await page.locator('#analyze:enabled').waitFor();
+  check((await page.locator('#summary').innerText()).includes('Import rejected (HTTP 400)'),
+    'visible refusal');
+  check(await page.locator('#download').isDisabled(), 'no download after refusal');
+  check(await page.locator('#report > *, #tally > *').count() === 0, 'no results after refusal');
+  check(await page.locator('#report-empty').isVisible() && await page.locator('#filters').isHidden(),
+    'empty report after refusal');
+  await browserState(page, false);
+  await page.locator('#clear').click();
+  await checkCleared(page);
+  check(await page.locator('#headers').inputValue() === '', 'cleared headers');
+
   await interruptImport(page, input, { status: 200, json: report });
-  await interruptImport(page, input, { status: 400, body: error.text });
+  await interruptImport(page, input, { status: 400, body: reason });
   check(imports.length === 4 && imports.slice(2).every(raw => JSON.parse(raw).body === input),
     'interrupted input');
   inspect(consoleMessages, 'browser console');
@@ -141,9 +154,12 @@ try {
   check(log.includes('GNAP diagnostics listening on port 18082;'), 'missing workbench log');
   inspect(log, 'process log');
   console.log('Workbench import, download, clear and refusal passed');
-} catch {
-  // Library exceptions can include the full request or browser state.
+} catch (error) {
+  // Avoid printing library messages, filesystem paths or page content.
+  const kinds = ['Error', 'TypeError', 'SyntaxError', 'TimeoutError', 'RangeError'];
+  const kind = kinds.includes(error?.name) ? error.name : 'Error';
   console.error('Workbench check failed during ' + stage);
+  console.error('Failure type: ' + (error?.code === 'ENOENT' ? 'ENOENT' : kind));
   process.exitCode = 1;
 } finally {
   await browser?.close();
