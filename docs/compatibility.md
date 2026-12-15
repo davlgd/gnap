@@ -27,7 +27,7 @@ Keep public paths, constructors, fields, exhaustive variants, trait implementati
 
 Match errors by typed variant or protocol code. Keep a fallback for non-exhaustive types. Human diagnostics, debug formatting, example configuration and internal test fixtures can change. Use the documented JSON representation for interchange. Field order, whitespace and in-memory layout carry no compatibility promise.
 
-For automation, preserve documented options, exit meanings, required JSON fields, finding IDs and their meaning within a report schema. Accept additional fields. Review new findings against your expected set before accepting a result. A renamed ID requires a new schema and a reader migration. A change to the default schema also needs a breaking release.
+For automation, preserve documented options, exit meanings, required JSON fields, finding IDs and their meaning within a report schema. Downstream readers should accept additional fields. Review new findings against your expected set before accepting a result. A renamed ID requires a new schema and a reader migration. A change to the default schema also needs a breaking release.
 
 ## Decide how to ship a change
 
@@ -38,7 +38,7 @@ For automation, preserve documented options, exit meanings, required JSON fields
 | Raise the SDK compiler floor from Rust 1.95 | Announce the change for a breaking release | Upgrade the compiler first or stay on the earlier series |
 | Add a variant to an exhaustive registry enum | Reserve the promotion for a breaking release | Update matches and compare stored values by wire name |
 | Require an extra bound on a transport error | Ship a separate opt-in adapter or wait for a breaking release | Update the error type before adopting the tighter bound |
-| Rename a CLI finding | Keep the old reader path or stage a breaking release | Support both schemas before switching producers |
+| Rename a CLI finding | Keep the existing schema and IDs by default, or make the new schema a breaking release | Support both schemas before switching producers |
 
 For a breaking release, use a new minor before 1.0 and a new major thereafter. Record the affected callers, old and new behavior, replacement and supported migration in the changelog. Rehearse the transition from the preceding published version. Older [upgrade fixtures](getting-started.md#rehearse-the-upgrade) cover selected examples only. Record corrections that change accepted input or outcomes even when all Rust signatures stay the same.
 
