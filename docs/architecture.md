@@ -74,6 +74,14 @@ Completion records the interaction. The AS still evaluates authorization on cont
 
 ### Store recovery
 
+A store receives a `GrantRecord` with a `Grant`. Call `record.grant.checkpoint()` to save the state machine and `Grant::from_checkpoint(&bytes)` to restore it. If either returns `None`, stop the operation and report storage failure. Never substitute a new grant.
+
+Treat the bytes as opaque. The reader accepts version 1 and rejects malformed records, unknown versions and deadlines beyond the sum of two 64-bit times. The bytes contain spent interaction references. Keep them out of logs. Limit their size before reading and protect them against disclosure, modification, rollback and substitution between grants.
+
+You own retention and migration. Before changing SDK versions, test your saved records against the new reader or migrate them with the original reader. Keep the same transaction for the rest of the record, tokens, indexes, identity and revision. Manage proof reservations separately. A checkpoint says nothing about support for the `durable` access token flag.
+
+Run `python3 -B tools/check_recovery.py` from the repository root. Expect `recovery: 3 passed`. This [downstream consumer](../compatibility/recovery.rs) compares restoration with uninterrupted operation and replay of the original transitions. It checks waits, completed start modes, spent references and terminal decisions. Replay needs every operation, its time and even refusals that change the grant. The storage interface doesn't supply that history.
+
 Run the [volatile store contract](../crates/gnap-as/tests/support/volatile.rs) with the SDK, both application test suites and the lab's `resource_servers` example tests. It exercises `MemoryStorage`, the lab's indexed adapter, the Biscuit adapter and the sequential example observer. Each uses the same in-memory store for publication. The shared case uses one live token per grant without continuation, which all four support.
 
 The test reads back the ID, revision and token through each applicable index. It checks stale writes and removals, retirement of aliases after replacement or removal, reuse of freed aliases by a new grant and the state of an independent grant. All tokens in this case remain within their lifetime, so the test doesn't exercise removal on expiry. A fresh instance loses all of this state. The concurrent schedules run against the shared publication implementation. They don't exercise parallel access to the sequential observer.
