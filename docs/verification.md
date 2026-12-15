@@ -196,7 +196,7 @@ The first command builds the selected tests in a fresh directory. It requires tw
 | Browser | Redirect and Secondary Device journeys exercise approval and denial in Chromium. |
 | Biscuit | Interrupt the AS, observe unavailable service, restart it, refuse old access and obtain new access in a fresh session. |
 
-Also run the full application suites, the workbench import and download, the [separated HTTPS example](resource-server-sdk.md), the [peer matrix](interop.md) and the [audit backlog](gnap-audit/backlog.md). Record the same revision for the release review and CI. A missing cleanup or recovery observation blocks the review even when the approval cases pass.
+Run `cargo test --workspace --locked` for the CLI binary tests. The interruption case above simulates the signal at the scenario layer. Also run the full application suites, the workbench import and download, the [separated HTTPS example](resource-server-sdk.md), the [peer matrix](interop.md) and the [audit backlog](gnap-audit/backlog.md). Record the same revision for the release review and CI. A missing cleanup or recovery observation blocks the review even when the approval cases pass.
 
 Use the [support matrix](support-matrix.md) for supported combinations and [operational controls](operational-controls.md) for deployment checks. The local results cover synthetic identities, configured peers and volatile adapters. Confirm upstream deadlines, time synchronization, durable recovery, certificate policy and log deletion on the intended deployment. Neither hosted capacity nor third-party interoperability follows from these checks.
 
