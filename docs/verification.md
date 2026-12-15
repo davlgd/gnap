@@ -151,7 +151,7 @@ To keep a private SDK receipt, run `python3 -B tools/sdk_evidence.py` without an
 
 The [review by role](../conformance/review/README.md) reconciles the 611 normative occurrences with individual decisions. Run `python3 -B tools/normative_index.py check` to validate the tables. The separate replay runs the selected Rust cases and both Appendix C scenarios against committed sources. It records the toolchain and checks each role independently.
 
-Run `python3 -B tools/qualify.py check` to check the sources for both criteria of all 468 selected decisions. Follow the [qualification guide](../conformance/qualification/README.md) to compare the report with a fresh SDK replay. Direct SDK excerpts, browser journeys and process observations require separate runs.
+Run `python3 -B tools/qualify.py check` to verify both criteria for each selected decision. Compare the [report](../conformance/qualification/README.md) with a fresh SDK replay. Run direct SDK, browser and process checks separately.
 
 ## Operational checks
 
