@@ -66,8 +66,36 @@ class OperationalReviewTests(unittest.TestCase):
         for label in ("cleanup", "recovery"):
             report = copy.deepcopy(self.report)
             del report["observations"][label]
-            with self.assertRaisesRegex(ValueError, "operational observations"):
+            with self.assertRaisesRegex(ValueError, f"operational observations.*Missing {label}$"):
                 review.verify(report, "local")
+
+    def test_only_known_missing_labels_are_printed(self):
+        records = self.report["observations"]
+        records["private marker"] = {}
+        self.assertIn("operational observations", self.verify_file(json.dumps(self.report), 1))
+        del records["cleanup"], records["recovery"]
+        self.assertIn("Missing cleanup, recovery", self.verify_file(json.dumps(self.report), 1))
+        self.report["observations"] = ["private marker"]
+        self.assertIn("operational observations", self.verify_file(json.dumps(self.report), 1))
+
+    def test_browser_directory_preflight_before_the_first_copy(self):
+        self.snapshot.side_effect = AssertionError("unexpected source copy with invalid browser path")
+        key = "PLAYWRIGHT_BROWSERS_PATH"
+        with tempfile.TemporaryDirectory() as work, patch.object(review, "ROOT", Path(work).resolve()):
+            root = review.ROOT
+            file = root / "file"
+            file.touch()
+            for value in (".", str(root / "absent"), str(file), "0"):
+                with self.subTest(value=value), patch.dict(os.environ, {key: value}):
+                    with self.assertRaisesRegex(ValueError, key):
+                        review.collect("local")
+                    self.snapshot.assert_not_called()
+            (root / review.DRIVER / ".local-browsers").mkdir(parents=True)
+            for value in (str(root), "0", ""):
+                with patch.dict(os.environ, {key: value}):
+                    review.check_browser_directory()
+            with patch.dict(os.environ, {key: "absent"}):
+                self.assertIn("Verified", self.verify_file(json.dumps(self.report), 0))
 
     def test_substituted_or_failed_observation_cannot_pass(self):
         with self.assertRaisesRegex(ValueError, "different source"):

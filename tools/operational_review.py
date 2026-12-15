@@ -24,6 +24,7 @@ BUILD_OVERRIDES = {
     "CARGO_INCREMENTAL", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_RUSTC",
     "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_INCREMENTAL",
 }
+DRIVER = Path("apps/delegation-demo/tests/browser/node_modules/playwright-core")
 BUILD_SECONDS = 900
 TEST_SECONDS = 300
 REVIEW_SECONDS = 3600
@@ -71,6 +72,12 @@ def verify(report, revision):
     ledger.require(report["revision"] == revision, "different source revision")
     ledger.require(report["environment"] == host(), "different operational environment")
     records = report["observations"]
+    if isinstance(records, dict):
+        missing = [label for label in CHECKS if label not in records]
+        if missing:
+            raise ledger.LedgerError(
+                "Unexpected or missing fields in operational observations. Missing " + ", ".join(missing)
+            )
     ledger.fields(records, set(CHECKS), "operational observations")
     for label, (_, test) in CHECKS.items():
         result = records[label]
@@ -124,7 +131,7 @@ def snapshot(revision, source):
         if mode == b"100755":
             path.chmod(0o755)
     # This installed dependency belongs to the host, like Chromium itself.
-    driver = Path("apps/delegation-demo/tests/browser/node_modules/playwright-core")
+    driver = DRIVER
     browser = (source / driver).parents[1]
     check_driver(browser, ROOT / driver)
     shutil.copytree(ROOT / driver, source / driver)
@@ -146,7 +153,17 @@ def cargo(label, phase, command, source, env, deadline, limit):
     return job
 
 
+def check_browser_directory():
+    value = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if not value:
+        return  # Playwright resolves its default cache.
+    directory = ROOT / DRIVER / ".local-browsers" if value == "0" else Path(value)
+    ledger.require(directory.is_absolute() and directory.is_dir(),
+                   "check PLAYWRIGHT_BROWSERS_PATH and use an existing absolute browser directory")
+
+
 def collect(revision):
+    check_browser_directory()
     observations = {}
     versions = host()
     deadline = monotonic() + REVIEW_SECONDS
