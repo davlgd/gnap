@@ -131,7 +131,10 @@ RUSTDOCFLAGS="-D warnings" cargo doc --offline --locked --all-features --no-deps
 
 Run the [six examples](verification.md#rust-lint-tests-and-documentation) with `CARGO_NET_OFFLINE=true` and `--locked` from each owning package. Give `lint` a valid request such as `{"client":"example-client"}`.
 
-As a control, remove `tests/fixtures/state-machine.json` in a spare extraction of `gnap-core`. Require `cargo test --offline --locked --test specification` to fail on that path and pass on the intact extraction.
+Require `cargo test --offline --locked --test specification` to pass in the intact `gnap-core` extraction. Repeat it in two disposable copies and check the exact file named by each failure.
+
+1. Remove `tests/fixtures/state-machine.json` in the first copy. Compilation must fail on that file. This shows that the test uses the packaged fixture.
+2. Put the second copy at `crates/gnap-core` under a new empty directory outside the clone. In `tests/specification.rs`, change the `include_str!` argument to `../../../vectors/state-machine.json`. Compilation must fail on this workspace-relative path. This checks that the checkout can't supply the canonical file at that location.
 
 Install the [CLI](verification.md#installed-cli-and-automation) in a fresh directory from the unpacked `gnap-conformance` package.
 
@@ -140,7 +143,7 @@ prefix=$(mktemp -d)
 cargo install --locked --offline --debug --root "$prefix" --path .
 ```
 
-Run the staged checker against `"$prefix/bin/gnap-conformance"` from outside the clone. Record the checker's exit status and the C.1 capture separately from the historical example check. Restore normal Cargo settings before checking the four workspaces and running the [dry run](#rehearse-the-release).
+Run the staged checker against `"$prefix/bin/gnap-conformance"` from outside the clone. Record its exit status and C.1 capture separately from the historical example check. Restore normal Cargo settings before the four workspace checks and the [dry run](#rehearse-the-release).
 
 ## Review before an upload
 
