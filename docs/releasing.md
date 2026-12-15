@@ -24,6 +24,25 @@ Run `mise run lint:commits` while the release commit is ahead of `origin/main` a
 
 Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
+### Evidence for the 0.9.0 decision
+
+Record the result on [the integrated review](https://github.com/davlgd/gnap/issues/166). Use one merged revision for the local results and its push CI. Keep [package rehearsal](#test-the-unpacked-crates) results under the exact staged revision. Record failures and reruns separately. A total alone can't establish which roles or scenarios ran.
+
+| Scope | Evidence to inspect |
+| --- | --- |
+| Client and authorization server (0.4) | [Local C.1 and C.2](verification.md#secondary-device-in-memory), approval and denial, the browser checks and all eleven [regression groups](gnap-audit/roadmap.md). Check the issued result and terminal state. |
+| Resource servers (0.5) | [RFC 9767 by role](support-matrix.md#local-rfc-9767-coverage-by-role), Files and Metadata, plus [Biscuit decisions](support-matrix.md#biscuit-file-decisions) including retirement. |
+| Peers (0.6) | Check every direction of the [local matrix](interop.md#what-each-direction-checks). Delete one direction from a copy and require verification to fail even with all other results intact. |
+| RFC review (0.7) | Reconcile the [role decisions](../conformance/review/README.md), ledger, registry and current [RFC Editor errata](https://www.rfc-editor.org/api/v1/errata.json) for both RFCs. Keep interpretations separate from the pinned text. |
+| Operators (0.8) | Review [cleanup and recovery](verification.md#integrated-operational-review), disclosed data and local workload measurements. Record platform and tool versions with the results. |
+| SDK and CLI consumers (0.9) | Check [public declarations](#compare-the-sdk), [external adapters](architecture.md#external-adapters), [upgrades](getting-started.md#rehearse-the-upgrade), [installed commands](verification.md#installed-cli-and-automation) and all twelve packages. |
+
+Hold the recommendation if required evidence is missing, revisions disagree or a release blocker remains. Review every finding, including those outside the patch. Repeat the checks on the actual release commit after the maintainer decides.
+
+Before 1.0, decide which Rust APIs, features, compiler floor, wire representations and report fields will carry compatibility guarantees. Decide how changes will be deprecated and which migration paths will be maintained. The declaration index and successful examples alone can't establish those guarantees.
+
+Agree with the maintainer on any required [third-party comparisons](interop.md#third-party-coverage), persistent storage tests and deployment evidence. The current profiles use project-maintained peers and volatile examples. [Optional mechanisms](optional-profiles.md) need their own use cases and acceptance tests. No 1.0 scope is selected here.
+
 ## Choose the toolchain
 
 The SDK declares Rust 1.95 as its minimum. Workspace publishing needs Cargo 1.90 or newer. Use Rust 1.98 on Unix for the full release checks, including the [Biscuit files application](verification.md#applications). Cargo 1.98 is the tested version for packaging. The [mise tasks](../mise.toml) below use the Cargo on your `PATH`, without installing a toolchain. The asset check needs Python 3.11 or newer.
@@ -91,6 +110,28 @@ CARGO_HOME="$(mktemp -d)" cargo package --workspace --locked
 ```
 
 Cargo downloads the dependencies again, leaving your cache alone. The prefix also works for `mise run publish:dry-run`.
+
+### Test the unpacked crates
+
+If a rehearsal needs unpublished version numbers, use a disposable clone at the reviewed revision. Change only the twelve crate versions, eleven internal requirements and corresponding entries in the four lockfiles. Save the exact diff and both revisions. Keep that clone local and untagged. Never substitute its results for checks on the eventual release commit.
+
+Compare the archives with the file lists and the staged sources. Check each original manifest against its source, then check the normalized manifest for name, version, license and registry requirements. Compare the embedded revision with the staged one. Check each internal dependency checksum in the packaged lockfiles against the corresponding archive.
+
+To test without a checkout supplying missing files, give each archive its own directory outside the clone. Use another clean Cargo home and target directory. One way to provide the unpublished siblings is a Cargo directory source.
+
+1. Run `cargo vendor --locked --versioned-dirs` in the staged workspace with a new destination. Save the source replacement configuration Cargo prints in the new Cargo home's `config.toml`. Use an absolute destination.
+2. Add a separate extraction of each SDK archive to the vendor directory. Give each a `.cargo-checksum.json` with the archive's SHA-256 in `package` and a `files` map from each extracted relative path to its SHA-256. Keep the originals intact.
+3. In each original extraction run the following commands offline. Run the example tests only for packages that have examples.
+
+```bash
+cargo test --offline --locked --all-features
+cargo test --offline --locked --all-features --examples
+RUSTDOCFLAGS="-D warnings" cargo doc --offline --locked --all-features --no-deps
+```
+
+Run the six examples as well. Use the [six example commands](verification.md#rust-lint-tests-and-documentation) with `CARGO_NET_OFFLINE=true` and `--locked` from each owning package. Give `lint` a valid request such as `{"client":"example-client"}`. As a control, remove `tests/fixtures/state-machine.json` in a spare extraction of `gnap-core`. Require `cargo test --offline --locked --test specification` to fail on that path and pass on the intact extraction.
+
+Install the [CLI](verification.md#installed-cli-and-automation) from the unpacked `gnap-conformance` with `--path . --offline`. Run the staged checker against that executable from outside the clone. Record the checker’s exit status and the C.1 capture separately from the historical example check. Restore normal Cargo settings before checking the four workspaces and running the [dry run](#rehearse-the-release).
 
 ## Review before an upload
 
