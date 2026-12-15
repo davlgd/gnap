@@ -22,7 +22,7 @@ The checks below describe project policy. For each deployment, record the owner,
 
 **Data** — The browser carries the interaction URI or user code. The redirect receiver sees a hash and reference. The push receiver gets a notification at its configured destination. Polling uses the private continuation channel. Browser history and access logs can retain the front-channel URI.
 
-**Retention** — The lab limits callback acceptance to five minutes and the AS interaction to ten minutes. An owner session has a separate ten-minute limit. Distinguish a consumed reference from a pending request.
+**Retention** — The lab accepts callbacks for at most five minutes. Internal AS interactions and code entry sessions each have a ten-minute limit. For the external workbench client, local consent expires five minutes after the grant starts. A replacement owner session cannot extend it. Distinguish a consumed reference from a pending request.
 
 **Check** — Run the [browser journeys](../apps/delegation-demo/src/identity/tests/browser.rs) and [push checks](../apps/delegation-demo/src/push_finish/https/tests.rs). Check both code forms, refusal and one notification after lost acknowledgement. Confirm the exact origin and the receiving session before continuing.
 
@@ -46,7 +46,7 @@ The checks below describe project policy. For each deployment, record the owner,
 
 **Data** — The AS holds client bindings, decisions, request identifiers, nonces, rights and token indexes. Continuation and management operations link these records. The AS can observe when a client changes or relinquishes access.
 
-**Retention** — The example stores are volatile. In the lab, continuation retention starts at creation and lasts twenty minutes. A token can outlive continuation. Cleanup must respect both lifetimes. Removing a binding also removes the ability to authenticate a repeated deletion.
+**Retention** — The example stores are volatile. The lab retains continuations from creation for up to twenty minutes internally and five minutes for the external workbench client. A token can outlive continuation. Cleanup must respect both lifetimes. Removing a binding also removes the ability to authenticate a repeated deletion.
 
 **Check** — Rotate one of two [labelled tokens](multiple-access-tokens.md). Check the old value retires and the sibling still works. Interrupt the reply in a test adapter and distinguish an unknown outcome from a confirmed refusal.
 
@@ -106,7 +106,7 @@ The checks below describe project policy. For each deployment, record the owner,
 
 **Data** — The analysis server receives the submitted message. The browser holds the editable input. Reports expose check identifiers and outcomes. In the optional [authenticated scenario](authenticated-workbench.md), the target also sees a registered client and the owner decision.
 
-**Retention** — The workbench keeps lifecycle work for up to five minutes and reports for ten. Downloads and command output remain under the user's control. Clearing a form cannot delete downloaded files.
+**Retention** — The workbench limits lifecycle work to five minutes. Report access expires ten minutes after the start. Expired entries can remain in memory until a later start request reaches cleanup. The table holds at most eight entries. Downloads and command output remain under the user's control. Clearing a form cannot delete downloaded files.
 
 **Check** — Submit a synthetic client reference, compare the input with the report and download, then clear the page. Check the [transport rules](verification.md#operational-checks) before enabling a connector.
 
