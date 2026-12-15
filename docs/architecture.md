@@ -55,7 +55,9 @@ Run the [volatile store contract](../crates/gnap-as/tests/support/volatile.rs) w
 
 The test reads back the ID, revision and token through each applicable index. It checks stale writes and removals, cleanup, reassignment of freed aliases to a new identity and an independent grant. A fresh instance loses all of this state. The concurrent schedules run against the shared publication implementation. They don't exercise parallel access to the sequential observer.
 
-The [failure tests](../crates/gnap-as/tests/storage_failures.rs) distinguish a failed read or write from an acknowledgement lost after publication. Both can produce an empty 503. In the latter case the old credential is gone, a retry cannot retrieve the issued access token and a separate session can still complete. A new initial request can create another grant. Don't assume automatic retry is safe.
+The [failure tests](../crates/gnap-as/tests/storage_failures.rs) distinguish a failed read or write from an acknowledgement lost after publication. Both can produce an empty 503. If the store commits issuance but loses the acknowledgement, the old credential is gone, a retry cannot retrieve the issued access token and a separate session can still complete. A new initial request can create another grant. Don't assume automatic retry is safe.
+
+Losing the acknowledgement of interaction completion returns a storage error without a finish directive. The handle is already spent. A committed DELETE can also return 503 with the continuation already retired. Retrying deletion with that credential yields an invalid continuation.
 
 For durable storage, transact the aggregate and indexes together, preserve identity allocation and replay reservations across restart, and protect backups like live state. Confirm recovery after interruption at each commit stage. Reconcile outstanding issuance and expiry before resuming service. The examples demonstrate neither database recovery nor continuity across processes.
 
