@@ -42,7 +42,9 @@ Only `gnap` declares features. Its default and minimal configurations expose `co
 
 The [indexer](../tools/public_api.py) reads rustdoc HTML with all features enabled. Each line names a public path and a declaration, re-export, inherent method or implementation heading. Rustdoc inlines some private-module exports at the public path. The index merges identical headings and omits links, synthetic and blanket sections, associated types in implementations and the link from a method to its implementation.
 
-An unchanged index can hide a change to an associated constant or to the type behind a short name. It can also miss the loss of an auto trait such as `Send` or `Sync`, because rustdoc lists those implementations in the omitted synthetic section. The 131 checks compile imports. They don't call every method or check that disabled roles are absent. Review calls and wire behavior against the [support matrix](support-matrix.md).
+An unchanged index can hide a change to an associated constant or to the type behind a short name. Moving a method to an existing implementation with tighter bounds can make it unavailable to some callers without changing its heading. Removing one of two identical headings can also go unnoticed.
+
+The index can miss the loss of an auto trait such as `Send` or `Sync` because rustdoc lists those implementations in the omitted synthetic section. The 131 checks compile imports. They don't call every method or check that disabled roles are absent. Review calls and wire behavior against the [support matrix](support-matrix.md).
 
 ### Changes since 0.3.0
 
