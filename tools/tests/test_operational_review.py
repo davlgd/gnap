@@ -111,6 +111,7 @@ class OperationalReviewTests(unittest.TestCase):
             self.assertFalse(self.snapshot.call_args.args[1].parent.exists())
 
     def test_browser_openssl_requirement_is_checked_before_copying(self):
+        self.snapshot.side_effect = AssertionError("unexpected source copy with unsupported OpenSSL")
         for version in ("LibreSSL 3.9", "OpenSSL 2.0", "OpenSSL 1.1.1"):
             with patch.dict(self.versions, {"openssl": version}):
                 with self.assertRaisesRegex(ValueError, "browser checks require OpenSSL 3 or later"):
