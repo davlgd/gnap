@@ -102,6 +102,9 @@ impl Policy for OpenPolicy {
 }
 type Server = AuthorizationServer<OpenPolicy, Keys, MemoryStorage, Counter>;
 fn server() -> (Server, Rc<Control>) {
+    server_with_target(CONTINUE)
+}
+fn server_with_target(target: &str) -> (Server, Rc<Control>) {
     let control = Rc::new(Control {
         choice: Cell::new(Choice::Approve),
         open: Cell::new(true),
@@ -114,7 +117,7 @@ fn server() -> (Server, Rc<Control>) {
         Counter(Cell::new(0)),
         Endpoints {
             grant: GRANT.into(),
-            continuation: CONTINUE.into(),
+            continuation: target.into(),
             interaction: "https://as.example/interact".into(),
             token_management: "https://as.example/token".into(),
         },
@@ -973,3 +976,6 @@ fn approved_reference_precedes_other_post_fields() {
         }
     }
 }
+
+#[path = "support/continuation_wire.rs"]
+mod continuation_wire;
