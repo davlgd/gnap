@@ -28,6 +28,44 @@ Review the release commit as a new revision. Wait for its CI and complete all th
 
 The SDK declares Rust 1.95 as its minimum. Workspace publishing needs Cargo 1.90 or newer. Use Rust 1.98 on Unix for the full release checks, including the [Biscuit files application](verification.md#applications). Cargo 1.98 is the tested version for packaging. The [mise tasks](../mise.toml) below use the Cargo on your `PATH`, without installing a toolchain. The asset check needs Python 3.11 or newer.
 
+## Compare the SDK
+
+Review the [0.3.0 declaration index](../compatibility/0.3.0.txt) and the [changes since that version](../compatibility/changes.txt) with Rust 1.95.0 installed through rustup. Build with the workspace lockfile, then check the declarations and compile fresh consumers outside the workspace.
+
+```bash
+cargo +1.95.0 build --workspace --locked
+python3 -B tools/public_api.py
+python3 -B tools/check_consumers.py
+```
+
+Only `gnap` declares features. Its default and minimal configurations expose `core`, `crypto`, `registry` and `types`. The [consumer check](../tools/check_consumers.py) compiles one direct import per component crate, the default facade, all 128 subsets of the seven role features with defaults disabled, and `full`. All combinations are supported. The [facade table](../crates/gnap/README.md) maps each feature to its crate, including `server` to `gnap-as`.
+
+The [indexer](../tools/public_api.py) reads rustdoc HTML with all features enabled. Each line names a public path and a declaration, re-export, inherent method or implementation heading. Rustdoc inlines some private-module exports at the public path. The index merges identical headings and omits links, synthetic and blanket sections, associated types in implementations and the link from a method to its implementation.
+
+An unchanged index can hide a change to an associated constant or to the type behind a short name. Moving a method to an existing implementation with tighter bounds can make it unavailable to some callers without changing its heading. Removing one of two identical headings can also go unnoticed.
+
+The index can miss the loss of an auto trait such as `Send` or `Sync` because rustdoc lists those implementations in the omitted synthetic section. The 131 checks compile imports. They don't call every method or check that disabled roles are absent. Review calls and wire behavior against the [support matrix](support-matrix.md).
+
+### Changes since 0.3.0
+
+| Published versions | Difference and action |
+| --- | --- |
+| 0.3.0 | Baseline of 2,004 distinct records across twelve crates. |
+| 0.4.0 to 0.6.0 | 2,005 records. The additional `gnap_conformance::cli::c2` also appears under `gnap::conformance`. Both Appendix C checks inspect issued tokens. |
+| 0.7.0 and 0.8.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
+
+No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
+
+On macOS arm64, we matched 72 archive checksums to Cargo's crates.io resolutions and their source revisions to six release tags. Only the workspace check compares features and compiler floors with the inventory.
+
+The published check pins the direct SDK dependencies to the selected release. The workspace check uses paths to the local crates. Both resolve transitive dependencies afresh in temporary consumer projects. Each `--locked` import check uses that consumer's new lockfile. Upstream changes can affect this result even on the same SDK commit.
+
+```bash
+python3 -B tools/check_consumers.py --published 0.3.0
+```
+
+To reproduce the baseline, pass a verified 0.3.0 checkout to `python3 -B tools/public_api.py --print index`. Keep that baseline fixed. Review the impact of each difference from `python3 -B tools/public_api.py --print delta` before saving its output as `compatibility/changes.txt`. Record migrations in the changelog.
+
 ## Check the package contents
 
 Start from a clean, reviewed revision whose CI passes:

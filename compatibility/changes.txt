@@ -1,0 +1,35 @@
+--- 0.3.0
++++ workspace
+@@ -638,6 +638,7 @@
+ gnap_conformance::cli::Summary impl StructuralPartialEq for Summary
+ gnap_conformance::cli::Summary pub struct Summary { pub passed: usize, pub failed: usize, pub inconclusive: usize, pub skipped: usize, pub not_applicable: usize, }
+ gnap_conformance::cli::c1 pub fn c1(started: u64) -> Report
++gnap_conformance::cli::c2 pub fn c2(started: u64) -> Report
+ gnap_conformance::cli::discover pub fn discover( transport: &impl HttpTransport, endpoint: &str, started: u64, ) -> Report
+ gnap_conformance::cli::probe pub fn probe( transport: &impl HttpTransport, endpoint: &str, started: u64, ) -> Report
+ gnap_conformance::discovery mod
+@@ -1725,17 +1726,22 @@
+ gnap_types::message::GrantResponse impl<'de> Deserialize<'de> for GrantResponse
+ gnap_types::message::GrantResponse pub struct GrantResponse { pub continue: Option<Continue>, pub access_token: Option<AccessTokenResponse>, pub interact: Option<InteractResponse>, pub subject: Option<SubjectResponse>, pub instance_id: Option<String>, pub error: Option<GnapError>, pub extra: Map<String, Value>, }
+ gnap_types::polymorphic mod
+-gnap_types::polymorphic::MethodOrObject impl<'de, T> Deserialize<'de> for MethodOrObject<T> where T: From<String>,
++gnap_types::polymorphic::MethodOrObject impl<'de, T> Deserialize<'de> for MethodOrObject<T> where T: From<String> + NameField,
+ gnap_types::polymorphic::MethodOrObject impl<T: Clone> Clone for MethodOrObject<T>
+ gnap_types::polymorphic::MethodOrObject impl<T: Debug> Debug for MethodOrObject<T>
+ gnap_types::polymorphic::MethodOrObject impl<T: Eq> Eq for MethodOrObject<T>
+ gnap_types::polymorphic::MethodOrObject impl<T: PartialEq> PartialEq for MethodOrObject<T>
+-gnap_types::polymorphic::MethodOrObject impl<T: Serialize> Serialize for MethodOrObject<T>
++gnap_types::polymorphic::MethodOrObject impl<T: Serialize + NameField> Serialize for MethodOrObject<T>
+ gnap_types::polymorphic::MethodOrObject impl<T> MethodOrObject<T>
+ gnap_types::polymorphic::MethodOrObject impl<T> StructuralPartialEq for MethodOrObject<T>
+ gnap_types::polymorphic::MethodOrObject pub const fn method(&self) -> &T
+ gnap_types::polymorphic::MethodOrObject pub enum MethodOrObject<T> { Named(T), Detailed { method: T, params: Map<String, Value>, }, }
+ gnap_types::polymorphic::MethodOrObject pub fn param(&self, name: &str) -> Option<&Value>
++gnap_types::polymorphic::NameField impl NameField for &str
++gnap_types::polymorphic::NameField impl NameField for InteractionStartMode
++gnap_types::polymorphic::NameField impl NameField for KeyProofingMethod
++gnap_types::polymorphic::NameField impl NameField for String
++gnap_types::polymorphic::NameField pub trait NameField { const FIELD: &'static str; }
+ gnap_types::rs mod
+ gnap_types::rs::ActiveIntrospection impl ActiveIntrospection
+ gnap_types::rs::ActiveIntrospection impl Clone for ActiveIntrospection
