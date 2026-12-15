@@ -17,6 +17,11 @@ impl Grant {
     /// with the rest of the grant. Never use them as a wire representation.
     /// Store the request, credentials, indexes and revision separately in
     /// the same transaction. Returns `None` if encoding fails.
+    ///
+    /// Spent references can accumulate without a fixed limit, so there is
+    /// no universal maximum checkpoint size. Choose a byte budget your
+    /// store can read back. If this encoding exceeds it, reject the entire
+    /// write before committing the aggregate. Never truncate the bytes.
     #[must_use]
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
         let mut references: Vec<_> = self.spent_refs.iter().collect();
@@ -35,8 +40,9 @@ impl Grant {
     /// Restores a state machine saved by [`Self::checkpoint`].
     ///
     /// Accepts version 1. Returns `None` for malformed or unsupported data.
-    /// Use only trusted storage. Limit input size before decoding and verify
-    /// integrity separately. A different valid state can also decode.
+    /// Use only trusted storage. Apply the same byte budget as on write
+    /// before decoding. Migrate existing records before reducing it.
+    /// Verify integrity separately. A different valid state can also decode.
     #[must_use]
     pub fn from_checkpoint(bytes: &[u8]) -> Option<Self> {
         let (VERSION, name, continuation_offered, not_before, references, completed_start_mode):

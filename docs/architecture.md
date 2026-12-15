@@ -76,11 +76,17 @@ Completion records the interaction. The AS still evaluates authorization on cont
 
 A store receives a `GrantRecord` with a `Grant`. Call `record.grant.checkpoint()` to save the state machine and `Grant::from_checkpoint(&bytes)` to restore it. If either returns `None`, stop the operation and report storage failure. Never substitute a new grant.
 
-Treat the bytes as opaque. The reader accepts version 1 and rejects malformed records, unknown versions and deadlines beyond the sum of two 64-bit times. The bytes contain spent interaction references. Keep them out of logs. Limit their size before reading and protect them against disclosure, modification, rollback and substitution between grants.
+Treat the bytes as opaque. The reader accepts version 1 and rejects malformed records, unknown versions and deadlines beyond the sum of two 64-bit times. The bytes contain spent interaction references. Keep them out of logs. Protect them against disclosure, modification, rollback and substitution between grants.
+
+A grant can accumulate any number of spent references. There is no universal checkpoint size limit. Choose a byte budget that fits both the store and the reader after allowing for the rest of the record. The encoder allocates the complete checkpoint before you can measure it.
+
+Check the encoded size before committing the aggregate. Reject the entire write if it exceeds the budget. Never truncate the checkpoint or discard references to make it fit. Apply the same budget when loading the record, before decoding. Migrate existing records before lowering the budget.
 
 You own retention and migration. Before changing SDK versions, test your saved records against the new reader or migrate them with the original reader. Keep the same transaction for the rest of the record, tokens, indexes, identity and revision. Manage proof reservations separately. A checkpoint says nothing about support for the `durable` access token flag.
 
-Run `python3 -B tools/check_recovery.py` from the repository root. Expect `recovery: 3 passed`. This [downstream consumer](../compatibility/recovery.rs) compares restoration with uninterrupted operation and replay of the original transitions. It checks waits, completed start modes, spent references and terminal decisions. Replay needs every operation, its time and even refusals that change the grant. The storage interface doesn't supply that history.
+Install Rust 1.95.0 through rustup. Run `python3 -B tools/check_recovery.py` from the repository root. Expect `recovery: 4 passed`. The [example adapter](../compatibility/recovery.rs) reserves eight bytes of a 256-byte record for a revision. It tests the exact fit and a budget one byte smaller.
+
+The same downstream consumer compares restoration with uninterrupted operation and replay of the original transitions. It checks waits, completed start modes, spent references and terminal decisions. Replay needs every operation, its time and even refusals that change the grant. The storage interface doesn't supply that history.
 
 Run the [volatile store contract](../crates/gnap-as/tests/support/volatile.rs) with the SDK, both application test suites and the lab's `resource_servers` example tests. It exercises `MemoryStorage`, the lab's indexed adapter, the Biscuit adapter and the sequential example observer. Each uses the same in-memory store for publication. The shared case uses one live token per grant without continuation, which all four support.
 
