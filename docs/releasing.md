@@ -30,7 +30,7 @@ Record the result on [the integrated review](https://github.com/davlgd/gnap/issu
 
 | Scope | Evidence to inspect |
 | --- | --- |
-| Client and authorization server (0.4) | [Local C.1 and C.2](verification.md#secondary-device-in-memory), approval and denial, the browser checks and all eleven [regression groups](gnap-audit/roadmap.md). Check the issued result and terminal state. |
+| Client and authorization server (0.4) | [Local C.1](../crates/gnap-conformance/README.md#exercise-web-redirection-locally) and [C.2](../crates/gnap-conformance/README.md#exercise-secondary-device-locally), approval and denial, the browser checks and all eleven [regression groups](gnap-audit/roadmap.md). Check the issued result and terminal state. |
 | Resource servers (0.5) | [RFC 9767 by role](support-matrix.md#local-rfc-9767-coverage-by-role), Files and Metadata, plus [Biscuit decisions](support-matrix.md#biscuit-file-decisions) including retirement. |
 | Peers (0.6) | Check every direction of the [local matrix](interop.md#what-each-direction-checks). Delete one direction from a copy and require verification to fail even with all other results intact. |
 | RFC review (0.7) | Reconcile the [role decisions](../conformance/review/README.md), ledger, registry and current [RFC Editor errata](https://www.rfc-editor.org/api/v1/errata.json) for both RFCs. Keep interpretations separate from the pinned text. |
