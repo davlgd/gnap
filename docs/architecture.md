@@ -28,9 +28,9 @@ Run `python3 -B tools/check_contracts.py` with Rust 1.95.0 installed through rus
 | [Subject](../crates/gnap-subject/tests/id_token.rs) | Verify the assertion with the configured issuer, audience, session nonce and clock. Compare the returned subject and timestamps with the fixture. The debug view omits the subject and nonce. |
 | [File service](../crates/gnap-biscuit/tests/file_profile.rs) | A live decision allows the first request. Revoking the parent denies a fresh request with the attenuated token. |
 
-Keep the transport's error messages safe to display. Treat cancellation and a missing acknowledgement separately. The client owns its session and retains shared signers for rotated tokens. Use `Session::signer_for` for the selected token. Retain the original signer for grant operations.
+Keep transport errors safe to display. Distinguish cancellation from a missing acknowledgement. The client session retains shared signers for rotated tokens. Use `Session::signer_for` for a token and the original signer for grant operations.
 
-The [comparison since 0.3.0](releasing.md#changes-since-030) found no change to the integration trait signatures or ownership requirements in these examples. The new Serde bound on custom names is a separate [wire compatibility change](support-matrix.md#rust-and-json-compatibility). The sample policies, synthetic clocks and volatile stores are choices for these fixtures.
+The [comparison since 0.3.0](releasing.md#changes-since-030) found no change to these integration traits or ownership requirements. Custom names gained a [Serde bound](support-matrix.md#rust-and-json-compatibility). The sample policies, synthetic clocks and volatile stores belong to these fixtures.
 
 ## Messages and extensibility
 
