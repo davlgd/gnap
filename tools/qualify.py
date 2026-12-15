@@ -158,6 +158,11 @@ def build(root, index, revision=None, sdk=None):
     for key, occurrence in index["occurrences"].items():
         for role, decision in occurrence["roles"].items():
             pair = qualified.get((key, role), {})
+            # A seal covers the rows that remain. Require explicit entries
+            # for both criteria even when the reviewer found no evidence.
+            if decision["disposition"] == "selected":
+                require(set(pair) == set(CRITERIA),
+                        f"Missing selected qualification for {occurrence['issue']} {key} {role}")
             item = {"occurrence": key, "role": role, "topic": occurrence["issue"],
                     "strength": occurrence["strength"], "condition": occurrence["condition"],
                     "applicability": decision["disposition"], "source": decision["source"],

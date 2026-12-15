@@ -54,14 +54,39 @@ class Qualifications(unittest.TestCase):
         self.assertIn("secondary-device.mjs", browser["acceptance"]["path"])
         self.assertIn("rs-publish", by_role[FORMATS, "AS"]["cases"])
 
-    def test_no_inference_from_links(self):
-        with patch.object(q, "qualification", return_value=({}, "")):
+    def test_selected_pair_is_required_even_after_resealing(self):
+        # Work on real qualification files. An absent pair used to turn into
+        # two implicit missing observations even for a selected decision.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / "qualification"
+        shutil.copytree(idx.ROOT / q.DIRECTORY, directory)
+        path = directory / "148.tsv"
+        prefix = f"{FORMATS}\tAS\t"
+        lines = path.read_text().splitlines(keepends=True)
+        kept = [line for line in lines if not line.startswith(prefix)]
+        self.assertEqual(len(lines) - len(kept), 2)
+
+        def reseal(extra):
+            path.write_text("".join(kept + extra))
+            seal = q.qualification(idx.ROOT, self.index, 148, check=False)[1]
+            (directory / "148.sha256").write_text(seal + "\n")
+
+        with patch.object(q, "DIRECTORY", directory):
+            reseal([])
+            with self.assertRaisesRegex(Error, "Missing selected qualification for 148 " + FORMATS + " AS"):
+                q.build(idx.ROOT, self.index)
+
+            # A reviewer may instead document each gap explicitly. The Rust
+            # link on this role cannot supply execution for those gaps.
+            records = [dict(missing(), criterion=field) for field in q.CRITERIA]
+            reseal(["\t".join(row.values()) + "\n" for row in records])
             rows = q.build(idx.ROOT, self.index, sdk="fixture")["decisions"]
-        row = next(r for r in rows if r["occurrence"] == FORMATS)
-        self.assertTrue(row["cases"])
-        for field in q.CRITERIA:
-            self.assertEqual(row[field]["extent"], "missing")
-            self.assertEqual(row[field]["execution"], "unobserved")
+            row = next(r for r in rows if r["occurrence"] == FORMATS and r["role"] == "AS")
+            self.assertTrue(row["cases"])
+            for field in q.CRITERIA:
+                self.assertEqual(row[field]["extent"], "missing")
+                self.assertEqual(row[field]["execution"], "unobserved")
+                self.assertEqual(row[field]["limit"], missing()["limit"])
 
     def test_partial_case(self):
         batch = q.read_slice(idx.ROOT, self.index, 148, [accepted(), missing()])
@@ -84,6 +109,7 @@ class Qualifications(unittest.TestCase):
             ([accepted(), accepted()], "repeated criterion"),
             ([accepted(reference="case:rs-development"), missing()], "not linked to this role"),
             ([accepted(role="client"), missing()], "Wrong topic or role"),
+            ([accepted(), dict(missing(), limit="-")], "Missing qualification limit"),
             ([accepted(), dict(missing(), excerpt="@case")], "missing result cannot cite evidence"),
             ([accepted(assertion="-"), missing()], "Incomplete evidence"),
             ([accepted(extent="passed"), missing()], "Invalid extent"),
