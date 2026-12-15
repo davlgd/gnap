@@ -955,3 +955,31 @@ fn cryptographic_or_datalog_refusal_never_calls_the_live_decision() {
         Err(Error::Denied)
     );
 }
+
+#[test]
+fn sample_biscuit() {
+    let fixture = Fixture::new();
+    let token = fixture.descendant(Some(ONE), Some(1050));
+    let fields = headers(
+        &fixture.signer,
+        token.value(),
+        "GET",
+        ONE,
+        1010,
+        Some("sample"),
+    );
+    let decoded = inspect(token.value()).unwrap();
+    assert_eq!(decoded.blocks, 2);
+    let start = std::time::Instant::now();
+    let answer = authorize(&token, &fields, "GET", ONE, 1010);
+    let elapsed = start.elapsed().as_nanos();
+    assert_eq!(answer, Ok(()));
+    let bytes = 3
+        + ONE.len()
+        + fields
+            .iter()
+            .map(|(name, value)| name.len() + value.len())
+            .sum::<usize>();
+    println!("sample biscuit {bytes} {elapsed}");
+    println!("token {} {}", decoded.blocks, decoded.decoded_bytes);
+}

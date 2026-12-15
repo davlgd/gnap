@@ -737,3 +737,35 @@ fn a_constructed_token_record_is_stored_and_read_back() {
 mod volatile;
 #[cfg(test)]
 type ContractStore = MemoryStorage;
+
+#[test]
+fn sample_cleanup() {
+    let store = MemoryStorage::new();
+    let mut ids = Vec::new();
+    for index in 0..64 {
+        let value = index.to_string();
+        let snapshot = store.create(populated(&value)).unwrap();
+        assert!(store.remember_nonce(&value, 1_000));
+        ids.push(snapshot.id);
+    }
+    assert_eq!(store.len().unwrap(), 64);
+    assert_eq!(store.remembered_nonces().unwrap(), 64);
+    for (index, id) in ids.into_iter().enumerate() {
+        let saved = store.lookup(GrantSelector::Id(id)).unwrap().unwrap();
+        store.remove(id, saved.revision).unwrap();
+        assert!(store.lookup(GrantSelector::Id(id)).unwrap().is_none());
+        assert!(
+            store
+                .lookup(GrantSelector::AccessToken(&format!("value-{index}")))
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(store.len().unwrap(), 0);
+    let end = 1_000 + 2 * gnap_as::MAX_CLOCK_SKEW;
+    assert!(store.remember_nonce("edge", end));
+    assert_eq!(store.remembered_nonces().unwrap(), 65);
+    assert!(store.remember_nonce("later", end + 1));
+    assert_eq!(store.remembered_nonces().unwrap(), 2);
+    println!("cleanup 64 0 64 65 2");
+}

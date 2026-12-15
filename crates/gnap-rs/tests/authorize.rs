@@ -1240,3 +1240,32 @@ fn rs_extensions_cannot_replace_the_key() {
         }
     }
 }
+
+#[test]
+fn sample_read() {
+    let transport = Scripted::new();
+    let nonces = Replay::default();
+    let read = request();
+    let _ = rs();
+    let start = std::time::Instant::now();
+    let result = authorize(
+        &transport,
+        &nonces,
+        &read,
+        &AudiencePolicy::IntrospectionContext,
+        &permit,
+        || 1000,
+    );
+    let elapsed = start.elapsed().as_nanos();
+    result.unwrap();
+    assert_eq!(transport.calls.borrow().len(), 2);
+    assert_eq!(nonces.0.borrow().len(), 1);
+    let bytes = read.method.len()
+        + read.url.len()
+        + read
+            .headers
+            .iter()
+            .map(|(name, value)| name.len() + value.len())
+            .sum::<usize>();
+    println!("sample read {bytes} {elapsed}");
+}
