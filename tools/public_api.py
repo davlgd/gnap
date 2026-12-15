@@ -61,7 +61,7 @@ def inventory(root):
 
 
 def delta(lines):
-    baseline = (ROOT / "compatibility/0.3.0.txt").read_text().splitlines()
+    baseline = (ROOT / "compatibility/0.3.0.txt").read_text(encoding="utf-8").splitlines()
     return "".join(line + "\n" for line in difflib.unified_diff(
         baseline, lines, fromfile="0.3.0", tofile="workspace", lineterm=""
     ))
@@ -77,11 +77,13 @@ def main():
                         "--all-features", "--no-deps", "--target-dir", target],
                        cwd=args.workspace, check=True)
         lines = inventory(Path(target) / "doc")
+    if args.output and not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if args.output == "index":
         print(*lines, sep="\n")
     elif args.output == "delta":
         print(delta(lines), end="")
-    elif delta(lines) != (ROOT / "compatibility/changes.txt").read_text():
+    elif delta(lines) != (ROOT / "compatibility/changes.txt").read_text(encoding="utf-8"):
         sys.exit("Public declarations changed. Compare --print delta with compatibility/changes.txt.")
     else:
         print(f"Matched {len(lines)} declaration records across {len(CRATES)} crates.")

@@ -12,6 +12,18 @@ from tools import public_api as api
 
 
 class PublicApi(unittest.TestCase):
+    def test_inventory_comparison_uses_utf8_for_both_files(self):
+        symbol = "gnap_rs::Authorized ⓘ"
+
+        def read(path, encoding=None):
+            self.assertEqual(encoding, "utf-8", path.name)
+            return {"0.3.0.txt": symbol + "\n", "changes.txt": ""}[path.name]
+
+        with patch.object(api.sys, "argv", ["public_api.py"]), patch.object(api.subprocess, "run"), \
+                patch.object(api, "inventory", return_value=[symbol]), patch.object(Path, "read_text", read):
+            with patch("builtins.print"):
+                api.main()
+
     def test_feature_and_compiler_guard(self):
         packages = [{"name": name.replace("_", "-"), "rust_version": "1.95", "features": {}}
                     for name in sorted(api.CRATES)]
