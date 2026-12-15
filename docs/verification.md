@@ -145,7 +145,7 @@ The [Chromium check](../apps/delegation-demo/tests/browser/workbench.mjs) uses t
 node apps/delegation-demo/tests/browser/workbench.mjs "$WORKBENCH_LOG"
 ```
 
-The test puts a synthetic reference in the editor. The analysis route receives the exact body and checks its digest. The second submission uses an object in the editor's headers field where the server expects an array. Check the HTTP 400 message on the page, the empty results and the disabled download. The marker must stay out of the response, download, rendered results, console, other observed requests, cookies, web storage and process output sampled during the check.
+The test puts a synthetic reference in the editor. The analysis route receives the exact body and checks its digest. The second submission uses an object in the editor's headers field where the server expects an array. Check the HTTP 400 message on the page, the empty results and the disabled download. The editor ignores the error body, so the test repeats the same request to inspect it. The marker must stay out of the response, download, rendered results, console, other observed requests, cookies, web storage and process output sampled during the check.
 
 Clearing the page removes the input, rows, tally and summary and disables the download. Chromium also replays the report and a refusal after Clear while analysis is pending. Neither response should repopulate the page. The check looks for the literal marker. It makes no claim about transformed values, proxy logs, browser history, all application paths or later log writes. Repeat the operator review for each additional sink.
 
