@@ -44,9 +44,10 @@ A successful write consumes the revision used to prepare it. Two readers can bot
 | Proof or nonce reuse | [One JWS reservation](../crates/gnap-crypto/tests/jws.rs) wins. A [pair](../crates/gnap-as/tests/nonce_pairs.rs) sharing a nonce with another request commits both entries or neither. |
 | Two start modes for one interaction | Looking up a code leaves it usable. [Completion](../crates/gnap-as/tests/user_codes/storage.rs) consumes the code and handle together. Only one caller obtains the finish directive. |
 | Owner completion and grant DELETE | The [two schedules](../crates/gnap-as/tests/concurrent_management.rs) pause one prepared write. Cancellation retires the continuation. If completion wins, the stale DELETE returns 503. Neither result issues access. The other grant still progresses. |
+| Approval POST and grant DELETE | The [approval race](../crates/gnap-as/tests/concurrent_management.rs) returns one indexed token or cancels without issuing one. The losing write returns 503. Both outcomes retire the reference and the old continuation. |
 | Continuation, rotation and deletion | A replacement retires the previous credential. A stale PATCH or rotation cannot restore revoked access. Check the winning revision, remaining token and retired aliases in the same suite. |
 
-Completion records the interaction. The AS still evaluates authorization on continuation. Check a [pending reference](../crates/gnap-as/tests/interop.rs) separately from a completed interaction. A premature call can replace the credential and restart the wait while preserving the reference.
+Completion records the interaction. The AS still evaluates authorization on continuation. Check a [pending reference](../crates/gnap-as/tests/interop.rs) separately from a completed interaction. A committed approval consumes the presented reference. A premature call can replace the credential and restart the wait while preserving the reference.
 
 ### Store recovery
 

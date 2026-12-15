@@ -139,9 +139,9 @@ Run the SDK suites with the supplied timestamps. Keep host timeouts separate fro
 
 | Clock owner | Boundary and check |
 | --- | --- |
-| Client and AS | [Client receipt](../crates/gnap-client/src/session/tests/receipt.rs) starts a separate monotonic wait when configured. Test POST, PATCH and DELETE before and at the deadline, a delayed replacement and the largest wait. The [AS](../crates/gnap-as/tests/interop.rs) independently checks its stored wait. |
-| Browser and AS | A callback has its own [client window](../crates/gnap-client/tests/flow.rs). A [code](../crates/gnap-as/tests/user_codes.rs) issued at 1,000 resolves at 1,599 and expires at 1,600. Check again at 1,601, remove the expired record and complete the later session. |
-| Verifier | Check both inclusive [proof clock limits](../crates/gnap-rs/tests/authorize.rs) and one second beyond. Keep a [nonce pair](../crates/gnap-as/tests/nonce_pairs.rs) through both skew windows. Each verifier owns its replay history. |
+| Client and AS | [Client receipt](../crates/gnap-client/src/session/tests/receipt.rs) starts a separate monotonic wait when configured. Test POST, PATCH and DELETE before, at and after the deadline, a delayed replacement and the largest wait. The [AS](../crates/gnap-as/tests/interop.rs) independently checks its stored wait. |
+| Client session and AS | A callback has its own [client window](../crates/gnap-client/tests/flow.rs). A [code](../crates/gnap-as/tests/user_codes.rs) issued at 1,000 resolves at 1,599 and expires at 1,600. Check again at 1,601, remove the expired record and complete the later session. |
+| Verifier | Check both inclusive [proof clock limits](../crates/gnap-rs/tests/authorize.rs) and one second beyond. Keep a [nonce pair](../crates/gnap-as/tests/nonce_pairs.rs) through both skew windows. Verifiers for the same authority can share replay memory. |
 | Identity consumer | At the [assertion verifier](../crates/gnap-subject/tests/id_token.rs), expiration at 1,300 excludes that second. A configured ten-second margin moves the cutoff to 1,310. |
 | Issuer and RS | [Stored lifetime](../crates/gnap-as/tests/storage.rs) includes issuance and excludes expiration. Check arithmetic overflow and refusal on a backward RS clock during authorization. Proof tolerance doesn't extend access. |
 | Deriving AS | Limit a [child](../crates/gnap-as/tests/derivation.rs) to its parent's remaining lifetime. Check refusal when the commit clock reaches parent expiration during the operation. |
