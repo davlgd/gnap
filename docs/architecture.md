@@ -19,6 +19,10 @@ The [delegation lab](../apps/delegation-demo/README.md) runs its roles in one pr
 
 Run `python3 -B tools/check_contracts.py` with Rust 1.95.0 installed through rustup. The [runner](../tools/check_contracts.py) builds a fresh downstream project with the [wire cases](../compatibility/wire.rs) and selected integration tests. It copies public RFC fixtures and uses the SDK through normal dependencies. The tests have no access to private modules.
 
+The runner prints the SHA-256 digest of the temporary project's lockfile. Both local and published consumers resolve third-party dependencies afresh. A new upstream release can change the result. Cargo uses `--locked` to keep that resolution fixed across the seven test binaries. Compare the digests before comparing runs.
+
+The digest identifies the resolution but can't restore it. Use `--show-failures` only in a private local run to include raw assertion output. The default failure message names the affected tests without displaying their captured output.
+
 | Example | Contract exercised |
 | --- | --- |
 | [Client and AS](../crates/gnap-conformance/tests/scenario.rs) | The transport carries signed requests. A test clock controls polling and interruption. Owner approval leads to issuance. Denial or no answer has a distinct outcome. After interruption only cleanup can send another request. |
