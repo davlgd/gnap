@@ -14,7 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.peer_evidence import checkout
+from tools.peer_evidence import checkout, exits, install_exit_handlers, run_process
 # Each harness must report exactly the named observations after checking the result.
 CASES = {
     "verify_request": ("sample_proof", ("proof",)),
@@ -31,7 +31,9 @@ TIMEOUT = 15
 
 
 def command(*args, env=None):
-    return subprocess.check_output(args, cwd=ROOT, env=env, text=True).strip()
+    job = run_process(args, cwd=ROOT, env=env, encoding="utf-8", timeout=None)
+    job.check_returncode()
+    return job.stdout.strip()
 
 
 def build(directory):
@@ -83,7 +85,8 @@ def parse(case, output):
     if cleanup != (["cleanup 8 64 0 64 65 2"] if case == "storage" else []):
         raise ValueError("unexpected cleanup observation")
     if cleanup:
-        result["cleanup"] = {"cycles": 8, "grants": [64, 0], "nonces": [64, 65, 2]}
+        counts = list(map(int, cleanup[0].split()[1:]))
+        result["cleanup"] = {"cycles": counts[0], "grants": counts[1:3], "nonces": counts[3:]}
     if len(tokens) != int(case == "file_profile"):
         raise ValueError("unexpected token count")
     if tokens:
@@ -113,15 +116,13 @@ def observe(case, binary):
         return {"error": "invalid output", "reason": str(error)}
 
 
-def distribution(values, limit_ns=None):
+def distribution(values):
     if not values or any(type(v) is not int or v <= 0 for v in values):
         raise ValueError("empty or invalid sample")
     ordered = sorted(values)
     result = {"count": len(ordered), "min": ordered[0], "max": ordered[-1]}
     for p in (50, 95, 99):
         result[f"p{p}"] = ordered[math.ceil(p * len(ordered) / 100) - 1]
-    if limit_ns is not None and result["p95"] > limit_ns:
-        raise ValueError("p95 exceeds limit")
     return result
 
 
@@ -129,7 +130,7 @@ def batch(case, binary, workers, limit_ns=None):
     names = CASES[case][1]
     result = {"workers": workers, "warmup": [], "samples": [], "failures": []}
     sizes = {}
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool, exits.defer(False):
         for phase, count in (("warmup", WARMUP), ("samples", SAMPLES)):
             for _ in range(count):
                 # Launch at most one wave before deciding whether to continue.
@@ -148,9 +149,11 @@ def batch(case, binary, workers, limit_ns=None):
                     return result
     try:
         result["latency_ns"] = {
-            name: distribution([row[name]["ns"] for row in result["samples"]], limit_ns)
+            name: distribution([row[name]["ns"] for row in result["samples"]])
             for name in names
         }
+        if limit_ns is not None and any(stats["p95"] > limit_ns for stats in result["latency_ns"].values()):
+            result["failures"].append("p95 exceeds limit")
     except ValueError as error:
         result["failures"].append(str(error))
     return result
@@ -184,7 +187,7 @@ def main(argv=None):
         "build_environment_names": build_settings(), "biscuit_p95_ns": limit,
         "cpu": cpu or platform.machine() or "unknown", "logical_cpus": os.cpu_count(), "timeout_seconds": TIMEOUT,
     }
-    with tempfile.TemporaryDirectory(prefix="gnap-workload-") as directory:
+    with exits.defer(True), tempfile.TemporaryDirectory(prefix="gnap-workload-") as directory:
         binaries = build(directory)
         runs = {case: batch(case, binary, 1, limit if case == "file_profile" else None)
                 for case, binary in binaries.items()}
@@ -194,12 +197,17 @@ def main(argv=None):
         raise ValueError("sources changed during the run")
     report["runs"] = runs
     report["ok"] = not any(run["failures"] for run in runs.values())
-    print(json.dumps(report, sort_keys=True))
+    print(json.dumps(report, sort_keys=True), flush=True)
     return 0 if report["ok"] else 1
 
 
-if __name__ == "__main__":
+def cli():
+    install_exit_handlers()
     try:
-        sys.exit(main())
+        return main()
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         sys.exit(f"Measurement failed: {error}")
+
+
+if __name__ == "__main__":
+    sys.exit(cli())

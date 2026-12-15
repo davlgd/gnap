@@ -742,6 +742,7 @@ type ContractStore = MemoryStorage;
 fn sample_cleanup() {
     let store = MemoryStorage::new();
     let mut now = 1_000;
+    let mut cycles = Vec::new();
     for _ in 0..8 {
         let mut ids = Vec::new();
         for index in 0..64 {
@@ -750,8 +751,10 @@ fn sample_cleanup() {
             assert!(store.remember_nonce(&value, now));
             ids.push(snapshot.id);
         }
-        assert_eq!(store.len().unwrap(), 64);
-        assert_eq!(store.remembered_nonces().unwrap(), 64);
+        let created = store.len().unwrap();
+        assert_eq!(created, 64);
+        let initial = store.remembered_nonces().unwrap();
+        assert_eq!(initial, 64);
         for (index, id) in ids.into_iter().enumerate() {
             let saved = store.lookup(GrantSelector::Id(id)).unwrap().unwrap();
             let alias = store
@@ -768,14 +771,22 @@ fn sample_cleanup() {
                     .is_none()
             );
         }
-        assert_eq!(store.len().unwrap(), 0);
+        let remaining = store.len().unwrap();
+        assert_eq!(remaining, 0);
         let end = now + 2 * gnap_as::MAX_CLOCK_SKEW;
         assert!(store.remember_nonce("edge", end));
-        assert_eq!(store.remembered_nonces().unwrap(), 65);
+        let edge = store.remembered_nonces().unwrap();
+        assert_eq!(edge, 65);
         assert!(store.remember_nonce("later", end + 1));
-        assert_eq!(store.remembered_nonces().unwrap(), 2);
+        let later = store.remembered_nonces().unwrap();
+        assert_eq!(later, 2);
+        cycles.push((created, remaining, initial, edge, later));
         // Let even the final two reservations age out before the next batch.
         now = end + 2 + 2 * gnap_as::MAX_CLOCK_SKEW;
     }
-    println!("cleanup 8 64 0 64 65 2");
+    let (created, remaining, initial, edge, later) = cycles.last().unwrap();
+    println!(
+        "cleanup {} {created} {remaining} {initial} {edge} {later}",
+        cycles.len()
+    );
 }
