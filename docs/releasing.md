@@ -24,6 +24,8 @@ Run `mise run lint:commits` while the release commit is ahead of `origin/main` a
 
 Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
+For 0.10 and 0.11, use the [proposed compatibility policy](compatibility.md). Record the cumulative results on the [0.10 review](https://github.com/davlgd/gnap/issues/224) or the [0.11 review](https://github.com/davlgd/gnap/issues/236). Repeat the checks below on the integrated revision of each release and report any change in scope. Earlier results apply only to their recorded revisions.
+
 ### Evidence for the 0.9.0 decision
 
 Record the result on [the integrated review](https://github.com/davlgd/gnap/issues/166). Use one merged revision for the local results and its push CI. Keep [package rehearsal](#test-the-unpacked-crates) results under the exact staged revision. Record failures and reruns separately. A total alone can't establish which roles or scenarios ran.
@@ -67,11 +69,12 @@ The index can miss the loss of an auto trait such as `Send` or `Sync` because ru
 
 ### Changes since 0.3.0
 
-| Published versions | Difference and action |
+| Version | Difference and action |
 | --- | --- |
 | 0.3.0 | Baseline of 2,004 distinct records across twelve crates. |
 | 0.4.0 to 0.6.0 | 2,005 records. The additional `gnap_conformance::cli::c2` also appears under `gnap::conformance`. Both Appendix C checks inspect issued tokens. |
-| 0.7.0 and 0.8.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
+| 0.7.0 to 0.9.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
+| Workspace | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 

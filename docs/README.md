@@ -39,7 +39,9 @@ The root [README](../README.md#try-the-applications) links to the hosted instanc
 
 The [0.2.2 GNAP audit](gnap-audit/README.md) maps RFC requirements to roles, engineering tasks and proposed releases.
 
-The [support matrix](support-matrix.md) lists each capability with its state and limits. Use the [operational controls](operational-controls.md) to review disclosure, retention, owners and deployment checks. The [evidence ledger](../conformance/README.md) keeps the RFC source text and maps reviewed observations to it; its [report](../conformance/REPORT.md) is not a conformance score.
+The [support matrix](support-matrix.md) lists each capability with its state and limits. See the [proposed compatibility policy](compatibility.md) when planning an SDK upgrade.
+
+Use the [operational controls](operational-controls.md) to review disclosure, retention, owners and deployment checks. The [evidence ledger](../conformance/README.md) keeps the RFC source text and maps reviewed observations to it. Its [report](../conformance/REPORT.md) describes the scope of that evidence.
 
 Read [optional mechanisms](optional-profiles.md) to decide when to consider mTLS, JWT access tokens or SAML. The guide lists the trust conditions for each option and checks the capabilities the lab advertises.
 

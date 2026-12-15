@@ -6,6 +6,8 @@ use gnap_registry::ErrorCode;
 use std::collections::HashSet;
 use std::fmt;
 
+mod checkpoint;
+
 /// A transition was refused, with the GNAP error code the AS must return.
 ///
 /// Every variant carries the requirement it enforces, so a diagnostic can point

@@ -113,7 +113,7 @@ Use `identity-node-client` in both commands to compare the [Node.js client](web-
 
 ## Minimum supported Rust version
 
-The [upgrade rehearsal](getting-started.md#rehearse-the-upgrade) checks the direct and facade APIs together, including the interaction start migration and the expected compiler errors.
+Install Rust 1.95.0 through rustup. The [upgrade rehearsal](getting-started.md#rehearse-the-upgrade) checks the direct and facade APIs together, including the interaction start migration and the expected compiler errors.
 
 ```bash
 cargo +1.95.0 build --workspace --locked
@@ -121,9 +121,10 @@ python3 -B tools/public_api.py
 python3 -B tools/check_upgrade.py
 python3 -B tools/check_consumers.py
 python3 -B tools/check_contracts.py
+python3 -B tools/check_recovery.py
 ```
 
-The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk) and [external adapter tests](architecture.md#external-adapters) resolve third-party dependencies afresh. Each consumer uses its own lockfile with the local SDK or the exact published SDK versions under test. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
+The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk), [external adapter tests](architecture.md#external-adapters) and [store recovery tests](architecture.md#store-recovery) resolve third-party dependencies afresh. Each consumer uses its own lockfile with the local SDK or the exact published SDK versions under test. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
 
 ## Claims about the RFCs
 
@@ -367,7 +368,9 @@ for app in delegation-demo conformance-web biscuit-files; do
 done
 ```
 
-Local checks on 2026-12-12 passed the advisory, license, source and ban policies in all four workspaces. Cargo audit reported no vulnerabilities or warnings with the [RustSec database revision used for these checks](https://github.com/RustSec/advisory-db/commit/9af89d8dc6de67777f9d58b78106c8add835ea2b).
+On 2026-12-15, local `cargo deny check` runs passed the advisory, license, source and ban policies for all four [lockfiles at 7eb7f3a](https://github.com/davlgd/gnap/commit/7eb7f3a1c96767e6cda25c10674f6ade69d306a5). Each run used [RustSec revision e6a4960](https://github.com/RustSec/advisory-db/commit/e6a4960f44887d97ef7978baf51dbfcb12c89ef2).
+
+The earlier Cargo audit result covers the [lockfiles from 2026-12-12](https://github.com/davlgd/gnap/commit/b7b280f3cfbb40c60bc53ce499d8bc3e806c21f0). It reported no vulnerabilities or warnings with the [RustSec database revision used that day](https://github.com/RustSec/advisory-db/commit/9af89d8dc6de67777f9d58b78106c8add835ea2b).
 
 Migrating to `biscuit-auth` 7.0.0 removed `crypto-bigint` 0.5.5, `curve25519-dalek` 4.1.3 and `proc-macro-error2` 2.0.1 from the SDK and Biscuit files lockfiles. The [changelog](../CHANGELOG.md) explains how to update callers.
 
