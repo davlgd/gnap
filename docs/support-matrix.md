@@ -35,7 +35,7 @@ Run `python3 -B tools/check_contracts.py` for the [downstream examples](architec
 
 All nine generated enums support exhaustive matches. Adding `#[non_exhaustive]` would break them by requiring a wildcard. The proposal for 0.10 and 0.11 reserves new variants for breaking releases.
 
-Run `python3 -B tools/check_registry_upgrade.py`. The [consumer](../compatibility/registry.rs) matches each enum. In a temporary copy, the generator adds `example-future` to the access token flags. Rust then reports a missing match arm for `AccessTokenFlag::ExampleFuture`. The stored JSON string still round-trips, but its value no longer matches `Unregistered(_)`.
+Install Rust 1.95.0 with rustfmt through rustup. Run `rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py`. The [consumer](../compatibility/registry.rs) matches each enum. In a temporary copy, the generator adds `example-future` to the access token flags. Rust then reports a missing match arm for `AccessTokenFlag::ExampleFuture`. The stored JSON string still round-trips, but its value no longer matches `Unregistered(_)`.
 
 When upgrading, add a match arm for the promoted value. If your application groups names by policy, compare `flag.as_str()` and keep a fallback for other names. The [example reader](../tools/check_registry_upgrade.py) shows how the same JSON can change categories.
 
