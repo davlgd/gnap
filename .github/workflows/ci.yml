@@ -169,6 +169,7 @@ jobs:
 
   msrv:
     name: Minimum supported Rust version
+    timeout-minutes: 20
     needs: quick
     runs-on: ubuntu-latest
     steps:
