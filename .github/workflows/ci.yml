@@ -207,6 +207,11 @@ jobs:
       - name: Rehearse upgrades from published releases and check mixed versions
         timeout-minutes: 10
         run: python3 -B tools/check_upgrade.py
+      - name: Upgrade one consumer with its saved JSON, reports and lockfile
+        timeout-minutes: 10
+        run: |
+          rustfmt +1.95.0 --edition 2024 --check compatibility/migration.rs
+          python3 -B tools/check_migration.py --output "$(mktemp -d)/published"
       - name: Resolve dependencies afresh and compile consumers across facade features
         run: python3 -B tools/check_consumers.py
       - name: Exercise wire formats and adapters outside the SDK workspace

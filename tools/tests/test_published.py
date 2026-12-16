@@ -281,7 +281,7 @@ class Installation(unittest.TestCase):
             archive = root / f"cache/index/{base}.crate"
             archive.parent.mkdir(parents=True)
 
-            def make_archive(vcs):
+            def make_archive(vcs, extra=None):
                 with tarfile.open(archive, "w:gz") as bundle:
                     for name, body in ((".cargo_vcs_info.json", json.dumps(vcs).encode()),
                                        ("Cargo.toml", b"[package]")):
@@ -289,12 +289,27 @@ class Installation(unittest.TestCase):
                         info.size = len(body)
                         bundle.addfile(info, io.BytesIO(body))
                         (source / name).write_bytes(body)
+                    if extra:
+                        # Write only a tar entry. Never extract the synthetic bad paths.
+                        name, kind, body = extra
+                        info = tarfile.TarInfo(f"{base}/{name}")
+                        info.type = kind
+                        info.size = len(body)
+                        bundle.addfile(info, io.BytesIO(body))
                 return hashlib.sha256(archive.read_bytes()).hexdigest()
 
             vcs = {"git": {"sha1": "a" * 40}, "path_in_vcs": "crates/gnap"}
             for invalid in [vcs | {"path_in_vcs": "crates/other"}, vcs | {"git": vcs["git"] | {"dirty": True}}]:
                 checksum = make_archive(invalid)
                 with self.assertRaisesRegex(ValueError, "revision or path"):
+                    published.verify_package(package, checksum, "a" * 40)
+            # A matching sibling keeps the parent-path case independent of missing files.
+            (source.parent / "x").write_bytes(b"fixture")
+            for extra in (("subdir", tarfile.DIRTYPE, b""),
+                          ("Cargo.toml", tarfile.REGTYPE, b"[package]"),
+                          ("../x", tarfile.REGTYPE, b"fixture")):
+                checksum = make_archive(vcs, extra)
+                with self.subTest(member=extra[0]), self.assertRaisesRegex(ValueError, "unexpected archive member"):
                     published.verify_package(package, checksum, "a" * 40)
             checksum = make_archive(vcs)
             (source / ".cargo-ok").touch()
@@ -309,7 +324,13 @@ class Installation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected unpacked"):
                 published.verify_package(package, checksum, "a" * 40)
             extra.unlink()
-            (source / "Cargo.toml").write_text("different")
+            manifest = source / "Cargo.toml"
+            identical = manifest.rename(root / "same-bytes")
+            manifest.symlink_to(identical)
+            with self.assertRaisesRegex(ValueError, "unexpected unpacked files"):
+                published.verify_package(package, checksum, "a" * 40)
+            manifest.unlink()
+            manifest.write_text("different")
             with self.assertRaisesRegex(ValueError, "unpacked Cargo.toml"):
                 published.verify_package(package, checksum, "a" * 40)
 

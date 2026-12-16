@@ -30,27 +30,36 @@ def snippets(guide, version):
     return direct[0], facade[0]
 
 
-def verify_package(package, checksum, revision):
-    """Compare Cargo's unpacked package with the registry archive and release commit."""
+def verify_package(package, checksum, revision, *, staged=None):
+    """Compare Cargo's unpacked package with its archive and source commit."""
     name = package["name"]
     base = f"{name}-{package['version']}"
     source = Path(package["manifest_path"]).parent
-    archive = source.parents[2] / "cache" / source.parent.name / (base + ".crate")
+    archive = (source.parents[2] / "cache" / source.parent.name / (base + ".crate")
+               if staged is None else staged / (base + ".crate"))
+    marker = Path(".cargo-ok" if staged is None else ".cargo-checksum.json")
     if hashlib.sha256(archive.read_bytes()).hexdigest() != checksum:
         raise ValueError(f"{base}: archive checksum mismatch")
-    files = set()
+    if staged is not None and (source.resolve() != source or archive.resolve() != archive):
+        raise ValueError(f"{base}: expected a direct path to staged files")
+    files = {}
     with tarfile.open(archive, "r:gz") as bundle:
         for member in bundle:
-            if not member.isfile():
-                continue
             path = Path(member.name).relative_to(base)
-            files.add(path)
-            if (source / path).read_bytes() != bundle.extractfile(member).read():
+            if not member.isfile() or ".." in path.parts or path in files:
+                raise ValueError(f"{base}: unexpected archive member")
+            data = bundle.extractfile(member).read()
+            files[path] = hashlib.sha256(data).hexdigest()
+            if (source / path).read_bytes() != data:
                 raise ValueError(f"{base}: unpacked {path} differs from archive")
         vcs = json.load(bundle.extractfile(f"{base}/.cargo_vcs_info.json"))
     unpacked = {path.relative_to(source) for path in source.rglob("*") if path.is_file() or path.is_symlink()}
-    if unpacked - files - {Path(".cargo-ok")}:
+    if unpacked - files.keys() - {marker} or any((source / p).is_symlink() for p in unpacked):
         raise ValueError(f"{base}: unexpected unpacked files")
+    if staged is not None:
+        expected = {"package": checksum, "files": {p.as_posix(): digest for p, digest in files.items()}}
+        if marker not in unpacked or json.loads((source / marker).read_bytes()) != expected:
+            raise ValueError(f"{base}: incorrect directory checksum file")
     if vcs != {"git": {"sha1": revision}, "path_in_vcs": f"crates/{name}"}:
         raise ValueError(f"{base}: unexpected source revision or path")
 
