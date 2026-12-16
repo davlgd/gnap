@@ -230,6 +230,10 @@ class Qualifications(unittest.TestCase):
               patch.object(q.ledger, "apply_evidence"), patch.object(q, "committed")):
             result = q.report(idx.ROOT, path)
             self.assertEqual(result["sdk_sha256"], q.ledger.digest(path.read_bytes()))
+            # Keep the valid replay and snapshot, moving only the revision read by report.
+            with patch.object(q.subprocess, "check_output", return_value="b" * 40):
+                with self.assertRaisesRegex(Error, "Wrong SDK revision"):
+                    q.report(idx.ROOT, path)
             rows = {(r["occurrence"], r["role"]): r for r in result["decisions"]}
             formats = rows[FORMATS, "AS"]
             web = rows[WEB, "AS"]
@@ -240,9 +244,6 @@ class Qualifications(unittest.TestCase):
             self.assertEqual(web["control"]["execution"], "unobserved", "missing control")
             self.assertEqual(browser["kind"], "browser")
             self.assertEqual(browser["execution"], "unobserved", "browser journey")
-            with patch.object(q.subprocess, "check_output", return_value="b" * 40):
-                with self.assertRaisesRegex(Error, "Wrong SDK revision"):
-                    q.report(idx.ROOT, path)
             path.write_text(q.ledger.canonical(dict(fixture.sample, revision="older")))
             with self.assertRaisesRegex(Error, "inconsistent local observation"):
                 q.report(idx.ROOT, path)
