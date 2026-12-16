@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 `gnap-core` adds `Grant::checkpoint` and `Grant::from_checkpoint`. Stores can [save and restore the grant state machine](docs/architecture.md#store-recovery) without recording every operation. Existing adapters need no changes.
 

@@ -1,6 +1,6 @@
 [package]
 name = "gnap"
-version = "0.9.0"
+version = "0.10.0"
 description = "GNAP (RFC 9635, RFC 9767) in one dependency: the gnap-* crates, re-exported behind a feature per role"
 keywords = ["gnap", "rfc9635", "rfc9767", "oauth", "authorization"]
 categories = ["authentication", "web-programming"]
