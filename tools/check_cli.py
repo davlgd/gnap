@@ -272,8 +272,7 @@ def lifecycle(run, version, case):
         finally:
             peer.shutdown()
             thread.join()
-            if peer.failed:
-                raise LedgerError("Lifecycle fixture failed") from None
+        require(not peer.failed, "Lifecycle fixture failed")
         require(peer.observed == [True] * len(peer.script), f"{case}: unexpected lifecycle requests")
         network(result, version, "lifecycle", url, 0 if case == "success" else 2, case=case)
 

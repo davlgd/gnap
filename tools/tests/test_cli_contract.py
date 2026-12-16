@@ -316,8 +316,29 @@ class CliContract(unittest.TestCase):
             errors = StringIO()
             with self.subTest(after_reply=after_reply), patch.object(cli.LifecyclePeer, "do_POST", fail), \
                     redirect_stderr(errors), self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
-                self.drive_lifecycle("invalid_client", REFUSED_CALLS)
+                self.drive_lifecycle("invalid_client", REFUSED_CALLS, allow_disconnect=True)
             self.assertFalse(bool(errors.getvalue()), "Lifecycle handler wrote diagnostics")
+
+    def test_cli_marker_failure_survives_simultaneous_fixture_failure(self):
+        post = cli.LifecyclePeer.do_POST
+        failures = []
+
+        def fail_after_reply(peer):
+            post(peer)
+            failures.append(peer.path)
+            raise ValueError(cli.MARKER)
+
+        def leak(token):
+            result = subprocess.CompletedProcess(["cli"], 0, stdout=b"", stderr=token["value"].encode())
+            with patch.object(cli.subprocess, "run", return_value=result):
+                cli.execute("cli", ".", "lifecycle")
+
+        errors = StringIO()
+        with patch.object(cli.LifecyclePeer, "do_POST", fail_after_reply), redirect_stderr(errors), \
+                self.assertRaisesRegex(cli.LedgerError, "^A synthetic marker appeared in the output$"):
+            self.drive_lifecycle("success", SUCCESS_CALLS, on_issue=leak)
+        self.assertEqual(failures, ["/as"])
+        self.assertFalse(bool(errors.getvalue()), "Lifecycle handler wrote diagnostics")
 
     def test_lifecycle_timeouts_are_reported_even_before_parsing_or_after_a_reply(self):
         setup = cli.LifecyclePeer.setup
