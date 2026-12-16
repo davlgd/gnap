@@ -33,7 +33,7 @@ Run `python3 -B tools/check_contracts.py` for the [downstream examples](architec
 
 ### Upgrade a registry enum
 
-All nine generated enums support exhaustive matches. Adding `#[non_exhaustive]` would break them by requiring a wildcard. The proposal for 0.10 and 0.11 reserves new variants for breaking releases.
+All nine generated enums support exhaustive matches. Adding `#[non_exhaustive]` would break them by requiring a wildcard. Adding a variant also breaks existing matches. The [proposal for 0.10 and 0.11](compatibility.md#decide-how-to-ship-a-change) reserves that change for a breaking release.
 
 Install Rust 1.95.0 with rustfmt through rustup. Run `rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py`. The [consumer](../compatibility/registry.rs) matches each enum. In a temporary copy, the generator adds `example-future` to the access token flags. Rust then reports a missing match arm for `AccessTokenFlag::ExampleFuture`. The stored JSON string still round-trips, but its value no longer matches `Unregistered(_)`.
 
