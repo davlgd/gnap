@@ -188,25 +188,32 @@ class Qualifications(unittest.TestCase):
 
     def test_exact_browser_selector_matches_its_script(self):
         command = "cd apps/delegation-demo && cargo test --locked --features browser-tests -- "
-        command += "identity::tests::browser::"
+        module = "identity::tests::browser::"
         for script, excerpt, test, other in [
             ("identity.mjs", "await session.finish()", "identity_redirect", "secondary_device_push"),
             ("secondary-device.mjs", "ready.push_finish.received", "secondary_device_push", "identity_redirect"),
         ]:
             with self.subTest(script=script):
                 row = accepted(kind="browser", reference="apps/delegation-demo/tests/browser/" + script,
-                               excerpt=excerpt, reproduce=command + test + " --exact")
+                               excerpt=excerpt, reproduce=command + module + test + " --exact")
                 q.file_source(idx.ROOT, row)
+                q.file_source(idx.ROOT, dict(row, reproduce=command + "--exact " + module + test))
+                for incomplete in ("cargo test --locked", command + module + test, command + module + other,
+                                   command + module + test + " --ignored"):
+                    with self.subTest(command=incomplete), self.assertRaisesRegex(Error, "one exact test name"):
+                        q.file_source(idx.ROOT, dict(row, reproduce=incomplete))
                 for missing in ("cd apps/delegation-demo && ", "--features browser-tests "):
                     with self.assertRaisesRegex(Error, "Expected the delegation demo browser test command"):
                         q.file_source(idx.ROOT, dict(row, reproduce=row["reproduce"].replace(missing, "")))
                 for wrong in (other, "absent"):
                     with self.assertRaisesRegex(Error, "Wrong browser script"):
-                        q.file_source(idx.ROOT, dict(row, reproduce=command + wrong + " --exact"))
+                        q.file_source(idx.ROOT, dict(row, reproduce=command + module + wrong + " --exact"))
 
     def test_file_excerpt(self):
         name = "apps/delegation-demo/tests/browser/secondary-device.mjs"
-        row = accepted(DEVICE, "client", kind="browser", reference=name, reproduce="Run the browser journey.",
+        command = ("cd apps/delegation-demo && cargo test --locked --features browser-tests -- "
+                   "identity::tests::browser::secondary_device_push --exact")
+        row = accepted(DEVICE, "client", kind="browser", reference=name, reproduce=command,
                        excerpt="await screen(", assertion="The browser opens another screen.")
         with self.assertRaisesRegex(Error, "ambiguous excerpt"):
             q.read_slice(idx.ROOT, self.index, 144, [row, missing(DEVICE, "client")])

@@ -69,7 +69,7 @@ def profile_source(index, row):
 def exact_source(row, name, code, number):
     """Check the scope of exact test selectors without running a command."""
     args = row["reproduce"].split()
-    if "--exact" not in args or row["kind"] not in ("sdk", "browser"):
+    if row["kind"] not in ("sdk", "browser") or (row["kind"] == "sdk" and "--exact" not in args):
         return
     selector = args[args.index("--") + 1:] if "--" in args else []
     require(len(selector) == 2 and selector.count("--exact") == 1, "Expected one exact test name")
