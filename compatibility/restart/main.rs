@@ -102,6 +102,7 @@ fn issue(server: &Server, offer: &Continue) {
         .unwrap();
     assert_eq!((saved.id, saved.revision), (FIRST, Revision(2)));
     assert!(saved.aggregate.tokens.values().next().unwrap().token == tokens[0]);
+    store::check_encoding(&saved.aggregate);
 }
 
 fn prepare(server: &Server) {

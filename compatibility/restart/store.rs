@@ -94,6 +94,48 @@ fn decode(bytes: &[u8]) -> Result<GrantAggregate> {
     Ok(a)
 }
 
+// Exercise the codec directly. The SDK's structural checks and SQLite's
+// uniqueness constraints must not stand in for refusal by the encoder.
+pub fn check_encoding(original: &GrantAggregate) {
+    use gnap_as::{DerivedToken, ParentToken, RsId};
+    use gnap_types::client::Client;
+
+    assert_eq!(original.tokens.len(), 1);
+    let bytes = encode(original).unwrap();
+    let (handle, token) = original.tokens.iter().next().unwrap();
+    let restored = decode(&bytes).unwrap();
+    assert!(restored.tokens[handle].client == token.client);
+    assert!(restored.tokens[handle].management_token == token.management_token);
+
+    let reject = |name: &str, a: &GrantAggregate| match encode(a) {
+        Err(StoreError::Invalid) => {}
+        Ok(_) => panic!("encoder accepted {name}"),
+        Err(_) => panic!("wrong encoder error for {name}"),
+    };
+    let mut a = original.clone();
+    a.record.user_code = Some("ABCDEFGH".into());
+    reject("user_code", &a);
+
+    let mut a = original.clone();
+    assert!(a.tokens.insert("second".into(), token.clone()).is_none());
+    reject("multiple tokens", &a);
+
+    let mut a = original.clone();
+    a.tokens.get_mut(handle).unwrap().derivation = Some(DerivedToken {
+        parent: ParentToken::new(GrantId(42), &token.token.value),
+        audience: RsId("metadata".into()),
+    });
+    reject("derivation", &a);
+
+    let mut a = original.clone();
+    a.tokens.get_mut(handle).unwrap().identifier = Some(vec![1]);
+    reject("identifier", &a);
+
+    let mut a = original.clone();
+    a.tokens.get_mut(handle).unwrap().client = Client::ByReference("other".into());
+    reject("different client", &a);
+}
+
 // Pad a synthetic field to hit this store's limit. The extra space in the read
 // control keeps the JSON valid so only the byte budget can reject it.
 pub fn check_budget(original: &GrantAggregate) {

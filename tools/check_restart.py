@@ -119,6 +119,24 @@ def changed_issuance(work, path, target, baseline):
             raise RuntimeError(f"Missed changed {field}")
 
 
+def encoding_guards(work, path, target):
+    """Omit one rejection at a time. Only acceptance of that input counts."""
+    for name, condition in (
+        ("user_code", "r.user_code.is_some()"),
+        ("multiple tokens", "a.tokens.len() > 1"),
+        ("derivation", "t.derivation.is_some()"),
+        ("identifier", "t.identifier.is_some()"),
+        ("different client", "t.client != r.request.client"),
+    ):
+        binary, folder = mutate(work, path, target, name.replace(" ", "-"), condition, "false")
+        folder.mkdir()
+        check = subprocess.run([binary, "normal"], cwd=folder, text=True, timeout=TIMEOUT,
+                               capture_output=True)
+        if check.returncode != 101 or f"encoder accepted {name}" not in check.stderr.splitlines():
+            raise RuntimeError(f"Missing guard must expose acceptance of {name}")
+        print(f"Detected missing encoder guard for {name}")
+
+
 def split_commit(work, path, target):
     """Commit only the grant row. Leave the index changes in the original rollback case."""
     line = 'tx.execute("DELETE FROM names WHERE owner=?1", [id.0])'
@@ -189,7 +207,8 @@ def main():
         split_commit(work, path, target)
         missing_index(work, path, target)
         deferred_writer(work, path, target)
-    print("Removed eight synthetic stores and their temporary projects")
+        encoding_guards(work, path, target)
+    print("Removed thirteen synthetic stores and their temporary projects")
 
 
 if __name__ == "__main__":
