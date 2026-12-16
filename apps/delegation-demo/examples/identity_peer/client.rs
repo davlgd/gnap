@@ -1,7 +1,7 @@
 //! Rust C.2 client. Run a trusted local AS adapter on private pipes.
 use super::{CONTINUE, DECIDE, GRANT, KEY_BITS, LIFETIME, NEXT, OWNER, Result, START};
 use gnap_client::{ClientError, HttpRequest, HttpResponse, HttpTransport, Session, Step};
-use gnap_crypto::{Ps256Signer, Ps256Verifier, httpsig::fresh_nonce};
+use gnap_crypto::{Ps256Signer, Ps256Verifier, Verifier, httpsig::fresh_nonce};
 use gnap_registry::ErrorCode;
 use gnap_subject::Trust;
 use serde::Deserialize;
@@ -149,6 +149,9 @@ fn exercise(
         let subject = &session.subject().ok_or("missing subject")?.subject;
         if identity.subject() != OWNER
             || identity.issuer() != trust.issuer
+            || identity.authenticated_at() != DECIDE
+            || identity.issued_at() != CONTINUE
+            || identity.expires_at() != CONTINUE + LIFETIME
             || !matches!(subject.sub_ids.as_deref(),Some([id]) if id.format=="opaque" && id.value["id"]==OWNER)
             || !matches!(subject.assertions.as_deref(),Some([a]) if a.format==gnap_registry::AssertionFormat::IdToken)
             || session
@@ -172,6 +175,9 @@ fn exercise(
 fn scenarios(peer: &Adapter) -> Result<()> {
     let issuer = peer.read()?;
     let pin = Ps256Verifier::from_public_jwk(&issuer).map_err(|_| "issuer pin")?;
+    if pin.expected_key_id() != Some("issuer") {
+        return Err("issuer key identifier");
+    }
     let key = Ps256Signer::generate(KEY_BITS, "client").map_err(|_| "client key")?;
     for mode in ["user_code", "user_code_uri"] {
         for (allow, decision) in [(true, "identity"), (false, "user_denied")] {
