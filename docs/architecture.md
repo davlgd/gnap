@@ -114,7 +114,7 @@ After interaction, a signed continuation triggers issuance. The supervisor kills
 | `before` | Completed interaction at revision 1, no token | Sign a fresh poll and issue once |
 | `after` | Committed issuance at revision 2, no acknowledgement | Refuse the spent continuation |
 
-All three cases must reach `issued` equal to `[1, 2, 1]` for grant ID, revision and token count. The normal run records issuance at second 1005 and only the `read` right. Both recoveries must match its `issued_at` and `read_only` observations. Two modified copies change the stored time or remove the right. Each must fail the corresponding comparison.
+All three cases must reach `issued` equal to `[1, 2, 1]` for grant ID, revision and token count. The normal run records issuance at second 1005 and only the `read` right. The `before` case issues a new token at the same poll time after rollback. Only the `after` interruption tests recovery of a previously committed token. Both results must match the normal run’s `issued_at` and `read_only` observations. Two modified copies change the stored time or remove the right before the `after` interruption. Each must fail the corresponding comparison on reopening.
 
 A third copy commits the grant row before updating its indexes. The supervisor interrupts the second transaction at the usual `before` marker. On reopening, the revision check must catch revision 2 where rollback should have left revision 1.
 
