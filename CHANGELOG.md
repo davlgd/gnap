@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0
+
+The public SDK API is unchanged from 0.10.0. The [upgrade guide](docs/getting-started.md#keep-the-lockfile-and-previous-data) shows how to keep your lockfile, saved requests, CLI reports and grant checkpoints across upgrades.
+
+The [SQLite example](docs/architecture.md#reopen-a-sqlite-store) checks recovery after a process stops before or after a commit. The [installed CLI checks](docs/verification.md#installed-cli-and-automation) now cover a successful token lifecycle, an `invalid_client` response and an unavailable endpoint.
+
+The delegation lab and Biscuit Files enforce [total response deadlines](docs/verification.md#destinations-and-recipients) and reject port zero in advertised origins. Use the actual public port or omit it for the scheme’s default.
+
+The [integration guide](conformance/integration/README.md) lists the evidence each role needs from its operator. The [comparison controls](docs/peer-controls.md) exercise project implementations locally. Third-party interoperability remains unverified.
+
 ## 0.10.0
 
 `gnap-core` adds `Grant::checkpoint` and `Grant::from_checkpoint`. Stores can [save and restore the grant state machine](docs/architecture.md#store-recovery) without recording every operation. Existing adapters need no changes.
