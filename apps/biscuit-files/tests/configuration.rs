@@ -113,6 +113,23 @@ fn complete_environment_configuration_loads_only_its_role_and_never_uses_disk() 
 }
 
 #[test]
+fn each_role_rejects_a_zero_port_on_any_advertised_origin() {
+    for role in [Role::As, Role::Rs, Role::Client] {
+        let values = environment(role);
+        assert!(load_environment(role, &values).is_ok());
+        for name in ["AS_ORIGIN", "RS_ORIGIN", "CLIENT_ORIGIN"] {
+            let mut changed = values.clone();
+            changed.get_mut(name).unwrap().push_str(":0");
+            assert_eq!(
+                load_environment(role, &changed).err(),
+                Some(ConfigError::Origins),
+                "{role:?} {name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn listener_selection_uses_each_roles_origin_in_mixed_configurations() {
     for role in [Role::As, Role::Rs, Role::Client] {
         for (origin, expected) in [

@@ -58,7 +58,9 @@ impl Origin {
             scheme: u.scheme().into(),
             authority: (
                 u.host_str().ok_or("missing host")?.into(),
-                u.port_or_known_default().ok_or("missing port")?,
+                u.port_or_known_default()
+                    .filter(|&port| port != 0)
+                    .ok_or("origin requires a nonzero port")?,
             ),
         })
     }

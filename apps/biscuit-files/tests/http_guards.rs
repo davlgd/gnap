@@ -254,6 +254,27 @@ async fn cancelled_http_waiter_does_not_release_running_cpu_worker() {
 }
 
 #[test]
+fn advertised_origins_require_a_nonzero_port() {
+    for base in [
+        "https://files.example",
+        "http://127.0.0.1",
+        "http://localhost",
+        "http://[::1]",
+    ] {
+        assert_eq!(
+            Origin::parse(&format!("{base}:0")).err().as_deref(),
+            Some("origin requires a nonzero port"),
+            "{base}"
+        );
+        for port in [1, 65_535] {
+            let origin = format!("{base}:{port}");
+            assert_eq!(Origin::parse(&origin).unwrap().value, origin);
+        }
+        assert!(Origin::parse(&format!("{base}:65536")).is_err());
+    }
+}
+
+#[test]
 fn origins_reject_remote_http_credentials_and_noncanonical_forms() {
     for origin in [
         "http://files.example",
