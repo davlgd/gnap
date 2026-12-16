@@ -240,8 +240,9 @@ fn external_lifetime_is_not_a_relaxation_of_the_reports_profile() {
     assert!(Profile::Reports.accepts_lifetime(Some(1200)));
 }
 
-// This transport owns no blocking runtime: constructing/dropping a reqwest
-// blocking client happens only inside the bounded blocking resource task.
+const RESPONSE_WAIT: Duration = Duration::from_secs(2);
+const RESPONSE_BUDGET: Duration = Duration::from_secs(4);
+
 pub(super) struct Http {
     pub origin: String,
 }
@@ -260,11 +261,12 @@ impl HttpTransport for Http {
         {
             return Err("untrusted introspection destination");
         }
-        let client = reqwest::blocking::Client::builder()
+        let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(2))
-            .timeout(Duration::from_secs(2))
+            .pool_max_idle_per_host(0)
+            .retry(reqwest::retry::never())
             .build()
             .map_err(|_| "introspection transport unavailable")?;
         let method = reqwest::Method::from_bytes(request.method.as_bytes())
@@ -276,32 +278,13 @@ impl HttpTransport for Http {
         if let Some(body) = request.body {
             outgoing = outgoing.body(body);
         }
-        let response = outgoing
-            .send()
-            .map_err(|_| "introspection transport unavailable")?;
-        let status = response.status().as_u16();
-        let headers = response
-            .headers()
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.to_string(),
-                    value.to_str().unwrap_or_default().to_owned(),
-                )
-            })
-            .collect();
-        let mut body = Vec::new();
-        response
-            .take(MAX_RESPONSE as u64 + 1)
-            .read_to_end(&mut body)
-            .map_err(|_| "introspection response unavailable")?;
-        if body.len() > MAX_RESPONSE {
-            return Err("introspection response too large");
-        }
-        Ok(HttpResponse {
-            status,
-            headers,
-            body,
+        response::receive(outgoing, RESPONSE_WAIT, RESPONSE_BUDGET, MAX_RESPONSE).map_err(|err| {
+            match err {
+                response::Failure::Headers => "introspection transport unavailable",
+                response::Failure::Body => "introspection response unavailable",
+                response::Failure::Size => "introspection response too large",
+                response::Failure::Deadline => "introspection response deadline elapsed",
+            }
         })
     }
 }
@@ -468,4 +451,27 @@ impl HttpTransport for Direct {
             .map_err(|_| "test resource registration configuration")?;
         Ok(api.handle(&request, now()))
     }
+}
+
+#[test]
+fn introspection_response_budget_releases_worker() {
+    response::fixture::exercise(
+        |origin| {
+            let network = Http {
+                origin: origin.clone(),
+            };
+            move || {
+                network
+                    .send(HttpRequest::new(
+                        "GET",
+                        format!("{origin}/.well-known/gnap-as-rs"),
+                    ))
+                    .map_err(String::from)
+            }
+        },
+        RESPONSE_WAIT,
+        RESPONSE_BUDGET,
+        "introspection response unavailable",
+        "introspection response deadline elapsed",
+    );
 }

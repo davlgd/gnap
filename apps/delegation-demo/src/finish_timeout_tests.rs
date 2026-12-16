@@ -22,7 +22,7 @@ async fn browser_client_policy_refuses_late_finish_before_the_as_window_ends() {
 fn scenario(app: App, origin: String) {
     let network = Network {
         origin: origin.clone(),
-        client: reqwest::blocking::Client::builder()
+        client: reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(10))

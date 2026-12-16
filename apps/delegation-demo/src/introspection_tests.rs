@@ -248,7 +248,7 @@ async fn real_http_introspection_authenticates_rs_and_protects_resource_lifecycl
         assert!(!String::from_utf8_lossy(&wrong.body).contains("secret-access"));
         let network = Network {
             origin: app.origin.clone(),
-            client: reqwest::blocking::Client::builder()
+            client: reqwest::Client::builder()
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(5))

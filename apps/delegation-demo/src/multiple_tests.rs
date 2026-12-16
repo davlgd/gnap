@@ -144,7 +144,7 @@ async fn two_token_grant_over_http_keeps_labels_rights_and_lifecycles_apart() {
 fn two_token_scenario(app: App, origin: String) {
     let network = Network {
         origin: origin.clone(),
-        client: reqwest::blocking::Client::builder()
+        client: reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(10))

@@ -131,7 +131,7 @@ pub(super) async fn served_lab(
                 generated: Some(generated),
             },
             receiver,
-            reqwest::blocking::Client::builder(),
+            reqwest::Client::builder(),
             interaction_time,
         )
     });
