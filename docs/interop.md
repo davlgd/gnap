@@ -57,8 +57,10 @@ For an actual comparison, agree on the following JSON records before running the
 1. Write a `gnap-peer-plan/1` with a `run` object and an `expected` map from case names to exact observations.
 2. In `run`, list the two roles in `direction` from sender to receiver. Use distinct lowercase ASCII names as keys in `roles`. Start with a letter and use only letters, digits and hyphens.
 3. Give each role its `implementation`, `owner`, lowercase `repository` (`host/owner/project`) and full Git `revision`. Set `owner` to the middle segment of `repository`. Use a [local role and implementation](../tools/peer_evidence.py) at the checkout revision for one end.
-4. Specify the agreed `profile`, an `environment` map of platform and tool versions, and `commands` as ordered argument lists. Include `os` and the full Git `adapter_revision` in the environment.
+4. Specify the agreed `profile`, an `environment` map of platform and tool versions, and `commands` as ordered argument lists.
 5. For the `fixture`, set `kind` to `synthetic`. Record the file's `origin`, full Git `revision`, `license` and lowercase `sha256`. Keep the notice and redistribution terms with it.
+
+Include `os`, `adapter_repository` and `adapter_revision` in the environment. Use the same lowercase `host/owner/project` form for the adapter as for the peers. Check that the revision exists in that repository and that the commands use its code. The offline verifier checks the recorded values without fetching the sources.
 
 Use full, nonzero Git object IDs with 40 or 64 lowercase hexadecimal digits for all revisions. Review the plan separately and retain its exact SHA-256 digest in a trusted review record. Use that digest for verification. A digest supplied by the adapter would allow the adapter to choose its own criteria.
 
