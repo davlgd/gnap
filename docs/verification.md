@@ -124,7 +124,7 @@ python3 -B tools/check_contracts.py
 python3 -B tools/check_recovery.py
 ```
 
-The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk), [external adapter tests](architecture.md#external-adapters) and [store recovery tests](architecture.md#store-recovery) resolve dependencies afresh, then use those new lockfiles. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
+The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk), [external adapter tests](architecture.md#external-adapters) and [store recovery tests](architecture.md#store-recovery) resolve third-party dependencies afresh. Each consumer uses its own lockfile with the local SDK or the exact published SDK versions under test. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
 
 ## Claims about the RFCs
 

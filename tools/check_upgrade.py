@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
-from check_consumers import CARGO, PUBLISHED, ROOT, dependency, project
+from check_consumers import CARGO, PUBLISHED, ROOT, SDK, dependency, project, requires_migration, resolved
 
 
 def prepare(directory, version, direct):
@@ -19,6 +19,7 @@ serde = {{ version = "1", features = ["derive"] }}
 serde_json = "1"
 """
     project(path, dependencies, "migrated = []\n")
+    resolved(path, version, SDK - {"gnap-rs", "gnap-biscuit"}, mixed=direct != version)
     shutil.copyfile(ROOT / "compatibility/upgrade.rs", path / "src/main.rs")
     digest = hashlib.sha256((path / "Cargo.lock").read_bytes()).hexdigest()
     print(f"{path.name} Cargo.lock SHA-256 {digest}", flush=True)
@@ -58,7 +59,7 @@ def expect_error(path, code, terms, calls):
 def run(directory):
     for version in (*PUBLISHED, None):
         path = prepare(directory, version, version)
-        migrated = version not in ("0.3.0", "0.4.0", "0.5.0", "0.6.0")
+        migrated = requires_migration(version)
         output = subprocess.check_output(command(path, "run", migrated), cwd=path, text=True)
         if output.strip() != "consumer passed including both C.1 denial decisions":
             raise SystemExit(f"{path.name}: missing consumer result")
