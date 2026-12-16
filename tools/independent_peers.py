@@ -11,10 +11,13 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import peer_evidence as peers, peer_matrix as local
+from tools.peer_profiles import PROFILES, fixture as recipe
 
 PROJECT = "github.com/davlgd/gnap"
 PROJECT_ROLES = {pair for suite in peers.SUITES.values() for pair in suite.roles.items()}
+PROJECT_ROLES.update((p.sender, p.implementation) for p in PROFILES.values())
 PROJECT_NAMES = {PureWindowsPath(name).name.casefold() for _, name in PROJECT_ROLES}
+PROJECT_NAMES.update({"identity_peer", "resource_servers", "jose_peer", "policy_peer"})
 HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 REPOSITORY = re.compile(rf"{HOST_LABEL}(?:\.{HOST_LABEL})*/[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9._-]*")
 STATUSES = ("missing", "unavailable", "unsupported", "mismatched", "observed")
@@ -69,7 +72,7 @@ def check_roles(roles, direction, checkout):
     require(local_count == 1, "expected one project peer and one independent peer")
 
 
-def check_plan(plan, fixture, checkout):
+def check_plan(plan, fixture, checkout, required_profile=None):
     fields(plan, ("schema", "run", "expected"), "plan")
     require(plan["schema"] == "gnap-peer-plan/1" and strings(plan["expected"]),
             "expected a versioned plan with named cases")
@@ -80,6 +83,17 @@ def check_plan(plan, fixture, checkout):
     require(text(run["profile"]) and strings(env) and "os" in env, "missing profile or environment")
     require(revision(env.get("adapter_revision")), "missing or invalid adapter revision")
     require(REPOSITORY.fullmatch(env.get("adapter_repository", "")), "missing or invalid adapter repository")
+    name = run["profile"]
+    if required_profile is not None:
+        require(required_profile in PROFILES and name == required_profile, "wrong required profile")
+    if name in PROFILES:
+        profile = PROFILES[name]
+        require(run["direction"] == [profile.sender, profile.receiver], "wrong profile direction")
+        sender = run["roles"][profile.sender]
+        require(sender["repository"] == PROJECT and sender["implementation"] == profile.implementation,
+                "wrong project sender")
+        require(plan["expected"] == profile.expected, "profile cases or criteria changed")
+        require(fixture == recipe(name), "different profile recipe")
     commands = run["commands"]
     require(isinstance(commands, list) and commands
             and all(isinstance(argv, list) and argv and all(map(text, argv)) for argv in commands),
@@ -115,11 +129,11 @@ def decode(raw, label):
         raise peers.EvidenceError(f"Invalid JSON or encoding in {label}") from error
 
 
-def verify(plan_bytes, pin, fixture, report, matrix, checkout, env):
+def verify(plan_bytes, pin, fixture, report, matrix, checkout, env, required_profile=None):
     complete = local.verify(matrix, checkout, env)
     require(hashlib.sha256(plan_bytes).hexdigest() == pin, "plan differs from reviewed digest")
     plan = decode(plan_bytes, "plan")
-    check_plan(plan, fixture, checkout)
+    check_plan(plan, fixture, checkout, required_profile)
     fields(report, ("schema", "plan_sha256", "run", "outcomes"), "comparison")
     require(report["schema"] == "gnap-peer-comparison/1" and report["plan_sha256"] == pin,
             "wrong comparison schema or plan digest")
@@ -134,6 +148,7 @@ def verify(plan_bytes, pin, fixture, report, matrix, checkout, env):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-profile", choices=PROFILES, help="require this exact direction and coverage")
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--sha256", required=True, type=str.lower, help="reviewed plan digest from a trusted source")
     parser.add_argument("--fixture", type=Path, required=True)
@@ -143,7 +158,7 @@ def main():
     report = decode(sys.stdin.buffer.read(), "comparison")
     matrix = decode(args.matrix.read_bytes(), "matrix")
     complete, counts = verify(args.plan.read_bytes(), args.sha256, args.fixture.read_bytes(),
-                              report, matrix, checkout, env)
+                              report, matrix, checkout, env, args.require_profile)
     require(peers.checkout() == checkout and peers.environment() == env,
             "checkout or environment changed during verification")
     print("Local matrix:", "complete" if complete else "incomplete", file=sys.stderr)

@@ -114,6 +114,11 @@ fn compare(method: JwsMethod, old: &dyn JwkSigner, new: &dyn JwkSigner) {
 }
 
 fn main() {
+    let export = match std::env::args().nth(1).as_deref() {
+        Some("--fixtures") => true,
+        None => false,
+        _ => panic!("expected --fixtures or no arguments"),
+    };
     let keys = |kid: &str| -> [Box<dyn JwkSigner>; 3] {
         [
             Box::new(Rs256Signer::generate(RSA_BITS, kid).unwrap()),
@@ -124,7 +129,11 @@ fn main() {
     let (old, new) = (keys("old"), keys("new"));
     for method in [JwsMethod::Jws, JwsMethod::Jwsd] {
         for (old, new) in old.iter().zip(&new) {
-            compare(method, old.as_ref(), new.as_ref());
+            if export {
+                println!("{}", fixtures(method, old.as_ref(), new.as_ref()));
+            } else {
+                compare(method, old.as_ref(), new.as_ref());
+            }
         }
     }
 }

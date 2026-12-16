@@ -40,6 +40,8 @@ We considered [SUNET Auth Server](https://github.com/SUNET/sunet-auth-server/blo
 
 The Rust client needs a separate C.2 AS. Rust Files needs an independent AS for registration, introspection and derivation. No third-party verifier has checked our Biscuit file policy or JOSE rotation fixtures. These gaps limit any claim of interoperability beyond the project.
 
+Run the [comparison controls](peer-controls.md) for a Rust C.2 client, Rust Files, JOSE rotation and Biscuit policy. Each profile has a fixed recipe and a separate list of observations.
+
 ### Check an independent comparison offline
 
 Keep the local matrix intact. Use a separate [comparison](../tools/independent_peers.py) for one direction and one profile. A different language, a separate implementation or a fixture from another repository tells you nothing about who maintains the software.
