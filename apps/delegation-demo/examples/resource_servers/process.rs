@@ -157,7 +157,16 @@ impl Process {
     }
 
     fn start(role: Role) -> Result<Self> {
-        let mut child = Command::new(std::env::current_exe().map_err(|_| "executable")?)
+        Self::spawn(
+            role,
+            std::env::current_exe()
+                .map_err(|_| "executable")?
+                .as_os_str(),
+        )
+    }
+
+    fn spawn(role: Role, program: &std::ffi::OsStr) -> Result<Self> {
+        let mut child = Command::new(program)
             .arg(role.name())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -218,7 +227,17 @@ pub struct Cluster {
 
 impl Cluster {
     pub fn start(configure_as: impl FnOnce(&mut Network)) -> Result<Self> {
-        let mut authority = Process::start(Role::As)?;
+        Self::with_authority(None, configure_as)
+    }
+
+    pub fn with_authority(
+        program: Option<&std::ffi::OsStr>,
+        configure_as: impl FnOnce(&mut Network),
+    ) -> Result<Self> {
+        let mut authority = match program {
+            Some(path) => Process::spawn(Role::As, path)?,
+            None => Process::start(Role::As)?,
+        };
         let mut files = Process::start(Role::Files)?;
         let mut metadata = Process::start(Role::Metadata)?;
         let peers = Network {

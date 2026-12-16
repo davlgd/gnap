@@ -1,6 +1,7 @@
 //! Run with cargo run --locked --example resource_servers from the lab.
 mod access;
 mod authority;
+mod comparison;
 mod delegation;
 mod discovery;
 mod journey;
@@ -183,6 +184,10 @@ fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
         None => scenarios(),
         Some("peer") => peer::run(),
+        Some(mode @ ("compare" | "compare-derived")) => comparison::run(
+            std::env::args_os().nth(2).as_deref(),
+            mode == "compare-derived",
+        ),
         Some("as") => process::worker(Role::As),
         Some("files") => process::worker(Role::Files),
         Some("metadata") => process::worker(Role::Metadata),
