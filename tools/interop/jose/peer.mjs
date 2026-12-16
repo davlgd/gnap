@@ -70,8 +70,10 @@ function verifyRust({ alg, method, previous, replacement, ordinary, rotation, si
     const other = rotate ? previous : replacement;
     let bytes = readProof(compact, wrongKey === 'outer' ? other : key, outer, ids);
     if (rotate) {
+      // The negative control must first be a valid ordinary replacement proof.
+      if (wire === single) check(bytes.equals(payload(method, expected)), 'replacement payload');
       const inner = { ...fields, ...innerChanges, kid: previous.kid, typ: 'gnap-binding-rotation-' + method };
-      check(bytes.length > SHA256_BYTES && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(bytes.toString()), 'compact');
+      check(bytes.length > SHA256_BYTES && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(bytes.toString()), 'inner compact');
       bytes = readProof(bytes.toString(), wrongKey === 'inner' ? replacement : previous, inner, ids);
     }
     check(bytes.equals(payload(method, content)), 'payload');
@@ -106,7 +108,7 @@ function verifyRust({ alg, method, previous, replacement, ordinary, rotation, si
     refuse('replay', () => accept(wire, rotate));
   }
   // An ordinary proof by the replacement lacks the signed inner proof.
-  refuse('compact', () => accept(single, true));
+  refuse('inner compact', () => accept(single, true));
   check(seen.size === 3, 'reservation count');
 }
 

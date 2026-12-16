@@ -48,6 +48,28 @@ def transcript(name, output):
     return output.decode().splitlines()
 
 
+def verify_jose(data, env):
+    def verify(raw):
+        return subprocess.run(NODE, cwd=peers.ROOT, env=env, input=raw,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=peers.COMPARISON_TIMEOUT_SECONDS)
+
+    result = verify(data)
+    result.check_returncode()
+    # Do not let a broken fixture pass for a valid replacement-only refusal.
+    lines = data.splitlines(keepends=True)
+    first = json.loads(lines[0])
+    for single, stage in (
+        ({"body": "", "detached": None}, "expected inner compact, refused at compact"),
+        (first["rotation"], "expected inner compact, refused at replacement payload"),
+    ):
+        changed = json.dumps({**first, "single": single}).encode() + b"\n"
+        failure = verify(changed + b"".join(lines[1:]))
+        if failure.returncode != 1 or failure.stderr != f"JOSE peer: {stage}\n".encode():
+            raise peers.EvidenceError("incorrect JOSE replacement control")
+    return result
+
+
 def run():
     checkout, environment = peers.checkout(), peers.environment()
     controls = {}
@@ -63,8 +85,7 @@ def run():
             commands = [command]
             if name == "jose":
                 # Only this Node process receives the ephemeral fixtures.
-                result = subprocess.run(NODE, cwd=peers.ROOT, env=env, input=result.stdout,
-                                        stdout=subprocess.PIPE, timeout=peers.COMPARISON_TIMEOUT_SECONDS, check=True)
+                result = verify_jose(result.stdout, env)
                 commands.append(NODE)
             controls[name] = {"commands": commands, "observed": transcript(name, result.stdout)}
     if peers.checkout() != checkout or peers.environment() != environment:
