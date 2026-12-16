@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+import errno
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -23,6 +24,8 @@ from tools.conformance_ledger import LedgerError, fields, require
 EXAMPLE_SHA256 = "e0129a53fa8fb2295e1b2ce617901206529d670c23c1982eaa22786dd127e264"
 MARKER = "synthetic-option-3b1"
 TIMEOUT = 90
+MAX_FIXTURE_BODY = 64 * 1024
+MAX_QUEUED_EOFS = 16
 OUTCOMES = ("passed", "failed", "inconclusive", "skipped", "not_applicable")
 
 
@@ -84,7 +87,7 @@ def execute(binary, cwd, *args):
     except subprocess.TimeoutExpired:
         raise LedgerError(f"{args[0]}: no exit within {TIMEOUT} seconds") from None
     require(all(MARKER.encode() not in stream for stream in (run.stdout, run.stderr)),
-            "A synthetic argument appeared in the output")
+            "A synthetic marker appeared in the output")
     return {"exit": run.returncode, "stdout": run.stdout.decode(), "stderr": run.stderr.decode()}
 
 
@@ -103,7 +106,20 @@ def live(binary, cwd, command, *args):
     return capture
 
 
-def network(capture, version, command, target, status):
+SUCCESS = {
+    "grant-request": "passed", "token-issued": "passed", "resource-access": "passed",
+    "token-rotation": "passed", "key-rotation": "skipped",
+    "resource-access-before-revocation": "passed", "token-revocation": "passed",
+    "revoked-token-refused": "passed", "grant-revocation": "not_applicable",
+}
+INVALID_CLIENT = {**EXPECTED["lifecycle"], "key-rotation": "skipped"}
+
+
+def network(capture, version, command, target, status, *, case=None):
+    fields(capture, {"exit", "stdout", "stderr"}, "CLI capture")
+    require(isinstance(capture["stdout"], str), "Unexpected CLI stdout")
+    require(case is None or command == "lifecycle" and case in ("success", "invalid_client"),
+            "Unexpected CLI scenario")
     require(type(capture["exit"]) is int and capture["exit"] == status and capture["stderr"] == "", f"{command}: exit or stderr")
     report = parse(capture["stdout"])
     header = {"command": command, "schema": "gnap-conformance/1", "target": target,
@@ -131,35 +147,197 @@ def network(capture, version, command, target, status):
             f"{command}: contradictory summary")
     expected = 1 if counts["failed"] else 2 if counts["inconclusive"] or not counts["passed"] else 0
     require(status == expected, f"{command}: inconsistent status")
-    require(outcomes == EXPECTED[command], f"{command}: inconsistent observations")
+    observations = {"success": SUCCESS, "invalid_client": INVALID_CLIENT}.get(case, EXPECTED[command])
+    require(outcomes == observations, f"{command}: inconsistent observations")
     if command == "lifecycle":
         profile = report["profile"]
-        require(profile == {"proof": "httpsig", "alg": "ES256", "access": 1,
-                            "resource": True, "rotate_key": True, "wait": 0}
+        requested = case != "invalid_client"
+        require(profile == {"proof": "httpsig", "alg": "ES256", "access": 1 if requested else 5,
+                            "resource": requested, "rotate_key": requested, "wait": 0}
                 and type(profile["access"]) is int and type(profile["wait"]) is int
-                and profile["resource"] is True and profile["rotate_key"] is True,
+                and profile["resource"] is requested and profile["rotate_key"] is requested,
                 "Unexpected lifecycle plan")
 
 
-class SyntheticPeer(BaseHTTPRequestHandler):
+class FixtureServer(HTTPServer):
+    failed = False
+
+    def handle_error(self, request, client_address):
+        # The default socketserver traceback can include request data. Keep
+        # only a failure flag and report it on the caller's thread.
+        self.failed = True
+
+
+class FixturePeer(BaseHTTPRequestHandler):
     timeout = 5
 
     def log_message(self, *args):
         pass
 
-    def parse_request(self):
-        parsed = super().parse_request()
-        self.server.observed.append((self.command, getattr(self, "path", None), None))
-        return parsed
+    def log_error(self, *args):
+        # handle_one_request catches timeouts even before parse_request. Ordinary
+        # HTTP errors such as an extra call still belong to the script check.
+        if isinstance(sys.exception(), TimeoutError):
+            self.server.failed = True
 
+    @staticmethod
+    def body_length(lengths):
+        if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal():
+            return None
+        digits = lengths[0].lstrip("0") or "0"
+        if len(digits) > len(str(MAX_FIXTURE_BODY)):
+            return None
+        length = int(digits)
+        return length if length <= MAX_FIXTURE_BODY else None
+
+    def request_body(self):
+        length = self.body_length(self.headers.get_all("Content-Length", ["0"]))
+        if length is None:
+            return None
+        body = self.rfile.read(length)
+        return body if len(body) == length else None
+
+    def handle_one_request(self):
+        # A long request line gets a 414 before parse_request. Count each
+        # nonempty read once, including refusals, but ignore EOF on its own.
+        self.raw_requestline = b""
+        self.observation = False
+        try:
+            super().handle_one_request()
+        finally:
+            if self.raw_requestline:
+                self.server.observed.append(self.observation)
+
+
+class SyntheticPeer(FixturePeer):
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.server.observed[-1] = (self.command, self.path, body,
-                                    self.headers.get_all("Content-Type"), self.headers.get_all("Accept"))
+        body = self.request_body()
+        if body is None:
+            self.send_error(400)
+            return
+        self.observation = (self.command, self.path, body,
+                            self.headers.get_all("Content-Type"), self.headers.get_all("Accept"))
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(b"{}")
+
+
+class LifecyclePeer(FixturePeer):
+    """Reply to a fixed local script and retain only one verdict per request."""
+
+    platform = sys.platform
+
+    def handle_call(self):
+        # The default verdict is a mismatch. Reply to unexpected input
+        # without treating it as an internal error of the fixture.
+        index = len(self.server.observed)
+        body = self.request_body() if index < len(self.server.script) else None
+        if body is None:
+            self.send_error(400)
+            return
+        access = None
+        if self.command == "POST" and self.path == "/as":
+            try:
+                access = parse(body)["access_token"]["access"]
+            except (LedgerError, KeyError, TypeError):
+                self.send_error(400)
+                return
+        method, path, requested, token, (status, reply) = self.server.script[index]
+        expected = [] if token is None else ["GNAP " + token]
+        self.observation = (
+            (self.command, self.path, access) == (method, path, requested)
+            and self.headers.get_all("Authorization", []) == expected
+        )
+        data = b"" if reply is None else json.dumps(reply).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        try:
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError as error:
+            # The client may close a file response after the status. On
+            # Darwin a write to that closed socket can report EPROTOTYPE.
+            closed = isinstance(error, (BrokenPipeError, ConnectionResetError)) or (
+                self.platform == "darwin" and type(error) is OSError and error.errno == errno.EPROTOTYPE
+            )
+            if self.command != "GET" or self.path != "/file" or not closed:
+                raise
+
+    do_POST = do_OPTIONS = do_GET = do_DELETE = handle_call
+
+
+def pending_request(peer):
+    """Only a bounded number of clean disconnects may remain after the CLI exits."""
+    try:
+        peer.socket.setblocking(False)
+        for _ in range(MAX_QUEUED_EOFS + 1):
+            try:
+                connection, _address = peer.socket.accept()
+            except BlockingIOError:
+                return False
+            with connection:
+                connection.setblocking(False)
+                if connection.recv(1, socket.MSG_PEEK):
+                    return True
+    except OSError:
+        # Even a connected socket with no readable data yet is inconclusive.
+        # Do not wait, answer, or let an uncertain backlog pass.
+        return True
+    return True
+
+
+def run_fixture(peer, run, command, *args):
+    thread = threading.Thread(target=peer.serve_forever, args=(0.05,))
+    thread.start()
+    try:
+        result = run(command, *args)
+    finally:
+        peer.shutdown()
+        thread.join()
+    require(not peer.failed, f"{command.capitalize()} fixture failed")
+    # serve_forever may stop before accepting a final request if the CLI
+    # did not wait for a response. Keep CLI exceptions ahead of this check.
+    if pending_request(peer):
+        peer.observed.append(False)
+    return result
+
+
+def lifecycle(run, version, case):
+    with FixtureServer(("127.0.0.1", 0), LifecyclePeer) as peer:
+        peer.observed = []
+        origin = f"http://127.0.0.1:{peer.server_port}"
+        url = origin + "/as"
+
+        def issued(name):
+            return 200, {"access_token": {"value": name, "access": ["read"], "manage": {
+                "uri": origin + "/manage", "access_token": {"value": "manage-" + name}}}}
+
+        args = [url, "--allow-loopback-http", "--json", "--wait", "0"]
+        if case == "success":
+            args.extend(["--access", "read", "--rotate-key", "--resource", origin + "/file"])
+            large = {"file": "x" * 40960}
+            discovery = {"grant_request_endpoint": url, "padding": "x" * 10240}
+            first, rotated = MARKER + "-first", MARKER + "-next"
+            peer.script = [
+                ("OPTIONS", "/as", None, None, (200, discovery)),
+                ("POST", "/as", ["read"], None, issued(first)),
+                ("GET", "/file", None, first, (200, large)),
+                ("POST", "/manage", None, "manage-" + first, issued(rotated)),
+                ("GET", "/file", None, rotated, (200, large)),
+                ("DELETE", "/manage", None, "manage-" + rotated, (204, None)),
+                ("GET", "/file", None, rotated, (401, large)),
+            ]
+        else:
+            require(case == "invalid_client", "Unknown lifecycle fixture")
+            requested = ["--rotate-key", "--read-only", "-V", "--access=read", "-r"]
+            args.extend("--access=" + item for item in requested)
+            peer.script = [("POST", "/as", requested, None, (400, {"error": "invalid_client"}))]
+        result = run_fixture(peer, run, "lifecycle", *args)
+        require(peer.observed == [True] * len(peer.script), f"{case}: unexpected lifecycle requests")
+        network(result, version, "lifecycle", url, 0 if case == "success" else 2, case=case)
 
 
 def usage(binary, cwd, version):
@@ -191,20 +369,16 @@ def exercise(binary, cwd, version):
         network(attempt, version, "lifecycle", url, 2)
 
     probe(run, version)
+    lifecycle(run, version, "success")
+    lifecycle(run, version, "invalid_client")
     return first
 
 
 def probe(run, version):
-    with HTTPServer(("127.0.0.1", 0), SyntheticPeer) as peer:
+    with FixtureServer(("127.0.0.1", 0), SyntheticPeer) as peer:
         peer.observed = []
         url = f"http://127.0.0.1:{peer.server_port}/tx"
-        thread = threading.Thread(target=peer.serve_forever, args=(0.05,))
-        thread.start()
-        try:
-            result = run("probe", url, "--allow-loopback-http", "--json")
-        finally:
-            peer.shutdown()
-            thread.join()
+        result = run_fixture(peer, run, "probe", url, "--allow-loopback-http", "--json")
         expected = ("POST", "/tx", b"{", ["application/json"], ["application/json"])
         require(peer.observed == [expected], "Expected one fixed probe")
         network(result, version, "probe", url, 1)
