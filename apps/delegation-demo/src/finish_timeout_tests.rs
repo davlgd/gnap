@@ -20,15 +20,7 @@ async fn browser_client_policy_refuses_late_finish_before_the_as_window_ends() {
 }
 
 fn scenario(app: App, origin: String) {
-    let network = Network {
-        origin: origin.clone(),
-        client: reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(10))
-            .build()
-            .unwrap(),
-    };
+    let network = Network::new(origin.clone(), reqwest::Client::builder());
     let references = app.bootstrap.get().unwrap().as_ref().unwrap();
     for offset in [FINISH_TIMEOUT.get() - 1, FINISH_TIMEOUT.get()] {
         // Use exactly the constructor used by the browser's command worker.

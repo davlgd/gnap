@@ -50,15 +50,7 @@ async fn actual_http_derivation_separates_roles_bounds_children_and_cascades_par
 }
 
 fn downstream_scenario(app: App, origin: String) {
-    let network = Network {
-        origin: origin.clone(),
-        client: reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(10))
-            .build()
-            .unwrap(),
-    };
+    let network = Network::new(origin.clone(), reqwest::Client::builder());
     let http = introspection::Http {
         origin: origin.clone(),
     };

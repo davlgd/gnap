@@ -246,15 +246,7 @@ async fn real_http_introspection_authenticates_rs_and_protects_resource_lifecycl
             .unwrap();
         assert_eq!(wrong.status, 400, "client key cannot impersonate the RS");
         assert!(!String::from_utf8_lossy(&wrong.body).contains("secret-access"));
-        let network = Network {
-            origin: app.origin.clone(),
-            client: reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(5))
-                .build()
-                .unwrap(),
-        };
+        let network = Network::new(app.origin.clone(), reqwest::Client::builder());
         let read = resource_request(&app.origin, "secret-access", &app.signer).unwrap();
         let accepted = network.send(read.clone()).unwrap();
         assert_eq!(accepted.status, 200);

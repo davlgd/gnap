@@ -641,6 +641,19 @@ struct Network {
     client: reqwest::Client,
     origin: String,
 }
+impl Network {
+    fn new(origin: String, http: reqwest::ClientBuilder) -> Self {
+        let client = http
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .pool_max_idle_per_host(0)
+            .retry(reqwest::retry::never())
+            .build()
+            .expect("HTTP client");
+        Self { client, origin }
+    }
+}
+
 impl HttpTransport for Network {
     type Error = String;
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, String> {
@@ -673,10 +686,10 @@ impl HttpTransport for Network {
         }
         response::receive(builder, RESPONSE_WAIT, RESPONSE_BUDGET, MAX_LAB_RESPONSE)
             .map_err(|err| match err {
-                response::Failure::Headers => "AS unavailable",
-                response::Failure::Body => "AS response unavailable",
-                response::Failure::Size => "AS response exceeds 64 KiB",
-                response::Failure::Deadline => "AS response deadline elapsed",
+                response::Failure::Headers => "upstream unavailable",
+                response::Failure::Body => "upstream response unavailable",
+                response::Failure::Size => "upstream response exceeds 64 KiB",
+                response::Failure::Deadline => "upstream response deadline elapsed",
             })
             .map_err(String::from)
     }
@@ -1065,16 +1078,7 @@ fn run_worker(
         #[cfg(test)]
         generated,
     } = worker;
-    let transport = Network {
-        client: http
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .pool_max_idle_per_host(0)
-            .retry(reqwest::retry::never())
-            .build()
-            .expect("HTTP client"),
-        origin: origin.clone(),
-    };
+    let transport = Network::new(origin.clone(), http);
     let lab = storage.lab.clone();
     let mut sessions: HashMap<String, BrowserSession<'_>> = HashMap::new();
     loop {
@@ -3431,23 +3435,24 @@ type ContractStore = IndexedStorage;
 
 #[test]
 fn lab_response_budget_releases_worker() {
+    check_response_budget("/gnap");
+}
+
+#[test]
+fn resource_response_budget_releases_worker() {
+    check_response_budget("/resource/folder");
+}
+
+#[cfg(test)]
+fn check_response_budget(path: &'static str) {
     response::fixture::exercise(
         |origin| {
-            let network = Network {
-                client: reqwest::Client::builder()
-                    .no_proxy()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .retry(reqwest::retry::never())
-                    .pool_max_idle_per_host(0)
-                    .build()
-                    .unwrap(),
-                origin: origin.clone(),
-            };
-            move || network.send(HttpRequest::new("GET", format!("{origin}/gnap")))
+            let network = Network::new(origin.clone(), reqwest::Client::builder());
+            move || network.send(HttpRequest::new("GET", format!("{origin}{path}")))
         },
         RESPONSE_WAIT,
         RESPONSE_BUDGET,
-        "AS response unavailable",
-        "AS response deadline elapsed",
+        "upstream response unavailable",
+        "upstream response deadline elapsed",
     );
 }
