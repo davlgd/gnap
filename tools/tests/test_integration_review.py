@@ -69,6 +69,41 @@ class IntegrationReview(unittest.TestCase):
         with self.assertRaisesRegex(Error, "private record digest"):
             self.assess()
 
+    def test_unknown_observation_cannot_answer_a_contract(self):
+        self.assertEqual(self.assess()["hold"], [])
+        for outcome in ("passed", "Observed", "unanswered"):
+            self.input["records"][CLIENT]["outcome"] = outcome
+            with self.subTest(outcome=outcome), self.assertRaisesRegex(Error, "Unknown observation for " + CLIENT):
+                self.assess()
+
+    def test_new_schema_cannot_reuse_a_matching_record(self):
+        self.assertEqual(self.assess()["hold"], [])
+        self.input["schema"] = "gnap-integrator/2"
+        with self.assertRaisesRegex(Error, "^Wrong integration review or revision$"):
+            self.assess()
+
+    def test_record_shape_and_private_digest(self):
+        records = self.input["records"]
+        original = records[CLIENT]
+        for digest in (None, "0" * 63, "A" * 64, "z" * 64, "0" * 65):
+            records[CLIENT] = dict(original, record_sha256=digest)
+            with self.subTest(digest=digest), self.assertRaisesRegex(
+                    Error, "Missing private record digest for " + CLIENT):
+                self.assess()
+
+        for entry in ({"outcome": "observed"}, dict(original, extra=True)):
+            records[CLIENT] = entry
+            with self.subTest(entry=entry), self.assertRaisesRegex(Error, "Unexpected or missing fields in " + CLIENT):
+                self.assess()
+        self.input["records"] = []
+        with self.assertRaisesRegex(Error, "Unknown integration contract"):
+            self.assess()
+        records[CLIENT] = original
+        self.input["records"] = records
+        self.input["extra"] = True
+        with self.assertRaisesRegex(Error, "Unexpected or missing fields in integration record"):
+            self.assess()
+
     def test_failures_hold_even_for_options(self):
         option = next(k for k, row in self.rows.items() if row["strength"] == "option")
         self.input["records"][option] = {"outcome": "failed", "record_sha256": "e" * 64}
@@ -77,9 +112,12 @@ class IntegrationReview(unittest.TestCase):
     def test_wrong_role_or_missing_dependency(self):
         with self.assertRaisesRegex(Error, "Missing contracts"):
             review.contracts(self.qualified, self.table[1:])
+        with self.assertRaisesRegex(Error, "Unexpected or duplicate contract"):
+            review.contracts(self.qualified, [*self.table, self.table[0]])
         for field, value, reason in [
             ("role", "RS", "Unexpected or duplicate"),
             ("selected", CLIENT, "Expected a selected assertion"),
+            ("selected", "missing@client", "Expected a selected assertion"),
             ("selected", WIRE + "," + WIRE, "Duplicate dependency"),
             ("retain", "-", "Incomplete contract"),
         ]:
@@ -87,11 +125,35 @@ class IntegrationReview(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(Error, reason):
                 review.contracts(self.qualified, table)
 
+    def test_command_requires_the_right_inputs(self):
+        for args, reason in [
+            (["assess", "--configuration", "config"], "assess requires --records"),
+            (["check", "--records", "records"], "assess requires --records"),
+            (["template", "--sdk", "report", "--configuration", "config"], "alone accepts --sdk"),
+            (["template"], "template and assess require --configuration"),
+            (["check", "--configuration", "config"], "template and assess require --configuration"),
+        ]:
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, "-B", review.__file__, *args],
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_contract_counts_cannot_hide_a_changed_obligation(self):
+        changed = copy.deepcopy(self.qualified)
+        row = next(r for r in changed["decisions"] if review.identity(r) == CLIENT)
+        row["strength"] = "option"
+        with self.assertRaisesRegex(Error, "Unexpected integration scope"):
+            review.contracts(changed, self.table)
+
     def test_foreign_records_never_supply_credit(self):
         for field in ("revision", "review_sha256", "configuration_sha256"):
             original = self.input[field]
             self.input[field] = "d" * len(original)
-            with self.subTest(field=field), self.assertRaisesRegex(Error, "Wrong integration"):
+            reason = ("Wrong integration configuration" if field == "configuration_sha256"
+                      else "Wrong integration review or revision")
+            with self.subTest(field=field), self.assertRaisesRegex(Error, reason):
                 self.assess()
             self.input[field] = original
         self.input["records"][WIRE] = self.input["records"].pop(CLIENT)
