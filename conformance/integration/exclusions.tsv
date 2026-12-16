@@ -1,0 +1,52 @@
+occurrence	role	trigger	registry	model	runtime	discovery
+rfc9635:section-2.3.1-1:bcp14-1	AS	A registration client needs runtime instance assignment and reuse	grant-response-parameters/instance_id	Optional response string	Preconfigured identifiers or inline keys only. No dynamic identifier to reuse.	neither
+rfc9635:section-3-2.10.1:bcp14-1	AS	A registration client needs runtime instance assignment and reuse	grant-response-parameters/instance_id	Optional response string	Preconfigured identifiers or inline keys only. No dynamic identifier to reuse.	neither
+rfc9635:section-3.5-3:bcp14-1	AS	A registration client needs runtime instance assignment and reuse	grant-response-parameters/instance_id	Optional response string	Preconfigured identifiers or inline keys only. No dynamic identifier to reuse.	neither
+rfc9635:section-3.5-3:bcp14-2	client	A registration client needs runtime instance assignment and reuse	grant-response-parameters/instance_id	Optional response string	Preconfigured identifiers or inline keys only. No dynamic identifier to reuse.	neither
+rfc9635:section-3.5-4:bcp14-2	AS	A registration client needs runtime instance assignment and reuse	grant-response-parameters/instance_id	Optional response string	Preconfigured identifiers or inline keys only. No dynamic identifier to reuse.	neither
+rfc9635:section-3.5-4:bcp14-3	AS	A registration client needs runtime instance assignment and reuse	grant-response-parameters/instance_id	Optional response string	Preconfigured identifiers or inline keys only. No dynamic identifier to reuse.	neither
+rfc9635:section-3.5-4:bcp14-4	AS	A registration client needs runtime instance assignment and reuse	grant-response-parameters/instance_id	Optional response string	Preconfigured identifiers or inline keys only. No dynamic identifier to reuse.	neither
+rfc9635:section-3.5-5.2.1:bcp14-1	AS	A registration client needs runtime instance assignment and reuse	grant-response-parameters/instance_id	Optional response string	Preconfigured identifiers or inline keys only. No dynamic identifier to reuse.	neither
+rfc9635:section-3.3-2.4.1:bcp14-1	AS	An installed application receives native offers	interaction-start-modes/app	Start name and optional app URI	No native issuer or launcher	starts
+rfc9635:section-3.3-2.12.1:bcp14-3	AS	An issuer omits the expiry on a pending offer	interaction-mode-responses/expires_in	Optional expiry	The AS always supplies an interaction lifetime.	neither
+rfc9635:section-3.3.2-1:bcp14-1	AS	An installed handler can safely receive native launches	interaction-start-modes/app	Start name and optional app URI	No native issuer, handler detection or launch	starts
+rfc9635:section-3.3.2-1:bcp14-2	AS	An installed handler can safely receive native launches	interaction-start-modes/app	Start name and optional app URI	No native issuer, handler detection or launch	starts
+rfc9635:section-3.3.2-4:bcp14-1	client	An installed handler can safely receive native launches	interaction-start-modes/app	Start name and optional app URI	No native issuer, handler detection or launch	starts
+rfc9635:section-3.3.2-4:bcp14-2	client	An installed handler can safely receive native launches	interaction-start-modes/app	Start name and optional app URI	No native issuer, handler detection or launch	starts
+rfc9635:section-4-16:bcp14-1	AS	An application needs idempotent interaction retry	-	No retry negotiation	One committed completion consumes the handle.	neither
+rfc9635:section-4.1.1-3:bcp14-4	client	A Web client launches on a different device	interaction-start-modes/redirect	Redirect URI	The browser demonstration stays on one device. The device journey uses codes.	redirect
+rfc9635:section-2.4-7:bcp14-1	AS	The AS accepts a hint as sufficient under a trust agreement	grant-request-parameters/user	User reference or object	The lab requires interaction.	neither
+rfc9635:section-3.4-3.6.1:bcp14-1	client	An account cache needs refresh	subject-information-response-fields/updated_at	Optional string	No cache or account history	neither
+rfc9635:section-3.4-8:bcp14-3	client	A consumer requires contact claims	subject-information-response-fields/sub_ids	Identifiers	The identity example has no communication feature.	subjects
+rfc9635:section-3.4-10:bcp14-1	AS	An issuer releases distinct aliases for the same owner	subject-information-response-fields/sub_ids	Multiple identifiers	The lab uses one subject value for the owner.	subjects
+rfc9635:section-4.1.2-1:bcp14-1	client	The client groups a standalone code	interaction-mode-responses/user_code	Code string	Verbatim display	known-code
+rfc9635:section-4.1.3-1:bcp14-1	client	The client groups an address-bearing code	interaction-mode-responses/user_code_uri	Code with URI	Verbatim display	offered-code
+rfc9635:section-3.1-2.2.1:bcp14-1	AS	An AS varies continuation endpoints	grant-response-parameters/continue	Continuation URI	The AS keeps a stable endpoint.	neither
+rfc9635:section-5-18:bcp14-1	AS	A poll waits for a new owner decision	grant-response-parameters/continue	Continuation with wait	Synchronous reply	neither
+rfc9635:section-5.2-4:bcp14-2	AS	A pending poll offers unused modes	grant-response-parameters/interact	Optional interaction	The AS retains the existing offer.	neither
+rfc9635:section-3.2.1-6.2.1:bcp14-1	AS	A deployment authorizes possession alone	access-token-flags/bearer	Bearer flag and token checks	No bearer issuance or bearer resource access	neither
+rfc9635:section-7.2-6:bcp14-1	client	A deployment authorizes possession alone	access-token-flags/bearer	Bearer flag and token checks	No bearer issuance or bearer resource access	neither
+rfc9635:section-7.1-5.2.1:bcp14-3	client	A trusted chain resolver accepts x5c	key-formats/jwk	JWK object	The importer refuses x5c. No certificate trust.	proofs
+rfc9635:section-7.1-5.4.1:bcp14-1	client	A consumer supplies certificate validation	key-formats/cert	PEM text	No certificate validation	proofs
+rfc9635:section-7.1-5.6.1:bcp14-1	client	A consumer supplies a trusted certificate lookup	key-formats/cert#S256	Thumbprint string	No certificate lookup	proofs
+rfc9635:section-7.1.1-3:bcp14-1	client	Two parties provision and rotate shared keys	-	Reference string	Supplied resolvers and signers use asymmetric keys.	proofs
+rfc9635:section-7.1.2-1:bcp14-1	AS	Two parties provision and rotate shared keys	-	Reference string	Supplied resolvers and signers use asymmetric keys.	proofs
+rfc9635:section-7.1.2-1:bcp14-1	client	Two parties provision and rotate shared keys	-	Reference string	Supplied resolvers and signers use asymmetric keys.	proofs
+rfc9635:section-7.1.2-1:bcp14-2	AS	Two parties provision and rotate shared keys	-	Reference string	Supplied resolvers and signers use asymmetric keys.	proofs
+rfc9635:section-7.1.2-1:bcp14-2	client	Two parties provision and rotate shared keys	-	Reference string	Supplied resolvers and signers use asymmetric keys.	proofs
+rfc9635:section-9-3.6.1:bcp14-1	AS	The AS publishes finish capabilities	authorization-server-discovery-fields/interaction_finish_methods_supported	Optional list	Redirect and push run without this list.	finish
+rfc9635:section-9-3.10.1:bcp14-1	AS	The AS publishes subject formats	authorization-server-discovery-fields/sub_id_formats_supported	Optional list	Policy selects opaque and iss_sub in the identity example.	subjects
+rfc9635:section-9-3.12.1:bcp14-1	AS	The AS publishes assertion formats	authorization-server-discovery-fields/assertion_formats_supported	Optional list	ID Token example only. No SAML handler.	assertions
+rfc9767:section-2.1.14-4:bcp14-3	AS	The AS uses introspection on its own protected routes	token-introspection-request/access_token	Token string	Separate AS lookups for continuation and management	neither
+rfc9767:section-2.2-6:bcp14-1	AS	The AS offers named resource token formats	rs-facing-discovery-document-fields/token_formats_supported	Optional format list	Opaque profile has no registered format name.	formats
+rfc9767:section-2.2-6:bcp14-1	RS	The RS requests named token formats	resource-set-registration-request-parameters/token_formats_supported	Optional format list	Opaque registration omits preferences.	formats
+rfc9767:section-3.1-3.6.1:bcp14-1	AS	The AS publishes a token format list	rs-facing-discovery-document-fields/token_formats_supported	Optional format list	No structured format offered at this endpoint	formats
+rfc9767:section-3.2-7:bcp14-1	AS	The AS provisions a separate RS management token	-	No dedicated management field in registration	RS signatures only. Independent management of client tokens.	rs-proofs
+rfc9767:section-3.2-7:bcp14-2	RS	The AS provisions a separate RS management token	-	No dedicated management field in registration	RS signatures only. Independent management of client tokens.	rs-proofs
+rfc9767:section-3.3-16.4.1:bcp14-1	AS	The AS returns active bearer introspection	access-token-flags/bearer	Bearer answer without key	Only key-bound tokens accepted at this RS	neither
+rfc9767:section-3.3-16.12.1:bcp14-1	AS	An issuer defers access until a start date	token-introspection-response/nbf	Extension value, typed as seconds by RS	AS omits nbf. RS checks an inclusive bound.	neither
+rfc9767:section-3.3-16.16.1:bcp14-1	AS	An issuer discloses an owner identifier	token-introspection-response/sub	Extension value, typed as string by RS	AS omits sub. Consumer accepts the field.	neither
+rfc9767:section-3.3-16.20.1:bcp14-1	AS	An issuer discloses a client instance identifier	token-introspection-response/instance_id	Extension value, typed as string by RS	AS omits instance_id. Consumer accepts the field.	neither
+rfc9767:section-3.3-18:bcp14-1	AS	A consumer negotiates additional introspection claims	-	Extension map	AS emits no extensions. RS limits accepted claims.	neither
+rfc9767:section-3.4-2.6.1:bcp14-1	RS	An RS lists format preferences	resource-set-registration-request-parameters/token_formats_supported	Optional format list	No named format in the registration request	formats
+rfc9767:section-3.4-7.4.1:bcp14-1	AS	The AS assigns RS identifiers during registration	resource-set-registration-response-parameters/instance_id	Optional response string	Existing RS identity and a resource reference only	neither
