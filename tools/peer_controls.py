@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,11 @@ COMMANDS = {
                 "apps/biscuit-files/Cargo.toml", "--example", "policy_peer"),
 }
 NODE = ("node", "tools/interop/jose/peer.mjs", "--verify-fixtures")
+# Forward only the verifier's fixed stage names. Never print raw Node diagnostics.
+STAGE = (rb"(?:alg|algorithm and key type|ath|compact|created|encoding|fields|fixture comparison failed|"
+         rb"htm|inner compact|kid|missing pair|pair|payload|placement|replacement payload|replay|"
+         rb"reservation count|signature|typ|unexpected or repeated pair|uri)")
+JOSE_ERROR = re.compile(rb"JOSE peer: (?:expected (?:refusal at |" + STAGE + rb", refused at ))?" + STAGE + rb"\n")
 
 
 def transcript(name, output):
@@ -55,18 +61,30 @@ def verify_jose(data, env):
                               timeout=peers.COMPARISON_TIMEOUT_SECONDS)
 
     result = verify(data)
+    if result.returncode and JOSE_ERROR.fullmatch(result.stderr):
+        sys.stderr.write(result.stderr.decode("ascii"))
     result.check_returncode()
-    # Do not let a broken fixture pass for a valid replacement-only refusal.
+    # Test the first fixture of each placement. Keep the detached body intact.
     lines = data.splitlines(keepends=True)
-    first = json.loads(lines[0])
-    for single, stage in (
-        ({"body": "", "detached": None}, "expected inner compact, refused at compact"),
-        (first["rotation"], "expected inner compact, refused at replacement payload"),
-    ):
-        changed = json.dumps({**first, "single": single}).encode() + b"\n"
-        failure = verify(changed + b"".join(lines[1:]))
-        if failure.returncode != 1 or failure.stderr != f"JOSE peer: {stage}\n".encode():
-            raise peers.EvidenceError("incorrect JOSE replacement control")
+    remaining = {"jws": "body", "jwsd": "detached"}
+    for index, line in enumerate(lines):
+        fixture = json.loads(line)
+        method = fixture["method"]
+        if method not in remaining:
+            continue
+        compact = remaining.pop(method)
+        for single, stage in (
+            ({**fixture["single"], compact: ""}, "compact"),
+            (fixture["rotation"], "replacement payload"),
+        ):
+            changed = lines.copy()
+            changed[index] = json.dumps({**fixture, "single": single}).encode() + b"\n"
+            failure = verify(b"".join(changed))
+            expected = f"JOSE peer: expected inner compact, refused at {stage}\n".encode()
+            if failure.returncode != 1 or failure.stderr != expected:
+                raise peers.EvidenceError(f"incorrect {method} replacement control at {stage}")
+    if remaining:
+        raise peers.EvidenceError("missing JOSE placement control")
     return result
 
 
@@ -84,7 +102,7 @@ def run():
             result.check_returncode()
             commands = [command]
             if name == "jose":
-                # Only this Node process receives the ephemeral fixtures.
+                # Only the local Node verifier receives the ephemeral fixtures.
                 result = verify_jose(result.stdout, env)
                 commands.append(NODE)
             controls[name] = {"commands": commands, "observed": transcript(name, result.stdout)}

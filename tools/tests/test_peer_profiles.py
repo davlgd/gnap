@@ -1,9 +1,13 @@
 """Profile-level controls, with a fictional external implementation."""
 
+from contextlib import redirect_stderr
 from copy import deepcopy
 import hashlib
+import io
 import json
+import subprocess
 import unittest
+from unittest.mock import patch
 
 from tools import independent_peers as independent, peer_controls, peer_evidence as peers, peer_matrix
 from tools.peer_profiles import PROFILES, fixture
@@ -123,3 +127,42 @@ class Profiles(unittest.TestCase):
             for changed in (output.split(b"\n", 1)[1], output + b"extra\n"):
                 with self.subTest(name=name), self.assertRaisesRegex(peers.EvidenceError, "control"):
                     peer_controls.transcript(name, changed)
+
+
+class JoseControls(unittest.TestCase):
+    def test_only_fixed_stages_reach_stderr_on_initial_failure(self):
+        for diagnostic, allowed in (
+            (b"JOSE peer: signature\n", True),
+            (b"JOSE peer: expected inner compact, refused at replacement payload\n", True),
+            (b"JOSE peer: sensitive fixture text\n", False),
+            (b"JOSE peer: signature\nsensitive fixture text\n", False),
+        ):
+            with self.subTest(diagnostic=diagnostic), redirect_stderr(io.StringIO()) as stderr:
+                failed = subprocess.CompletedProcess(peer_controls.NODE, 1, b"", diagnostic)
+                with patch.object(subprocess, "run", return_value=failed):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        peer_controls.verify_jose(b"", {})
+                self.assertEqual(stderr.getvalue(), diagnostic.decode() if allowed else "")
+
+    def test_check_both_placements_and_keep_other_fixtures_intact(self):
+        def wire(method, value):
+            return {"body": value, "detached": None} if method == "jws" else {"body": "request", "detached": value}
+
+        fixtures = [{"method": method, "single": wire(method, "ordinary"), "rotation": wire(method, "linked")}
+                    for method in ("jws", "jws", "jwsd", "jwsd")]
+        raw = b"".join(json.dumps(row).encode() + b"\n" for row in fixtures)
+        success = subprocess.CompletedProcess(peer_controls.NODE, 0, b"", b"")
+        failures = [subprocess.CompletedProcess(
+            peer_controls.NODE, 1, b"", f"JOSE peer: expected inner compact, refused at {stage}\n".encode()
+        ) for stage in ("compact", "replacement payload")]
+        with patch.object(subprocess, "run", side_effect=[success, *failures, *failures]) as node:
+            self.assertIs(peer_controls.verify_jose(raw, {}), success)
+        self.assertEqual(node.call_count, 5)
+        for call, index, proof in zip(node.call_args_list[1:], (0, 0, 2, 2), ("", "linked", "", "linked")):
+            expected = deepcopy(fixtures)
+            expected[index]["single"] = wire(fixtures[index]["method"], proof)
+            self.assertEqual([json.loads(line) for line in call.kwargs["input"].splitlines()], expected)
+        wrong_stage = [success, *failures, failures[0], failures[0]]
+        with patch.object(subprocess, "run", side_effect=wrong_stage):
+            with self.assertRaisesRegex(peers.EvidenceError, "incorrect jwsd replacement control at replacement payload"):
+                peer_controls.verify_jose(raw, {})
