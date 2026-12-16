@@ -118,6 +118,8 @@ Install Rust 1.95.0 through rustup. The [upgrade rehearsal](getting-started.md#r
 ```bash
 cargo +1.95.0 build --workspace --locked
 python3 -B tools/public_api.py
+# Install the rustfmt component for 1.95.0 before regenerating the fixture.
+rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py
 python3 -B tools/check_upgrade.py
 python3 -B tools/check_consumers.py
 python3 -B tools/check_contracts.py
