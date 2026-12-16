@@ -12,8 +12,12 @@ use gnap_types::{
     client::Client,
     message::{Continue, GrantRequest, GrantResponse},
 };
-use std::{fs, sync::Barrier, time::Instant};
-use store::Store;
+use std::{
+    fs,
+    sync::mpsc::{RecvTimeoutError, channel},
+    time::Instant,
+};
+use store::{DEADLINE, Step, Store};
 
 const FIRST: GrantId = GrantId(1);
 const GRANT: &str = "https://as.example/gnap";
@@ -230,24 +234,48 @@ fn race() {
         store.create(snapshot.aggregate.clone()),
         Err(StoreError::Collision)
     ));
-    let barrier = Barrier::new(2);
-    let update = |name: &str| {
-        let db = Store::open();
+    let (winner, loser) = ("left", "right");
+    let writer = |db: Store, name: &str| {
         let mut a = snapshot.aggregate.clone();
         a.record.continuation_token = Some(name.into());
-        barrier.wait();
-        db.compare_exchange(snapshot.id, snapshot.revision, a)
-            .map(|s| s.revision)
+        let (events, observed) = channel();
+        let (resume, gate) = channel();
+        let id = snapshot.id;
+        let old = snapshot.revision;
+        let worker = std::thread::spawn(move || {
+            db.watch(events, gate);
+            db.compare_exchange(id, old, a).map(|s| s.revision)
+        });
+        (worker, observed, resume)
     };
-    let (winner, loser) = std::thread::scope(|s| {
-        let first = s.spawn(|| update("left"));
-        let second = update("right");
-        match (first.join().unwrap(), second) {
-            (Ok(Revision(1)), Err(StoreError::Conflict)) => ("left", "right"),
-            (Err(StoreError::Conflict), Ok(Revision(1))) => ("right", "left"),
-            _ => panic!("expected one winner and one conflict"),
-        }
-    });
+    let other = Store::open();
+    let (first, events, release) = writer(Store::open(), winner);
+    assert_eq!(events.recv_timeout(DEADLINE), Ok(Step::Checking));
+    release.send(()).unwrap();
+    assert_eq!(events.recv_timeout(DEADLINE), Ok(Step::Checked));
+
+    // Hold the first transaction after reading its revision. The second must
+    // encounter the lock before it can even attempt the revision check.
+    let (second, attempts, retry) = writer(other, loser);
+    match attempts.recv_timeout(DEADLINE) {
+        Ok(Step::Busy) => {}
+        Ok(Step::Checking) => panic!("second writer reached current before encountering the lock"),
+        event => panic!("expected lock contention, got {event:?}"),
+    }
+    release.send(()).unwrap();
+    assert_eq!(
+        events.recv_timeout(DEADLINE),
+        Err(RecvTimeoutError::Disconnected)
+    );
+    assert_eq!(first.join().unwrap(), Ok(Revision(1)));
+    retry.send(()).unwrap();
+    assert_eq!(attempts.recv_timeout(DEADLINE), Ok(Step::Checking));
+    retry.send(()).unwrap();
+    assert_eq!(
+        attempts.recv_timeout(DEADLINE),
+        Err(RecvTimeoutError::Disconnected)
+    );
+    assert_eq!(second.join().unwrap(), Err(StoreError::Conflict));
     let current = store.lookup(Continuation(winner)).unwrap().unwrap();
     assert_eq!(current.id, snapshot.id);
     assert_eq!(

@@ -7,7 +7,11 @@ use gnap_core::Grant;
 use gnap_types::{message::GrantRequest, token::AccessToken};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
+use std::{
+    cell::OnceCell,
+    sync::mpsc::{Receiver, Sender},
+    time::{Duration, Instant},
+};
 
 type Result<T> = std::result::Result<T, StoreError>;
 const RECORD_BYTES: usize = 64 * 1024;
@@ -110,6 +114,28 @@ fn unavailable(_: rusqlite::Error) -> StoreError {
     StoreError::Unavailable
 }
 
+// The SQLite busy callback takes a function pointer, so each competing thread
+// keeps its own channel. Dropping the sender also reports a premature return.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Step {
+    Checking,
+    Checked,
+    Busy,
+}
+
+pub const DEADLINE: Duration = Duration::from_secs(5);
+thread_local! {
+    static WATCH: OnceCell<(Sender<Step>, Receiver<()>)> = const { OnceCell::new() };
+}
+
+fn observe(step: Step) -> bool {
+    WATCH.with(|watch| {
+        watch.get().is_none_or(|(events, resume)| {
+            events.send(step).is_ok() && resume.recv_timeout(DEADLINE).is_ok()
+        })
+    })
+}
+
 pub struct Store {
     pub db: Connection,
     // Only interrupt the first transaction that publishes a token.
@@ -133,6 +159,13 @@ impl Store {
             db,
             interrupt: None,
         }
+    }
+
+    pub fn watch(&self, events: Sender<Step>, resume: Receiver<()>) {
+        WATCH.with(|watch| watch.set((events, resume)).unwrap());
+        self.db
+            .busy_handler(Some(|attempt| attempt == 0 && observe(Step::Busy)))
+            .unwrap();
     }
 
     fn write(&self) -> Result<Transaction<'_>> {
@@ -243,7 +276,9 @@ impl GrantStore for Store {
         aggregate: GrantAggregate,
     ) -> Result<GrantSnapshot> {
         let tx = self.write()?;
+        assert!(observe(Step::Checking));
         let previous = self.current(id, old)?;
+        assert!(observe(Step::Checked));
         let validation = MemoryStorage::new();
         let original = validation.create(previous.aggregate)?;
         validation.compare_exchange(original.id, original.revision, aggregate.clone())?;

@@ -82,26 +82,44 @@ def scenario(binary, folder, phase):
     return report["issued"]
 
 
-def missing_index(work, path, target):
-    """Compile a separate copy that omits one alias. Require the actual operation to fail."""
-    mutant = work / "mutant"
+def mutate(work, path, target, name, line, replacement):
+    mutant = work / f"{name}-source"
     shutil.copytree(path, mutant)
     source = mutant / "src/store.rs"
     original = source.read_text(encoding="utf-8")
-    line = 'add("management", handle)?;'
     if original.count(line) != 1:
-        raise RuntimeError("Review management index mutation")
-    source.write_text(original.replace(line, "let _ = handle;"), encoding="utf-8")
+        raise RuntimeError(f"Review {name} mutation")
+    source.write_text(original.replace(line, replacement), encoding="utf-8")
     binary = build(mutant, target)
-    folder = work / "missing-index"
+    folder = work / name
     folder.mkdir()
     run(binary, folder, "normal")
+    return binary, folder
+
+
+def missing_index(work, path, target):
+    """Omit one alias and require the actual operation to fail."""
+    binary, folder = mutate(work, path, target, "missing-index",
+                            'add("management", handle)?;', "let _ = handle;")
     check = subprocess.run([binary, "inspect"], cwd=folder, text=True, timeout=TIMEOUT,
                            capture_output=True)
     if (check.returncode != 101 or "issued 1 2 1" not in check.stdout.splitlines()
             or "missing management index at DELETE after loading the issued grant" not in check.stderr):
         raise RuntimeError("Missing index must fail at the management request")
     print("Missing index detected by DELETE after restart")
+
+
+def deferred_writer(work, path, target):
+    """Both writers could read the old revision under deferred transactions."""
+    binary, folder = mutate(work, path, target, "deferred",
+                            "TransactionBehavior::Immediate", "TransactionBehavior::Deferred")
+    run(binary, folder, "inspect")
+    check = subprocess.run([binary, "race"], cwd=folder, text=True, timeout=TIMEOUT,
+                           capture_output=True)
+    if (check.returncode != 101
+            or "second writer reached current before encountering the lock" not in check.stderr):
+        raise RuntimeError("Deferred transaction must fail before the second revision check")
+    print("Deferred transaction detected before the second revision check")
 
 
 def main():
@@ -122,7 +140,8 @@ def main():
             if scenario(binary, work / stage, stage) != baseline:
                 raise RuntimeError("Issuance differs from the uninterrupted run")
         missing_index(work, path, target)
-    print("Removed four synthetic stores and their temporary projects")
+        deferred_writer(work, path, target)
+    print("Removed five synthetic stores and their temporary projects")
 
 
 if __name__ == "__main__":
