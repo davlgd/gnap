@@ -103,7 +103,20 @@ def live(binary, cwd, command, *args):
     return capture
 
 
-def network(capture, version, command, target, status):
+SUCCESS = {
+    "grant-request": "passed", "token-issued": "passed", "resource-access": "passed",
+    "token-rotation": "passed", "key-rotation": "skipped",
+    "resource-access-before-revocation": "passed", "token-revocation": "passed",
+    "revoked-token-refused": "passed", "grant-revocation": "not_applicable",
+}
+INVALID_CLIENT = {**EXPECTED["lifecycle"], "key-rotation": "skipped"}
+
+
+def network(capture, version, command, target, status, *, case=None):
+    fields(capture, {"exit", "stdout", "stderr"}, "CLI capture")
+    require(isinstance(capture["stdout"], str), "Unexpected CLI stdout")
+    require(case is None or command == "lifecycle" and case in ("success", "invalid_client"),
+            "Unexpected CLI scenario")
     require(type(capture["exit"]) is int and capture["exit"] == status and capture["stderr"] == "", f"{command}: exit or stderr")
     report = parse(capture["stdout"])
     header = {"command": command, "schema": "gnap-conformance/1", "target": target,
@@ -131,13 +144,15 @@ def network(capture, version, command, target, status):
             f"{command}: contradictory summary")
     expected = 1 if counts["failed"] else 2 if counts["inconclusive"] or not counts["passed"] else 0
     require(status == expected, f"{command}: inconsistent status")
-    require(outcomes == EXPECTED[command], f"{command}: inconsistent observations")
+    observations = {"success": SUCCESS, "invalid_client": INVALID_CLIENT}.get(case, EXPECTED[command])
+    require(outcomes == observations, f"{command}: inconsistent observations")
     if command == "lifecycle":
         profile = report["profile"]
-        require(profile == {"proof": "httpsig", "alg": "ES256", "access": 1,
-                            "resource": True, "rotate_key": True, "wait": 0}
+        requested = case != "invalid_client"
+        require(profile == {"proof": "httpsig", "alg": "ES256", "access": 1 if requested else 5,
+                            "resource": requested, "rotate_key": requested, "wait": 0}
                 and type(profile["access"]) is int and type(profile["wait"]) is int
-                and profile["resource"] is True and profile["rotate_key"] is True,
+                and profile["resource"] is requested and profile["rotate_key"] is requested,
                 "Unexpected lifecycle plan")
 
 
@@ -160,6 +175,86 @@ class SyntheticPeer(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(b"{}")
+
+
+
+class LifecyclePeer(BaseHTTPRequestHandler):
+    """Reply to a fixed local script and keep only the calls and access list."""
+
+    timeout = 5
+
+    def log_message(self, *args):
+        pass
+
+    def parse_request(self):
+        parsed = super().parse_request()
+        self.server.observed.append((self.command, getattr(self, "path", None), None))
+        return parsed
+
+    def handle_call(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        access = None
+        if self.command == "POST" and self.path == "/as":
+            access = parse(body)["access_token"]["access"]
+        index = len(self.server.observed) - 1
+        self.server.observed[index] = (self.command, self.path, access)
+        if index >= len(self.server.script):
+            self.send_error(400)
+            return
+        status, reply = self.server.script[index]
+        data = b"" if reply is None else json.dumps(reply).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            if self.path != "/file":
+                raise
+
+    do_POST = do_OPTIONS = do_GET = do_DELETE = handle_call
+
+
+def lifecycle(run, version, case):
+    with HTTPServer(("127.0.0.1", 0), LifecyclePeer) as peer:
+        peer.observed = []
+        origin = f"http://127.0.0.1:{peer.server_port}"
+        url = origin + "/as"
+
+        def issued(name):
+            return 200, {"access_token": {"value": name, "access": ["read"], "manage": {
+                "uri": origin + "/manage", "access_token": {"value": "manage-" + name}}}}
+
+        args = [url, "--allow-loopback-http", "--json", "--wait", "0"]
+        if case == "success":
+            args.extend(["--access", "read", "--rotate-key", "--resource", origin + "/file"])
+            large = {"file": "x" * 40960}
+            peer.script = [
+                (200, {"grant_request_endpoint": url, "padding": "x" * 10240}),
+                issued("first"), (200, large), issued("next"), (200, large), (204, None), (401, large),
+            ]
+            expected = [
+                ("OPTIONS", "/as", None), ("POST", "/as", ["read"]), ("GET", "/file", None),
+                ("POST", "/manage", None), ("GET", "/file", None), ("DELETE", "/manage", None),
+                ("GET", "/file", None),
+            ]
+        else:
+            require(case == "invalid_client", "Unknown lifecycle fixture")
+            requested = ["--rotate-key", "--read-only", "-V", "--access=read", "-r"]
+            args.extend("--access=" + item for item in requested)
+            peer.script = [(400, {"error": "invalid_client"})]
+            expected = [("POST", "/as", requested)]
+        thread = threading.Thread(target=peer.serve_forever, args=(0.05,))
+        thread.start()
+        try:
+            result = run("lifecycle", *args)
+        finally:
+            peer.shutdown()
+            thread.join()
+        require(peer.observed == expected, f"{case}: unexpected lifecycle requests")
+        network(result, version, "lifecycle", url, 0 if case == "success" else 2, case=case)
 
 
 def usage(binary, cwd, version):
@@ -191,6 +286,8 @@ def exercise(binary, cwd, version):
         network(attempt, version, "lifecycle", url, 2)
 
     probe(run, version)
+    lifecycle(run, version, "success")
+    lifecycle(run, version, "invalid_client")
     return first
 
 

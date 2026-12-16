@@ -182,6 +182,49 @@ class CliContract(unittest.TestCase):
         capture = dict(self.saved, exit=status, stdout=json.dumps(report))
         cli.network(capture, "0.8.0", report["command"], report["target"], status)
 
+    def test_lifecycle_rejects_consistent_but_wrong_observations(self):
+        report = self.network_report("lifecycle")
+        rows = [{"id": name, "outcome": "passed", "reference": "fixture", "detail": "fixture"}
+                for name in ("grant-request", "token-issued", "resource-access", "token-rotation",
+                             "resource-access-before-revocation", "token-revocation", "revoked-token-refused")]
+        rows.extend([dict(rows[0], id="key-rotation", outcome="skipped"),
+                     dict(rows[0], id="grant-revocation", outcome="not_applicable")])
+
+        def check(findings, status=0):
+            report["findings"] = findings
+            report["summary"] = {key: sum(row["outcome"] == key for row in findings) for key in cli.OUTCOMES}
+            capture = {"exit": status, "stdout": json.dumps(report), "stderr": ""}
+            cli.network(capture, "0.8.0", "lifecycle", report["target"], 0, case="success")
+
+        check(rows)
+        with self.assertRaisesRegex(cli.LedgerError, "inconsistent observations"):
+            check(rows[:2] + rows[3:])
+        with self.assertRaisesRegex(cli.LedgerError, "inconsistent observations"):
+            check([dict(row, outcome="passed") if row["id"] == "key-rotation" else row for row in rows])
+        with self.assertRaisesRegex(cli.LedgerError, "exit or stderr"):
+            check(rows, 2)
+
+    def test_invalid_client_requires_its_own_plan_and_outcomes(self):
+        report = self.network_report("lifecycle")
+        report["profile"].update(access=5, resource=False, rotate_key=False)
+        row = next(item for item in report["findings"] if item["id"] == "key-rotation")
+        row["outcome"] = "skipped"
+        report["summary"].update(inconclusive=1, skipped=7)
+
+        def check():
+            capture = {"exit": 2, "stdout": json.dumps(report), "stderr": ""}
+            cli.network(capture, "0.8.0", "lifecycle", report["target"], 2, case="invalid_client")
+
+        check()
+        report["profile"]["rotate_key"] = 0
+        with self.assertRaisesRegex(cli.LedgerError, "Unexpected lifecycle plan"):
+            check()
+        report["profile"]["rotate_key"] = False
+        row["outcome"] = "inconclusive"
+        report["summary"].update(inconclusive=2, skipped=6)
+        with self.assertRaisesRegex(cli.LedgerError, "inconsistent observations"):
+            check()
+
     def test_network_checks_recompute_status_and_summary(self):
         report = self.network_report()
         self.network(report)
