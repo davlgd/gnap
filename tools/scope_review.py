@@ -116,10 +116,11 @@ def lab_origin(base, development):
         else:
             require(all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", part)
                         for part in host.split(".")), "Invalid lab origin")
-        port = "" if url.port in (None, 443 if url.scheme == "https" else 80) else f":{url.port}"
+        number = url.port
+        port = "" if number in (None, 443 if url.scheme == "https" else 80) else f":{number}"
     except ValueError as error:
         raise ledger.LedgerError("Invalid lab origin") from error
-    require(base == f"{url.scheme}://{host}{port}" and "%" not in host, "Invalid lab origin")
+    require(number != 0 and base == f"{url.scheme}://{host}{port}" and "%" not in host, "Invalid lab origin")
     if url.scheme == "https":
         require(not development, "--development requires loopback HTTP")
     else:

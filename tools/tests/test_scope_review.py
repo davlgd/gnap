@@ -133,8 +133,22 @@ class ScopeReview(unittest.TestCase):
                         view[key] = view[key].replace(smoke.DiscoveryProfileTests.base, origin)
             return data
 
+        for base, development, default in [
+            ("https://demo.example", False, 443),
+            ("http://127.0.0.1", True, 80),
+            ("http://localhost", True, 80),
+            ("http://[::1]", True, 80),
+        ]:
+            for suffix in ("", ":1", ":65535"):
+                with self.subTest(origin=base + suffix):
+                    scope.discovery(self.exclusions, pair(base + suffix), development=development)
+            for suffix in (":0", ":65536", ":-1", ":01", f":{default}"):
+                with self.subTest(origin=base + suffix), self.assertRaisesRegex(Error, "Invalid lab origin"):
+                    scope.discovery(self.exclusions, pair(base + suffix), development=development)
+
         for origin in ("nonsense", "http://demo.example", "https://demo.example/path",
-                       "https://-demo.example", "https://demo.example:443",
+                       "https://-demo.example", "https://DEMO.example", "https://demo.example/",
+                       "https://demo.example?next=x", "https://demo.example#fragment",
                        "https://user@demo.example", "https://demo.example:bad", "https://[fe80::1%25eth0]"):
             with self.subTest(origin=origin), self.assertRaisesRegex(Error, "Invalid lab origin"):
                 scope.discovery(self.exclusions, pair(origin))
