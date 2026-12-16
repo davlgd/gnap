@@ -124,12 +124,14 @@ rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py
 python3 -B tools/check_upgrade.py
 python3 -B tools/check_consumers.py
 python3 -B tools/check_contracts.py
+rustfmt +1.95.0 --edition 2024 --check compatibility/restart/main.rs
+python3 -B tools/check_restart.py
 python3 -B tools/check_recovery.py
 ```
 
 The [registry rehearsal](support-matrix.md#upgrade-a-registry-enum) checks how a new variant affects a downstream match and stored JSON.
 
-The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk), [external adapter tests](architecture.md#external-adapters) and [store recovery tests](architecture.md#store-recovery) resolve third-party dependencies afresh. Each consumer uses its own lockfile with the local SDK or the exact published SDK versions under test. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
+The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk), [external adapter tests](architecture.md#external-adapters), [store recovery tests](architecture.md#store-recovery) and [SQLite restart test](architecture.md#reopen-a-sqlite-store) resolve third-party dependencies afresh. Each consumer uses its own lockfile with the local SDK or the exact published SDK versions under test. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
 
 ## Claims about the RFCs
 
