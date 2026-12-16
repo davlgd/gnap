@@ -36,7 +36,8 @@ def example_plan():
             "fixture": {"kind": "synthetic", "origin": "example.invalid/example/server/cases.json",
                         "revision": "b" * 40, "license": "CC0-1.0",
                         "sha256": hashlib.sha256(FIXTURE).hexdigest()},
-            "environment": {"os": "example", "adapter_revision": "c" * 40},
+            "environment": {"os": "example", "adapter_repository": "example.invalid/example/adapter",
+                            "adapter_revision": "c" * 40},
             "commands": [["example-adapter", "--offline", "cases.json"]],
         },
         "expected": {"allow": "identity", "deny": "rejected"},
@@ -148,6 +149,11 @@ class ComparisonTests(unittest.TestCase):
                 self.pin_plan()
                 with self.assertRaisesRegex(peers.EvidenceError, "adapter revision"):
                     self.verify()
+
+    def test_adapter_repository_is_part_of_the_reviewed_run(self):
+        env = self.report["run"]["environment"]
+        env["adapter_repository"] = "example.invalid/example/other"
+        self.assertEqual(self.cli(json.dumps(self.report)), (2, "run differs from reviewed plan\n"))
 
     def test_both_roles_project_owned(self):
         self.plan["run"]["roles"]["as"].update(
@@ -288,6 +294,7 @@ class ComparisonTests(unittest.TestCase):
             (["run", "roles", "client", "implementation"], "gnap-as", "project role or revision"),
             (["run", "roles", "client", "owner"], "davlgd/gnap", "repository and owner disagree"),
             (["run", "roles", "as", "repository"], "EXAMPLE.invalid/example/server", "repository and owner"),
+            (["run", "roles", "as", "repository"], "../example/server", "repository and owner"),
             (["run", "roles", "as", "implementation"], ".", "empty implementation basename"),
             (["run", "roles", "as", "implementation"], "server\n", "invalid peer or revision"),
             (["run", "roles", "as", "implementation"], 5, "invalid peer or revision"),
@@ -303,6 +310,13 @@ class ComparisonTests(unittest.TestCase):
             (["run", "environment"], ["os"], "profile or environment"),
             (["run", "environment", "os"], 7, "profile or environment"),
             (["run", "environment"], {"adapter_revision": REVISION}, "profile or environment"),
+            (["run", "environment"], {"os": "example", "adapter_revision": "c" * 40}, "adapter repository"),
+            (["run", "environment", "adapter_repository"], "example.invalid/adapter", "adapter repository"),
+            (["run", "environment", "adapter_repository"], "EXAMPLE.invalid/example/adapter", "adapter repository"),
+            (["run", "environment", "adapter_repository"], "example.invalid/a/b/c", "adapter repository"),
+            (["run", "environment", "adapter_repository"], "git..invalid/a/b", "adapter repository"),
+            (["run", "environment", "adapter_repository"], "git.-invalid/a/b", "adapter repository"),
+            (["run", "environment", "adapter_repository"], "git-.invalid/a/b", "adapter repository"),
             (["run", "fixture", "kind"], "live", "synthetic fixture"),
             (["run", "fixture", "origin"], "", "invalid synthetic fixture provenance"),
             (["run", "fixture", "license"], "", "invalid synthetic fixture provenance"),

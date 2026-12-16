@@ -15,6 +15,8 @@ from tools import peer_evidence as peers, peer_matrix as local
 PROJECT = "github.com/davlgd/gnap"
 PROJECT_ROLES = {pair for suite in peers.SUITES.values() for pair in suite.roles.items()}
 PROJECT_NAMES = {PureWindowsPath(name).name.casefold() for _, name in PROJECT_ROLES}
+HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+REPOSITORY = re.compile(rf"{HOST_LABEL}(?:\.{HOST_LABEL})*/[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9._-]*")
 STATUSES = ("missing", "unavailable", "unsupported", "mismatched", "observed")
 
 
@@ -50,7 +52,7 @@ def check_roles(roles, direction, checkout):
         fields(peer, ("owner", "repository", "implementation", "revision"), "peer")
         require(strings(peer) and revision(peer["revision"]), "invalid peer or revision")
         source, name = peer["repository"], peer["implementation"]
-        require(re.fullmatch(r"[a-z0-9.-]+/[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9._-]*", source)
+        require(REPOSITORY.fullmatch(source)
                 and peer["owner"] == source.split("/")[1], "repository and owner disagree")
         if source == PROJECT:
             require((role, name) in PROJECT_ROLES and peer["revision"] == checkout,
@@ -77,6 +79,7 @@ def check_plan(plan, fixture, checkout):
     env = run["environment"]
     require(text(run["profile"]) and strings(env) and "os" in env, "missing profile or environment")
     require(revision(env.get("adapter_revision")), "missing or invalid adapter revision")
+    require(REPOSITORY.fullmatch(env.get("adapter_repository", "")), "missing or invalid adapter repository")
     commands = run["commands"]
     require(isinstance(commands, list) and commands
             and all(isinstance(argv, list) and argv and all(map(text, argv)) for argv in commands),
