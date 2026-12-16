@@ -59,6 +59,25 @@ class ScopeReview(unittest.TestCase):
         with self.assertRaisesRegex(Error, "lab discovery pair"):
             scope.discovery(self.exclusions, self.pair)
 
+    def test_lab_discovery_mismatches(self):
+        scope.discovery(self.exclusions, self.pair)
+        other = "https://other.example"
+        for view, field, value, reason in [
+            ("resource", "grant_request_endpoint", other + "/gnap", "Mismatched lab grant endpoints"),
+            ("resource", "introspection_endpoint", other + "/introspect", "Mismatched lab RS endpoints"),
+            ("resource", "resource_registration_endpoint", other + "/register-resources",
+             "Mismatched lab RS endpoints"),
+            ("client", "key_proofs_supported", ["httpsig", "jwsd", "jws"], "Unexpected lab proof profile"),
+            ("resource", "key_proofs_supported", ["jws"], "Unexpected lab proof profile"),
+            ("client", "key_rotation_supported", True, "Unexpected lab client rotation setting"),
+            ("client", "extra", True, "Unexpected or missing fields in lab client discovery"),
+            ("resource", "extra", True, "Unexpected or missing fields in lab RS discovery"),
+        ]:
+            pair = copy.deepcopy(self.pair)
+            pair[view][field] = value
+            with self.subTest(view=view, field=field), self.assertRaisesRegex(Error, reason):
+                scope.discovery(self.exclusions, pair)
+
     def test_lab_origin_and_development_exception(self):
         def pair(origin):
             data = copy.deepcopy(self.pair)
@@ -69,7 +88,7 @@ class ScopeReview(unittest.TestCase):
             return data
 
         for origin in ("nonsense", "http://demo.example", "https://demo.example/path",
-                       "https://user@demo.example", "https://demo.example:bad"):
+                       "https://user@demo.example", "https://demo.example:bad", "https://[fe80::1%25eth0]"):
             with self.subTest(origin=origin), self.assertRaisesRegex(Error, "Invalid lab origin"):
                 scope.discovery(self.exclusions, pair(origin))
         for host in ("127.0.0.1", "localhost", "[::1]"):
