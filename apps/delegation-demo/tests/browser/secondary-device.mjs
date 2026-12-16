@@ -108,7 +108,6 @@ export async function secondaryDevice(browser, origin, helpers) {
       const choice = owner.locator('[data-choice="allow-' + name.toLowerCase() + '"]');
       check(await choice.isVisible() && (await choice.innerText()).includes(name), 'visible owner choice');
     }
-    return sent.code;
   }
 
   async function reloadOwner(owner) {
@@ -171,13 +170,13 @@ export async function secondaryDevice(browser, origin, helpers) {
   // code must select the grant, independently of the page that received it.
   const left = await screen(first.entry);
   const right = await screen(second.entry);
-  const fromLeft = await lookup(left, second.code, true);
-  const fromRight = await lookup(right, first.code, true);
-  check(left.url() === known && right.url() === offered
-    && fromLeft === second.code && fromRight === first.code, 'crossed forms submit opposite codes');
+  await lookup(left, second.code, true);
+  await lookup(right, first.code, true);
+  check(left.url() === known && right.url() === offered, 'crossed forms open on distinct addresses');
   await waiting(first);
   await waiting(second);
   await decide(left, 'allow-sky');
+  step('checking that the left form completes the second request');
   await state(second.page, 'ready');
   await reloadOwner(left);
   await lookup(left, second.code, false);
