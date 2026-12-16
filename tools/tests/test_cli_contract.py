@@ -1,7 +1,7 @@
 """Refuse superficially successful or contradictory CLI captures."""
 
 from contextlib import redirect_stderr
-from http.client import HTTPConnection
+from http.client import HTTPConnection, IncompleteRead
 from io import StringIO
 import json
 from pathlib import Path
@@ -197,7 +197,7 @@ class CliContract(unittest.TestCase):
         capture = dict(self.saved, exit=status, stdout=json.dumps(report))
         cli.network(capture, "0.8.0", report["command"], report["target"], status)
 
-    def drive_lifecycle(self, case, calls):
+    def drive_lifecycle(self, case, calls, *, allow_disconnect=False):
         """Keep the CLI report valid while varying the actual HTTP exchange."""
         def fake_run(command, url, *args):
             target = urlsplit(url)
@@ -221,6 +221,9 @@ class CliContract(unittest.TestCase):
                     with client.getresponse() as response:
                         if path != "/file":
                             response.read()
+                except (ConnectionError, IncompleteRead):
+                    if not allow_disconnect:
+                        raise
                 finally:
                     client.close()
             report = dict(self.network_report(command), target=url)
@@ -296,6 +299,43 @@ class CliContract(unittest.TestCase):
                 self.drive_lifecycle("invalid_client", REFUSED_CALLS)
             self.assertFalse(bool(errors.getvalue()), "Lifecycle handler wrote diagnostics")
 
+    def test_lifecycle_timeouts_are_reported_even_before_parsing_or_after_a_reply(self):
+        setup = cli.LifecyclePeer.setup
+
+        def inject(peer):
+            setup(peer)
+            stream = getattr(peer, channel)
+            original = getattr(stream, operation)
+            calls = 0
+
+            def timed(*args):
+                nonlocal calls
+                calls += 1
+                if calls == position:
+                    # Complete the write first. Even a client with a valid
+                    # response must learn that the fixture itself failed.
+                    if operation == "write":
+                        original(*args)
+                    injected.append(stage)
+                    raise TimeoutError(cli.MARKER)
+                return original(*args)
+
+            setattr(stream, operation, timed)
+
+        for stage, channel, operation, position in (
+            ("request line", "rfile", "readline", 1),
+            ("request headers", "rfile", "readline", 2),
+            ("request body", "rfile", "read", 1),
+            ("response headers", "wfile", "write", 1),
+            ("response body", "wfile", "write", 2),
+        ):
+            injected, errors = [], StringIO()
+            with self.subTest(stage=stage), patch.object(cli.LifecyclePeer, "setup", inject), \
+                    redirect_stderr(errors), self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
+                self.drive_lifecycle("invalid_client", REFUSED_CALLS, allow_disconnect=True)
+            self.assertEqual(injected, [stage])
+            self.assertFalse(bool(errors.getvalue()), "Timeout wrote diagnostics")
+
     def test_lifecycle_only_tolerates_early_close_on_file_reads(self):
         send_headers = cli.LifecyclePeer.end_headers
 
@@ -315,6 +355,13 @@ class CliContract(unittest.TestCase):
                 with self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
                     self.drive_lifecycle("success", SUCCESS_CALLS)
                 self.assertEqual(observed, ["DELETE"])
+
+        error = TimeoutError
+        interrupted, observed = ("GET", "/file"), []
+        with patch.object(cli.LifecyclePeer, "end_headers", disconnect), \
+                self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
+            self.drive_lifecycle("success", SUCCESS_CALLS)
+        self.assertEqual(observed, ["GET"] * 3)
 
     def test_unknown_lifecycle_fixture_and_cli_scenarios(self):
         with self.assertRaisesRegex(cli.LedgerError, "^Unknown lifecycle fixture$"):

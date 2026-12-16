@@ -194,6 +194,12 @@ class LifecyclePeer(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def log_error(self, *args):
+        # handle_one_request catches timeouts even before parse_request. Ordinary
+        # HTTP errors such as an extra call still belong to the script check.
+        if isinstance(sys.exception(), TimeoutError):
+            self.server.failed = True
+
     def parse_request(self):
         parsed = super().parse_request()
         self.server.observed.append(False)
