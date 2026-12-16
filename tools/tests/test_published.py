@@ -31,6 +31,37 @@ class Installation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one direct"):
             published.snippets(guide + guide, current)
 
+    def test_only_the_latest_release_and_a_full_lowercase_revision_can_start(self):
+        with (patch.object(published, "PUBLISHED", ("0.9.0", "0.9.1")),
+              patch.object(Path, "read_text", side_effect=AssertionError("unexpected guide read"))):
+            for version, revision in [
+                ("0.9.0", "a" * 40), ("0.9.2", "a" * 40), ("0.9.1", "a" * 39),
+                ("0.9.1", "a" * 41), ("0.9.1", "A" * 40), ("0.9.1", "g" * 40),
+            ]:
+                with self.subTest(version=version, revision=revision), self.assertRaisesRegex(ValueError, "latest supported"):
+                    published.run(Path("unused"), version, revision)
+
+    def test_docs_require_the_requested_version_and_rust_module(self):
+        url = "https://docs.rs/gnap-client/0.9.1/gnap_client/"
+        html = b"<title>gnap_client - Rust</title><span>gnap-client-0.9.1</span>"
+        with patch.object(published, "urlopen") as fetch:
+            page = fetch.return_value.__enter__.return_value
+            page.status, page.url = 200, url
+            page.read.return_value = html
+            published.check_docs("gnap-client", "0.9.1")
+            fetch.assert_called_once_with(url, timeout=30)
+            for status, location, content in [
+                (404, url, html),
+                (200, url.replace("0.9.1", "latest"), html),
+                (200, url, html.replace(b"gnap_client", b"gnap_core")),
+                (200, url, html.replace(b"0.9.1", b"0.9.0")),
+            ]:
+                page.status, page.url = status, location
+                page.read.return_value = content
+                with self.subTest(status=status, location=location, content=content), \
+                        self.assertRaisesRegex(ValueError, "expected the versioned rustdoc"):
+                    published.check_docs("gnap-client", "0.9.1")
+
     def test_patch_publication_keeps_guide_ranges_but_checks_the_exact_patch(self):
         for version in ("0.3.1", "0.6.1"):
             self.assertFalse(consumers.requires_migration(version))
@@ -39,15 +70,38 @@ class Installation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             (root / "release").mkdir()
-            (root / "release/Cargo.lock").write_text("package = []")
+            packages = [self.package("gnap", "0.9.1"), self.package("gnap-types", "0.9.1")]
+            lock = ""
+            for name, version, digit in [
+                ("gnap-types", "0.9.1", "2"), ("gnap", "0.9.1", "1"),
+                ("gnap", "0.9.0", "3"), ("gnap-types", "0.9.0", "4"),
+            ]:
+                lock += (f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
+                         f'source = "{consumers.REGISTRY}"\nchecksum = "{digit * 64}"\n')
+            (root / "release/Cargo.lock").write_text(lock)
             guide = '[dependencies]\ngnap-client = "0.9"\ngnap-crypto = "0.9"\ngnap-types = "0.9"\nserde_json = "1"'
             guide = '```toml\n' + guide + '\n```\n`gnap = { version = "0.9", features = ["client"] }`'
             (root / "docs").mkdir()
             (root / "docs/getting-started.md").write_text(guide)
-            with patch.object(published, "PUBLISHED", ("0.9.0", "0.9.1")), patch.object(published, "ROOT", root), \
-                    patch.object(published, "project") as project, patch.object(published, "resolved") as resolved, \
-                    patch.object(published, "validate"), patch.object(published, "check"):
+            with (patch.object(published, "PUBLISHED", ("0.9.0", "0.9.1")),
+                  patch.object(published, "ROOT", root), patch.object(published, "project") as project,
+                  patch.object(published, "resolved", return_value=packages) as resolved,
+                  patch.object(published, "validate") as validate, patch.object(published, "check") as check,
+                  patch.object(published, "verify_package") as archive, patch.object(published, "check_docs") as docs,
+                  patch("builtins.print")):
                 published.run(root, "0.9.1", "a" * 40)
+            validate.assert_called_once_with(packages)
+            self.assertEqual(archive.call_args_list, [
+                call(packages[0], "1" * 64, "a" * 40),
+                call(packages[1], "2" * 64, "a" * 40),
+            ])
+            self.assertEqual(docs.call_args_list, [call("gnap", "0.9.1"), call("gnap-types", "0.9.1")])
+            self.assertEqual(check.call_args_list, [
+                call(root / "direct-guide", ["gnap_client::Session", "gnap_crypto::Ps256Signer",
+                                             "gnap_types::GrantRequest", "serde_json::Value"]),
+                call(root / "facade-guide", ["gnap::client::Session", "gnap::crypto::Ps256Signer",
+                                             "gnap::types::GrantRequest"]),
+            ])
             self.assertEqual([(c.args[0].name, c.args[1]) for c in resolved.call_args_list],
                              [(name, "0.9.1") for name in ("release", "direct-guide", "facade-guide")])
             self.assertIn('version = "=0.9.1"', project.call_args_list[0].args[1])
