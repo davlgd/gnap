@@ -53,7 +53,7 @@ For [resource access](../../docs/resource-server-sdk.md), review a response alon
 
 A registration can admit several JSON types. The [registry check](../../docs/verification.md#iana-registries) compares all records before projecting distinct names. Unknown data can be preserved in an open object even when a malformed registered property fails decoding.
 
-The [criterion review](../qualification/README.md) records the assertion and control separately for each role. It identifies partial observations and checks outside the Rust test inventory.
+For each selected decision, use the [criterion review](../qualification/README.md) to compare the acceptance evidence with the control. It identifies partial observations and checks outside the Rust test inventory.
 
 ## Reproduce the review
 

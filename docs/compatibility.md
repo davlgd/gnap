@@ -11,7 +11,7 @@ Within a 0.x minor, expect patch updates to preserve the following contracts. Th
 | `gnap` | [Feature names and module paths](../crates/gnap/README.md), including the minimal facade and `full` | Which roles to enable |
 | `gnap-registry` | Wire names, unknown strings and existing exhaustive matches | How to handle an unknown value |
 | `gnap-types` | Public message types, extension data and [JSON forms](support-matrix.md#rust-and-json-compatibility) | Which rights to request |
-| `gnap-core` | Grant transitions, wait arithmetic and response constraints | Time source and retention |
+| `gnap-core` | Grant transitions, wait arithmetic, response constraints and [checkpoint methods](architecture.md#store-recovery) | Time source, storage budget and migration of version 1 records |
 | `gnap-crypto` | Public signing and verification interfaces for supported methods | Key custody and method policy |
 | `gnap-client` | Session steps and the blocking transport contract | Transport and callback handling |
 | `gnap-as` | Policy and storage traits, revision checks and grant outcomes | Owner identity and durable transactions |
@@ -21,7 +21,7 @@ Within a 0.x minor, expect patch updates to preserve the following contracts. Th
 | `gnap-net` | The public address predicate and its input type | Destination policy and transport |
 | `gnap-conformance` | Public library types, commands and [report semantics](verification.md#installed-cli-and-automation) | Which profiles to require |
 
-Use the direct crate or its re-export at the same resolved version. The four shared modules stay available without role features. Each role module requires its feature, including when Cargo combines features from several dependents. A transitive crate can still appear in the build.
+Use the direct crate or its re-export at the same resolved version. The four shared modules need no role feature. A role module requires its feature, which another dependent can enable. A transitive crate alone does not expose a facade module.
 
 Keep public paths, constructors, fields, exhaustive variants, trait implementations, bounds and associated types usable by existing callers. Treat a dependency type in a public signature as part of that signature. For example, changing the major version of an exposed `serde_json::Value` can force callers to convert their data. Preserve [`Send` and `Sync` on owned grant requests and responses](../crates/gnap-types/tests/compatibility.rs).
 
