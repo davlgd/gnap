@@ -228,6 +228,8 @@ Investigate any failed case or retained grant. If p95 doubles across two compara
 
 From a clean checkout run `python3 -B tools/check_biscuit.py --count 5`. Save standard output in a fresh file for each run. Keep build diagnostics separately. The first JSON line records the commit, toolchain, lockfile digest, trial count, process timeout and [build variable names](#local-workloads). The runner checks the source revision before and after each successful build and at the end of the run. Discard the comparison if those checks fail.
 
+Compare the header with the [local workload report](#local-workloads). Both record the operating system, release and architecture in `platform`, the processor description in `cpu` and the logical processor count in `logical_cpus`.
+
 Expect five runs of [file_access](../crates/gnap-biscuit/examples/file_access.rs) in each of the development and release profiles. Each process creates its own keys and uses the system clock. The two phases report the result, live decision and elapsed nanoseconds inside authorization. Look for `Ok(())` with `allowed`, then `Err(Denied)` with `revoked`.
 
 A refusal before the live callback reports `unreached` and fails the example even after revocation. A first request can also report `Err(Denied)` with `allowed`. In that case the callback approved the request and a [final time check](../crates/gnap-biscuit/src/lib.rs) refused it. Both results fail the run.
