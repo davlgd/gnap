@@ -2,6 +2,8 @@
 
 Use the [role index](../review/README.md) to find what the SDK leaves to your deployment. The [contracts](contracts.tsv) keep all 76 assignments from 0.9.0. The AS owns 52, the client 21 and the RS three. Of those assignments, 47 are obligations, 19 recommendations and ten options. Each `selected` reference names a related assertion by occurrence and role. Read it alongside the contract when extending an SDK result to your deployment.
 
+[Review the profile choices](scope.md) to check exclusions, design duties, divergences and both discovery views.
+
 ## Exercise the examples
 
 Run these commands from the repository root with Python 3.11 or newer. The first checks the handoffs against the [criterion review](../qualification/README.md). The second builds a separate Cargo consumer with Rust 1.95 and the workspace SDK.
