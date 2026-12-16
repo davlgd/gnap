@@ -103,18 +103,18 @@ def mutate(work, path, target, name, line, replacement):
 
 def changed_issuance(work, path, target, baseline):
     """Alter only the stored metadata and require the cross-run comparison to notice."""
-    for phase, field, line, replacement in (
-        ("before", "issued_at", "t.issued_at,", "t.issued_at + 1,"),
-        ("after", "read_only", "t.token.clone(),",
+    for field, line, replacement in (
+        ("issued_at", "t.issued_at,", "t.issued_at + 1,"),
+        ("read_only", "t.token.clone(),",
          "{ let mut t = t.token.clone(); t.access = Some(Vec::new()); t },"),
     ):
         binary, folder = mutate(work, path, target, field, line, replacement)
         try:
-            scenario(binary, folder, phase, baseline)
+            scenario(binary, folder, "after", baseline)
         except RuntimeError as error:
-            if str(error) != f"{phase}: {field} differs from uninterrupted issuance":
+            if str(error) != f"after: {field} differs from uninterrupted issuance":
                 raise
-            print(f"Detected changed {field} in the {phase} case")
+            print(f"Detected changed {field} in the after case")
         else:
             raise RuntimeError(f"Missed changed {field}")
 
