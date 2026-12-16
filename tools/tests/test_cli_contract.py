@@ -5,6 +5,7 @@ from http.client import HTTPConnection, IncompleteRead
 from io import StringIO
 import json
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -258,6 +259,54 @@ class CliContract(unittest.TestCase):
                                           *SUCCESS_CALLS[4:]]):
             with self.assertRaisesRegex(cli.LedgerError, "success: unexpected lifecycle requests"):
                 self.drive_lifecycle("success", calls)
+
+    def test_lifecycle_fixture_body_length(self):
+        length = cli.LifecyclePeer.body_length
+        self.assertEqual(length(["0"]), 0)
+        self.assertEqual(length(["065536"]), 65536)
+        for values in (["65537"], ["9" * 5000], ["-1"], ["٠"], ["bad"], ["2", "2"]):
+            self.assertIsNone(length(values))
+
+    def test_malformed_grant_calls_are_request_mismatches(self):
+        def fake_run(command, url, *args):
+            for body, lengths in calls:
+                client = HTTPConnection("127.0.0.1", urlsplit(url).port, timeout=5)
+                try:
+                    client.putrequest("POST", "/as")
+                    for length in lengths:
+                        client.putheader("Content-Length", length)
+                    client.endheaders(body)
+                    if body and lengths == [str(len(body) + 1)]:
+                        client.sock.shutdown(socket.SHUT_WR)
+                    with client.getresponse() as response:
+                        self.assertEqual(response.status, 400)
+                        response.read()
+                finally:
+                    client.close()
+            return {}
+
+        valid = json.dumps({"access_token": {"access": LITERALS}}).encode()
+        malformed = [
+            b"", b"{", b"[]", b"{}", b'{"access_token":null}', b'{"access_token":[]}',
+            b'{"access_token":"read"}', b'{"access_token":{}}',
+            b'{"access_token":{},"access_token":{}}',
+        ]
+        for body in malformed:
+            calls = [(body, [str(len(body))])]
+            with self.subTest(body=body), self.assertRaisesRegex(
+                    cli.LedgerError, "^invalid_client: unexpected lifecycle requests$"):
+                cli.lifecycle(fake_run, "0.8.0", "invalid_client")
+        for body, lengths in ((b"", ["bad"]), (b"", ["-1"]), (b"", ["0", "0"]),
+                              (b"", ["65537"]), (b"", ["9" * 24]), (valid, [str(len(valid) + 1)])):
+            calls = [(body, lengths)]
+            with self.subTest(lengths=lengths), self.assertRaisesRegex(
+                    cli.LedgerError, "^invalid_client: unexpected lifecycle requests$"):
+                cli.lifecycle(fake_run, "0.8.0", "invalid_client")
+        calls = [(valid, [str(len(valid))]), (b"{", ["1"])]
+        with patch.object(cli, "parse", wraps=cli.parse) as parse, self.assertRaisesRegex(
+                cli.LedgerError, "^invalid_client: unexpected lifecycle requests$"):
+            cli.lifecycle(fake_run, "0.8.0", "invalid_client")
+        parse.assert_called_once_with(valid)
 
     def test_lifecycle_preserves_access_lists_including_literal_options(self):
         for case, calls, index, changed in (

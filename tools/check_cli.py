@@ -23,6 +23,7 @@ from tools.conformance_ledger import LedgerError, fields, require
 EXAMPLE_SHA256 = "e0129a53fa8fb2295e1b2ce617901206529d670c23c1982eaa22786dd127e264"
 MARKER = "synthetic-option-3b1"
 TIMEOUT = 90
+MAX_FIXTURE_BODY = 64 * 1024
 OUTCOMES = ("passed", "failed", "inconclusive", "skipped", "not_applicable")
 
 
@@ -205,15 +206,35 @@ class LifecyclePeer(BaseHTTPRequestHandler):
         self.server.observed.append(False)
         return parsed
 
+    @staticmethod
+    def body_length(lengths):
+        if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal():
+            return None
+        digits = lengths[0].lstrip("0") or "0"
+        if len(digits) > len(str(MAX_FIXTURE_BODY)):
+            return None
+        length = int(digits)
+        return length if length <= MAX_FIXTURE_BODY else None
+
     def handle_call(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        access = None
-        if self.command == "POST" and self.path == "/as":
-            access = parse(body)["access_token"]["access"]
+        # parse_request already recorded a mismatch. Reply to unexpected
+        # input without treating it as an internal error of the fixture.
         index = len(self.server.observed) - 1
-        if index >= len(self.server.script):
+        length = self.body_length(self.headers.get_all("Content-Length", ["0"]))
+        if index >= len(self.server.script) or length is None:
             self.send_error(400)
             return
+        body = self.rfile.read(length)
+        if len(body) != length:
+            self.send_error(400)
+            return
+        access = None
+        if self.command == "POST" and self.path == "/as":
+            try:
+                access = parse(body)["access_token"]["access"]
+            except (LedgerError, KeyError, TypeError):
+                self.send_error(400)
+                return
         method, path, requested, token, (status, reply) = self.server.script[index]
         expected = [] if token is None else ["GNAP " + token]
         self.server.observed[index] = (
