@@ -40,6 +40,45 @@ We considered [SUNET Auth Server](https://github.com/SUNET/sunet-auth-server/blo
 
 The Rust client needs a separate C.2 AS. Rust Files needs an independent AS for registration, introspection and derivation. No third-party verifier has checked our Biscuit file policy or JOSE rotation fixtures. These gaps limit any claim of interoperability beyond the project.
 
+### Check an independent comparison offline
+
+Keep the local matrix intact. Use a separate [comparison](../tools/independent_peers.py) for one direction and one profile. A different language, a separate implementation or a fixture from another repository tells you nothing about who maintains the software.
+
+The verifier rejects an independent peer that shares the project owner, the checkout revision or a known implementation name. It compares the final path component without regard to case. A renamed fork under another owner at a different revision can pass these checks. Review the source and its history to establish who maintains the implementation.
+
+Try the [synthetic example](../tools/tests/test_independent_peers.py) locally. The tests use a fictional peer and a simulated matrix. They reject ambiguous roles, unpinned adapters, changes to the agreed direction and missing local comparisons. They run without starting an adapter or contacting a service.
+
+```bash
+python3 -B -m unittest tools.tests.test_independent_peers -v
+```
+
+For an actual comparison, agree on the following JSON records before running the adapter. Keep the files outside the checkout. The local `gnap-peer/1` record identifies this project as `davlgd/gnap`. A comparison plan uses just the owner segment, `davlgd` for `github.com/davlgd/gnap`.
+
+1. Write a `gnap-peer-plan/1` with a `run` object and an `expected` map from case names to exact observations.
+2. In `run`, list the two roles in `direction` from sender to receiver. Use distinct lowercase ASCII names as keys in `roles`. Start with a letter and use only letters, digits and hyphens.
+3. Give each role its `implementation`, `owner`, lowercase `repository` (`host/owner/project`) and full Git `revision`. Set `owner` to the middle segment of `repository`. Use a [local role and implementation](../tools/peer_evidence.py) at the checkout revision for one end.
+4. Specify the agreed `profile`, an `environment` map of platform and tool versions, and `commands` as ordered argument lists.
+5. For the `fixture`, set `kind` to `synthetic`. Record the file's `origin`, full Git `revision`, `license` and lowercase `sha256`. Keep the notice and redistribution terms with it.
+
+Include `os`, `adapter_repository` and `adapter_revision` in the environment. Use the same lowercase `host/owner/project` form for the adapter as for the peers. Check that the revision exists in that repository and that the commands use its code. The offline verifier checks the recorded values without fetching the sources.
+
+Use full, nonzero Git object IDs with 40 or 64 lowercase hexadecimal digits for all revisions. Review the plan separately and retain its exact SHA-256 digest in a trusted review record. Use that digest for verification. A digest supplied by the adapter would allow the adapter to choose its own criteria.
+
+Check out the reviewed sources. Run the agreed adapter locally over pipes with the synthetic file and ephemeral keys. For C.1, follow the [pipe contract below](#connect-a-separate-c1-authorization-server). Have the adapter write a `gnap-peer-comparison/1` with the lowercase `plan_sha256`, the actual `run` details and an `outcomes` map keyed by case. Record observations independently of the expected values.
+
+Give each case a `status` of `observed` for an exact match or `mismatched` for a different result. Put the measured string in `actual`. Use `missing` for absent evidence, `unavailable` for a runner you couldn't use and `unsupported` for an excluded capability. Those three take a null `actual`. Set `difference` to null for matches and explain every other status. An omitted case counts as missing.
+
+Run the local matrix above on the same checkout. To verify its report, use the same OS, architecture and versions of Python, Node.js, Rust, Cargo and OpenSSL. With the report in `$report` and the approved digest in `$pin`, check the comparison from the repository root. The `--sha256` option accepts uppercase or lowercase hexadecimal digits.
+
+```bash
+python3 -B tools/independent_peers.py --matrix "$report" --sha256 "$pin" \
+  --plan "$plan" --fixture "$fixture" < "$comparison"
+```
+
+The verifier checks both records and the fixture bytes. It never runs recorded commands. Exit 0 requires a complete local matrix and agreement on every planned case. Exit 1 indicates an incomplete matrix or a case without agreement. Exit 2 indicates invalid inputs or a failed check of the checkout. The records cannot authenticate ownership or execution. They leave every local `unverified` entry intact.
+
+Share only approved synthetic inputs, public revisions, sanitized commands, tool versions and redacted observations. Exclude credentials, keys, user data and raw exchanges. Obtain [authorization for the endpoint, operations and data](verification.md#record-a-peer-comparison) before any external exchange.
+
 ## Connect a separate C.1 authorization server
 
 Use the [pipe contract](../crates/gnap-client/examples/c1_peer.mjs) with the [Rust driver](../crates/gnap-client/examples/c1_peer.rs). The driver starts the bundled Node.js script. Point a copy of the driver at your adapter. On the first line, have the adapter send a JSON array with two distinct RSA public keys in SPKI PEM format, one per issuer. Use 2048 to 4096 bits per key. Answer each subsequent JSON line with one line.
