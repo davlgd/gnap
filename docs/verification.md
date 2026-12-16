@@ -288,10 +288,10 @@ Run the SDK and application suites above and below. Distinguish the address clas
 | Path | Recipient and configured limits | Related checks |
 | --- | --- | --- |
 | SDK client and RS | Operator transport, pinned issuer and exact endpoint | [Discovery](../crates/gnap-client/tests/discovery.rs) and [authorization](../crates/gnap-rs/tests/authorize.rs) |
-| Lab client | Configured AS and resource servers in one browser session, ten seconds for headers and each chunk, twelve seconds total | [Session trace](../apps/delegation-demo/src/trace_session_tests.rs) |
+| Lab client | Configured AS and resource servers in one browser session, ten seconds for headers and each chunk, twelve seconds total | [Session trace](../apps/delegation-demo/src/trace_session_tests.rs) and [AS and RS budgets](../apps/delegation-demo/src/main.rs) |
 | Push | Registered destination, one attempt, four seconds, 1,024 response bytes | [HTTP](../apps/delegation-demo/src/push_finish/transport.rs) and [TLS](../apps/delegation-demo/src/push_finish/https/tests.rs) |
-| Introspection | Configured AS, two seconds for headers and each chunk, four seconds total, 8,192 response bytes | [Local HTTP](../apps/delegation-demo/src/introspection_tests.rs) |
-| Biscuit | Fixed role origins, two seconds for headers and each chunk, four seconds total, 32 KiB bodies | [HTTP checks](../apps/biscuit-files/tests/http_guards.rs) |
+| Introspection | Configured AS, two seconds for headers and each chunk, four seconds total, 8,192 response bytes | [Local HTTP](../apps/delegation-demo/src/introspection_tests.rs) and [response budget](../apps/delegation-demo/src/introspection.rs) |
+| Biscuit | Fixed role origins, two seconds for headers and each chunk, four seconds total, 32 KiB bodies | [HTTP checks](../apps/biscuit-files/tests/http_guards.rs) and [response budget](../apps/biscuit-files/src/http.rs) |
 | CLI | Exact admitted calls, up to 608 scenario calls plus two cleanup calls | [Transport tests](../crates/gnap-conformance/src/net.rs) |
 | Workbench | Operator targets, one shared start per minute, four lifecycle runs | [Probes](../apps/conformance-web/src/probe.rs) and [lifecycle](../apps/conformance-web/src/lifecycle/tests.rs) |
 
