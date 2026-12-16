@@ -1,6 +1,8 @@
 """Refuse superficially successful or contradictory CLI captures."""
 
+from contextlib import redirect_stderr
 from http.client import HTTPConnection
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -216,7 +218,9 @@ class CliContract(unittest.TestCase):
                         client.putheader("Authorization", value)
                     client.putheader("Content-Length", str(len(body)))
                     client.endheaders(body)
-                    client.getresponse().read()
+                    with client.getresponse() as response:
+                        if path != "/file":
+                            response.read()
                 finally:
                     client.close()
             report = dict(self.network_report(command), target=url)
@@ -260,6 +264,40 @@ class CliContract(unittest.TestCase):
             with self.subTest(case=case, count=len(changed)), self.assertRaisesRegex(
                     cli.LedgerError, f"^{case}: unexpected lifecycle requests$"):
                 self.drive_lifecycle(case, requests)
+
+    def test_lifecycle_reports_handler_failure_before_comparing_requests(self):
+        post = cli.LifecyclePeer.do_POST
+
+        def fail(peer):
+            if after_reply:
+                post(peer)
+            raise ValueError(cli.MARKER)
+
+        for after_reply in (False, True):
+            errors = StringIO()
+            with self.subTest(after_reply=after_reply), patch.object(cli.LifecyclePeer, "do_POST", fail), \
+                    redirect_stderr(errors), self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
+                self.drive_lifecycle("invalid_client", REFUSED_CALLS)
+            self.assertEqual(errors.getvalue(), "")
+
+    def test_lifecycle_only_tolerates_early_close_on_file_reads(self):
+        send_headers = cli.LifecyclePeer.end_headers
+
+        def disconnect(peer):
+            send_headers(peer)
+            if peer.path == interrupted:
+                observed.append(peer.command)
+                raise error(cli.MARKER)
+
+        for error in (BrokenPipeError, ConnectionResetError):
+            with self.subTest(error=error.__name__), patch.object(cli.LifecyclePeer, "end_headers", disconnect):
+                interrupted, observed = "/file", []
+                self.drive_lifecycle("success", SUCCESS_CALLS)
+                self.assertEqual(observed, ["GET"] * 3)
+                interrupted, observed = "/as", []
+                with self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
+                    self.drive_lifecycle("invalid_client", REFUSED_CALLS)
+                self.assertEqual(observed, ["POST"])
 
     def test_unknown_lifecycle_fixture_and_cli_scenarios(self):
         with self.assertRaisesRegex(cli.LedgerError, "^Unknown lifecycle fixture$"):

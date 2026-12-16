@@ -177,6 +177,14 @@ class SyntheticPeer(BaseHTTPRequestHandler):
         self.wfile.write(b"{}")
 
 
+class LifecycleServer(HTTPServer):
+    failed = False
+
+    def handle_error(self, request, client_address):
+        # The default socketserver traceback can include request data. Keep
+        # only a failure flag and report it on the caller's thread.
+        self.failed = True
+
 
 class LifecyclePeer(BaseHTTPRequestHandler):
     """Reply to a fixed local script and keep only the calls and access list."""
@@ -207,18 +215,18 @@ class LifecyclePeer(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
         try:
+            self.end_headers()
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
-            if self.path != "/file":
+            if self.command != "GET" or self.path != "/file":
                 raise
 
     do_POST = do_OPTIONS = do_GET = do_DELETE = handle_call
 
 
 def lifecycle(run, version, case):
-    with HTTPServer(("127.0.0.1", 0), LifecyclePeer) as peer:
+    with LifecycleServer(("127.0.0.1", 0), LifecyclePeer) as peer:
         peer.observed = []
         origin = f"http://127.0.0.1:{peer.server_port}"
         url = origin + "/as"
@@ -253,6 +261,8 @@ def lifecycle(run, version, case):
         finally:
             peer.shutdown()
             thread.join()
+            if peer.failed:
+                raise LedgerError("Lifecycle fixture failed") from None
         require(peer.observed == expected, f"{case}: unexpected lifecycle requests")
         network(result, version, "lifecycle", url, 0 if case == "success" else 2, case=case)
 
