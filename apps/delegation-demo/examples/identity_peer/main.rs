@@ -1,6 +1,8 @@
 //! Local AS for tools/interop/identity/client.mjs. Only private pipes carry
 //! the generated fixture messages. No sockets, browser or persistent state.
 
+mod client;
+
 use gnap_as::{
     AuthorizationServer, Decision, Endpoints, EvaluationContext, Finish, GrantId, GrantSelector,
     GrantStore, KeyResolver, MemoryStorage, OsNonces, Policy, ReleasedSubject, SubjectGround,
@@ -205,6 +207,9 @@ fn post(server: &Server, request: &HttpRequest) -> Result<Value> {
 }
 
 fn main() -> Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("client")) {
+        return client::run();
+    }
     let issuer = Ps256Signer::generate(KEY_BITS, "issuer").map_err(|_| "issuer key")?;
     let mut pipe = io::stdout().lock();
     let pin = issuer.public_jwk().map_err(|_| "public key")?;
