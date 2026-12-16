@@ -80,6 +80,9 @@ class CliContract(unittest.TestCase):
     def send_extra(self, port, raw, status):
         with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
             client.sendall(raw)
+            if status == "closed":
+                self.assertEqual(client.recv(1), b"")
+                return
             client.shutdown(socket.SHUT_WR)
             if not raw:
                 self.assertEqual(client.recv(1), b"")
@@ -129,6 +132,41 @@ class CliContract(unittest.TestCase):
                     headers[name] = value
                 with self.subTest(name=name, value=value), self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
                     self.drive_probe([post], headers)
+
+    def test_probe_reports_failure_on_an_accepted_incomplete_extra_request(self):
+        setup = cli.SyntheticPeer.setup
+        partial = b"POST /"
+
+        def inject(peer):
+            setup(peer)
+            if peer.server.observed:
+                def interrupted(*args):
+                    received.append(peer.rfile.read(len(partial)) == partial)
+                    raise error(cli.MARKER)
+
+                peer.rfile.readline = interrupted
+
+        post = [("POST", "/tx", b"{")]
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        self.drive_probe(post, headers)
+        for error in (TimeoutError, ValueError):
+            received, errors = [], StringIO()
+            with self.subTest(error=error.__name__), patch.object(cli.SyntheticPeer, "setup", inject), \
+                    redirect_stderr(errors), self.assertRaisesRegex(cli.LedgerError, "^Probe fixture failed$"):
+                self.drive_probe(post, headers, extra=(partial, "closed"))
+            self.assertEqual(received, [True])
+            self.assertFalse(bool(errors.getvalue()), "Probe handler wrote diagnostics")
+
+    def test_probe_rejects_malformed_or_truncated_lengths_as_request_mismatches(self):
+        prefix = (b"POST /tx HTTP/1.1\r\nContent-Type: application/json\r\n"
+                  b"Accept: application/json\r\nContent-Length: ")
+        self.drive_probe([], {}, extra=(prefix + b"1\r\n\r\n{", 200))
+        for length in (b"bad", b"-1", b"1\r\nContent-Length: 1", b"65537", b"9" * 24, b"2"):
+            errors = StringIO()
+            with self.subTest(length=length), redirect_stderr(errors), self.assertRaisesRegex(
+                    cli.LedgerError, "^Expected one fixed probe$"):
+                self.drive_probe([], {}, extra=(prefix + length + b"\r\n\r\n{", 400))
+            self.assertFalse(bool(errors.getvalue()), "Probe handler wrote diagnostics")
 
     def test_bad_live_output_names_command_and_status_only(self):
         for stdout in ("", cli.MARKER, '{"x":0,"x":1}'):
@@ -283,12 +321,12 @@ class CliContract(unittest.TestCase):
                 self.drive_lifecycle("success", calls)
 
     def test_lifecycle_counts_each_extra_request_line_once(self):
-        class RecordingServer(cli.LifecycleServer):
+        class RecordingServer(cli.FixtureServer):
             def server_close(self):
                 observed.extend(self.observed)
                 super().server_close()
 
-        with patch.object(cli, "LifecycleServer", RecordingServer):
+        with patch.object(cli, "FixtureServer", RecordingServer):
             for raw, status in (
                 (LONG_LINE, 414),
                 (LONG_LINE.replace(b"x", b"", 1) + b"\r\n", 400),

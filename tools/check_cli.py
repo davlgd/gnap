@@ -158,36 +158,7 @@ def network(capture, version, command, target, status, *, case=None):
                 "Unexpected lifecycle plan")
 
 
-class FixturePeer(BaseHTTPRequestHandler):
-    timeout = 5
-
-    def log_message(self, *args):
-        pass
-
-    def handle_one_request(self):
-        # A long request line gets a 414 before parse_request. Count each
-        # nonempty read once, including refusals, but ignore EOF on its own.
-        self.raw_requestline = b""
-        self.observation = False
-        try:
-            super().handle_one_request()
-        finally:
-            if self.raw_requestline:
-                self.server.observed.append(self.observation)
-
-
-class SyntheticPeer(FixturePeer):
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.observation = (self.command, self.path, body,
-                            self.headers.get_all("Content-Type"), self.headers.get_all("Accept"))
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(b"{}")
-
-
-class LifecycleServer(HTTPServer):
+class FixtureServer(HTTPServer):
     failed = False
 
     def handle_error(self, request, client_address):
@@ -196,8 +167,11 @@ class LifecycleServer(HTTPServer):
         self.failed = True
 
 
-class LifecyclePeer(FixturePeer):
-    """Reply to a fixed local script and retain only one verdict per request."""
+class FixturePeer(BaseHTTPRequestHandler):
+    timeout = 5
+
+    def log_message(self, *args):
+        pass
 
     def log_error(self, *args):
         # handle_one_request catches timeouts even before parse_request. Ordinary
@@ -215,16 +189,48 @@ class LifecyclePeer(FixturePeer):
         length = int(digits)
         return length if length <= MAX_FIXTURE_BODY else None
 
+    def request_body(self):
+        length = self.body_length(self.headers.get_all("Content-Length", ["0"]))
+        if length is None:
+            return None
+        body = self.rfile.read(length)
+        return body if len(body) == length else None
+
+    def handle_one_request(self):
+        # A long request line gets a 414 before parse_request. Count each
+        # nonempty read once, including refusals, but ignore EOF on its own.
+        self.raw_requestline = b""
+        self.observation = False
+        try:
+            super().handle_one_request()
+        finally:
+            if self.raw_requestline:
+                self.server.observed.append(self.observation)
+
+
+class SyntheticPeer(FixturePeer):
+    def do_POST(self):
+        body = self.request_body()
+        if body is None:
+            self.send_error(400)
+            return
+        self.observation = (self.command, self.path, body,
+                            self.headers.get_all("Content-Type"), self.headers.get_all("Accept"))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+
+class LifecyclePeer(FixturePeer):
+    """Reply to a fixed local script and retain only one verdict per request."""
+
     def handle_call(self):
         # The default verdict is a mismatch. Reply to unexpected input
         # without treating it as an internal error of the fixture.
         index = len(self.server.observed)
-        length = self.body_length(self.headers.get_all("Content-Length", ["0"]))
-        if index >= len(self.server.script) or length is None:
-            self.send_error(400)
-            return
-        body = self.rfile.read(length)
-        if len(body) != length:
+        body = self.request_body() if index < len(self.server.script) else None
+        if body is None:
             self.send_error(400)
             return
         access = None
@@ -275,14 +281,15 @@ def pending_request(peer):
     return True
 
 
-def run_fixture(peer, run, *args):
+def run_fixture(peer, run, command, *args):
     thread = threading.Thread(target=peer.serve_forever, args=(0.05,))
     thread.start()
     try:
-        result = run(*args)
+        result = run(command, *args)
     finally:
         peer.shutdown()
         thread.join()
+    require(not peer.failed, f"{command.capitalize()} fixture failed")
     # serve_forever may stop before accepting a final request if the CLI
     # did not wait for a response. Keep CLI exceptions ahead of this check.
     if pending_request(peer):
@@ -291,7 +298,7 @@ def run_fixture(peer, run, *args):
 
 
 def lifecycle(run, version, case):
-    with LifecycleServer(("127.0.0.1", 0), LifecyclePeer) as peer:
+    with FixtureServer(("127.0.0.1", 0), LifecyclePeer) as peer:
         peer.observed = []
         origin = f"http://127.0.0.1:{peer.server_port}"
         url = origin + "/as"
@@ -321,7 +328,6 @@ def lifecycle(run, version, case):
             args.extend("--access=" + item for item in requested)
             peer.script = [("POST", "/as", requested, None, (400, {"error": "invalid_client"}))]
         result = run_fixture(peer, run, "lifecycle", *args)
-        require(not peer.failed, "Lifecycle fixture failed")
         require(peer.observed == [True] * len(peer.script), f"{case}: unexpected lifecycle requests")
         network(result, version, "lifecycle", url, 0 if case == "success" else 2, case=case)
 
@@ -361,7 +367,7 @@ def exercise(binary, cwd, version):
 
 
 def probe(run, version):
-    with HTTPServer(("127.0.0.1", 0), SyntheticPeer) as peer:
+    with FixtureServer(("127.0.0.1", 0), SyntheticPeer) as peer:
         peer.observed = []
         url = f"http://127.0.0.1:{peer.server_port}/tx"
         result = run_fixture(peer, run, "probe", url, "--allow-loopback-http", "--json")
