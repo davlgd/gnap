@@ -162,6 +162,8 @@ For 0.11.0 repeat the two edits against the [prepared directory source](releasin
 
 These SDK steps require no third-party dependency changes. Cargo can silently select older patches when the staged workspace lacks the consumer’s locked versions. The runner reports every added or removed package version, source and checksum outside the SDK and stops on any difference. Keep the failed log and review the differences.
 
+Keep both lockfiles from the same published run. The candidate run starts from its 0.9.0 lockfile with `--locked` and verifies that the file stays byte-identical through that first step. Use the same seed with both toolchains.
+
 Prepare a private copy of the stage for the migration. Set `stage` to that copy. Add any missing third-party packages from the published consumer’s lockfile without replacing existing files. Run these commands from the repository root after the published run above.
 
 ```bash
@@ -179,7 +181,7 @@ for package in "$consumer"/vendor/*; do
   fi
 done
 python3 -B tools/check_migration.py --stage "$stage" --revision "$revision" \
-  --output "$logs/candidate"
+  --seed-lock "$logs/published/0.9.0/Cargo.lock" --output "$logs/candidate"
 ```
 
 Repeat with `--toolchain 1.98.0` and a new output directory for the packaging toolchain. Each run repeats both published steps and builds the candidate offline with a fresh Cargo home and target directory. The consumer must resolve all ten SDK dependencies from the prepared source. These observations cover the synthetic application and its saved forms. Test your own adapters and data before switching.
