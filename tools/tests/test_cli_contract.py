@@ -14,6 +14,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import check_cli as cli
 
 
+LITERALS = ["--rotate-key", "--read-only", "-V", "--access=read", "-r"]
+SUCCESS_CALLS = [
+    ("OPTIONS", "/as", None, ()),
+    ("POST", "/as", ["read"], ()),
+    ("GET", "/file", None, ("GNAP first",)),
+    ("POST", "/manage", None, ("GNAP manage-first",)),
+    ("GET", "/file", None, ("GNAP next",)),
+    ("DELETE", "/manage", None, ("GNAP manage-next",)),
+    ("GET", "/file", None, ("GNAP next",)),
+]
+REFUSED_CALLS = [("POST", "/as", LITERALS, ())]
+
+
 class CliContract(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -181,6 +194,81 @@ class CliContract(unittest.TestCase):
     def network(self, report, status=2):
         capture = dict(self.saved, exit=status, stdout=json.dumps(report))
         cli.network(capture, "0.8.0", report["command"], report["target"], status)
+
+    def drive_lifecycle(self, case, calls):
+        """Keep the CLI report valid while varying the actual HTTP exchange."""
+        def fake_run(command, url, *args):
+            target = urlsplit(url)
+            self.assertEqual((command, target.scheme, target.hostname, target.path),
+                             ("lifecycle", "http", "127.0.0.1", "/as"))
+            options = ("--allow-loopback-http", "--json", "--wait", "0")
+            if case == "success":
+                options += ("--access", "read", "--rotate-key", "--resource", url[:-3] + "/file")
+            else:
+                options += tuple("--access=" + item for item in LITERALS)
+            self.assertEqual(args, options)
+            for method, path, access, values in calls:
+                body = json.dumps({"access_token": {"access": access}}).encode() if access is not None else b""
+                client = HTTPConnection("127.0.0.1", target.port, timeout=5)
+                try:
+                    client.putrequest(method, path)
+                    for value in values:
+                        client.putheader("Authorization", value)
+                    client.putheader("Content-Length", str(len(body)))
+                    client.endheaders(body)
+                    client.getresponse().read()
+                finally:
+                    client.close()
+            report = dict(self.network_report(command), target=url)
+            if case == "invalid_client":
+                report["profile"].update(access=5, resource=False, rotate_key=False)
+            observations = cli.SUCCESS if case == "success" else cli.INVALID_CLIENT
+            report["findings"] = [{"id": name, "outcome": outcome, "reference": "fixture",
+                                   "detail": "fixture"} for name, outcome in observations.items()]
+            report["summary"] = {key: list(observations.values()).count(key) for key in cli.OUTCOMES}
+            return {"exit": 0 if case == "success" else 2, "stdout": json.dumps(report), "stderr": ""}
+
+        cli.lifecycle(fake_run, "0.8.0", case)
+
+    def test_lifecycle_counts_and_orders_actual_requests(self):
+        for case, calls in (("success", SUCCESS_CALLS), ("invalid_client", REFUSED_CALLS)):
+            self.drive_lifecycle(case, calls)
+            method, path, access, values = calls[-1]
+            for label, changed in (
+                ("absent", []),
+                ("extra", calls + calls[-1:]),
+                ("path", calls[:-1] + [(method, "/other", access, values)]),
+                ("method", calls[:-1] + [("OPTIONS", path, access, values)]),
+            ):
+                with self.subTest(case=case, change=label), self.assertRaisesRegex(
+                        cli.LedgerError, f"^{case}: unexpected lifecycle requests$"):
+                    self.drive_lifecycle(case, changed)
+        for calls in (SUCCESS_CALLS[:-1], [*SUCCESS_CALLS[:2], SUCCESS_CALLS[3], SUCCESS_CALLS[2],
+                                          *SUCCESS_CALLS[4:]]):
+            with self.assertRaisesRegex(cli.LedgerError, "success: unexpected lifecycle requests"):
+                self.drive_lifecycle("success", calls)
+
+    def test_lifecycle_preserves_access_lists_including_literal_options(self):
+        for case, calls, index, changed in (
+            ("success", SUCCESS_CALLS, 1, ["write"]),
+            ("invalid_client", REFUSED_CALLS, 0, LITERALS[1:]),
+            ("invalid_client", REFUSED_CALLS, 0, list(reversed(LITERALS))),
+            ("invalid_client", REFUSED_CALLS, 0, ["rotate-key", *LITERALS[1:]]),
+        ):
+            requests = list(calls)
+            requests[index] = ("POST", "/as", changed, ())
+            with self.subTest(case=case, count=len(changed)), self.assertRaisesRegex(
+                    cli.LedgerError, f"^{case}: unexpected lifecycle requests$"):
+                self.drive_lifecycle(case, requests)
+
+    def test_unknown_lifecycle_fixture_and_cli_scenarios(self):
+        with self.assertRaisesRegex(cli.LedgerError, "^Unknown lifecycle fixture$"):
+            cli.lifecycle(self.fail, "0.8.0", "unknown")
+        for command, case in (("lifecycle", "unknown"), ("probe", "success")):
+            report = self.network_report(command)
+            capture = {"exit": 2, "stdout": json.dumps(report), "stderr": ""}
+            with self.assertRaisesRegex(cli.LedgerError, "^Unexpected CLI scenario$"):
+                cli.network(capture, "0.8.0", command, report["target"], 2, case=case)
 
     def test_lifecycle_rejects_consistent_but_wrong_observations(self):
         report = self.network_report("lifecycle")
