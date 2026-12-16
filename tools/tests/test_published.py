@@ -153,6 +153,22 @@ class Installation(unittest.TestCase):
                     self.resolve(rows, locked=locked)
             update.assert_not_called()
 
+    def test_lock_is_rechecked_after_the_last_pin(self):
+        path = self.consumer()
+        newer = self.package("gnap-types", "0.9.1")
+        pinned = self.package("gnap-types")
+
+        def snapshots():
+            yield self.metadata(path, [newer], nodes=[{"id": newer["id"], "dependencies": []}])
+            yield self.metadata(path, [pinned], locked=[pinned, self.package("gnap-rs", "0.9.1")])
+
+        with (patch.object(consumers.subprocess, "check_output", side_effect=snapshots()),
+              patch.object(consumers.subprocess, "run") as update,
+              self.assertRaisesRegex(ValueError, "Cargo.lock differ from metadata")):
+            consumers.resolved(path, "0.9.0", {"gnap-types"})
+        update.assert_called_once_with([*consumers.CARGO, "update", "-p", "gnap-types@0.9.1",
+                                        "--precise", "0.9.0"], cwd=path, check=True)
+
     def test_resolved_sources_and_versions_include_transitive_dependencies(self):
         packages = [self.package("gnap"), self.package("gnap-types")]
         self.assertEqual(self.resolve(packages), packages)
