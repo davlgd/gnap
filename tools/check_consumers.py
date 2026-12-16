@@ -152,7 +152,8 @@ def check_absent(path, selected=()):
                             cwd=path, text=True, capture_output=True)
     label = f"{path.name} {','.join(selected) or '(none)'}"
     if result.returncode != 101:
-        raise ValueError(f"{label}: expected disabled imports to fail: {disabled}")
+        raise ValueError(f"{label}: expected disabled imports to fail: {disabled} "
+                         f"(exit {result.returncode})\n{result.stderr}")
     expected = {(n, line, f"unresolved import `gnap::{name}`")
                 for n, (line, name) in enumerate(zip(lines, disabled), 1)}
     for raw in result.stdout.splitlines():

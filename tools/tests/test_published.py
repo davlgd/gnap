@@ -102,8 +102,14 @@ class Installation(unittest.TestCase):
                 call(root / "facade-guide", ["gnap::client::Session", "gnap::crypto::Ps256Signer",
                                              "gnap::types::GrantRequest"]),
             ])
-            self.assertEqual([(c.args[0].name, c.args[1]) for c in resolved.call_args_list],
-                             [(name, "0.9.1") for name in ("release", "direct-guide", "facade-guide")])
+            direct = {"gnap-client", "gnap-crypto", "gnap-types", "gnap-registry", "gnap-core", "gnap-subject"}
+            facade = direct | {"gnap"}
+            release = facade | {"gnap-as", "gnap-rs", "gnap-biscuit", "gnap-net", "gnap-conformance"}
+            self.assertEqual(resolved.call_args_list, [
+                call(root / "release", "0.9.1", release),
+                call(root / "direct-guide", "0.9.1", direct),
+                call(root / "facade-guide", "0.9.1", facade),
+            ])
             self.assertIn('version = "=0.9.1"', project.call_args_list[0].args[1])
             self.assertIn('gnap-client = "0.9"', project.call_args_list[1].args[1])
             self.assertIn('version = "0.9"', project.call_args_list[2].args[1])
