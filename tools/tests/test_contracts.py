@@ -15,6 +15,10 @@ from tools.conformance_ledger import LedgerError
 
 class ContractRun(unittest.TestCase):
     def test_external_inventory_by_role(self):
+        self.assertEqual(contracts.CONSUMERS, {
+            "wire": contracts.WIRE,
+            "calls": ("owned_messages_and_typed_errors",),
+        })
         self.assertCountEqual(contracts.WIRE, [
             "direct_and_facade_share_identity_and_extension_data",
             "detailed_start_has_an_independent_wire_oracle",

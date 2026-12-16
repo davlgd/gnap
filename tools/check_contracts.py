@@ -23,6 +23,8 @@ WIRE = (
     "local_name_type_preserves_method",
 )
 
+CONSUMERS = {"wire": WIRE, "calls": ("owned_messages_and_typed_errors",)}
+
 # Reuse the public integration examples, without their workspace, dev dependencies
 # or any crate-private modules. Each selected test must run by its exact name.
 ADAPTERS = {
@@ -62,7 +64,9 @@ biscuit-auth = { version = "=7.0.0", default-features = false, features = ["rege
     fixtures.mkdir(parents=True)
     for name in ("rfc9421-b12.pkcs1.pem", "rfc9421-b12.spki.pem"):
         shutil.copyfile(ROOT / "crates/gnap-crypto/tests" / name, fixtures / name)
-    shutil.copyfile(ROOT / "compatibility/wire.rs", tests / "wire.rs")
+    for target in CONSUMERS:
+        name = target + ".rs"
+        shutil.copyfile(ROOT / "compatibility" / name, tests / name)
     for target, (owner, _) in ADAPTERS.items():
         name = target + ".rs"
         shutil.copyfile(ROOT / "crates" / owner / "tests" / name, tests / name)
@@ -97,6 +101,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "downstream"
         prepare(path, args.published)
-        run(path, "wire", WIRE, args.show_failures)
+        for target, cases in CONSUMERS.items():
+            run(path, target, cases, args.show_failures)
         for target, (_, cases) in ADAPTERS.items():
             run(path, target, cases, args.show_failures)

@@ -134,15 +134,53 @@ def project(path, dependencies, features):
     subprocess.run([*CARGO, "generate-lockfile"], cwd=path, check=True)
 
 
+def command(path, features):
+    args = [*CARGO, "check", "--quiet", "--locked", "--target-dir", str(path.parent / "target")]
+    if features:
+        args.extend(["--features", ",".join(features)])
+    return args
+
+
+def check_absent(path, selected=()):
+    """Require one missing-module diagnostic per disabled facade path."""
+    disabled = [role for role in ROLES if role not in selected and "full" not in selected]
+    if not disabled:
+        return
+    lines = [f"pub use gnap::{name};" for name in disabled]
+    (path / "src/lib.rs").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    result = subprocess.run([*command(path, selected), "--message-format=json"],
+                            cwd=path, text=True, capture_output=True)
+    label = f"{path.name} {','.join(selected) or '(none)'}"
+    if result.returncode != 101:
+        raise ValueError(f"{label}: expected disabled imports to fail: {disabled} "
+                         f"(exit {result.returncode})\n{result.stderr}")
+    expected = {(n, line, f"unresolved import `gnap::{name}`")
+                for n, (line, name) in enumerate(zip(lines, disabled), 1)}
+    for raw in result.stdout.splitlines():
+        event = json.loads(raw)
+        if event["reason"] != "compiler-message" or event["message"]["level"] != "error":
+            continue
+        message = event["message"]
+        spans = [s for s in message["spans"] if s["is_primary"]]
+        if (event["target"]["name"] != "downstream" or (message["code"] or {}).get("code") != "E0432"
+                or len(spans) != 1 or spans[0]["file_name"] != "src/lib.rs" or len(spans[0]["text"]) != 1):
+            raise ValueError(f"{label}: unexpected compiler error: {message['message']}")
+        site = spans[0]
+        observation = (site["line_start"], site["text"][0]["text"], message["message"])
+        if observation not in expected:
+            raise ValueError(f"{label}: unexpected diagnostic: {observation}")
+        expected.remove(observation)
+    if expected:
+        raise ValueError(f"{label}: missing disabled imports: {sorted(expected)}\n{result.stderr}")
+    print(f"{label}: hidden {','.join(disabled)}", flush=True)
+
+
 def check(path, imports, features=()):
     # A missing import must fail compilation, even if a transitive dependency
     # supplies the same item through a different module.
     (path / "src/lib.rs").write_text("".join(f"pub use {item};\n" for item in imports))
-    args = [*CARGO, "check", "--quiet", "--locked", "--target-dir", str(path.parent / "target")]
-    if features:
-        args.extend(["--features", ",".join(features)])
     print(f"{path.name}: {','.join(features) or '(none)'}", flush=True)
-    subprocess.run(args, cwd=path, check=True)
+    subprocess.run(command(path, features), cwd=path, check=True)
 
 
 def configurations():
@@ -165,6 +203,8 @@ def run(directory, published):
     resolved(default, published, {"gnap", *(crate(m) for m in SHARED)})
     check(default, (f"gnap::{m}::{item}" for m, item in SHARED.items()))
 
+    check_absent(default)
+
     facade = directory / "gnap"
     features = "".join(f'{name} = ["gnap/{name}"]\n' for name in (*ROLES, "full"))
     project(facade, f"gnap = {{ {source}, default-features = false }}", features)
@@ -173,6 +213,7 @@ def run(directory, published):
         modules = ROLES if selected == ("full",) else selected
         items = SHARED | {m: ROLES[m] for m in modules}
         check(facade, (f"gnap::{m}::{item}" for m, item in items.items()), selected)
+        check_absent(facade, selected)
 
 
 if __name__ == "__main__":

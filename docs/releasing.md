@@ -65,7 +65,9 @@ The [indexer](../tools/public_api.py) reads rustdoc HTML with all features enabl
 
 An unchanged index can hide a change to an associated constant or to the type behind a short name. Moving a method to an existing implementation with tighter bounds can make it unavailable to some callers without changing its heading. Removing one of two identical headings can also go unnoticed.
 
-The index can miss the loss of an auto trait such as `Send` or `Sync` because rustdoc lists those implementations in the omitted synthetic section. The 131 checks compile imports. They don't call every method or check that disabled roles are absent. Review calls and wire behavior against the [support matrix](support-matrix.md).
+The index can miss the loss of an auto trait such as `Send` or `Sync` because rustdoc lists those implementations in the omitted synthetic section. Alongside the 131 successful import checks, the runner requests every disabled facade module and checks each primary import diagnostic. The 128 subsets and default together require 455 such diagnostics. A transitive crate can still be present.
+
+The [contract runner](../tools/check_contracts.py) builds [external calls](../compatibility/calls.rs). The compiler checks the generic adapters, the JSON extension accessor and the `Send + Sync` bounds on owned grant messages. Only the typed error mappings run in this test binary. Review calls and wire behavior against the [support matrix](support-matrix.md).
 
 ### Changes since 0.3.0
 
