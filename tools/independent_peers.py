@@ -59,9 +59,11 @@ def check_roles(roles, direction, checkout):
         else:
             # Compare both path separators regardless of the verifier's platform.
             basename = PureWindowsPath(name.strip()).name.strip(" .").casefold()
-            require(peer["owner"] != PROJECT.split("/")[1] and peer["revision"] != checkout
-                    and basename and basename not in PROJECT_NAMES,
+            require(peer["owner"] != PROJECT.split("/")[1] and peer["revision"] != checkout,
                     "project peer cannot serve as independent evidence")
+            require(basename, "empty implementation basename")
+            require(basename not in PROJECT_NAMES,
+                    "implementation basename collides with a project peer name")
     require(local_count == 1, "expected one project peer and one independent peer")
 
 

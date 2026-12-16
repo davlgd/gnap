@@ -91,7 +91,7 @@ class ComparisonTests(unittest.TestCase):
             self.verify()
         server.update(repository="example.invalid/example/server", owner="example", revision="b" * 40)
         self.pin_plan()
-        with self.assertRaisesRegex(peers.EvidenceError, "project peer"):
+        with self.assertRaisesRegex(peers.EvidenceError, "basename collides"):
             self.verify()
         server.update(implementation="example-as", revision=REVISION)
         self.pin_plan()
@@ -111,7 +111,16 @@ class ComparisonTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.plan["run"]["roles"]["as"]["implementation"] = name
                 self.pin_plan()
-                with self.assertRaisesRegex(peers.EvidenceError, "project peer"):
+                with self.assertRaisesRegex(peers.EvidenceError, "basename collides"):
+                    self.verify()
+
+    def test_independent_implementation_name_collisions(self):
+        for name, reason in (("as", "basename collides"), ("server/client", "basename collides"),
+                             ("server/..", "empty implementation basename")):
+            with self.subTest(name=name):
+                self.plan["run"]["roles"]["as"]["implementation"] = name
+                self.pin_plan()
+                with self.assertRaisesRegex(peers.EvidenceError, reason):
                     self.verify()
 
     def test_role_aliases_even_with_matching_keys(self):
@@ -153,6 +162,37 @@ class ComparisonTests(unittest.TestCase):
             implementation="another-client", revision="d" * 40)
         self.pin_plan()
         with self.assertRaisesRegex(peers.EvidenceError, "expected one project peer and one independent peer"):
+            self.verify()
+
+    def test_exact_plan_fields(self):
+        for path, label in (((), "plan"), (("run",), "run"), (("run", "fixture"), "fixture"),
+                            (("run", "roles", "as"), "peer"), (("run", "roles"), "roles")):
+            with self.subTest(label=label):
+                self.plan = example_plan()
+                target = self.plan
+                for key in path:
+                    target = target[key]
+                target["extra"] = deepcopy(self.plan["run"]["roles"]["as"])
+                self.pin_plan()
+                with self.assertRaisesRegex(peers.EvidenceError, f"unexpected fields in {label}"):
+                    self.verify()
+        self.plan = example_plan()
+        del self.plan["run"]["roles"]["as"]
+        self.pin_plan()
+        with self.assertRaisesRegex(peers.EvidenceError, "unexpected fields in roles"):
+            self.verify()
+
+    def test_exact_report_fields(self):
+        self.report["extra"] = "x"
+        with self.assertRaisesRegex(peers.EvidenceError, "unexpected fields in comparison"):
+            self.verify()
+        self.report = example_report(self.plan, self.pin)
+        self.report["outcomes"]["allow"]["extra"] = "x"
+        with self.assertRaisesRegex(peers.EvidenceError, "unexpected fields in outcome"):
+            self.verify()
+        self.report = example_report(self.plan, self.pin)
+        del self.report["outcomes"]["allow"]["difference"]
+        with self.assertRaisesRegex(peers.EvidenceError, "unexpected fields in outcome"):
             self.verify()
 
     def test_binding_of_the_run(self):
@@ -240,7 +280,7 @@ class ComparisonTests(unittest.TestCase):
             (["run", "roles", "client", "implementation"], "gnap-as", "project role or revision"),
             (["run", "roles", "client", "owner"], "davlgd/gnap", "repository and owner disagree"),
             (["run", "roles", "as", "repository"], "EXAMPLE.invalid/example/server", "repository and owner"),
-            (["run", "roles", "as", "implementation"], ".", "project peer"),
+            (["run", "roles", "as", "implementation"], ".", "empty implementation basename"),
             (["run", "roles", "client", "revision"], "c" * 40, "project role or revision"),
             (["run", "roles", "as", "revision"], "HEAD", "invalid peer or revision"),
             (["run", "roles", "as", "revision"], "0" * 40, "invalid peer or revision"),
