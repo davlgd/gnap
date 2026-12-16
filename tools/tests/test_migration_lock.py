@@ -28,7 +28,8 @@ class MigrationLock(unittest.TestCase):
                         inventory("2.0.0"), inventory("1.2.10", "2.0.0", "3.0.0"),
                         inventory("1.2.10", "2.0.0", digest="b"),
                         inventory("1.2.10", "2.0.0", source="registry+other")):
-                with self.subTest(new=new), self.assertRaisesRegex(ValueError, "Third-party lock changed") as error:
-                    check_lock(old, new)
-                for changed in old ^ new:
-                    self.assertIn(str(changed), str(error.exception))
+                with self.subTest(new=new):
+                    with self.assertRaisesRegex(ValueError, "Third-party lock changed") as error:
+                        check_lock(old, new)
+                    for changed in old ^ new:
+                        self.assertIn(str(changed), str(error.exception))
