@@ -96,24 +96,30 @@ def locate(root, case):
     match = re.fullmatch(r"crates/(gnap[-a-z]*)/(?:tests/(\w+)\.rs|src/[\w/]+\.rs)", path)
     require(match and re.fullmatch(r"\w+(?:::\w+)*", name), f"Bad test target for {case['id']}")
     code = ledger.local_path(root, path).read_text(encoding="utf-8").splitlines()
+    start, end = function_bounds(code, name, case["id"])
+    lines = [i + 1 for i in range(start + 1, end) if case["literal"] in code[i]]
+    require(lines, f"Stale assertion for {case['id']}")
+    return {"package": match[1], "target": match[2] or "lib", "lines": lines,
+            "test_sha256": fingerprint(code[start:end + 1])}
+
+
+def function_bounds(code, name, label):
+    """Return the zero-based header and closing brace of the named Rust function."""
     leaf = name.split("::")[-1]
     starts = [i for i, line in enumerate(code) if line.lstrip().startswith(f"fn {leaf}(")]
-    require(len(starts) == 1, f"Expected one test function for {case['id']}")
+    require(len(starts) == 1, f"Expected one test function for {label}")
     start = starts[0]
     indent = code[start].split("fn ", 1)[0]
     end = next((i for i in range(start + 1, len(code)) if code[i] == indent + "}"), None)
-    require(end is not None, f"Missing end of test for {case['id']}")
+    require(end is not None, f"Missing end of test for {label}")
     # This is an indentation convention, not a Rust parser. Reject a lone
     # brace inside a multi-line fixture followed by a string terminator.
     following = next((line for line in code[end + 1:] if line.strip()), "")
     item = r"(?:#\[|//|(?:pub(?:\([^)]*\))?\s+)?(?:fn|struct|mod|enum|impl|use|const|type|trait)\b)"
     require(not following or re.match(indent + item, following) or
             (following.strip() == "}" and len(following) < len(indent) + 1),
-            f"Ambiguous end of test for {case['id']}")
-    lines = [i + 1 for i in range(start + 1, end) if case["literal"] in code[i]]
-    require(lines, f"Stale assertion for {case['id']}")
-    return {"package": match[1], "target": match[2] or "lib", "lines": lines,
-            "test_sha256": fingerprint(code[start:end + 1])}
+            f"Ambiguous end of test for {label}")
+    return start, end
 
 
 def attach(root, primary, cases, issue, records, witnesses):

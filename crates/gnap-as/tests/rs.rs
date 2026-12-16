@@ -1144,3 +1144,59 @@ fn input_size(request: &HttpRequest) -> usize {
             .map(|(name, value)| name.len() + value.len())
             .sum::<usize>()
 }
+
+#[test]
+fn enabling_client_jose_preserves_the_rs_discovery_profile() {
+    for enabled in [false, true] {
+        let server = server().with_jose_proofs(enabled);
+        let nonces = MemoryStorage::new();
+        let policy = RsPolicy::new();
+        let api = server
+            .resource_server_api(&RsKeys, &policy, &nonces, ENDPOINT)
+            .unwrap();
+        let options = server.handle(&HttpRequest::new("OPTIONS", GRANT), 1000);
+        let metadata = api.handle(
+            &HttpRequest::new("GET", "https://as.example/.well-known/gnap-as-rs"),
+            1000,
+        );
+        assert_eq!((options.status, metadata.status), (200, 200));
+        let client: Value = serde_json::from_slice(&options.body).unwrap();
+        let resource: Value = serde_json::from_slice(&metadata.body).unwrap();
+        assert_eq!(client["grant_request_endpoint"], GRANT);
+        assert_eq!(
+            resource["grant_request_endpoint"],
+            client["grant_request_endpoint"]
+        );
+        let expected = if enabled {
+            json!(["httpsig", "jws", "jwsd"])
+        } else {
+            json!(["httpsig"])
+        };
+        assert_eq!(client["key_proofs_supported"], expected);
+        assert_eq!(resource["key_proofs_supported"], json!(["httpsig"]));
+    }
+}
+
+#[test]
+fn the_active_view_omits_flags_and_requires_access_even_when_empty() {
+    let server = server();
+    let grant = issue(&server);
+    assert!(grant["access_token"].get("flags").is_none());
+    let mut policy = RsPolicy::new();
+    policy.empty_disclosure = true;
+    let nonces = MemoryStorage::new();
+    let api = server
+        .resource_server_api(&RsKeys, &policy, &nonces, ENDPOINT)
+        .unwrap();
+    let value = grant["access_token"]["value"].as_str().unwrap();
+    let reply = api.handle(&query(value, resource_server(), 1005), 1005);
+    let mut view: Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(view["active"], true);
+    assert!(view.get("flags").is_none());
+    assert!(serde_json::from_value::<IntrospectionResponse>(view.clone()).is_ok());
+    assert_eq!(
+        view.as_object_mut().unwrap().remove("access"),
+        Some(json!([]))
+    );
+    assert!(serde_json::from_value::<IntrospectionResponse>(view).is_err());
+}

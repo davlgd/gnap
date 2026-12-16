@@ -4,6 +4,8 @@ use super::*;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
+// Stay within the owner cookie's /code path across page reloads.
+const OFFERED_ENTRY: &str = "/code/entry";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const DRIVER_TIMEOUT: Duration = Duration::from_secs(135);
 
@@ -50,6 +52,24 @@ fn expire_first_code(router: Router, storage: Arc<IndexedStorage>) -> Router {
     ))
 }
 
+// Route the test AS's distinct address through the normal owner page and
+// its middleware. Leave every other request, including query input, alone.
+fn with_entry_alias(router: Router) -> Router {
+    Router::new()
+        .fallback_service(router)
+        .layer(axum::middleware::map_request(
+            |mut request: Request| async move {
+                if request.method() == Method::GET && request_target(request.uri()) == OFFERED_ENTRY
+                {
+                    let mut parts = request.uri().clone().into_parts();
+                    parts.path_and_query = Some("/code".parse().unwrap());
+                    *request.uri_mut() = Uri::from_parts(parts).unwrap();
+                }
+                request
+            },
+        ))
+}
+
 async fn run(scenario: &str, expected: &str) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut driver = Command::new("node")
@@ -81,7 +101,11 @@ async fn run(scenario: &str, expected: &str) {
     };
     let origin = format!("https://127.0.0.1:{port}");
     let cert = reqwest::Certificate::from_pem(pem.as_bytes()).unwrap();
-    let mut app = crate::tests::test_app_at(&origin);
+    let mut app = if scenario == "secondary-device" {
+        crate::tests::configured_test_app(&origin, true, OFFERED_ENTRY)
+    } else {
+        crate::tests::test_app_at(&origin)
+    };
     app.decisions.lock().unwrap().identity = Identity::generate(&origin, &app.signer).unwrap();
     let (sender, receiver) = mpsc::sync_channel(8);
     app.commands = sender;
@@ -102,7 +126,7 @@ async fn run(scenario: &str, expected: &str) {
     };
     let router = application_router(app, CanonicalOrigin::parse(&origin).unwrap());
     let router = if scenario == "secondary-device" {
-        expire_first_code(router, worker.storage.clone())
+        expire_first_code(with_entry_alias(router), worker.storage.clone())
     } else {
         router
     };

@@ -2810,12 +2810,12 @@ mod tests {
         test_app_at("https://demo.example")
     }
     pub(super) fn test_app_at(origin: &str) -> App {
-        configured_test_app(origin, true)
+        configured_test_app(origin, true, "/code")
     }
     pub(super) fn starting_app_at(origin: &str) -> App {
-        configured_test_app(origin, false)
+        configured_test_app(origin, false, "/code")
     }
-    fn configured_test_app(origin: &str, ready: bool) -> App {
+    pub(super) fn configured_test_app(origin: &str, ready: bool, entry: &str) -> App {
         let signer = Arc::new(Ps256Signer::generate(2048, "test-client").unwrap());
         let rs_signer = Arc::new(Ps256Signer::generate(2048, "test-rs").unwrap());
         let metadata_signer = Arc::new(Ps256Signer::generate(2048, "test-metadata-rs").unwrap());
@@ -2853,7 +2853,7 @@ mod tests {
             },
         );
         let server = server
-            .with_user_code_uri(format!("{origin}/code"))
+            .with_user_code_uri(format!("{origin}{entry}"))
             .unwrap()
             .with_jose_proofs(true);
         let server = Arc::new(if origin.starts_with("http:") {

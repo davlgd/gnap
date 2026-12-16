@@ -54,14 +54,39 @@ class Qualifications(unittest.TestCase):
         self.assertIn("secondary-device.mjs", browser["acceptance"]["path"])
         self.assertIn("rs-publish", by_role[FORMATS, "AS"]["cases"])
 
-    def test_no_inference_from_links(self):
-        with patch.object(q, "qualification", return_value=({}, "")):
+    def test_selected_pair_is_required_even_after_resealing(self):
+        # Work on real qualification files. An absent pair used to turn into
+        # two implicit missing observations even for a selected decision.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / "qualification"
+        shutil.copytree(idx.ROOT / q.DIRECTORY, directory)
+        path = directory / "148.tsv"
+        prefix = f"{FORMATS}\tAS\t"
+        lines = path.read_text().splitlines(keepends=True)
+        kept = [line for line in lines if not line.startswith(prefix)]
+        self.assertEqual(len(lines) - len(kept), 2)
+
+        def reseal(extra):
+            path.write_text("".join(kept + extra))
+            seal = q.qualification(idx.ROOT, self.index, 148, check=False)[1]
+            (directory / "148.sha256").write_text(seal + "\n")
+
+        with patch.object(q, "DIRECTORY", directory):
+            reseal([])
+            with self.assertRaisesRegex(Error, "Missing selected qualification for 148 " + FORMATS + " AS"):
+                q.build(idx.ROOT, self.index)
+
+            # A reviewer may instead document each gap explicitly. The Rust
+            # link on this role cannot supply execution for those gaps.
+            records = [dict(missing(), criterion=field) for field in q.CRITERIA]
+            reseal(["\t".join(row.values()) + "\n" for row in records])
             rows = q.build(idx.ROOT, self.index, sdk="fixture")["decisions"]
-        row = next(r for r in rows if r["occurrence"] == FORMATS)
-        self.assertTrue(row["cases"])
-        for field in q.CRITERIA:
-            self.assertEqual(row[field]["extent"], "missing")
-            self.assertEqual(row[field]["execution"], "unobserved")
+            row = next(r for r in rows if r["occurrence"] == FORMATS and r["role"] == "AS")
+            self.assertTrue(row["cases"])
+            for field in q.CRITERIA:
+                self.assertEqual(row[field]["extent"], "missing")
+                self.assertEqual(row[field]["execution"], "unobserved")
+                self.assertEqual(row[field]["limit"], missing()["limit"])
 
     def test_partial_case(self):
         batch = q.read_slice(idx.ROOT, self.index, 148, [accepted(), missing()])
@@ -84,6 +109,7 @@ class Qualifications(unittest.TestCase):
             ([accepted(), accepted()], "repeated criterion"),
             ([accepted(reference="case:rs-development"), missing()], "not linked to this role"),
             ([accepted(role="client"), missing()], "Wrong topic or role"),
+            ([accepted(), dict(missing(), limit="-")], "Missing qualification limit"),
             ([accepted(), dict(missing(), excerpt="@case")], "missing result cannot cite evidence"),
             ([accepted(assertion="-"), missing()], "Incomplete evidence"),
             ([accepted(extent="passed"), missing()], "Invalid extent"),
@@ -131,9 +157,66 @@ class Qualifications(unittest.TestCase):
         result = q.read_slice(idx.ROOT, self.index, 148, [row, missing()])
         self.assertEqual(result[FORMATS, "AS"]["acceptance"]["lines"], [number])
 
+    def test_exact_sdk_excerpt_belongs_to_the_named_test(self):
+        row, _ = self.sdk_source()
+        name = self.index["cases"]["rs-publish"]["test"]
+        command = row["reproduce"] + " -- "
+        for selector in ("--exact " + name, name + " --exact"):
+            q.file_source(idx.ROOT, dict(row, reproduce=command + selector))
+        for selector, reason in [
+            ("--exact response_loss_fresh_proof_and_owner_aliases_reuse_the_immutable_set", "outside exact Rust test"),
+            ("--exact", "one exact test name"),
+            ("--exact --exact", "one exact test name"),
+            ("--exact " + name + " other", "one exact test name"),
+            ("--exact ::" + name, "Invalid exact test name"),
+            ("--exact absent", "Expected one test function"),
+        ]:
+            with self.subTest(selector=selector), self.assertRaisesRegex(Error, reason):
+                q.file_source(idx.ROOT, dict(row, reproduce=command + selector))
+        # A unique match just beyond the function must fail even without a line pin.
+        sibling = dict(row, reproduce=command + "--exact " + name,
+                       reference=row["reference"].split("#")[0],
+                       excerpt="let first = success(api.handle(&first_request, 1000));")
+        with self.assertRaisesRegex(Error, "outside exact Rust test"):
+            q.file_source(idx.ROOT, sibling)
+
+    def test_exact_excerpt_must_be_inside_the_function_body(self):
+        code = ["#[test]", "fn check_it() {", "    first();", "    last();", "}"]
+        row = accepted(kind="sdk", reference="sample.rs", reproduce="cargo test -- --exact check_it")
+        for line in (3, 4):
+            q.exact_source(row, "sample.rs", code, line)
+        for line in (2, 5):
+            with self.subTest(line=line), self.assertRaisesRegex(Error, "outside exact Rust test"):
+                q.exact_source(row, "sample.rs", code, line)
+
+    def test_exact_browser_selector_matches_its_script(self):
+        command = "cd apps/delegation-demo && cargo test --locked --features browser-tests -- "
+        module = "identity::tests::browser::"
+        for script, excerpt, test, other in [
+            ("identity.mjs", "await session.finish()", "identity_redirect", "secondary_device_push"),
+            ("secondary-device.mjs", "ready.push_finish.received", "secondary_device_push", "identity_redirect"),
+        ]:
+            with self.subTest(script=script):
+                row = accepted(kind="browser", reference="apps/delegation-demo/tests/browser/" + script,
+                               excerpt=excerpt, reproduce=command + module + test + " --exact")
+                q.file_source(idx.ROOT, row)
+                q.file_source(idx.ROOT, dict(row, reproduce=command + "--exact " + module + test))
+                for incomplete in ("cargo test --locked", command + module + test, command + module + other,
+                                   command + module + test + " --ignored"):
+                    with self.subTest(command=incomplete), self.assertRaisesRegex(Error, "one exact test name"):
+                        q.file_source(idx.ROOT, dict(row, reproduce=incomplete))
+                for missing in ("cd apps/delegation-demo && ", "--features browser-tests "):
+                    with self.assertRaisesRegex(Error, "Expected the delegation demo browser test command"):
+                        q.file_source(idx.ROOT, dict(row, reproduce=row["reproduce"].replace(missing, "")))
+                for wrong in (other, "absent"):
+                    with self.assertRaisesRegex(Error, "Wrong browser script"):
+                        q.file_source(idx.ROOT, dict(row, reproduce=command + module + wrong + " --exact"))
+
     def test_file_excerpt(self):
         name = "apps/delegation-demo/tests/browser/secondary-device.mjs"
-        row = accepted(DEVICE, "client", kind="browser", reference=name, reproduce="Run the browser journey.",
+        command = ("cd apps/delegation-demo && cargo test --locked --features browser-tests -- "
+                   "identity::tests::browser::secondary_device_push --exact")
+        row = accepted(DEVICE, "client", kind="browser", reference=name, reproduce=command,
                        excerpt="await screen(", assertion="The browser opens another screen.")
         with self.assertRaisesRegex(Error, "ambiguous excerpt"):
             q.read_slice(idx.ROOT, self.index, 144, [row, missing(DEVICE, "client")])
@@ -244,6 +327,10 @@ class Qualifications(unittest.TestCase):
             self.assertEqual(web["control"]["execution"], "unobserved", "missing control")
             self.assertEqual(browser["kind"], "browser")
             self.assertEqual(browser["execution"], "unobserved", "browser journey")
+            direct_cli = rows["rfc9635:section-appendix.c-3:bcp14-1", "AS"]["acceptance"]
+            self.assertEqual(direct_cli["kind"], "cli")
+            self.assertEqual(direct_cli["reference"], "tools/tests/test_normative_profiles.py")
+            self.assertEqual(direct_cli["execution"], "unobserved", "direct CLI source")
             path.write_text(q.ledger.canonical(dict(fixture.sample, revision="older")))
             with self.assertRaisesRegex(Error, "inconsistent local observation"):
                 q.report(idx.ROOT, path)

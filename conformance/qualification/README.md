@@ -1,12 +1,14 @@
 # Check the evidence for one role
 
-Start with the [review by role](../review/README.md). Find the occurrence and role you need. Read its acceptance procedure, control and limits. Look up the same pair in the corresponding table here, such as [144.tsv](144.tsv) for Secondary Device. Each review covers both criteria separately. If the pair is absent, both remain unreviewed.
+Start with the [review by role](../review/README.md). Find the occurrence and role you need. Read its acceptance procedure, control and limits. Look up the same pair in the corresponding table here, such as [144.tsv](144.tsv) for Secondary Device. The checker requires both rows for all 468 selected decisions. If neither criterion has evidence, record two `missing` rows and explain each gap. Other roles without a pair remain unreviewed.
 
 ## Read the scope
 
 `full` means the cited assertion covers that criterion under the stated conditions. `partial` identifies the part it checks and the part still open. `missing` means the review gives no evidence for that criterion. A link to a Rust test alone establishes none of these outcomes.
 
-For example, find `rfc9635:section-3.3.4-5:bcp14-1` for the client. The [Chromium journey](../../apps/delegation-demo/tests/browser/secondary-device.mjs) opens the displayed address in another browser context. The server returns the same address the client already knows. A client that always displayed its own address would also pass, so the acceptance evidence is partial.
+For example, find `rfc9635:section-3.3.4-5:bcp14-1` for the client. The [Chromium test](../../apps/delegation-demo/tests/browser/secondary-device.mjs) checks the displayed address against the URI returned with the code. A second browser context opens the displayed address.
+
+The [C.2 test server](../../apps/delegation-demo/src/identity/tests/browser.rs) offers `/code/entry` for `user_code_uri`. For `user_code`, the client supplies its known address, `/code`. The control checks which address appears for each mode. Both paths serve the same owner page. Reloading the offered address preserves the owner session. The [application test](../../apps/delegation-demo/tests/ui/requested_rights.test.mjs) also checks the two modes in a simulated DOM.
 
 Compare `rfc9767:section-3.1-3.6.1:bcp14-2` for the AS in [148.tsv](148.tsv). In 0.9.0, `rs-publish` checked format omission only when registration was enabled. The same test inspected a different field in the disabled response. Check which response each assertion inspects before crediting both.
 
@@ -43,6 +45,10 @@ Edit one topic table. Copy the occurrence and role exactly from the [review tabl
 - For other sources, give a repository path and a unique excerpt. Append `#N` to the path to specify line N.
 - Distinguish `browser`, `application`, `process` and `cli` checks from `contract` and `independent` records.
 - For `missing`, use `none` for the kind and a dash in each remaining field except the limit. Explain the gap.
+
+For a direct SDK command with `--exact`, the checker looks for the excerpt inside the named Rust function. It uses the [same indentation convention](../review/README.md#maintain-the-index) as the index. It checks the final function name within the cited file. Review the package, target and module path separately.
+
+Every `browser` row requires the delegation demo command with `browser-tests` and `--exact`. The checker matches the named Rust test to its expected Chromium script. Read the driver and its helpers to see which assertions the journey reaches. For SDK commands without an exact selector, check the selected tests and their calls yourself.
 
 Read the cited tests and compare both criteria with the actual assertions. A digest only identifies the reviewed material. After review, print the fingerprint for the changed topic and replace that topic's `.sha256` file with the output. Repeat the static check.
 

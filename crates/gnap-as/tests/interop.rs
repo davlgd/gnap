@@ -3265,6 +3265,11 @@ fn approved_token_from(
     step.response().access_token.as_ref().unwrap().tokens[0].clone()
 }
 
+fn interaction_handle(uri: &str) -> &str {
+    let path = uri.strip_prefix("https://as.example/i/").unwrap();
+    path.split(['/', '?', '#']).next().unwrap()
+}
+
 /// GNAP-9635-§3.3.1-MN01 — the interaction URI "MUST be unique for the request
 /// and MUST NOT contain any security-sensitive information such as user
 /// identifiers".
@@ -3309,6 +3314,8 @@ fn an_interaction_uri_is_unique_and_carries_nothing_from_the_request() {
     // "unique for the request": the same request twice, two URIs.
     assert_ne!(first, second, "each request gets its own interaction URI");
 
+    assert_ne!(interaction_handle(&first), interaction_handle(&second));
+
     // "MUST NOT contain any security-sensitive information": nothing the client
     // sent appears in either.
     for uri in [&first, &second] {
@@ -3316,6 +3323,11 @@ fn an_interaction_uri_is_unique_and_carries_nothing_from_the_request() {
             uri.starts_with("https://as.example/i/"),
             "built from the AS's own base: {uri}"
         );
+        // Counted emits nonce followed by decimal digits, without any extra URI components.
+        let handle = interaction_handle(uri);
+        let digits = handle.strip_prefix("nonce").unwrap();
+        assert!(!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()));
+        assert_eq!(*uri, format!("https://as.example/i/{handle}"));
         for sent in [
             "someone@example.com",
             "a-telling-label",

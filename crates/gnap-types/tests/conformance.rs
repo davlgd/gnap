@@ -1194,3 +1194,31 @@ fn bound_token_serialization_checks_the_wire_names_of_flags() {
         token
     );
 }
+
+/// Optional lists in the AS document can be absent independently of the defaults of a server.
+#[test]
+fn minimal_discovery_keeps_capabilities_absent() {
+    let minimal = discovery("https://as.example/grant");
+    assert!(minimal.interaction_start_modes_supported.is_none());
+    assert!(minimal.key_proofs_supported.is_none());
+    assert!(minimal.interaction_finish_methods_supported.is_none());
+    assert!(minimal.sub_id_formats_supported.is_none());
+    assert!(minimal.assertion_formats_supported.is_none());
+    let explicit: gnap_types::message::AsDiscovery = serde_json::from_value(serde_json::json!({
+        "grant_request_endpoint":"https://as.example/grant", "key_proofs_supported":["httpsig"],
+        "interaction_finish_methods_supported":[],
+        "sub_id_formats_supported":["opaque"],
+        "assertion_formats_supported":["id_token"]
+    }))
+    .unwrap();
+    assert_eq!(explicit.interaction_finish_methods_supported, Some(vec![]));
+    assert_eq!(explicit.sub_id_formats_supported.unwrap(), ["opaque"]);
+    assert_eq!(
+        explicit.assertion_formats_supported.unwrap(),
+        [gnap_registry::AssertionFormat::IdToken]
+    );
+    assert_eq!(
+        explicit.key_proofs_supported.unwrap(),
+        [gnap_registry::KeyProofingMethod::Httpsig]
+    );
+}

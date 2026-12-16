@@ -212,3 +212,30 @@ fn introspection_preserves_duplicate_proof_fields_for_validation() {
         assert!(serde_json::from_str::<IntrospectionResponse>(bad).is_err());
     }
 }
+
+#[test]
+fn grant_endpoint_is_required_even_with_a_pinned_introspection_url() {
+    let mut reply = serde_json::json!({"introspection_endpoint":"https://as.example/introspect"});
+    assert!(serde_json::from_value::<RsDiscovery>(reply.clone()).is_err());
+    reply["grant_request_endpoint"] = serde_json::json!("https://as.example/grant");
+    assert!(serde_json::from_value::<RsDiscovery>(reply).is_ok());
+}
+
+#[test]
+fn registration_preserves_each_introspection_choice_and_format_list() {
+    for choice in [None, Some(false), Some(true)] {
+        for formats in [None, Some(Vec::<String>::new())] {
+            let mut body = serde_json::json!({"resource_server":"files","access":["read"]});
+            if let Some(value) = choice {
+                body["token_introspection_required"] = serde_json::json!(value);
+            }
+            if let Some(list) = formats {
+                body["token_formats_supported"] = serde_json::json!(list);
+            }
+            let request: ResourceRegistrationRequest =
+                serde_json::from_value(body.clone()).unwrap();
+            assert_eq!(request.token_introspection_required, choice);
+            assert_eq!(serde_json::to_value(request).unwrap(), body);
+        }
+    }
+}

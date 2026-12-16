@@ -4,14 +4,15 @@ export async function secondaryDevice(browser, origin, helpers) {
   const { check, button, state, beforeContinuation, signedContinuation, step } = helpers;
   const plain = 'start-push-user-code';
   const withUri = 'start-push-code';
-  const entry = origin + '/code';
+  const known = origin + '/code';
+  const offered = origin + '/code/entry';
   let unexpected = false;
 
   async function screen(address) {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const allowed = new Set([
       address, origin + '/assets/gnap.css', origin + '/favicon.ico',
-      ...(address === entry ? ['/code.js', '/code/lookup', '/code/consent']
+      ...(address === known || address === offered ? ['/code.js', '/code/lookup', '/code/consent']
         : ['/app.js', '/api/status', '/api/' + plain, '/api/' + withUri, '/api/continue'])
         .map(path => origin + path),
     ]);
@@ -57,7 +58,8 @@ export async function secondaryDevice(browser, origin, helpers) {
     const code = await page.locator('#user-code').innerText();
     const address = await page.locator('#code-uri').innerText();
     check(await page.locator('#device-code').isVisible() && /^[0-9A-HJKMNP-TV-Z]{8}$/.test(code)
-      && address === entry && !reply.interaction_uri, 'visible code and clean entry address');
+      && !reply.interaction_uri, 'visible code without an interaction redirect');
+    check(address === (action === plain ? known : offered), 'displayed address matches the code mode');
     check(action === plain
       ? reply.user_code === code && !reply.user_code_uri
       : reply.user_code_uri?.code === code && reply.user_code_uri.uri === address && !reply.user_code,
@@ -66,7 +68,7 @@ export async function secondaryDevice(browser, origin, helpers) {
     check(cookies.some(c => c.name === 'gnap_demo' && c.secure && c.httpOnly)
       && !cookies.some(c => c.name === 'gnap_owner'), 'client cookie isolation');
     const status = () => page.evaluate(async () => (await fetch('/api/status')).json());
-    return { page, code, entry: action === plain ? entry : address, status };
+    return { page, code, entry: address, status };
   }
 
   async function waiting(client) {
@@ -106,6 +108,13 @@ export async function secondaryDevice(browser, origin, helpers) {
       const choice = owner.locator('[data-choice="allow-' + name.toLowerCase() + '"]');
       check(await choice.isVisible() && (await choice.innerText()).includes(name), 'visible owner choice');
     }
+  }
+
+  async function reloadOwner(owner) {
+    const session = async () => (await owner.context().cookies()).find(c => c.name === 'gnap_owner')?.value;
+    const before = await session();
+    await owner.reload();
+    check(before && await session() === before, 'owner session survives entry reload');
   }
 
   async function decide(owner, choice) {
@@ -157,22 +166,28 @@ export async function secondaryDevice(browser, origin, helpers) {
   const first = await start(plain);
   const second = await start(withUri);
   check(first.code !== second.code, 'distinct live codes');
+  // Cross the codes between the two displayed addresses. The submitted
+  // code must select the grant, independently of the page that received it.
   const left = await screen(first.entry);
   const right = await screen(second.entry);
-  // Cross the screens. The code, not the creation order of the four
-  // contexts, determines which client gets each consent and callback.
   await lookup(left, second.code, true);
   await lookup(right, first.code, true);
+  check(left.url() === known && right.url() === offered, 'crossed forms open on distinct addresses');
   await waiting(first);
   await waiting(second);
   await decide(left, 'allow-sky');
+  step('checking that the left form completes the second request');
   await state(second.page, 'ready');
-  await left.reload();
+  await reloadOwner(left);
   await lookup(left, second.code, false);
   await waiting(first);
   await decide(right, 'allow-river');
+  await reloadOwner(right);
+  await lookup(right, first.code, false);
   const river = await finish(first, true);
   const sky = await finish(second, true);
+  check(second.entry === offered && second.entry !== sky.view.identity.as_endpoint,
+    'offered code entry differs from the verified grant endpoint');
   // Check association after both approvals so two successes alone cannot pass.
   for (const [result, name] of [[river, 'River'], [sky, 'Sky']]) {
     const identity = result.view.identity;

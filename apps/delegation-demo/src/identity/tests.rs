@@ -68,6 +68,17 @@ fn identity_release_requires_matching_consent_and_verified_consumer_context() {
             "subject": super::request(),
             "interact":{"start":["redirect"],"finish":{"method":"redirect","uri":"https://demo.example/callback","nonce":fresh_nonce().unwrap()}}
         })).unwrap();
+        let requested = serde_json::to_value(&request.subject).unwrap();
+        assert_eq!(requested["sub_id_formats"], json!(["opaque", "iss_sub"]));
+        assert_eq!(requested["assertion_formats"], json!(["id_token"]));
+        assert!(super::acceptable_request(&request, Some(&identity)));
+        let mut changed = request.clone();
+        changed.subject.as_mut().unwrap().sub_id_formats = None;
+        assert!(!super::acceptable_request(&changed, Some(&identity)));
+        let mut other = requested;
+        other["assertion_formats"] = json!(["saml2"]);
+        changed.subject = Some(serde_json::from_value(other).unwrap());
+        assert!(!super::acceptable_request(&changed, Some(&identity)));
         assert!(!policy.keep_grant_open(&request));
         assert!(matches!(
             policy.evaluate_context(&request, EvaluationContext::Initial),
@@ -159,6 +170,17 @@ fn identity_release_requires_matching_consent_and_verified_consumer_context() {
         let approved = result.unwrap();
         assert!(approved.response().r#continue.is_none());
         let subject = approved.response().subject.as_ref().unwrap();
+        let released = serde_json::to_value(subject).unwrap();
+        let same_identifiers = released["sub_ids"]
+            == json!([
+                {"format":"opaque", "id":identity.subject},
+                {"format":"iss_sub", "iss":identity.issuer, "sub":identity.subject}
+            ]);
+        assert!(same_identifiers);
+        let assertions = released["assertions"].as_array().unwrap();
+        assert_eq!(assertions.len(), 1);
+        assert_eq!(assertions[0]["format"], "id_token");
+        assert!(assertions[0]["value"].is_string());
         let nonce = snapshot
             .aggregate
             .record

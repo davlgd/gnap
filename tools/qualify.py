@@ -66,6 +66,30 @@ def profile_source(index, row):
     row["source_sha256"] = profile["details_sha256"]
 
 
+def exact_source(row, name, code, number):
+    """Check the scope of exact test selectors without running a command."""
+    args = row["reproduce"].split()
+    if row["kind"] not in ("sdk", "browser") or (row["kind"] == "sdk" and "--exact" not in args):
+        return
+    selector = args[args.index("--") + 1:] if "--" in args else []
+    require(len(selector) == 2 and selector.count("--exact") == 1, "Expected one exact test name")
+    test = selector[1] if selector[0] == "--exact" else selector[0]
+    require(re.fullmatch(r"\w+(?:::\w+)*", test), "Invalid exact test name")
+    if row["kind"] == "sdk":
+        start, end = idx.function_bounds(code, test, row["reference"])
+        require(start < number - 1 < end, f"Excerpt outside exact Rust test {test}")
+    else:
+        # These Playwright scripts are driven by Rust tests, not JS test blocks.
+        require(args[:-2] == "cd apps/delegation-demo && cargo test --locked --features browser-tests --".split(),
+                "Expected the delegation demo browser test command")
+        journeys = {
+            "identity::tests::browser::identity_redirect": "identity.mjs",
+            "identity::tests::browser::secondary_device_push": "secondary-device.mjs",
+        }
+        require(test in journeys and name == "apps/delegation-demo/tests/browser/" + journeys[test],
+                f"Wrong browser script for exact test {test}")
+
+
 def file_source(root, row):
     name, _, number = row["reference"].partition("#")
     require("#" not in row["reference"] or re.fullmatch("[1-9][0-9]*", number), "Invalid line number")
@@ -74,9 +98,11 @@ def file_source(root, row):
             and name.startswith(("apps/", "crates/", "tools/", "docs/", "compatibility/"))
             and path.suffix in KINDS[row["kind"]], f"Unexpected {row['kind']} source {name}")
     contents = path.read_bytes()
-    lines = [i for i, line in enumerate(contents.decode().splitlines(), 1)
+    code = contents.decode().splitlines()
+    lines = [i for i, line in enumerate(code, 1)
              if row["excerpt"] in line and (not number or str(i) == number)]
     require(len(lines) == 1, f"Missing or ambiguous excerpt in {row['reference']}")
+    exact_source(row, name, code, lines[0])
     row.update(path=name, lines=lines, source_sha256=ledger.digest(contents))
 
 
@@ -162,6 +188,11 @@ def build(root, index, revision=None, sdk=None):
     for key, occurrence in index["occurrences"].items():
         for role, decision in occurrence["roles"].items():
             pair = qualified.get((key, role), {})
+            # A seal covers the rows that remain. Require explicit entries
+            # for both criteria even when the reviewer found no evidence.
+            if decision["disposition"] == "selected":
+                require(set(pair) == set(CRITERIA),
+                        f"Missing selected qualification for {occurrence['issue']} {key} {role}")
             item = {"occurrence": key, "role": role, "topic": occurrence["issue"],
                     "strength": occurrence["strength"], "condition": occurrence["condition"],
                     "applicability": decision["disposition"], "source": decision["source"],
