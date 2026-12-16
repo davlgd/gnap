@@ -35,17 +35,17 @@ class Qualifications(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.index = idx.checked()
-        cls.document = q.build(idx.ROOT, cls.index)
 
     def test_inventory_and_static_scope(self):
-        rows = self.document["decisions"]
+        document = q.build(idx.ROOT, self.index)
+        rows = document["decisions"]
         self.assertEqual(len({(r["occurrence"], r["role"]) for r in rows}), 620)
-        self.assertEqual(len(self.document["guidance"]), 7)
-        ledger = self.document["historical_ledger"]
+        self.assertEqual(len(document["guidance"]), 7)
+        ledger = document["historical_ledger"]
         self.assertEqual((ledger["blocks"], len(ledger["claimed_blocks"])), (339, 2))
         self.assertIsNone(ledger["receipt_states"])
         for criterion in q.CRITERIA:
-            self.assertEqual(sum(self.document["totals"][criterion].values()), 620)
+            self.assertEqual(sum(document["totals"][criterion].values()), 620)
             self.assertTrue(all(r[criterion]["execution"] == "unobserved" for r in rows))
         by_role = {(r["occurrence"], r["role"]): r for r in rows}
         browser = by_role[DEVICE, "client"]
@@ -88,6 +88,7 @@ class Qualifications(unittest.TestCase):
             ([accepted(assertion="-"), missing()], "Incomplete evidence"),
             ([accepted(extent="passed"), missing()], "Invalid extent"),
             ([accepted(kind="browser"), missing()], "requires the rust kind"),
+            ([accepted(excerpt="metadata.get("), missing()], "Ambiguous excerpt in case rs-publish"),
         ]:
             with self.subTest(error=error), self.assertRaisesRegex(Error, error):
                 q.read_slice(idx.ROOT, self.index, 148, records)
@@ -97,6 +98,8 @@ class Qualifications(unittest.TestCase):
                        assertion="The AS reports redirect on approval.", reproduce="gnap-conformance c1 --json")
         result = q.read_slice(idx.ROOT, self.index, 143, [row, missing(WEB)])
         self.assertEqual(len(result[WEB, "AS"]["acceptance"]["findings"]), 18)
+        profile = q.profiles.observations(self.index, "c1")
+        self.assertEqual(result[WEB, "AS"]["acceptance"].get("source_sha256"), profile["details_sha256"])
         for changes, error in [({"reference": "profile:c1:client"}, "Wrong Appendix C"),
                                ({"kind": "browser"}, "Expected an Appendix C acceptance check"),
                                ({"reference": "profile:c2:AS"}, "Wrong Appendix C"),
@@ -168,6 +171,35 @@ class Qualifications(unittest.TestCase):
             with self.assertRaisesRegex(Error, "Review qualifications"):
                 q.qualification(root, self.index, 148)
 
+    def test_seal_covers_sources_beyond_the_excerpt(self):
+        direct, _ = self.sdk_source()
+        for row in (direct, accepted()):
+            with self.subTest(kind=row["kind"]), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                target = root / q.DIRECTORY
+                target.mkdir(parents=True)
+                index = copy.deepcopy(self.index)
+                case = index["cases"]["rs-publish"]
+                source = root / case["path"]
+                source.parent.mkdir(parents=True)
+                shutil.copyfile(idx.ROOT / case["path"], source)
+                data = [q.COLUMNS.split(), row.values(), missing().values()]
+                (target / "148.tsv").write_text("".join("\t".join(fields) + "\n" for fields in data))
+                before, seal = q.qualification(root, index, 148, check=False)
+                (target / "148.sha256").write_text(seal + "\n")
+                self.assertEqual(q.qualification(root, index, 148)[1], seal)
+                # Edit only the function header. Re-index the test as a fresh review would.
+                header = f'fn {case["test"]}() {{'
+                self.assertEqual(source.read_text().count(header), 1)
+                source.write_text(source.read_text().replace(header, header + " // changed"))
+                case.update(idx.locate(root, case))
+                after = q.qualification(root, index, 148, check=False)[0]
+                old = before[FORMATS, "AS"]["acceptance"]
+                new = after[FORMATS, "AS"]["acceptance"]
+                with self.assertRaisesRegex(Error, "Review qualifications and sources for 148"):
+                    q.qualification(root, index, 148)
+                self.assertEqual([k for k in old if old[k] != new[k]], ["source_sha256"])
+
     def test_verified_execution_remains_distinct_from_scope(self):
         # Feed a synthetic replay through the real SDK verifier. No execution is being claimed.
         from tools.tests.test_normative_review import LocalObservation as fixture
@@ -208,12 +240,15 @@ class Qualifications(unittest.TestCase):
             self.assertEqual(web["control"]["execution"], "unobserved", "missing control")
             self.assertEqual(browser["kind"], "browser")
             self.assertEqual(browser["execution"], "unobserved", "browser journey")
+            with patch.object(q.subprocess, "check_output", return_value="b" * 40):
+                with self.assertRaisesRegex(Error, "Wrong SDK revision"):
+                    q.report(idx.ROOT, path)
             path.write_text(q.ledger.canonical(dict(fixture.sample, revision="older")))
             with self.assertRaisesRegex(Error, "inconsistent local observation"):
                 q.report(idx.ROOT, path)
 
     def test_stale_revision_or_inconsistent_report(self):
-        result = dict(self.document, revision="a" * 40)
+        result = dict(q.build(idx.ROOT, self.index), revision="a" * 40)
         raw = q.ledger.canonical(result).encode()
         q.verify(result, raw)
         old = dict(result, revision="b" * 40)
@@ -225,7 +260,7 @@ class Qualifications(unittest.TestCase):
 
 
 class QualificationCheckout(GitTestCase):
-    def test_hidden_source_drift(self):
+    def committed_report(self):
         index = idx.checked()
         report = q.build(idx.ROOT, index)
         names = {r["source"] for r in report["decisions"]}
@@ -242,6 +277,25 @@ class QualificationCheckout(GitTestCase):
         self.git("commit", "-qm", "fixture")
         report["revision"] = self.git("rev-parse", "HEAD")
         q.committed(self.root, report)
+        return report
+
+    def test_revision_changed(self):
+        report = self.committed_report()
+        self.git("commit", "--allow-empty", "-qm", "move HEAD only")
+        self.assertNotEqual(report["revision"], self.git("rev-parse", "HEAD"))
+        with self.assertRaisesRegex(Error, "Revision changed during qualification"):
+            q.committed(self.root, report)
+
+    def test_missing_committed_input(self):
+        report = self.committed_report()
+        name = "untracked.rs"
+        (self.root / name).write_text("// not committed")
+        report["case_sources"]["extra"] = name
+        with self.assertRaisesRegex(Error, r"Missing committed qualification inputs: \['untracked\.rs'\]"):
+            q.committed(self.root, report)
+
+    def test_hidden_source_drift(self):
+        report = self.committed_report()
         path = "apps/delegation-demo/tests/browser/secondary-device.mjs"
         self.git("update-index", "--assume-unchanged", path)
         (self.root / path).write_text("changed")
