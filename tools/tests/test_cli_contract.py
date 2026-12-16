@@ -1,7 +1,7 @@
 """Refuse superficially successful or contradictory CLI captures."""
 
 from contextlib import redirect_stderr
-from http.client import HTTPConnection, IncompleteRead
+from http.client import HTTPConnection, HTTPResponse, IncompleteRead
 from io import StringIO
 import json
 from pathlib import Path
@@ -30,6 +30,8 @@ SUCCESS_CALLS = [
     ("GET", "/file", None, (ROTATED,)),
 ]
 REFUSED_CALLS = [("POST", "/as", LITERALS, ())]
+# Send exactly the first rejected line length, without trailing headers.
+LONG_LINE = b"GET /" + b"x" * (65_537 - len(b"GET / HTTP/1.1\r\n")) + b" HTTP/1.1\r\n"
 
 
 class CliContract(unittest.TestCase):
@@ -75,6 +77,18 @@ class CliContract(unittest.TestCase):
                 self.assertRaisesRegex(cli.LedgerError, f"^probe: no exit within {cli.TIMEOUT} seconds$"):
             cli.execute("cli", ".", "probe", cli.MARKER)
 
+    def send_extra(self, port, raw, status):
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+            client.sendall(raw)
+            client.shutdown(socket.SHUT_WR)
+            if not raw:
+                self.assertEqual(client.recv(1), b"")
+                return
+            with HTTPResponse(client) as response:
+                response.begin()
+                self.assertEqual(response.status, status)
+                response.read()
+
     def test_probe_counts_all_requests_including_other_methods(self):
         def send(command, url, *_):
             target = urlsplit(url)
@@ -85,6 +99,8 @@ class CliContract(unittest.TestCase):
                     client.getresponse().read()
                 finally:
                     client.close()
+            if extra:
+                self.send_extra(target.port, LONG_LINE, 414)
             report = dict(self.network_report(command), target=url)
             return dict(self.saved, exit=1, stdout=json.dumps(report))
 
@@ -92,7 +108,12 @@ class CliContract(unittest.TestCase):
         headers = expected
         post = ("POST", "/tx", b"{")
         requests = [post]
+        extra = False
         cli.probe(send, "0.8.0")
+        extra = True
+        with self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
+            cli.probe(send, "0.8.0")
+        extra = False
         for requests in ([], [post, post], [("OPTIONS", "/tx", None), post], [post, ("GET", "/tx", None)],
                          [("POST", "/other", b"{")], [("POST", "/tx", b"{}")]):
             with self.subTest(requests=requests), self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
@@ -200,7 +221,7 @@ class CliContract(unittest.TestCase):
         capture = dict(self.saved, exit=status, stdout=json.dumps(report))
         cli.network(capture, "0.8.0", report["command"], report["target"], status)
 
-    def drive_lifecycle(self, case, calls, *, allow_disconnect=False, on_issue=None):
+    def drive_lifecycle(self, case, calls, *, allow_disconnect=False, on_issue=None, extra=None):
         """Keep the CLI report valid while varying the actual HTTP exchange."""
         def fake_run(command, url, *args):
             target = urlsplit(url)
@@ -231,6 +252,8 @@ class CliContract(unittest.TestCase):
                         raise
                 finally:
                     client.close()
+            if extra is not None:
+                self.send_extra(target.port, *extra)
             report = dict(self.network_report(command), target=url)
             if case == "invalid_client":
                 report["profile"].update(access=5, resource=False, rotate_key=False)
@@ -259,6 +282,27 @@ class CliContract(unittest.TestCase):
                                           *SUCCESS_CALLS[4:]]):
             with self.assertRaisesRegex(cli.LedgerError, "success: unexpected lifecycle requests"):
                 self.drive_lifecycle("success", calls)
+
+    def test_lifecycle_counts_each_extra_request_line_once(self):
+        class RecordingServer(cli.LifecycleServer):
+            def server_close(self):
+                observed.extend(self.observed)
+                super().server_close()
+
+        with patch.object(cli, "LifecycleServer", RecordingServer):
+            for raw, status in (
+                (LONG_LINE, 414),
+                (LONG_LINE.replace(b"x", b"", 1) + b"\r\n", 400),
+                (b"PATCH /as HTTP/1.1\r\n\r\n", 501),
+            ):
+                observed = []
+                with self.subTest(status=status), self.assertRaisesRegex(
+                        cli.LedgerError, "^success: unexpected lifecycle requests$"):
+                    self.drive_lifecycle("success", SUCCESS_CALLS, extra=(raw, status))
+                self.assertEqual(observed, [True] * 7 + [False])
+            observed = []
+            self.drive_lifecycle("success", SUCCESS_CALLS, extra=(b"", None))
+            self.assertEqual(observed, [True] * 7)
 
     def test_lifecycle_fixture_body_length(self):
         length = cli.LifecyclePeer.body_length

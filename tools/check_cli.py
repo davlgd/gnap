@@ -157,21 +157,29 @@ def network(capture, version, command, target, status, *, case=None):
                 "Unexpected lifecycle plan")
 
 
-class SyntheticPeer(BaseHTTPRequestHandler):
+class FixturePeer(BaseHTTPRequestHandler):
     timeout = 5
 
     def log_message(self, *args):
         pass
 
-    def parse_request(self):
-        parsed = super().parse_request()
-        self.server.observed.append((self.command, getattr(self, "path", None), None))
-        return parsed
+    def handle_one_request(self):
+        # A long request line gets a 414 before parse_request. Count each
+        # nonempty read once, including refusals, but ignore EOF on its own.
+        self.raw_requestline = b""
+        self.observation = False
+        try:
+            super().handle_one_request()
+        finally:
+            if self.raw_requestline:
+                self.server.observed.append(self.observation)
 
+
+class SyntheticPeer(FixturePeer):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.server.observed[-1] = (self.command, self.path, body,
-                                    self.headers.get_all("Content-Type"), self.headers.get_all("Accept"))
+        self.observation = (self.command, self.path, body,
+                            self.headers.get_all("Content-Type"), self.headers.get_all("Accept"))
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -187,24 +195,14 @@ class LifecycleServer(HTTPServer):
         self.failed = True
 
 
-class LifecyclePeer(BaseHTTPRequestHandler):
+class LifecyclePeer(FixturePeer):
     """Reply to a fixed local script and retain only one verdict per request."""
-
-    timeout = 5
-
-    def log_message(self, *args):
-        pass
 
     def log_error(self, *args):
         # handle_one_request catches timeouts even before parse_request. Ordinary
         # HTTP errors such as an extra call still belong to the script check.
         if isinstance(sys.exception(), TimeoutError):
             self.server.failed = True
-
-    def parse_request(self):
-        parsed = super().parse_request()
-        self.server.observed.append(False)
-        return parsed
 
     @staticmethod
     def body_length(lengths):
@@ -217,9 +215,9 @@ class LifecyclePeer(BaseHTTPRequestHandler):
         return length if length <= MAX_FIXTURE_BODY else None
 
     def handle_call(self):
-        # parse_request already recorded a mismatch. Reply to unexpected
-        # input without treating it as an internal error of the fixture.
-        index = len(self.server.observed) - 1
+        # The default verdict is a mismatch. Reply to unexpected input
+        # without treating it as an internal error of the fixture.
+        index = len(self.server.observed)
         length = self.body_length(self.headers.get_all("Content-Length", ["0"]))
         if index >= len(self.server.script) or length is None:
             self.send_error(400)
@@ -237,7 +235,7 @@ class LifecyclePeer(BaseHTTPRequestHandler):
                 return
         method, path, requested, token, (status, reply) = self.server.script[index]
         expected = [] if token is None else ["GNAP " + token]
-        self.server.observed[index] = (
+        self.observation = (
             (self.command, self.path, access) == (method, path, requested)
             and self.headers.get_all("Authorization", []) == expected
         )
