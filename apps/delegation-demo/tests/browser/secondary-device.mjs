@@ -4,14 +4,15 @@ export async function secondaryDevice(browser, origin, helpers) {
   const { check, button, state, beforeContinuation, signedContinuation, step } = helpers;
   const plain = 'start-push-user-code';
   const withUri = 'start-push-code';
-  const entry = origin + '/code';
+  const known = origin + '/code';
+  const offered = origin + '/code/entry';
   let unexpected = false;
 
   async function screen(address) {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const allowed = new Set([
       address, origin + '/assets/gnap.css', origin + '/favicon.ico',
-      ...(address === entry ? ['/code.js', '/code/lookup', '/code/consent']
+      ...(address === known || address === offered ? ['/code.js', '/code/lookup', '/code/consent']
         : ['/app.js', '/api/status', '/api/' + plain, '/api/' + withUri, '/api/continue'])
         .map(path => origin + path),
     ]);
@@ -57,7 +58,8 @@ export async function secondaryDevice(browser, origin, helpers) {
     const code = await page.locator('#user-code').innerText();
     const address = await page.locator('#code-uri').innerText();
     check(await page.locator('#device-code').isVisible() && /^[0-9A-HJKMNP-TV-Z]{8}$/.test(code)
-      && address === entry && !reply.interaction_uri, 'visible code and clean entry address');
+      && !reply.interaction_uri, 'visible code without an interaction redirect');
+    check(address === (action === plain ? known : offered), 'displayed address matches the code mode');
     check(action === plain
       ? reply.user_code === code && !reply.user_code_uri
       : reply.user_code_uri?.code === code && reply.user_code_uri.uri === address && !reply.user_code,
@@ -66,7 +68,7 @@ export async function secondaryDevice(browser, origin, helpers) {
     check(cookies.some(c => c.name === 'gnap_demo' && c.secure && c.httpOnly)
       && !cookies.some(c => c.name === 'gnap_owner'), 'client cookie isolation');
     const status = () => page.evaluate(async () => (await fetch('/api/status')).json());
-    return { page, code, entry: action === plain ? entry : address, status };
+    return { page, code, entry: address, status };
   }
 
   async function waiting(client) {
@@ -157,17 +159,20 @@ export async function secondaryDevice(browser, origin, helpers) {
   const first = await start(plain);
   const second = await start(withUri);
   check(first.code !== second.code, 'distinct live codes');
-  const left = await screen(first.entry);
-  const right = await screen(second.entry);
-  // Cross the screens. The code, not the creation order of the four
-  // contexts, determines which client gets each consent and callback.
+  // Open the displayed addresses in reverse client order to check that
+  // each consent and callback still reaches the client that showed the code.
+  const left = await screen(second.entry);
+  const right = await screen(first.entry);
   await lookup(left, second.code, true);
   await lookup(right, first.code, true);
   await waiting(first);
   await waiting(second);
   await decide(left, 'allow-sky');
   await state(second.page, 'ready');
+  const ownerSession = async () => (await left.context().cookies()).find(c => c.name === 'gnap_owner')?.value;
+  const before = await ownerSession();
   await left.reload();
+  check(before && await ownerSession() === before, 'owner session survives entry reload');
   await lookup(left, second.code, false);
   await waiting(first);
   await decide(right, 'allow-river');
