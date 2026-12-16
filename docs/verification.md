@@ -65,6 +65,10 @@ Use the [CLI guide](../crates/gnap-conformance/README.md#read-the-report) for th
 
 The three endpoint commands accept `--json` and an explicit `--allow-loopback-http` for local tests. The installed check observes one POST to the probe fixture, unavailable discovery and a lifecycle without a reachable AS. It checks the start time against each live invocation and requires empty stdout on a usage error.
 
+The [installed reader](../tools/check_cli.py) also checks two lifecycle exchanges on loopback. A successful run makes seven requests. It reads a file before and after token rotation and observes refusal after revocation. Key rotation stays skipped. The other run sends five literal access references in one POST. An `invalid_client` response leaves the grant inconclusive and the remaining steps skipped.
+
+The reader checks the request sequence, requested access, producer, profile, finding IDs, outcomes and streams. It recomputes the summary and exit status. The historical C.1 fixture retains its original byte digest. For release checks install from the [unpacked CLI archive](releasing.md#test-the-unpacked-crates) and run the same reader from outside that directory.
+
 The checker looks for a synthetic marker in both output streams. It supplies the marker as an invalid option and in the right and resource arguments of the unavailable lifecycle. That run stops before a grant response or resource call. It says nothing about output after a successful exchange.
 
 For `gnap-conformance/1`, read the tool and version, command, target, start time, optional lifecycle profile, scope, findings and summary together. A finding's ID, outcome, reference and detail qualify that result. Check all expected IDs once and recompute the five counts. Unknown schemas, missing observations, contradictory summaries and unexpected producer versions require review.
