@@ -103,6 +103,7 @@ fn issue(server: &Server, offer: &Continue) {
     assert_eq!((saved.id, saved.revision), (FIRST, Revision(2)));
     assert!(saved.aggregate.tokens.values().next().unwrap().token == tokens[0]);
     store::check_encoding(&saved.aggregate);
+    store::check_decoding(&saved.aggregate);
 }
 
 fn prepare(server: &Server) {
@@ -194,6 +195,17 @@ fn recover(rolled_back: bool) {
         committed.revision.0,
         committed.aggregate.tokens.len()
     );
+
+    // Even across grants and alias kinds these values must remain unique.
+    for value in [token.token.value.as_str(), token.management_token.as_str()] {
+        let mut other = committed.aggregate.clone();
+        other.tokens.clear();
+        other.record.continuation_token = Some(value.into());
+        assert!(
+            matches!(store.create(other), Err(StoreError::Collision)),
+            "cross-kind collision"
+        );
+    }
 
     // Use the fixture's stored token for a maintenance check. A client losing the
     // acknowledgement does not have this value and cannot recover it by polling.
@@ -290,7 +302,37 @@ fn race() {
     for name in [loser, offer.access_token.value.as_str()] {
         assert!(store.lookup(Continuation(name)).unwrap().is_none());
     }
-    store.remove(current.id, current.revision).unwrap();
+    // Advance to the largest SQLite INTEGER revision, then try one more
+    // update. The failed write must leave the saved alias and row intact.
+    let last = i64::MAX as u64;
+    assert_eq!(
+        store
+            .db
+            .execute(
+                "UPDATE grants SET revision=?2 WHERE id=?1",
+                [current.id.0, last - 1]
+            )
+            .unwrap(),
+        1
+    );
+    let at_limit = store
+        .compare_exchange(current.id, Revision(last - 1), current.aggregate)
+        .unwrap();
+    assert_eq!(at_limit.revision, Revision(last));
+    let mut excess = at_limit.aggregate;
+    excess.record.continuation_token = Some("overflow".into());
+    assert!(
+        matches!(
+            store.compare_exchange(current.id, at_limit.revision, excess),
+            Err(StoreError::Exhausted)
+        ),
+        "revision exhausted"
+    );
+    let kept = store.lookup(Continuation(winner)).unwrap().unwrap();
+    assert_eq!((kept.id, kept.revision), (current.id, Revision(last)));
+    assert!(kept.aggregate.record.continuation_token.as_deref() == Some(winner));
+    assert!(store.lookup(Continuation("overflow")).unwrap().is_none());
+    store.remove(current.id, kept.revision).unwrap();
     for table in ["grants", "names"] {
         let n: u64 = store
             .db

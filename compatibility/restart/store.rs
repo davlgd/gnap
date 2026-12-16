@@ -136,6 +136,27 @@ pub fn check_encoding(original: &GrantAggregate) {
     reject("different client", &a);
 }
 
+// Both malformed copies remain within the budget. The second still
+// deserializes as a complete Saved row, but has no usable checkpoint.
+pub fn check_decoding(original: &GrantAggregate) {
+    let mut row: serde_json::Value = serde_json::from_slice(&encode(original).unwrap()).unwrap();
+    let refuse = |row: &serde_json::Value, reason: &str| {
+        let bytes = serde_json::to_vec(row).unwrap();
+        assert!(bytes.len() <= RECORD_BYTES);
+        assert!(
+            matches!(decode(&bytes), Err(StoreError::Unavailable)),
+            "{reason}"
+        );
+    };
+    assert!(decode(&serde_json::to_vec(&row).unwrap()).is_ok());
+    row["unknown"] = serde_json::Value::Null;
+    refuse(&row, "unknown field");
+    row.as_object_mut().unwrap().remove("unknown");
+    row["checkpoint"] = serde_json::json!([]);
+    assert!(serde_json::from_value::<Saved>(row.clone()).is_ok());
+    refuse(&row, "empty checkpoint");
+}
+
 // Pad a synthetic field to hit this store's limit. The extra space in the read
 // control keeps the JSON valid so only the byte budget can reject it.
 pub fn check_budget(original: &GrantAggregate) {
