@@ -24,6 +24,7 @@ EXAMPLE_SHA256 = "e0129a53fa8fb2295e1b2ce617901206529d670c23c1982eaa22786dd127e2
 MARKER = "synthetic-option-3b1"
 TIMEOUT = 90
 MAX_FIXTURE_BODY = 64 * 1024
+MAX_QUEUED_EOFS = 16
 OUTCOMES = ("passed", "failed", "inconclusive", "skipped", "not_applicable")
 
 
@@ -254,6 +255,41 @@ class LifecyclePeer(FixturePeer):
     do_POST = do_OPTIONS = do_GET = do_DELETE = handle_call
 
 
+def pending_request(peer):
+    """Only a bounded number of clean disconnects may remain after the CLI exits."""
+    try:
+        peer.socket.setblocking(False)
+        for _ in range(MAX_QUEUED_EOFS + 1):
+            try:
+                connection, _address = peer.socket.accept()
+            except BlockingIOError:
+                return False
+            with connection:
+                connection.setblocking(False)
+                if connection.recv(1, socket.MSG_PEEK):
+                    return True
+    except OSError:
+        # Even a connected socket with no readable data yet is inconclusive.
+        # Do not wait, answer, or let an uncertain backlog pass.
+        return True
+    return True
+
+
+def run_fixture(peer, run, *args):
+    thread = threading.Thread(target=peer.serve_forever, args=(0.05,))
+    thread.start()
+    try:
+        result = run(*args)
+    finally:
+        peer.shutdown()
+        thread.join()
+    # serve_forever may stop before accepting a final request if the CLI
+    # did not wait for a response. Keep CLI exceptions ahead of this check.
+    if pending_request(peer):
+        peer.observed.append(False)
+    return result
+
+
 def lifecycle(run, version, case):
     with LifecycleServer(("127.0.0.1", 0), LifecyclePeer) as peer:
         peer.observed = []
@@ -284,13 +320,7 @@ def lifecycle(run, version, case):
             requested = ["--rotate-key", "--read-only", "-V", "--access=read", "-r"]
             args.extend("--access=" + item for item in requested)
             peer.script = [("POST", "/as", requested, None, (400, {"error": "invalid_client"}))]
-        thread = threading.Thread(target=peer.serve_forever, args=(0.05,))
-        thread.start()
-        try:
-            result = run("lifecycle", *args)
-        finally:
-            peer.shutdown()
-            thread.join()
+        result = run_fixture(peer, run, "lifecycle", *args)
         require(not peer.failed, "Lifecycle fixture failed")
         require(peer.observed == [True] * len(peer.script), f"{case}: unexpected lifecycle requests")
         network(result, version, "lifecycle", url, 0 if case == "success" else 2, case=case)
@@ -334,13 +364,7 @@ def probe(run, version):
     with HTTPServer(("127.0.0.1", 0), SyntheticPeer) as peer:
         peer.observed = []
         url = f"http://127.0.0.1:{peer.server_port}/tx"
-        thread = threading.Thread(target=peer.serve_forever, args=(0.05,))
-        thread.start()
-        try:
-            result = run("probe", url, "--allow-loopback-http", "--json")
-        finally:
-            peer.shutdown()
-            thread.join()
+        result = run_fixture(peer, run, "probe", url, "--allow-loopback-http", "--json")
         expected = ("POST", "/tx", b"{", ["application/json"], ["application/json"])
         require(peer.observed == [expected], "Expected one fixed probe")
         network(result, version, "probe", url, 1)

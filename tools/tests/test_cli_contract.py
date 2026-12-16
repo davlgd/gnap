@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -84,12 +84,14 @@ class CliContract(unittest.TestCase):
             if not raw:
                 self.assertEqual(client.recv(1), b"")
                 return
+            if status is None:
+                return  # Exit without consuming the reply.
             with HTTPResponse(client) as response:
                 response.begin()
                 self.assertEqual(response.status, status)
                 response.read()
 
-    def test_probe_counts_all_requests_including_other_methods(self):
+    def drive_probe(self, requests, headers, extra=None):
         def send(command, url, *_):
             target = urlsplit(url)
             for method, path, body in requests:
@@ -99,26 +101,23 @@ class CliContract(unittest.TestCase):
                     client.getresponse().read()
                 finally:
                     client.close()
-            if extra:
-                self.send_extra(target.port, LONG_LINE, 414)
+            if extra is not None:
+                self.send_extra(target.port, *extra)
             report = dict(self.network_report(command), target=url)
             return dict(self.saved, exit=1, stdout=json.dumps(report))
 
-        expected = {"Content-Type": "application/json", "Accept": "application/json"}
-        headers = expected
-        post = ("POST", "/tx", b"{")
-        requests = [post]
-        extra = False
         cli.probe(send, "0.8.0")
-        extra = True
+
+    def test_probe_counts_all_requests_including_other_methods(self):
+        expected = {"Content-Type": "application/json", "Accept": "application/json"}
+        post = ("POST", "/tx", b"{")
+        self.drive_probe([post], expected)
         with self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
-            cli.probe(send, "0.8.0")
-        extra = False
+            self.drive_probe([post], expected, extra=(LONG_LINE, 414))
         for requests in ([], [post, post], [("OPTIONS", "/tx", None), post], [post, ("GET", "/tx", None)],
                          [("POST", "/other", b"{")], [("POST", "/tx", b"{}")]):
             with self.subTest(requests=requests), self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
-                cli.probe(send, "0.8.0")
-        requests = [post]
+                self.drive_probe(requests, expected)
         for name in expected:
             for value in (None, "text/plain", "duplicate"):
                 headers = expected.copy()
@@ -129,7 +128,7 @@ class CliContract(unittest.TestCase):
                 else:
                     headers[name] = value
                 with self.subTest(name=name, value=value), self.assertRaisesRegex(cli.LedgerError, "one fixed probe"):
-                    cli.probe(send, "0.8.0")
+                    self.drive_probe([post], headers)
 
     def test_bad_live_output_names_command_and_status_only(self):
         for stdout in ("", cli.MARKER, '{"x":0,"x":1}'):
@@ -304,6 +303,50 @@ class CliContract(unittest.TestCase):
             self.drive_lifecycle("success", SUCCESS_CALLS, extra=(b"", None))
             self.assertEqual(observed, [True] * 7)
 
+    def test_queued_requests_without_a_reply_still_invalidate_both_reports(self):
+        def serve_script(peer, _interval):
+            # Leave the last connection in the real listen queue. No sleep
+            # or race between the client and serve_forever decides this test.
+            peer.timeout = 5
+            for _ in range(len(peer.script) if hasattr(peer, "script") else 1):
+                peer.handle_request()
+
+        extra = (b"GET /extra HTTP/1.1\r\nHost: localhost\r\n\r\n", None)
+        post = [("POST", "/tx", b"{")]
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        with patch.object(cli.HTTPServer, "serve_forever", serve_script), \
+                patch.object(cli.HTTPServer, "shutdown", return_value=None):
+            self.drive_probe(post, headers)
+            with self.subTest(case="probe"), self.assertRaisesRegex(
+                    cli.LedgerError, "^Expected one fixed probe$"):
+                self.drive_probe(post, headers, extra=extra)
+            for case, calls in (("success", SUCCESS_CALLS), ("invalid_client", REFUSED_CALLS)):
+                self.drive_lifecycle(case, calls)
+                with self.subTest(case=case), self.assertRaisesRegex(
+                        cli.LedgerError, f"^{case}: unexpected lifecycle requests$"):
+                    self.drive_lifecycle(case, calls, extra=extra)
+
+    def test_backlog_ignores_only_bounded_clean_disconnects(self):
+        for count, last, pending in (
+            (16, BlockingIOError(), False),
+            (17, BlockingIOError(), True),
+            (1, (MagicMock(), None), True),
+            (0, OSError(), True),
+        ):
+            peer = MagicMock()
+            closed = MagicMock()
+            closed.recv.return_value = b""
+            if isinstance(last, tuple):
+                last[0].recv.side_effect = BlockingIOError()
+            peer.socket.accept.side_effect = [(closed, None)] * count + [last]
+            with self.subTest(disconnects=count):
+                self.assertIs(cli.pending_request(peer), pending)
+                peer.socket.setblocking.assert_called_once_with(False)
+                self.assertLessEqual(peer.socket.accept.call_count, 17)
+                if count:
+                    closed.setblocking.assert_called_with(False)
+                    self.assertEqual(closed.__exit__.call_count, count)
+
     def test_lifecycle_fixture_body_length(self):
         length = cli.LifecyclePeer.body_length
         self.assertEqual(length(["0"]), 0)
@@ -408,6 +451,7 @@ class CliContract(unittest.TestCase):
         for after_reply in (False, True):
             errors = StringIO()
             with self.subTest(after_reply=after_reply), patch.object(cli.LifecyclePeer, "do_POST", fail), \
+                    patch.object(cli, "pending_request", return_value=after_reply), \
                     redirect_stderr(errors), self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
                 self.drive_lifecycle("invalid_client", REFUSED_CALLS, allow_disconnect=True)
             self.assertFalse(bool(errors.getvalue()), "Lifecycle handler wrote diagnostics")
@@ -428,8 +472,10 @@ class CliContract(unittest.TestCase):
 
         errors = StringIO()
         with patch.object(cli.LifecyclePeer, "do_POST", fail_after_reply), redirect_stderr(errors), \
+                patch.object(cli, "pending_request") as pending, \
                 self.assertRaisesRegex(cli.LedgerError, "^A synthetic marker appeared in the output$"):
             self.drive_lifecycle("success", SUCCESS_CALLS, on_issue=leak)
+        pending.assert_not_called()
         self.assertEqual(failures, ["/as"])
         self.assertFalse(bool(errors.getvalue()), "Lifecycle handler wrote diagnostics")
 
