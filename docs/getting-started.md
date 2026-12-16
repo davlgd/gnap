@@ -82,13 +82,13 @@ The crates are published on [crates.io](https://crates.io/crates/gnap-client), a
 
 ```toml
 [dependencies]
-gnap-client = "0.9"
-gnap-crypto = "0.9"
-gnap-types = "0.9"
+gnap-client = "0.10"
+gnap-crypto = "0.10"
+gnap-types = "0.10"
 serde_json = "1"
 ```
 
-The `gnap` crate gathers the same crates behind a feature per role: `gnap = { version = "0.9", features = ["client"] }` gives `gnap::client`, `gnap::crypto`, and `gnap::types`.
+The `gnap` crate gathers the same crates behind a feature per role: `gnap = { version = "0.10", features = ["client"] }` gives `gnap::client`, `gnap::crypto`, and `gnap::types`.
 
 ### Build a client
 
@@ -137,7 +137,7 @@ python3 -B tools/check_upgrade.py
 cargo +1.95.0 run --locked -p gnap-conformance -- c1 --json
 ```
 
-The [runner](../tools/check_upgrade.py) runs eight consumers against 0.3.0 through 0.9.0 and the workspace. It checks that omitting the trait breaks both Serde calls on newer versions. A ninth project mixes the 0.8.0 facade with `gnap-types` 0.3.0 and must fail at the assignment. Each project resolves third-party dependencies afresh. Its own lockfile pins the direct and transitive SDK packages under test.
+The [runner](../tools/check_upgrade.py) runs nine consumers against 0.3.0 through 0.10.0 and the workspace. It checks that omitting the trait breaks both Serde calls on newer versions. A tenth project mixes the 0.8.0 facade with `gnap-types` 0.3.0 and must fail at the assignment. Each project resolves third-party dependencies afresh. Its own lockfile pins the direct and transitive SDK packages under test.
 
 Inspect `c1-deny-as-decision` and `c1-deny-client-decision` in the local CLI report. Both should pass. The server returns `user_denied` and the client retains neither access nor a continuation. This synthetic exercise uses volatile state. Test your own storage and recovery procedures separately.
 
