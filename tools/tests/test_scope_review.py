@@ -2,10 +2,14 @@
 
 from collections import Counter
 import copy
+import json
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import scope_review as scope
@@ -49,16 +53,57 @@ class ScopeReview(unittest.TestCase):
         with self.assertRaisesRegex(Error, "Unexpected interaction start profile for " + APP):
             scope.discovery(self.exclusions, self.pair)
 
-    def test_resource_format_is_not_advertised(self):
+    def test_optional_lists_stay_absent_from_both_views(self):
         self.assertEqual(self.rows[FORMAT]["resource_view"], "No format list")
-        self.pair["resource"]["token_formats_supported"] = ["jwt-signed"]
-        with self.assertRaisesRegex(Error, "Unexpected token_formats_supported for " + FORMAT):
-            scope.discovery(self.exclusions, self.pair)
+        for field, mode, key in [
+            ("token_formats_supported", "jwt-signed", FORMAT),
+            ("interaction_finish_methods_supported", "redirect", "rfc9635:section-9-3.6.1:bcp14-1@AS"),
+            ("sub_id_formats_supported", "opaque", "rfc9635:section-9-3.10.1:bcp14-1@AS"),
+            ("assertion_formats_supported", "id_token", "rfc9635:section-9-3.12.1:bcp14-1@AS"),
+        ]:
+            for view in self.pair:
+                pair = copy.deepcopy(self.pair)
+                pair[view][field] = [mode]
+                with self.subTest(field=field, view=view), self.assertRaisesRegex(
+                        Error, f"Unexpected {field} for " + re.escape(key)):
+                    scope.discovery(self.exclusions, pair)
 
     def test_discovery_needs_both_views(self):
+        for view in self.pair:
+            with self.subTest(view=view), self.assertRaisesRegex(Error, "Expected two discovery objects"):
+                scope.discovery(self.exclusions, self.pair | {view: []})
         del self.pair["resource"]
         with self.assertRaisesRegex(Error, "lab discovery pair"):
             scope.discovery(self.exclusions, self.pair)
+
+    def test_matching_grant_endpoints_still_need_the_expected_path(self):
+        for grant in (None, smoke.DiscoveryProfileTests.base + "/other"):
+            for view in self.pair.values():
+                view["grant_request_endpoint"] = grant
+            with self.subTest(grant=grant), self.assertRaisesRegex(Error, "Mismatched lab grant endpoints"):
+                scope.discovery(self.exclusions, self.pair)
+
+    def test_discovery_command_requires_a_pair_and_records_its_digest(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "pair.json"
+            command = [sys.executable, "-B", scope.__file__, "report"]
+            path.write_text("null", encoding="utf-8")
+            for args, status, reason in [
+                (["--development"], 2, "--development requires --discovery"),
+                (["--discovery", path], 1, "Expected object in pair.json"),
+            ]:
+                with self.subTest(args=args):
+                    result = subprocess.run([*command, *args], capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, status)
+                    self.assertIn(reason, result.stderr)
+                    self.assertEqual(result.stdout, "")
+
+            path.write_text(json.dumps(self.pair), encoding="utf-8")
+            result = subprocess.run([*command, "--discovery", path], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["discovery_pair_sha256"], scope.idx.fingerprint(self.pair))
+            self.assertIs(report["allow_development_http"], False)
 
     def test_lab_discovery_mismatches(self):
         scope.discovery(self.exclusions, self.pair)
@@ -71,6 +116,7 @@ class ScopeReview(unittest.TestCase):
             ("client", "key_proofs_supported", ["httpsig", "jwsd", "jws"], "Unexpected lab proof profile"),
             ("resource", "key_proofs_supported", ["jws"], "Unexpected lab proof profile"),
             ("client", "key_rotation_supported", True, "Unexpected lab client rotation setting"),
+            ("resource", "interaction_start_modes_supported", [], "Unexpected interaction start profile"),
             ("client", "extra", True, "Unexpected or missing fields in lab client discovery"),
             ("resource", "extra", True, "Unexpected or missing fields in lab RS discovery"),
         ]:
@@ -89,6 +135,7 @@ class ScopeReview(unittest.TestCase):
             return data
 
         for origin in ("nonsense", "http://demo.example", "https://demo.example/path",
+                       "https://-demo.example", "https://demo.example:443",
                        "https://user@demo.example", "https://demo.example:bad", "https://[fe80::1%25eth0]"):
             with self.subTest(origin=origin), self.assertRaisesRegex(Error, "Invalid lab origin"):
                 scope.discovery(self.exclusions, pair(origin))
@@ -129,6 +176,7 @@ class ScopeReview(unittest.TestCase):
         for field, value, reason in [
             ("role", "RS", "Unexpected or duplicate excluded assignment"),
             ("registry", "interaction-start-modes/app2", "Unknown registry spelling"),
+            ("registry", "no-such-registry/app", "Unknown registry for"),
             ("discovery", "neither", "Missing discovery review"),
         ]:
             data = list(scope.table("excluded"))
@@ -137,8 +185,21 @@ class ScopeReview(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(Error, reason):
                 scope.reconcile("excluded", self.exclusions, data)
 
+    def test_invalid_guidance_tables(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(scope.idx, "ROOT", Path(work)):
+            table = Path(work) / scope.integration.DIRECTORY / "guidance.tsv"
+            table.parent.mkdir(parents=True)
+            table.write_text("anchor\trole\nexample\tclient\n", encoding="utf-8")
+            with self.assertRaisesRegex(Error, "wrong header in guidance.tsv"):
+                list(scope.table("guidance"))
+            table.write_text("anchor\trole\tdecision\nexample\tclient\n", encoding="utf-8")
+            with self.assertRaisesRegex(Error, "Wrong column count for example@client"):
+                list(scope.table("guidance"))
+
     def test_duplicate_guidance_preserves_count_but_not_coverage(self):
         data = list(scope.table("guidance"))
+        with self.assertRaisesRegex(Error, "Missing guidance assignments"):
+            scope.reconcile("guidance", self.report["guidance"], data[1:])
         data[0] = data[1]
         with self.assertRaisesRegex(Error, "duplicate guidance assignment"):
             scope.reconcile("guidance", self.report["guidance"], data)
