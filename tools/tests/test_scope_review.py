@@ -59,6 +59,25 @@ class ScopeReview(unittest.TestCase):
         with self.assertRaisesRegex(Error, "lab discovery pair"):
             scope.discovery(self.exclusions, self.pair)
 
+    def test_lab_origin_and_development_exception(self):
+        def pair(origin):
+            data = copy.deepcopy(self.pair)
+            for view in data.values():
+                for key in view:
+                    if key.endswith("_endpoint"):
+                        view[key] = view[key].replace(smoke.DiscoveryProfileTests.base, origin)
+            return data
+
+        for origin in ("nonsense", "http://demo.example", "https://demo.example/path",
+                       "https://user@demo.example", "https://demo.example:bad"):
+            with self.subTest(origin=origin), self.assertRaisesRegex(Error, "Invalid lab origin"):
+                scope.discovery(self.exclusions, pair(origin))
+        for host in ("127.0.0.1", "localhost", "[::1]"):
+            local = pair("http://" + host + ":8080")
+            with self.assertRaisesRegex(Error, "development only"):
+                scope.discovery(self.exclusions, local)
+            scope.discovery(self.exclusions, local, development=True)
+
     def test_exact_divergence_requires_reason_and_matching_scope(self):
         rows = {k: v for k, v in self.rows.items() if v["applicability"] == "divergence"}
         data = list(scope.table("divergence"))

@@ -2,8 +2,11 @@
 
 import argparse
 from collections import Counter
+from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
+import re
 import sys
+from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -47,7 +50,28 @@ LISTS = {
 }
 
 
-def discovery(rows, captures):
+def lab_origin(base, development):
+    """Match the canonical HTTPS origin or an explicit loopback development run."""
+    try:
+        url = urlsplit(base)
+        host = url.hostname or ""
+        if ":" in host:
+            host = f"[{IPv6Address(host).compressed}]"
+        elif host.rsplit(".", 1)[-1].isdigit():
+            host = str(IPv4Address(host))
+        else:
+            require(all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", part)
+                        for part in host.split(".")), "Invalid lab origin")
+        port = "" if url.port in (None, 443 if url.scheme == "https" else 80) else f":{url.port}"
+    except ValueError as error:
+        raise ledger.LedgerError("Invalid lab origin") from error
+    require(base == f"{url.scheme}://{host}{port}" and "%" not in host, "Invalid lab origin")
+    if url.scheme != "https":
+        require(url.scheme == "http" and host in ("127.0.0.1", "localhost", "[::1]"), "Invalid lab origin")
+        require(development, "Loopback HTTP is for development only")
+
+
+def discovery(rows, captures, development=False):
     """Compare lab capabilities only. The HTTP smoke suite also checks the routes."""
     ledger.fields(captures, {"client", "resource"}, "lab discovery pair")
     client, resource = captures["client"], captures["resource"]
@@ -70,7 +94,8 @@ def discovery(rows, captures):
     require(isinstance(grant, str) and grant.endswith("/gnap") and grant == resource["grant_request_endpoint"],
             "Mismatched lab grant endpoints")
     base = grant.removesuffix("/gnap")
-    require(base and resource["introspection_endpoint"] == base + "/introspect" and
+    lab_origin(base, development)
+    require(resource["introspection_endpoint"] == base + "/introspect" and
             resource["resource_registration_endpoint"] == base + "/register-resources",
             "Mismatched lab RS endpoints")
 
@@ -116,7 +141,7 @@ def reconcile(kind, expected, records):
     return result
 
 
-def build(captures=None):
+def build(captures=None, development=False):
     index = idx.checked()
     qualified = integration.qualify.build(idx.ROOT, index)
     require(check_registry.check() == (23, 110), "Reconcile GNAP registries")
@@ -128,7 +153,7 @@ def build(captures=None):
         rows = {k: v for k, v in records.items() if v["applicability"] == kind}
         extra = reconcile(kind, rows, table(kind))
         if kind == "excluded" and captures is not None:
-            discovery(extra, captures)
+            discovery(extra, captures, development)
         records.update(extra)
     guidance = {k + "@" + v["role"]: v for k, v in index["guidance"].items()}
     separate = reconcile("guidance", guidance, table("guidance"))
@@ -140,6 +165,7 @@ def build(captures=None):
             "Reconcile recommendations")
     return {"schema": "gnap-scope-review/1", "index_sha256": qualified["index_sha256"],
             "scope": "Offline review only. No observation of a deployment or claim of conformance.",
+            "allow_development_http": development,
             "discovery_pair_sha256": idx.fingerprint(captures) if captures is not None else None,
             "decisions": records, "recommendations": recommendations, "guidance": separate}
 
@@ -148,11 +174,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("check", "report"))
     parser.add_argument("--discovery", type=Path, help="lab client and resource discovery JSON pair")
+    parser.add_argument("--development", action="store_true", help="allow loopback HTTP in the lab pair")
     args = parser.parse_args()
+    if args.development and not args.discovery:
+        parser.error("--development requires --discovery")
     captures = ledger.read_json(args.discovery) if args.discovery else None
     if args.discovery:
         require(isinstance(captures, dict), "Expected lab discovery pair")
-    result = build(captures)
+    result = build(captures, args.development)
     if args.command == "report":
         print(ledger.canonical(result), end="")
         return
