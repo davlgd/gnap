@@ -190,6 +190,20 @@ def checkout():
         raise ValueError("commit the sources and remove local build overrides before measuring") from error
 
 
+def host_metadata():
+    cpu = platform.processor()
+    if sys.platform == "darwin":
+        try:
+            cpu = command("sysctl", "-n", "machdep.cpu.brand_string")
+        except (OSError, subprocess.SubprocessError):
+            cpu = platform.machine()
+    return {
+        "platform": [platform.system(), platform.release(), platform.machine()],
+        "cpu": cpu or platform.machine() or "unknown",
+        "logical_cpus": os.cpu_count(),
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--biscuit-p95-us", type=int, help="optional local p95 limit in microseconds")
@@ -198,18 +212,12 @@ def main(argv=None):
         parser.error("the p95 limit must be positive")
     limit = args.biscuit_p95_us * 1000 if args.biscuit_p95_us else None
     sha = checkout()
-    cpu = platform.processor()
-    if sys.platform == "darwin":
-        try:
-            cpu = command("sysctl", "-n", "machdep.cpu.brand_string")
-        except (OSError, subprocess.SubprocessError):
-            cpu = platform.machine()
     report = {
+        **host_metadata(),
         "commit": sha, "rustc": command("rustc", "--version"),
         "cargo": command("cargo", "--version"), "profile": "release",
-        "platform": [platform.system(), platform.release(), platform.machine()],
         "build_environment_names": build_settings(), "biscuit_p95_ns": limit,
-        "cpu": cpu or platform.machine() or "unknown", "logical_cpus": os.cpu_count(), "timeout_seconds": TIMEOUT,
+        "timeout_seconds": TIMEOUT,
     }
     with exits.defer(True), tempfile.TemporaryDirectory(prefix="gnap-workload-") as directory:
         binaries = build(directory)

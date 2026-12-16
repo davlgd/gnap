@@ -151,6 +151,19 @@ class BiscuitReplayTests(unittest.TestCase):
         self.assertEqual(header["count"], 2)
         self.assertNotIn("private-marker", self.output.getvalue())
 
+    def test_header_identifies_the_measurement_host(self):
+        with (patch.object(check.measure.sys, "platform", "linux"),
+              patch.object(check.measure.platform, "system", return_value="Linux"),
+              patch.object(check.measure.platform, "release", return_value="6.8"),
+              patch.object(check.measure.platform, "machine", return_value="x86_64"),
+              patch.object(check.measure.platform, "processor", return_value="Fixture CPU"),
+              patch.object(os, "cpu_count", return_value=12)):
+            self.assertEqual(self.run_main(lambda *_: True), 0)
+        header = json.loads(self.output.getvalue())
+        self.assertEqual(header.get("platform"), ["Linux", "6.8", "x86_64"])
+        self.assertEqual(header.get("cpu"), "Fixture CPU")
+        self.assertEqual(header.get("logical_cpus"), 12)
+
     def test_changed_checkout_invalidates_the_result_even_after_success(self):
         self.checkout.side_effect = [COMMIT, "b" * 40]
         with self.assertRaisesRegex(ValueError, "sources changed"):

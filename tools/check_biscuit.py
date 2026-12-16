@@ -104,7 +104,8 @@ def main(argv=None):
     if args.count < 1:
         parser.error("count must be positive")
     commit = measure.checkout()
-    print(json.dumps({"commit": commit, "build_environment_names": measure.build_settings(),
+    print(json.dumps({"commit": commit, **measure.host_metadata(),
+                      "build_environment_names": measure.build_settings(),
                       "count": args.count, "rustc": measure.command("rustc", "--version"),
                       "cargo": measure.command("cargo", "--version"),
                       "timeout_seconds": measure.TIMEOUT,
