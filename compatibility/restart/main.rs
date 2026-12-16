@@ -177,11 +177,10 @@ fn recover(rolled_back: bool) {
     if !rolled_back {
         assert!(original.aggregate.tokens[handle].token == token.token);
     }
-    assert_eq!(token.issued_at, 1005);
-    assert_eq!(
-        token.token.access,
-        Some(vec![AccessItem::Reference("read".into())])
-    );
+    // Compare the recovered metadata without exposing the token or its contents.
+    let read_only = token.token.access == Some(vec![AccessItem::Reference("read".into())]);
+    println!("issued_at {}", token.issued_at);
+    println!("read_only {}", u8::from(read_only));
     println!("retained_bytes {}", fs::metadata("grant.db").unwrap().len());
     println!(
         "issued {} {} {}",

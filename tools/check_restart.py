@@ -55,7 +55,7 @@ def run(binary, folder, action):
     return subprocess.check_output([binary, action], cwd=folder, text=True, timeout=TIMEOUT)
 
 
-def scenario(binary, folder, phase):
+def scenario(binary, folder, phase, baseline=None):
     folder.mkdir()
     if phase == "normal":
         output = run(binary, folder, phase)
@@ -71,15 +71,23 @@ def scenario(binary, folder, phase):
         report[field] = list(map(int, values)) if field == "issued" else int(values[0])
     report["removed_grants"] = report.pop("removed_grant") + report.pop("removed_successor")
     fields = {"issued", "commit_ns", "reopen_ns", "retained_bytes", "retained_reservations",
-              "removed_grants"}
+              "removed_grants", "issued_at", "read_only"}
     if (set(report) != fields
             or report["removed_grants"] != 2
             or report["issued"] != [1, 2, 1]
             or report["retained_reservations"] != (6 if phase == "before" else 5)
             or min(report["commit_ns"], report["reopen_ns"], report["retained_bytes"]) <= 0):
         raise RuntimeError(f"Incomplete recovery in {phase}")
+    observed = {field: report[field] for field in ("issued_at", "read_only")}
+    if phase == "normal":
+        if observed != {"issued_at": 1005, "read_only": 1}:
+            raise RuntimeError("Unexpected uninterrupted issuance")
+    else:
+        for field, value in observed.items():
+            if value != baseline[field]:
+                raise RuntimeError(f"{phase}: {field} differs from uninterrupted issuance")
     print(phase, json.dumps(report, sort_keys=True), flush=True)
-    return report["issued"]
+    return observed
 
 
 def mutate(work, path, target, name, line, replacement):
@@ -90,17 +98,33 @@ def mutate(work, path, target, name, line, replacement):
     if original.count(line) != 1:
         raise RuntimeError(f"Review {name} mutation")
     source.write_text(original.replace(line, replacement), encoding="utf-8")
-    binary = build(mutant, target)
-    folder = work / name
-    folder.mkdir()
-    run(binary, folder, "normal")
-    return binary, folder
+    return build(mutant, target), work / name
+
+
+def changed_issuance(work, path, target, baseline):
+    """Alter only the stored metadata and require the cross-run comparison to notice."""
+    for phase, field, line, replacement in (
+        ("before", "issued_at", "t.issued_at,", "t.issued_at + 1,"),
+        ("after", "read_only", "t.token.clone(),",
+         "{ let mut t = t.token.clone(); t.access = Some(Vec::new()); t },"),
+    ):
+        binary, folder = mutate(work, path, target, field, line, replacement)
+        try:
+            scenario(binary, folder, phase, baseline)
+        except RuntimeError as error:
+            if str(error) != f"{phase}: {field} differs from uninterrupted issuance":
+                raise
+            print(f"Detected changed {field} in the {phase} case")
+        else:
+            raise RuntimeError(f"Missed changed {field}")
 
 
 def missing_index(work, path, target):
     """Omit one alias and require the actual operation to fail."""
     binary, folder = mutate(work, path, target, "missing-index",
                             'add("management", handle)?;', "let _ = handle;")
+    folder.mkdir()
+    run(binary, folder, "normal")
     check = subprocess.run([binary, "inspect"], cwd=folder, text=True, timeout=TIMEOUT,
                            capture_output=True)
     if (check.returncode != 101 or "issued 1 2 1" not in check.stdout.splitlines()
@@ -113,6 +137,8 @@ def deferred_writer(work, path, target):
     """Both writers could read the old revision under deferred transactions."""
     binary, folder = mutate(work, path, target, "deferred",
                             "TransactionBehavior::Immediate", "TransactionBehavior::Deferred")
+    folder.mkdir()
+    run(binary, folder, "normal")
     run(binary, folder, "inspect")
     check = subprocess.run([binary, "race"], cwd=folder, text=True, timeout=TIMEOUT,
                            capture_output=True)
@@ -137,11 +163,11 @@ def main():
         binary = build(path, target)
         baseline = scenario(binary, work / "normal", "normal")
         for stage in ("before", "after"):
-            if scenario(binary, work / stage, stage) != baseline:
-                raise RuntimeError("Issuance differs from the uninterrupted run")
+            scenario(binary, work / stage, stage, baseline)
+        changed_issuance(work, path, target, baseline)
         missing_index(work, path, target)
         deferred_writer(work, path, target)
-    print("Removed five synthetic stores and their temporary projects")
+    print("Removed seven synthetic stores and their temporary projects")
 
 
 if __name__ == "__main__":
