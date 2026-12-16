@@ -108,6 +108,14 @@ export async function secondaryDevice(browser, origin, helpers) {
       const choice = owner.locator('[data-choice="allow-' + name.toLowerCase() + '"]');
       check(await choice.isVisible() && (await choice.innerText()).includes(name), 'visible owner choice');
     }
+    return sent.code;
+  }
+
+  async function reloadOwner(owner) {
+    const session = async () => (await owner.context().cookies()).find(c => c.name === 'gnap_owner')?.value;
+    const before = await session();
+    await owner.reload();
+    check(before && await session() === before, 'owner session survives entry reload');
   }
 
   async function decide(owner, choice) {
@@ -159,23 +167,24 @@ export async function secondaryDevice(browser, origin, helpers) {
   const first = await start(plain);
   const second = await start(withUri);
   check(first.code !== second.code, 'distinct live codes');
-  // Open the displayed addresses in reverse client order to check that
-  // each consent and callback still reaches the client that showed the code.
-  const left = await screen(second.entry);
-  const right = await screen(first.entry);
-  await lookup(left, second.code, true);
-  await lookup(right, first.code, true);
+  // Cross the codes between the two displayed addresses. The submitted
+  // code must select the grant, independently of the page that received it.
+  const left = await screen(first.entry);
+  const right = await screen(second.entry);
+  const fromLeft = await lookup(left, second.code, true);
+  const fromRight = await lookup(right, first.code, true);
+  check(left.url() === known && right.url() === offered
+    && fromLeft === second.code && fromRight === first.code, 'crossed forms submit opposite codes');
   await waiting(first);
   await waiting(second);
   await decide(left, 'allow-sky');
   await state(second.page, 'ready');
-  const ownerSession = async () => (await left.context().cookies()).find(c => c.name === 'gnap_owner')?.value;
-  const before = await ownerSession();
-  await left.reload();
-  check(before && await ownerSession() === before, 'owner session survives entry reload');
+  await reloadOwner(left);
   await lookup(left, second.code, false);
   await waiting(first);
   await decide(right, 'allow-river');
+  await reloadOwner(right);
+  await lookup(right, first.code, false);
   const river = await finish(first, true);
   const sky = await finish(second, true);
   // Check association after both approvals so two successes alone cannot pass.
