@@ -48,9 +48,10 @@ def check_lock(before, after):
     print(f"Preserved {len(after)} third-party package versions, sources and checksums", flush=True)
 
 
-def metadata(path, env):
+def metadata(path, env, *, locked=False):
     return json.loads(subprocess.check_output(
-        [*CARGO, "metadata", "--format-version", "1", "--all-features"], cwd=path, env=env
+        [*CARGO, "metadata", "--format-version", "1", "--all-features",
+         *(["--locked"] if locked else [])], cwd=path, env=env
     ))["packages"]
 
 
@@ -85,7 +86,7 @@ def candidate_packages(path, stage, packages, revision):
 
 def inspect(path, version, revision, stage, env):
     # Re-resolve the existing lock after both requirements change.
-    packages = metadata(path, env)
+    packages = metadata(path, env, locked=version == "0.9.0")
     if stage:
         checksums = candidate_packages(path, stage, packages, revision)
     else:
@@ -131,14 +132,14 @@ def snapshot(folder):
     return {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(folder.iterdir())}
 
 
-def run(work, output, stage=None, revision=None):
+def run(work, output, stage=None, revision=None, seed_lock=None):
     index = check_cli.idx.build()
     versions = dict(RELEASES)
     if stage:
         versions[CANDIDATE] = revision
     path = work / "application"
     project(path, 'gnap = { version = "=0.9.0", features = ["server", "conformance"] }\n'
-            'gnap-types = "=0.9.0"\nserde_json = "1"\n', "checkpoint = []\n")
+            'gnap-types = "=0.9.0"\nserde_json = "1"\n', "checkpoint = []\n", seed_lock=seed_lock)
     shutil.copyfile(ROOT / "compatibility/migration.rs", path / "src/main.rs")
     saved = {}
     for version, revision in versions.items():
@@ -156,6 +157,8 @@ def run(work, output, stage=None, revision=None):
         cli = inspect(path, version, revision, candidate, env)
         if saved:
             check_lock(previous, third_party(path))
+        elif seed_lock is not None and (path / "Cargo.lock").read_bytes() != seed_lock:
+            raise ValueError("The initial 0.9.0 lock changed")
         folder = output / version
         folder.mkdir()
         for name in ("Cargo.toml", "Cargo.lock"):
@@ -174,16 +177,17 @@ def run(work, output, stage=None, revision=None):
         print(actual, json.dumps(saved[version]), sep="", flush=True)
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="new directory outside the checkout")
     parser.add_argument("--toolchain", choices=("1.95.0", "1.98.0"), default="1.95.0")
     parser.add_argument("--stage", type=Path, help="prepared candidate archives and directory source")
     parser.add_argument("--revision", help="40-character Git revision of the staged archives")
+    parser.add_argument("--seed-lock", type=Path, help="published run's 0.9.0 Cargo.lock")
     args = parser.parse_args()
-    if bool(args.stage) != (args.revision is not None) or (
-            args.stage and not re.fullmatch("[0-9a-f]{40}", args.revision)):
-        parser.error("Pass --stage and the full --revision together")
+    candidate = (args.stage is not None, args.revision is not None, args.seed_lock is not None)
+    if any(candidate) and (not all(candidate) or not re.fullmatch("[0-9a-f]{40}", args.revision)):
+        parser.error("Pass --stage, the full --revision and --seed-lock together")
     output = args.output.resolve()
     stage = args.stage.resolve(strict=True) if args.stage else None
     if output.is_relative_to(ROOT) or (stage and (output.is_relative_to(stage) or stage.is_relative_to(ROOT))):
@@ -191,6 +195,13 @@ if __name__ == "__main__":
     # All the standalone consumer helpers share this rustup command.
     CARGO[1] = "+" + args.toolchain
     print(subprocess.check_output([*CARGO, "--version"], text=True).strip(), flush=True)
+    seed = args.seed_lock.read_bytes() if args.seed_lock else None
+    if seed is not None:
+        print("Starting Cargo.lock SHA-256", hashlib.sha256(seed).hexdigest(), flush=True)
     output.mkdir()
     with tempfile.TemporaryDirectory() as work:
-        run(Path(work).resolve(), output, stage, args.revision)
+        run(Path(work).resolve(), output, stage, args.revision, seed)
+
+
+if __name__ == "__main__":
+    main()

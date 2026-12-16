@@ -123,7 +123,7 @@ def dependency(name, published):
     return "path = " + json.dumps(str(ROOT / "crates" / name))
 
 
-def project(path, dependencies, features):
+def project(path, dependencies, features, *, seed_lock=None):
     (path / "src").mkdir(parents=True)
     (path / "Cargo.toml").write_text(
         '[workspace]\n[package]\nname = "downstream"\nversion = "0.0.0"\n'
@@ -131,7 +131,10 @@ def project(path, dependencies, features):
         + dependencies + "\n[features]\n" + features, encoding="utf-8"
     )
     (path / "src/lib.rs").touch()
-    subprocess.run([*CARGO, "generate-lockfile"], cwd=path, check=True)
+    if seed_lock is None:
+        subprocess.run([*CARGO, "generate-lockfile"], cwd=path, check=True)
+    else:
+        (path / "Cargo.lock").write_bytes(seed_lock)
 
 
 def command(path, features):
