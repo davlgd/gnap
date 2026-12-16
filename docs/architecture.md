@@ -116,7 +116,7 @@ After interaction, a signed continuation triggers issuance. The supervisor kills
 
 All three cases must reach `issued` equal to `[1, 2, 1]` for grant ID, revision and token count. A management DELETE uses the stored token under test supervision. A client that missed the acknowledgement cannot retrieve that token by polling. The supervisor also builds a copy without the management index. The grant still loads and DELETE must fail.
 
-Two connections compete for one revision of a second grant. Only one replacement wins. Each case removes both grants and checks for remaining aliases. Proof reservations commit separately and survive grant cleanup. The fixture retains five reservations, or six with the extra poll, until its temporary directory is removed.
+Two connections compete for one revision of a second grant. The first writer pauses after checking its revision. SQLite must report a busy lock to the second writer before it can check the same revision. After the first commit, the second writer must report a conflict. In a separate copy with deferred transactions, the second writer must reach the revision check too early. Each case removes both grants and checks for remaining aliases. Proof reservations commit separately and survive grant cleanup. The fixture retains five reservations, or six with the extra poll, until its temporary directory is removed.
 
 Read `commit_ns` as one successful issuance commit, including the fresh poll in the rollback case. The `reopen_ns` interval covers opening SQLite through the first decoded read. The `retained_bytes` count measures the database file before DELETE. These local samples exclude process startup and network time.
 
