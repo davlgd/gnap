@@ -251,6 +251,10 @@ jobs:
           cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers
           cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers |
             python3 -B tools/check_resource_servers.py
+      - name: Exercise local controls for independent comparisons
+        timeout-minutes: 20
+        run: python3 -B tools/peer_controls.py
+
       - name: Verify the local interoperability matrix
         # Allow all five comparisons to reach their own deadlines and record outcomes.
         timeout-minutes: 55

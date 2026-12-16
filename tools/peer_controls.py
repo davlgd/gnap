@@ -1,0 +1,98 @@
+"""Check project controls on local processes. Never credit them to a separate implementation."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import peer_evidence as peers
+from tools.peer_profiles import PROFILES, fixture
+
+
+# Keep the transcript contract separate from independent observation labels.
+FILES = ("files discovery and registration", "files read 200 active", "files write 403 inactive",
+         "files read 403 missing right", "files read 503 offline")
+RETIRED = "files retired 401 inactive"
+EXPECTED = {
+    "c2": tuple(f"{mode} push {result}" for mode in ("user_code", "user_code_uri")
+                for result in ("identity", "user_denied")),
+    "files": (*FILES, RETIRED),
+    "derived": (*FILES, "files derive 201 metadata 200 active", RETIRED, "metadata retired 401 inactive"),
+    "jose": tuple(f"{method} {alg} {case}" for method in ("jws", "jwsd")
+                  for alg in ("RS256", "ES256", "EdDSA")
+                  for case in ("ordinary", "linked rotation", "replacement alone refused")),
+    "biscuit": ("original notes proof allow live", "original photo proof allow live",
+                "restricted notes proof allow live", "restricted photo proof deny no-live",
+                "retired notes proof allow retired"),
+}
+DEMO = ("cargo", "run", "--quiet", "--locked", "--manifest-path", "apps/delegation-demo/Cargo.toml", "--example")
+COMMANDS = {
+    "c2": (*DEMO, "identity_peer", "--", "client"),
+    "files": (*DEMO, "resource_servers", "--", "compare"),
+    "derived": (*DEMO, "resource_servers", "--", "compare-derived"),
+    "jose": (*DEMO, "jose_peer", "--", "--fixtures"),
+    "biscuit": ("cargo", "run", "--quiet", "--locked", "--manifest-path",
+                "apps/biscuit-files/Cargo.toml", "--example", "policy_peer"),
+}
+NODE = ("node", "tools/interop/jose/peer.mjs", "--verify-fixtures")
+
+
+def transcript(name, output):
+    if output != b"".join(f"PASS {case}\n".encode() for case in EXPECTED[name]):
+        raise peers.EvidenceError(f"incomplete or unexpected {name} control")
+    return output.decode().splitlines()
+
+
+def run():
+    checkout, environment = peers.checkout(), peers.environment()
+    controls = {}
+    if COMMANDS.keys() != EXPECTED.keys():
+        raise peers.EvidenceError("missing control")
+    with tempfile.TemporaryDirectory(prefix="gnap-controls-") as target:
+        env = dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=target,
+                   TMPDIR=target, TEMP=target, TMP=target)
+        for name, command in COMMANDS.items():
+            print(f"Checking {name}", file=sys.stderr, flush=True)
+            result = peers.run_comparison(command, env=env)
+            result.check_returncode()
+            commands = [command]
+            if name == "jose":
+                # Only this Node process receives the ephemeral fixtures.
+                result = subprocess.run(NODE, cwd=peers.ROOT, env=env, input=result.stdout,
+                                        stdout=subprocess.PIPE, timeout=peers.COMPARISON_TIMEOUT_SECONDS, check=True)
+                commands.append(NODE)
+            controls[name] = {"commands": commands, "observed": transcript(name, result.stdout)}
+    if peers.checkout() != checkout or peers.environment() != environment:
+        raise peers.EvidenceError("checkout or environment changed during comparison")
+    return {"schema": "gnap-project-controls/1", "revision": checkout, "environment": environment,
+            "owner": "davlgd/gnap", "controls": controls,
+            "unverified": {name: hashlib.sha256(fixture(name)).hexdigest() for name in PROFILES}}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--fixture", choices=PROFILES)
+    mode.add_argument("--expected", choices=PROFILES)
+    args = parser.parse_args()
+    if args.fixture:
+        sys.stdout.buffer.write(fixture(args.fixture))
+    elif args.expected:
+        print(json.dumps(PROFILES[args.expected].expected, indent=2))
+    else:
+        print(json.dumps(run(), indent=2))
+
+
+if __name__ == "__main__":
+    peers.install_exit_handlers()
+    try:
+        main()
+    except peers.EvidenceError as error:
+        sys.exit(str(error))
+    except (OSError, subprocess.SubprocessError):
+        sys.exit("Local comparison failed or unavailable")
