@@ -78,9 +78,9 @@ The index can miss the loss of an auto trait such as `Send` or `Sync` because ru
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
-On macOS arm64, we matched 72 archive checksums to Cargo's crates.io resolutions and their source revisions to six release tags. The workspace and post-publication checks compare features and compiler floors with the inventory.
+On macOS arm64, we matched 72 archive checksums for 0.3.0 through 0.8.0 to Cargo's crates.io resolutions and their source revisions to six release tags. On the same platform, the [publication check](../tools/check_published.py) matched twelve more archives to [0.9.0](https://github.com/davlgd/gnap/commit/e8ba9dbd6c6047428472801e0159ecf5ddcd9e84). The workspace and post-publication checks compare features and compiler floors with the inventory.
 
-Both checks inspect the SDK versions and sources Cargo resolves with all features defined by each temporary consumer enabled. The workspace check uses paths to the local crates. The published check pins direct and transitive SDK packages in each temporary lockfile, including for the installation examples. The mixed upgrade case keeps two SDK versions. Each `--locked` import check uses that consumer’s lockfile. Third-party dependencies resolve afresh and can change the result on the same SDK commit.
+Both checks inspect the SDK versions and sources Cargo resolves with all features defined by each temporary consumer enabled. Before each pin, the runner compares the names, versions and sources of every locked SDK package with Cargo's graph. A difference stops the check. The workspace check uses paths to the local crates. The published check pins direct and transitive SDK packages in each temporary lockfile, including for the installation examples. The mixed upgrade case keeps two SDK versions. Each `--locked` import check uses that consumer’s lockfile. Third-party dependencies resolve afresh and can change the result on the same SDK commit.
 
 ```bash
 python3 -B tools/check_consumers.py --published 0.3.0
@@ -220,4 +220,4 @@ python3 -B tools/check_contracts.py --published 0.9.0
 python3 -B tools/check_upgrade.py
 ```
 
-The [publication check](../tools/check_published.py) compares the twelve archives with Cargo’s crates.io checksums and checks their recorded source revision and path. It reads each versioned docs.rs page and compiles both installation examples in separate projects. Use Cargo’s standard crates.io cache without source replacements. This comparison checks the published metadata and files. It cannot authenticate the author or reproduce a build.
+The [publication check](../tools/check_published.py) compares the twelve archives with Cargo’s crates.io checksums and checks their recorded source revision and path. It reads each versioned docs.rs page and compiles both installation examples in separate projects. Use Cargo 1.95.0’s standard crates.io cache without source replacements. The runner checks the exact sparse or Git index directory name for that Cargo version. This comparison checks the published metadata and files. It cannot authenticate the author or reproduce a build.
