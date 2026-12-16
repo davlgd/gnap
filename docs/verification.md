@@ -292,14 +292,23 @@ Run the SDK and application suites above and below. Distinguish the address clas
 | Path | Recipient and configured limits | Related checks |
 | --- | --- | --- |
 | SDK client and RS | Operator transport, pinned issuer and exact endpoint | [Discovery](../crates/gnap-client/tests/discovery.rs) and [authorization](../crates/gnap-rs/tests/authorize.rs) |
-| Lab grant and callback | Configured AS and one browser session, ten seconds to response headers and per body read (configured only) | [Session trace](../apps/delegation-demo/src/trace_session_tests.rs) |
+| Lab client | Configured AS and resource servers in one browser session, ten seconds for headers and each chunk, twelve seconds total | [Session trace](../apps/delegation-demo/src/trace_session_tests.rs) and [AS and RS budgets](../apps/delegation-demo/src/main.rs) |
 | Push | Registered destination, one attempt, four seconds, 1,024 response bytes | [HTTP](../apps/delegation-demo/src/push_finish/transport.rs) and [TLS](../apps/delegation-demo/src/push_finish/https/tests.rs) |
-| Introspection | Configured AS, two seconds to response headers and per body read (read limit configured only), 8,192 response bytes | [Local HTTP](../apps/delegation-demo/src/introspection_tests.rs) |
-| Biscuit | Fixed role origins, two seconds to response headers and per body read, 32 KiB bodies | [HTTP checks](../apps/biscuit-files/tests/http_guards.rs) |
+| Introspection | Configured AS, two seconds for headers and each chunk, four seconds total, 8,192 response bytes | [Local HTTP](../apps/delegation-demo/src/introspection_tests.rs) and [response budget](../apps/delegation-demo/src/introspection.rs) |
+| Biscuit | Fixed role origins, two seconds for headers and each chunk, four seconds total, 32 KiB bodies | [HTTP checks](../apps/biscuit-files/tests/http_guards.rs) and [response budget](../apps/biscuit-files/src/http.rs) |
 | CLI | Exact admitted calls, up to 608 scenario calls plus two cleanup calls | [Transport tests](../crates/gnap-conformance/src/net.rs) |
 | Workbench | Operator targets, one shared start per minute, four lifecycle runs | [Probes](../apps/conformance-web/src/probe.rs) and [lifecycle](../apps/conformance-web/src/lifecycle/tests.rs) |
 
-For the three blocking clients above, a response can keep a worker busy across multiple reads. Enforce an overall deadline in the deployment. The lab trace checks time in transit without reaching its ten-second timeout. The introspection test delays only the response headers. It leaves the timeout during body reads untested. The Biscuit loopback check delays headers, pauses a body read and accepts a longer stream with shorter pauses.
+The [shared response reader](../apps/response.rs) starts a monotonic timer immediately before sending one request. It covers connection setup, response headers and the full body. Progress restarts only the shorter chunk timer. At the deadline the synchronous worker drops the exchange and reports a transport error. A remote action might already have completed.
+
+The budget excludes admission, client construction, protocol waits and subsequent requests. A system DNS lookup can finish in the background. The reader runs on a dedicated worker or blocking task, outside async request handlers. Each call uses a private runtime with connection pooling disabled.
+
+Run the four loopback tests for the lab grant endpoint, resource reads, introspection and Biscuit. Each test checks a timely reply, a stalled read and a stream with regular progress. The peer observes cancellation and the same worker serves a fourth call.
+
+```bash
+cargo test --locked --manifest-path apps/delegation-demo/Cargo.toml response_budget_releases_worker
+cargo test --locked --manifest-path apps/biscuit-files/Cargo.toml response_budget_releases_worker
+```
 
 The lab checks a callback against an exact origin and session. The push fixture counts one attempt on a slow reply and distinguishes an untrusted certificate from a refused destination. The introspection and Biscuit adapters return the redirect status without following it. The Biscuit test counts requests and reads replies just below, at and above 32 KiB.
 

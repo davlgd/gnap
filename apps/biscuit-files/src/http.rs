@@ -9,7 +9,6 @@ use axum::{
 };
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport};
 use std::{
-    io::Read,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     sync::Arc,
     time::Duration,
@@ -229,18 +228,24 @@ pub async fn dispatch(
     }
 }
 
+#[path = "../../response.rs"]
+mod response;
+const RESPONSE_WAIT: Duration = Duration::from_secs(2);
+const RESPONSE_BUDGET: Duration = Duration::from_secs(4);
+
 pub struct Network {
-    client: reqwest::blocking::Client,
+    client: reqwest::Client,
     origin: Origin,
 }
 impl Network {
     pub fn new(origin: Origin) -> Result<Self, String> {
         Ok(Self {
             origin,
-            client: reqwest::blocking::Client::builder()
+            client: reqwest::Client::builder()
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(2))
+                .pool_max_idle_per_host(0)
+                .retry(reqwest::retry::never())
                 .build()
                 .map_err(|_| "HTTP configuration failed")?,
         })
@@ -267,25 +272,28 @@ impl HttpTransport for Network {
         if let Some(body) = r.body {
             b = b.body(body);
         }
-        let response = b.send().map_err(|_| "upstream unavailable")?;
-        let status = response.status().as_u16();
-        let headers = response
-            .headers()
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or_default().into()))
-            .collect();
-        let mut body = Vec::new();
-        response
-            .take((crate::MAX_BODY + 1) as u64)
-            .read_to_end(&mut body)
-            .map_err(|_| "upstream body unavailable")?;
-        if body.len() > crate::MAX_BODY {
-            return Err("upstream response too large".into());
-        }
-        Ok(HttpResponse {
-            status,
-            headers,
-            body,
-        })
+        response::receive(b, RESPONSE_WAIT, RESPONSE_BUDGET, crate::MAX_BODY)
+            .map_err(|err| match err {
+                response::Failure::Runtime => "local HTTP runtime unavailable",
+                response::Failure::Headers => "upstream unavailable",
+                response::Failure::Body => "upstream body unavailable",
+                response::Failure::Size => "upstream response too large",
+                response::Failure::Deadline => "upstream response deadline elapsed",
+            })
+            .map_err(String::from)
     }
+}
+
+#[test]
+fn file_response_budget_releases_worker() {
+    response::fixture::exercise(
+        |origin| {
+            let network = Network::new(Origin::parse(&origin).unwrap()).unwrap();
+            move || network.send(HttpRequest::new("GET", format!("{origin}/file")))
+        },
+        RESPONSE_WAIT,
+        RESPONSE_BUDGET,
+        "upstream body unavailable",
+        "upstream response deadline elapsed",
+    );
 }

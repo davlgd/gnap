@@ -132,7 +132,7 @@ async fn run(scenario: &str, expected: &str) {
     };
     let serving = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     std::thread::spawn(move || {
-        let http = reqwest::blocking::Client::builder().tls_certs_only([cert]);
+        let http = reqwest::Client::builder().tls_certs_only([cert]);
         run_worker(worker, receiver, http, now);
     });
     driver.stdin.take().unwrap().write_all(b"ready\n").unwrap();

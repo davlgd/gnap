@@ -25,7 +25,6 @@ use gnap_types::{
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    io::Read,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     num::NonZeroU64,
     sync::{Arc, Mutex, mpsc},
@@ -631,11 +630,30 @@ impl KeyResolver for KnownKeys {
     }
 }
 
+#[path = "../../response.rs"]
+mod response;
+const MAX_LAB_RESPONSE: usize = 65_536;
+const RESPONSE_WAIT: Duration = Duration::from_secs(10);
+const RESPONSE_BUDGET: Duration = Duration::from_secs(12);
+
 /// Redirects are deliberately disabled: a signed request must not be forwarded.
 struct Network {
-    client: reqwest::blocking::Client,
+    client: reqwest::Client,
     origin: String,
 }
+impl Network {
+    fn new(origin: String, http: reqwest::ClientBuilder) -> Self {
+        let client = http
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .pool_max_idle_per_host(0)
+            .retry(reqwest::retry::never())
+            .build()
+            .expect("HTTP client");
+        Self { client, origin }
+    }
+}
+
 impl HttpTransport for Network {
     type Error = String;
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, String> {
@@ -666,26 +684,15 @@ impl HttpTransport for Network {
         if let Some(body) = request.body {
             builder = builder.body(body);
         }
-        let response = builder.send().map_err(|e| e.to_string())?;
-        let status = response.status().as_u16();
-        let headers = response
-            .headers()
-            .iter()
-            .map(|(n, v)| (n.to_string(), v.to_str().unwrap_or_default().to_owned()))
-            .collect();
-        let mut body = Vec::new();
-        response
-            .take(65_537)
-            .read_to_end(&mut body)
-            .map_err(|e| e.to_string())?;
-        if body.len() > 65_536 {
-            return Err("AS response exceeds 64 KiB".into());
-        }
-        Ok(HttpResponse {
-            status,
-            headers,
-            body,
-        })
+        response::receive(builder, RESPONSE_WAIT, RESPONSE_BUDGET, MAX_LAB_RESPONSE)
+            .map_err(|err| match err {
+                response::Failure::Runtime => "local HTTP runtime unavailable",
+                response::Failure::Headers => "upstream unavailable",
+                response::Failure::Body => "upstream response unavailable",
+                response::Failure::Size => "upstream response exceeds 64 KiB",
+                response::Failure::Deadline => "upstream response deadline elapsed",
+            })
+            .map_err(String::from)
     }
 }
 
@@ -1052,13 +1059,13 @@ struct Worker {
 }
 
 fn client_worker(worker: Worker, receiver: mpsc::Receiver<WorkerCommand>) {
-    run_worker(worker, receiver, reqwest::blocking::Client::builder(), now);
+    run_worker(worker, receiver, reqwest::Client::builder(), now);
 }
 
 fn run_worker(
     worker: Worker,
     receiver: mpsc::Receiver<WorkerCommand>,
-    http: reqwest::blocking::ClientBuilder,
+    http: reqwest::ClientBuilder,
     interaction_time: impl Fn() -> u64,
 ) {
     let Worker {
@@ -1072,15 +1079,7 @@ fn run_worker(
         #[cfg(test)]
         generated,
     } = worker;
-    let transport = Network {
-        client: http
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("HTTP client"),
-        origin: origin.clone(),
-    };
+    let transport = Network::new(origin.clone(), http);
     let lab = storage.lab.clone();
     let mut sessions: HashMap<String, BrowserSession<'_>> = HashMap::new();
     loop {
@@ -3434,3 +3433,27 @@ mod trace_session_tests;
 mod volatile;
 #[cfg(test)]
 type ContractStore = IndexedStorage;
+
+#[test]
+fn lab_response_budget_releases_worker() {
+    check_response_budget("/gnap");
+}
+
+#[test]
+fn resource_response_budget_releases_worker() {
+    check_response_budget("/resource/folder");
+}
+
+#[cfg(test)]
+fn check_response_budget(path: &'static str) {
+    response::fixture::exercise(
+        |origin| {
+            let network = Network::new(origin.clone(), reqwest::Client::builder());
+            move || network.send(HttpRequest::new("GET", format!("{origin}{path}")))
+        },
+        RESPONSE_WAIT,
+        RESPONSE_BUDGET,
+        "upstream response unavailable",
+        "upstream response deadline elapsed",
+    );
+}

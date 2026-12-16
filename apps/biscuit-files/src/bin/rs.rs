@@ -12,14 +12,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         format!("{}/gnap", c.as_origin.value),
         c.roots()?,
     );
-    // reqwest's blocking client is created and dropped outside Tokio's runtime.
-    let check = std::thread::spawn(move || {
-        LiveCheck::new(
-            c.as_origin.clone(),
-            c.signer("rs").map_err(|_| "RS key unavailable")?,
-        )
-    })
-    .join()
-    .map_err(|_| "resource-check transport initialization failed")??;
+    // Only send needs a blocking worker, as it drives a private Tokio runtime.
+    let check = LiveCheck::new(
+        c.as_origin.clone(),
+        c.signer("rs").map_err(|_| "RS key unavailable")?,
+    )?;
+    drop(c);
     config::serve(resource::router(App::new(resources, check)), origin).await
 }

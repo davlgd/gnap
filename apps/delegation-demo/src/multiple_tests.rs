@@ -142,15 +142,7 @@ async fn two_token_grant_over_http_keeps_labels_rights_and_lifecycles_apart() {
 }
 
 fn two_token_scenario(app: App, origin: String) {
-    let network = Network {
-        origin: origin.clone(),
-        client: reqwest::blocking::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(10))
-            .build()
-            .unwrap(),
-    };
+    let network = Network::new(origin.clone(), reqwest::Client::builder());
     // The browser client's transport does not reach RS2 by design; a check
     // against the metadata RS goes through the RS-side HTTP adapter instead.
     let http = introspection::Http {
