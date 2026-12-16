@@ -103,14 +103,19 @@ def classify(row, expected):
     return status
 
 
-def decode(raw):
-    return json.loads(raw, object_pairs_hook=peers.unique_fields)
+def decode(raw, label):
+    try:
+        return json.loads(raw, object_pairs_hook=peers.unique_fields)
+    except peers.EvidenceError as error:
+        raise peers.EvidenceError(f"duplicate field in {label}") from error
+    except (ValueError, RecursionError) as error:
+        raise peers.EvidenceError(f"Invalid JSON or encoding in {label}") from error
 
 
 def verify(plan_bytes, pin, fixture, report, matrix, checkout, env):
     complete = local.verify(matrix, checkout, env)
     require(hashlib.sha256(plan_bytes).hexdigest() == pin, "plan differs from reviewed digest")
-    plan = decode(plan_bytes)
+    plan = decode(plan_bytes, "plan")
     check_plan(plan, fixture, checkout)
     fields(report, ("schema", "plan_sha256", "run", "outcomes"), "comparison")
     require(report["schema"] == "gnap-peer-comparison/1" and report["plan_sha256"] == pin,
@@ -132,8 +137,8 @@ def main():
     parser.add_argument("--matrix", type=Path, required=True)
     args = parser.parse_args()
     checkout, env = peers.checkout(), peers.environment()
-    report = decode(sys.stdin.buffer.read())
-    matrix = decode(args.matrix.read_bytes())
+    report = decode(sys.stdin.buffer.read(), "comparison")
+    matrix = decode(args.matrix.read_bytes(), "matrix")
     complete, counts = verify(args.plan.read_bytes(), args.sha256, args.fixture.read_bytes(),
                               report, matrix, checkout, env)
     require(peers.checkout() == checkout and peers.environment() == env,

@@ -321,13 +321,13 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertIn(reason, diagnostic)
 
-    def cli(self, document, *, pin=None, initial_revision=REVISION,
+    def cli(self, document, *, pin=None, matrix=None, initial_revision=REVISION,
             final_revision=REVISION, final_environment=ENV):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "plan").write_bytes(self.raw)
             (root / "fixture").write_bytes(FIXTURE)
-            (root / "matrix").write_bytes(json.dumps(self.matrix).encode())
+            (root / "matrix").write_bytes(json.dumps(self.matrix).encode() if matrix is None else matrix)
             argv = ["independent_peers.py", "--plan", str(root / "plan"), "--sha256",
                     self.pin if pin is None else pin, "--fixture", str(root / "fixture"),
                     "--matrix", str(root / "matrix")]
@@ -362,7 +362,18 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("observed=2", summary)
         self.assertEqual(self.cli(document.encode("latin-1")),
-                         (2, "Invalid JSON or encoding in comparison inputs\n"))
+                         (2, "Invalid JSON or encoding in comparison\n"))
+
+    def test_cli_names_the_invalid_json_input(self):
+        report = json.dumps(self.report)
+        for raw, reason in ((b'{"nested":{"key":1,"key":2}}', "duplicate field"),
+                            (b'{', "Invalid JSON or encoding")):
+            with self.subTest(reason=reason):
+                self.assertEqual(self.cli(raw), (2, f"{reason} in comparison\n"))
+                self.assertEqual(self.cli(report, matrix=raw), (2, f"{reason} in matrix\n"))
+                with patch.object(self, "raw", raw):
+                    self.assertEqual(self.cli(report, pin=hashlib.sha256(raw).hexdigest()),
+                                     (2, f"{reason} in plan\n"))
 
     def test_cli_rejects_reversed_direction(self):
         self.report["run"]["direction"].reverse()
@@ -397,7 +408,7 @@ class ComparisonTests(unittest.TestCase):
         self.assertNotIn("example-adapter", summary)
         self.assertNotIn("identity", summary)
         self.assertIn("cannot authenticate", summary)
-        self.assertEqual(self.cli('{"run": {}, "run": {}}'), (2, "duplicate report field\n"))
+        self.assertEqual(self.cli('{"run": {}, "run": {}}'), (2, "duplicate field in comparison\n"))
         row = self.report["outcomes"].pop("deny")
         code, summary = self.cli(json.dumps(self.report))
         self.assertEqual(code, 1)
