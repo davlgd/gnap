@@ -288,7 +288,7 @@ Run the SDK and application suites above and below. Distinguish the address clas
 | Path | Recipient and configured limits | Related checks |
 | --- | --- | --- |
 | SDK client and RS | Operator transport, pinned issuer and exact endpoint | [Discovery](../crates/gnap-client/tests/discovery.rs) and [authorization](../crates/gnap-rs/tests/authorize.rs) |
-| Lab grant and callback | Configured AS and one browser session, ten seconds for headers and each chunk, twelve seconds total | [Session trace](../apps/delegation-demo/src/trace_session_tests.rs) |
+| Lab client | Configured AS and resource servers in one browser session, ten seconds for headers and each chunk, twelve seconds total | [Session trace](../apps/delegation-demo/src/trace_session_tests.rs) |
 | Push | Registered destination, one attempt, four seconds, 1,024 response bytes | [HTTP](../apps/delegation-demo/src/push_finish/transport.rs) and [TLS](../apps/delegation-demo/src/push_finish/https/tests.rs) |
 | Introspection | Configured AS, two seconds for headers and each chunk, four seconds total, 8,192 response bytes | [Local HTTP](../apps/delegation-demo/src/introspection_tests.rs) |
 | Biscuit | Fixed role origins, two seconds for headers and each chunk, four seconds total, 32 KiB bodies | [HTTP checks](../apps/biscuit-files/tests/http_guards.rs) |
@@ -299,7 +299,7 @@ The [shared response reader](../apps/response.rs) starts a monotonic timer immed
 
 The budget excludes admission, client construction, protocol waits and subsequent requests. A system DNS lookup can finish in the background. The reader runs on a dedicated worker or blocking task, outside async request handlers. Each call uses a private runtime with connection pooling disabled.
 
-Run the three loopback tests to see a timely reply, a stalled read and a stream with regular progress. The peer observes cancellation and the same worker serves a fourth call.
+Run the four loopback tests for the lab grant endpoint, resource reads, introspection and Biscuit. Each test checks a timely reply, a stalled read and a stream with regular progress. The peer observes cancellation and the same worker serves a fourth call.
 
 ```bash
 cargo test --locked --manifest-path apps/delegation-demo/Cargo.toml response_budget_releases_worker
