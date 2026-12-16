@@ -335,7 +335,15 @@ Run the [peer comparison commands](#record-a-peer-comparison) with `files-node-r
 
 CI checks [the transcript](../tools/check_resource_servers.py) for readiness and scenario outcomes. Rust assertions check each exchange. The checker prints each recognized line immediately and rejects missing, changed or extra lines. With `pipefail`, a failure in either program fails the command.
 
-Run the [matrix](interop.md) for all five comparisons. Use `jose` or `biscuit` for individual reports.
+Run the [project controls](peer-controls.md) and the [matrix](interop.md) on the same committed checkout. Keep their reports separate. The controls exercise the local adapters. The matrix covers five comparisons. Use `jose` or `biscuit` for individual reports.
+
+```bash
+controls=$(mktemp)
+matrix=$(mktemp)
+python3 -B tools/peer_controls.py > "$controls"
+python3 -B tools/peer_matrix.py > "$matrix"
+python3 -B tools/peer_matrix.py --verify < "$matrix"
+```
 
 Run the [JOSE comparison](jose-interop.md) with the Node.js version in [mise.toml](../mise.toml). Check the exit status and all twelve results for the two directions.
 

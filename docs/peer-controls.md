@@ -16,8 +16,8 @@ Choose one row for each [independent comparison](interop.md#check-an-independent
 | Profile | Sender and implementation | Receiver | Cases |
 | --- | --- | --- | ---: |
 | `gnap-c2/1` | `client` using `gnap-client` | `as` | 4 |
-| `gnap-files/1` | `files` using `gnap-rs` | `as` | 6 |
-| `gnap-files-derived/1` | `files` using `gnap-rs` | `as` | 8 |
+| `gnap-files/1` | `files` using `gnap-rs` | `as` | 7 |
+| `gnap-files-derived/1` | `files` using `gnap-rs` | `as` | 9 |
 | `gnap-jose/1` | `rust-signer` using `gnap-crypto` | `verifier` | 18 |
 | `gnap-biscuit-policy/1` | `client` using `gnap-client` | `files` | 4 |
 | `gnap-biscuit/1` | `client` using `gnap-client` | `files` | 7 |
@@ -74,7 +74,9 @@ Append an absolute executable path to either command to replace only the AS work
 
 Implement the [worker contract](../apps/delegation-demo/examples/resource_servers/process.rs) in the adapter. Announce an `As` endpoint on a fresh IPv4 loopback port with a certificate and public JWK. Read the provisioned network and acknowledge each clock and behavior setting. Expose the local [control routes](../apps/delegation-demo/examples/resource_servers/authority.rs) alongside the agreed protocol operations. Keep test counters independent of the expected results.
 
-The common profile uses [discovery](../apps/delegation-demo/examples/resource_servers/discovery.rs), Ed25519 HTTP signatures, registration and opaque read access. Files checks the registered right and active read. A write with the read grant yields 403 with inactive introspection. Then the fixture supplies an active answer without the required right. Files must refuse that read with 403. An injected upstream outage yields 503. Recovery must allow a fresh read before revocation. A final read yields 401 with inactive introspection.
+The common profile uses [discovery](../apps/delegation-demo/examples/resource_servers/discovery.rs), Ed25519 HTTP signatures, registration and opaque read access. Files checks the registered right and active read. A write with the read grant yields 403 with inactive introspection. Then the fixture supplies an active answer without the required right. Files must refuse that read with 403. An injected upstream outage yields 503.
+
+Before revocation, record a fresh read as `recover` in both profiles. Require HTTP 200 and active introspection after the outage. The initial read cannot supply this observation. A final read after revocation yields 401 with inactive introspection.
 
 The derived profile also requires Files to obtain a child and use it at Metadata. Check the downstream read before and after the parent grant retires. Keep derivation unsupported if the AS implements only the common profile. Record a real connection failure as unavailable, separately from a differing decision or the controlled outage.
 
