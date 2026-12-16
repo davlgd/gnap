@@ -77,16 +77,20 @@ def inventory(root):
 
 
 def table(path, columns):
+    yield from table_rows(path.name, columns, path.read_text(encoding="utf-8"))
+
+
+def table_rows(name, columns, text):
     # Rust literals contain unescaped quotes. Each cell occupies one physical line.
-    header, *rows = path.read_text(encoding="utf-8").splitlines() or [""]
+    header, *rows = text.splitlines() or [""]
     keys = columns.split()
-    require(header.split("\t") == keys and rows, f"Missing records or wrong header in {path.name}")
+    require(header.split("\t") == keys and rows, f"Missing records or wrong header in {name}")
     for number, line in enumerate(rows, 2):
         fields = line.split("\t")
-        require(len(fields) == len(keys), f"Wrong column count in {path.name} line {number}")
+        require(len(fields) == len(keys), f"Wrong column count in {name} line {number}")
         record = dict(zip(keys, fields))
         require(all(value.strip() for value in record.values()),
-                f"Missing value in {path.name} line {number}")
+                f"Missing value in {name} line {number}")
         yield record
 
 

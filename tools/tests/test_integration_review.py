@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import integration_review as review
@@ -106,11 +107,40 @@ class IntegrationCommand(GitTestCase):
             cwd=self.root, capture_output=True, text=True, timeout=60,
         )
 
-    def test_committed_template_and_empty_assessment(self):
-        # Keep the ledger history even on a detached CI checkout. All writes,
-        # including the deliberate change to the table, stay in the private copy.
+    def setUp(self):
+        super().setUp()
+        # Fetch the full ledger history even on a detached CI checkout.
         self.git("fetch", "--quiet", "--no-tags", str(review.idx.ROOT), "HEAD")
         self.git("checkout", "--quiet", "--detach", "FETCH_HEAD")
+        self.table = self.root / review.DIRECTORY / "contracts.tsv"
+        self.original = self.table.read_bytes()
+        # Change only a precondition, keeping the table structurally valid.
+        lines = self.original.decode("utf-8").splitlines()
+        fields = lines[1].split("\t")
+        fields[lines[0].split("\t").index("preconditions")] += " (edited)"
+        lines[1] = "\t".join(fields)
+        self.edited = ("\n".join(lines) + "\n").encode()
+
+    def test_checked_bytes_supply_both_the_digest_and_the_contract(self):
+        qualified = review.qualify.report(self.root, None)
+        first = next(review.idx.table(self.table, review.FIELDS))
+        expected = review.idx.fingerprint([qualified["index_sha256"], hashlib.sha256(self.original).hexdigest()])
+        checked_files = review.qualify.peers.checked_files
+
+        def switch_table(*args, **kwargs):
+            # Only the Git verifier observes the committed bytes.
+            self.table.write_bytes(self.original)
+            yield from checked_files(*args, **kwargs)
+            self.table.write_bytes(self.edited)
+
+        self.table.write_bytes(self.edited)
+        with patch.object(review.qualify.peers, "checked_files", switch_table):
+            rows, digest = review.committed_contracts(self.root, qualified)
+        self.assertEqual(self.table.read_bytes(), self.edited)
+        self.assertEqual(digest, expected)
+        self.assertEqual(rows[review.identity(first)]["preconditions"], first["preconditions"])
+
+    def test_committed_template_and_empty_assessment(self):
         config = self.root / "configuration"
         config.write_bytes(b"  \n")
         empty = self.invoke("template")
@@ -121,9 +151,8 @@ class IntegrationCommand(GitTestCase):
         config.write_bytes(b"Synthetic deployment A\n")
         template = self.invoke("template")
         self.assertEqual(template.returncode, 0, template.stderr)
-        table = self.root / review.DIRECTORY / "contracts.tsv"
         index = review.idx.fingerprint(review.idx.checked(self.root))
-        digest = review.idx.fingerprint([index, hashlib.sha256(table.read_bytes()).hexdigest()])
+        digest = review.idx.fingerprint([index, hashlib.sha256(self.original).hexdigest()])
         data = json.loads(template.stdout)
         self.assertEqual(data, {"schema": "gnap-integrator/1", "revision": self.git("rev-parse", "HEAD"),
                                 "configuration_sha256": hashlib.sha256(config.read_bytes()).hexdigest(),
@@ -149,13 +178,7 @@ class IntegrationCommand(GitTestCase):
         self.assertEqual(stale.stderr.strip(), "Wrong integration review or revision")
         self.assertEqual(stale.stdout, "")
 
-        # Change only a precondition, keeping the table structurally valid.
-        original = table.read_bytes()
-        lines = original.decode("utf-8").splitlines()
-        fields = lines[1].split("\t")
-        fields[lines[0].split("\t").index("preconditions")] += " (edited)"
-        lines[1] = "\t".join(fields)
-        table.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.table.write_bytes(self.edited)
         changed = self.invoke("template")
         self.assertNotEqual(changed.returncode, 0)
         self.assertIn("contracts.tsv': integration input differs from revision", changed.stderr)
@@ -163,7 +186,7 @@ class IntegrationCommand(GitTestCase):
 
         # Keep the exact table and tool on disk. A matching table digest alone
         # must not authorize an untracked copy of the reviewer.
-        table.write_bytes(original)
+        self.table.write_bytes(self.original)
         self.git("update-index", "--force-remove", "tools/integration_review.py")
         self.git("commit", "-qm", "omit the integration review tool")
         missing = self.invoke("template")

@@ -48,6 +48,19 @@ def contracts(qualified, records):
     return result
 
 
+def committed_contracts(root, qualified):
+    paths = [DIRECTORY + "/contracts.tsv", "tools/integration_review.py"]
+    revision = qualified["revision"]
+    tree = subprocess.check_output(["git", "--no-replace-objects", "ls-tree", "-r", "-z", revision, "--", *paths],
+                                   cwd=root)
+    committed = {name: data for name, data, _ in qualify.peers.checked_files(root, tree, label="integration input")}
+    require(committed.keys() == set(paths), "Uncommitted integration input")
+    # Parse and fingerprint exactly the bytes checked against the Git blob.
+    data = committed[paths[0]]
+    records = idx.table_rows("contracts.tsv", FIELDS, data.decode("utf-8"))
+    return contracts(qualified, records), idx.fingerprint([qualified["index_sha256"], ledger.digest(data)])
+
+
 def examples():
     # Build these adapters in a separate project. The Cargo harness must
     # actually run each named test, including the control in its body.
@@ -120,15 +133,7 @@ def main():
     configuration = ledger.digest(snapshot)
     qualified = qualify.report(root, args.sdk)
     revision = qualified["revision"]
-    digest = ledger.digest(table.read_bytes())
-    rows = contracts(qualified, idx.table(table, FIELDS))
-    paths = [DIRECTORY + "/contracts.tsv", "tools/integration_review.py"]
-    tree = subprocess.check_output(["git", "--no-replace-objects", "ls-tree", "-r", "-z", revision, "--", *paths],
-                                   cwd=root)
-    committed = {name: data for name, data, _ in qualify.peers.checked_files(root, tree, label="integration input")}
-    require(committed.keys() == set(paths) and ledger.digest(committed[paths[0]]) == digest,
-            "Uncommitted integration input")
-    review = idx.fingerprint([qualified["index_sha256"], digest])
+    rows, review = committed_contracts(root, qualified)
     if args.command == "template":
         print(ledger.canonical({"schema": "gnap-integrator/1", "revision": revision, "review_sha256": review,
                                 "configuration_sha256": configuration, "records": {}}), end="")
