@@ -3,6 +3,7 @@
 from collections import Counter
 import copy
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -91,11 +92,26 @@ class ScopeReview(unittest.TestCase):
                        "https://user@demo.example", "https://demo.example:bad", "https://[fe80::1%25eth0]"):
             with self.subTest(origin=origin), self.assertRaisesRegex(Error, "Invalid lab origin"):
                 scope.discovery(self.exclusions, pair(origin))
+        with self.assertRaisesRegex(Error, "development requires loopback HTTP"):
+            scope.discovery(self.exclusions, self.pair, development=True)
+        for host in ("demo.example", "127.0.0.2", "[::2]"):
+            with self.subTest(host=host), self.assertRaisesRegex(Error, "Invalid lab origin"):
+                scope.discovery(self.exclusions, pair("http://" + host), development=True)
         for host in ("127.0.0.1", "localhost", "[::1]"):
             local = pair("http://" + host + ":8080")
             with self.assertRaisesRegex(Error, "development only"):
                 scope.discovery(self.exclusions, local)
             scope.discovery(self.exclusions, local, development=True)
+
+    def test_every_exclusion_has_a_reviewed_view(self):
+        rows = list(scope.table("excluded"))
+        self.assertEqual(len(rows), 51)
+        for i, row in enumerate(rows):
+            key = scope.integration.identity(row)
+            changed = rows.copy()
+            changed[i] = dict(row, discovery="starts" if row["discovery"] == "neither" else "neither")
+            with self.subTest(key=key), self.assertRaisesRegex(Error, "Missing discovery review for " + re.escape(key)):
+                scope.reconcile("excluded", self.exclusions, changed)
 
     def test_exact_divergence_requires_reason_and_matching_scope(self):
         rows = {k: v for k, v in self.rows.items() if v["applicability"] == "divergence"}

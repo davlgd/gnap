@@ -50,6 +50,60 @@ LISTS = {
 }
 
 
+# Pin the adjacent discovery capability by occurrence and role, including
+# roles without a discovery switch. LISTS also identifies the AS field to
+# inspect in captured responses for the five metadata decisions.
+EXCLUSION_VIEWS = {
+    **{key: view for key, (view, _) in LISTS.items()},
+    "rfc9635:section-2.3.1-1:bcp14-1@AS": "neither",
+    "rfc9635:section-3-2.10.1:bcp14-1@AS": "neither",
+    "rfc9635:section-3.5-3:bcp14-1@AS": "neither",
+    "rfc9635:section-3.5-3:bcp14-2@client": "neither",
+    "rfc9635:section-3.5-4:bcp14-2@AS": "neither",
+    "rfc9635:section-3.5-4:bcp14-3@AS": "neither",
+    "rfc9635:section-3.5-4:bcp14-4@AS": "neither",
+    "rfc9635:section-3.5-5.2.1:bcp14-1@AS": "neither",
+    "rfc9635:section-3.3-2.12.1:bcp14-3@AS": "neither",
+    "rfc9635:section-3.3.2-1:bcp14-1@AS": "starts",
+    "rfc9635:section-3.3.2-1:bcp14-2@AS": "starts",
+    "rfc9635:section-3.3.2-4:bcp14-1@client": "starts",
+    "rfc9635:section-3.3.2-4:bcp14-2@client": "starts",
+    "rfc9635:section-4-16:bcp14-1@AS": "neither",
+    "rfc9635:section-4.1.1-3:bcp14-4@client": "redirect",
+    "rfc9635:section-2.4-7:bcp14-1@AS": "neither",
+    "rfc9635:section-3.4-3.6.1:bcp14-1@client": "neither",
+    "rfc9635:section-3.4-8:bcp14-3@client": "subjects",
+    "rfc9635:section-3.4-10:bcp14-1@AS": "subjects",
+    "rfc9635:section-4.1.2-1:bcp14-1@client": "known-code",
+    "rfc9635:section-4.1.3-1:bcp14-1@client": "offered-code",
+    "rfc9635:section-3.1-2.2.1:bcp14-1@AS": "neither",
+    "rfc9635:section-5-18:bcp14-1@AS": "neither",
+    "rfc9635:section-5.2-4:bcp14-2@AS": "neither",
+    "rfc9635:section-3.2.1-6.2.1:bcp14-1@AS": "neither",
+    "rfc9635:section-7.2-6:bcp14-1@client": "neither",
+    "rfc9635:section-7.1-5.2.1:bcp14-3@client": "proofs",
+    "rfc9635:section-7.1-5.4.1:bcp14-1@client": "proofs",
+    "rfc9635:section-7.1-5.6.1:bcp14-1@client": "proofs",
+    "rfc9635:section-7.1.1-3:bcp14-1@client": "proofs",
+    "rfc9635:section-7.1.2-1:bcp14-1@AS": "proofs",
+    "rfc9635:section-7.1.2-1:bcp14-1@client": "proofs",
+    "rfc9635:section-7.1.2-1:bcp14-2@AS": "proofs",
+    "rfc9635:section-7.1.2-1:bcp14-2@client": "proofs",
+    "rfc9767:section-2.1.14-4:bcp14-3@AS": "neither",
+    "rfc9767:section-2.2-6:bcp14-1@AS": "formats",
+    "rfc9767:section-2.2-6:bcp14-1@RS": "formats",
+    "rfc9767:section-3.2-7:bcp14-1@AS": "rs-proofs",
+    "rfc9767:section-3.2-7:bcp14-2@RS": "rs-proofs",
+    "rfc9767:section-3.3-16.4.1:bcp14-1@AS": "neither",
+    "rfc9767:section-3.3-16.12.1:bcp14-1@AS": "neither",
+    "rfc9767:section-3.3-16.16.1:bcp14-1@AS": "neither",
+    "rfc9767:section-3.3-16.20.1:bcp14-1@AS": "neither",
+    "rfc9767:section-3.3-18:bcp14-1@AS": "neither",
+    "rfc9767:section-3.4-2.6.1:bcp14-1@RS": "formats",
+    "rfc9767:section-3.4-7.4.1:bcp14-1@AS": "neither",
+}
+
+
 def lab_origin(base, development):
     """Match the canonical HTTPS origin or an explicit loopback development run."""
     try:
@@ -66,7 +120,9 @@ def lab_origin(base, development):
     except ValueError as error:
         raise ledger.LedgerError("Invalid lab origin") from error
     require(base == f"{url.scheme}://{host}{port}" and "%" not in host, "Invalid lab origin")
-    if url.scheme != "https":
+    if url.scheme == "https":
+        require(not development, "--development requires loopback HTTP")
+    else:
         require(url.scheme == "http" and host in ("127.0.0.1", "localhost", "[::1]"), "Invalid lab origin")
         require(development, "Loopback HTTP is for development only")
 
@@ -113,6 +169,8 @@ def table(kind):
 
 
 def reconcile(kind, expected, records):
+    if kind == "excluded":
+        require(EXCLUSION_VIEWS.keys() == expected.keys(), "Reconcile discovery views with exclusions")
     result = {}
     for item in records:
         key = item["anchor"] + "@" + item["role"] if kind == "guidance" else integration.identity(item)
@@ -123,7 +181,7 @@ def reconcile(kind, expected, records):
             require(value and (value != "-" or field == "registry"), f"Missing {field} for {key}")
         if kind == "excluded":
             view = item["discovery"]
-            require(view in VIEWS and (key not in LISTS or LISTS[key][0] == view),
+            require(view in VIEWS and EXCLUSION_VIEWS[key] == view,
                     f"Missing discovery review for {key}")
             client, resource = VIEWS[view]
             item = {**item, "client_view": client, "resource_view": resource}
@@ -174,7 +232,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("check", "report"))
     parser.add_argument("--discovery", type=Path, help="lab client and resource discovery JSON pair")
-    parser.add_argument("--development", action="store_true", help="allow loopback HTTP in the lab pair")
+    parser.add_argument("--development", action="store_true", help="require a loopback HTTP lab pair")
     args = parser.parse_args()
     if args.development and not args.discovery:
         parser.error("--development requires --discovery")
