@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+`gnap-core` adds `Grant::checkpoint` and `Grant::from_checkpoint`. Stores can [save and restore the grant state machine](docs/architecture.md#store-recovery) without recording every operation. Existing adapters need no changes.
+
 ## 0.9.0
 
 The public SDK API is unchanged from 0.8.0. The [upgrade guide](docs/getting-started.md#upgrade-from-030-or-later) covers direct and incremental upgrades from 0.3.0, including the 0.7.0 changes to detailed interaction starts and custom Serde types.

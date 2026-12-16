@@ -14,8 +14,6 @@ documentation = "https://docs.rs/gnap-core"
 [dependencies]
 gnap-types = { workspace = true }
 gnap-registry = { workspace = true }
-
-[dev-dependencies]
 serde_json = { workspace = true }
 
 [lints]
