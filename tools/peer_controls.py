@@ -28,9 +28,16 @@ EXPECTED = {
     "jose": tuple(f"{method} {alg} {case}" for method in ("jws", "jwsd")
                   for alg in ("RS256", "ES256", "EdDSA")
                   for case in ("ordinary", "linked rotation", "replacement alone refused")),
-    "biscuit": ("original notes proof allow live", "original photo proof allow live",
-                "restricted notes proof allow live", "restricted photo proof deny no-live",
-                "retired notes proof allow retired"),
+    "biscuit": (
+        "1700000000 original notes proof allow live",
+        "1700000000 original photo proof allow live",
+        "1700000000 restricted notes proof allow live",
+        "1700000000 restricted photo proof deny no-live",
+        "1700000119 before cutoff proof allow live",
+        "1700000120 at cutoff expired before proof no-live",
+        "1700000120 no shorter deadline proof allow live",
+        "1700000120 retired notes proof allow retired",
+    ),
 }
 DEMO = ("cargo", "run", "--quiet", "--locked", "--manifest-path", "apps/delegation-demo/Cargo.toml", "--example")
 COMMANDS = {

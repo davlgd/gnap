@@ -30,12 +30,17 @@ BISCUIT = {
     "proof": "httpsig PS256", "method": "GET", "root_key_id": 1,
     "rights": [["https://files.example/notes", "read"], ["https://files.example/photo", "read"]],
     "restrict": {"resource": "https://files.example/notes", "before": 1700000120},
+    "notes_only": {"resource": "https://files.example/notes"},
+    "check_at": [1700000119, 1700000120], "clock_skew": 0,
 }
 POLICY = {
     "original-notes": "original notes policy allow",
     "original-photo": "original photo policy allow",
     "restricted-notes": "restricted notes policy allow",
     "restricted-photo": "restricted photo policy deny",
+    "before-cutoff": "restricted notes policy allow at 1700000119",
+    "at-cutoff": "restricted notes policy deny at 1700000120",
+    "no-shorter-deadline": "notes only policy allow at 1700000120",
 }
 PROFILES = {
     "gnap-c2/1": Profile("client", "gnap-client", "as", {
@@ -67,9 +72,10 @@ PROFILES = {
     "gnap-biscuit-policy/1": Profile("client", "gnap-client", "files", BISCUIT, POLICY),
     "gnap-biscuit/1": Profile("client", "gnap-client", "files", BISCUIT, {
         **POLICY,
-        "proof": "Files accepted fresh PS256 proofs for all five reads",
-        "live": "Files live check allowed restricted notes before retirement",
-        "retire": "Files live check refused restricted notes after parent retirement",
+        "proof": "control verified fresh PS256 proofs for all eight reads",
+        "live-skipped": "Files skipped live checks on restricted photo and expired notes",
+        "live": "Files live check allowed notes only at 1700000120",
+        "retire": "Files live check refused notes only at 1700000120 after parent retirement",
     }),
 }
 

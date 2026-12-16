@@ -51,7 +51,7 @@ class Profiles(unittest.TestCase):
     def test_exact_profiles(self):
         self.assertEqual({name: len(profile.expected) for name, profile in PROFILES.items()}, {
             "gnap-c2/1": 4, "gnap-files/1": 7, "gnap-files-derived/1": 9, "gnap-jose/1": 18,
-            "gnap-biscuit-policy/1": 4, "gnap-biscuit/1": 7,
+            "gnap-biscuit-policy/1": 7, "gnap-biscuit/1": 11,
         })
         for name in PROFILES:
             with self.subTest(name=name):
@@ -132,6 +132,36 @@ class Profiles(unittest.TestCase):
         cases["jwsd-ES256-linked"].update(status="mismatched", difference="ordinary only")
         self.assertEqual(self.check(), (True, {"observed": 17, "mismatched": 1}))
 
+    def test_biscuit_deadline_requires_both_sides_and_the_positive_control(self):
+        for name, others in (("gnap-biscuit-policy/1", 6), ("gnap-biscuit/1", 10)):
+            for case in ("before-cutoff", "at-cutoff", "no-shorter-deadline"):
+                with self.subTest(name=name, case=case):
+                    self.prepare(name)
+                    cases = self.report["outcomes"]
+                    del cases[case]
+                    self.assertEqual(self.check(), (True, {"observed": others, "missing": 1}))
+                    cases[case] = deepcopy(cases["restricted-notes"])
+                    with self.assertRaisesRegex(peers.EvidenceError, "outcome disagrees"):
+                        self.check()
+                    del self.plan["expected"][case]
+                    self.pin()
+                    with self.assertRaisesRegex(peers.EvidenceError, "profile cases or criteria changed"):
+                        self.check()
+
+    def test_biscuit_deadline_cannot_substitute_a_stale_proof_or_live_refusal(self):
+        self.prepare("gnap-biscuit/1")
+        for case in ("proof", "live-skipped"):
+            with self.subTest(case=case):
+                self.pin()
+                del self.report["outcomes"][case]
+                self.assertEqual(self.check(), (True, {"observed": 10, "missing": 1}))
+        output = b"".join(f"PASS {case}\n".encode() for case in peer_controls.EXPECTED["biscuit"])
+        for wrong in (b"1700000119 at cutoff expired before proof no-live",
+                      b"1700000120 at cutoff proof allow retired"):
+            changed = output.replace(b"1700000120 at cutoff expired before proof no-live", wrong)
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(peers.EvidenceError, "control"):
+                peer_controls.transcript("biscuit", changed)
+
     def test_parse_or_policy_is_not_live_evidence(self):
         self.prepare("gnap-biscuit/1")
         cases = self.report["outcomes"]
@@ -140,7 +170,7 @@ class Profiles(unittest.TestCase):
             self.check()
         self.prepare("gnap-biscuit/1")
         self.report["outcomes"]["retire"].update(status="unsupported", actual=None, difference="offline")
-        self.assertEqual(self.check(), (True, {"observed": 6, "unsupported": 1}))
+        self.assertEqual(self.check(), (True, {"observed": 10, "unsupported": 1}))
         self.prepare("gnap-biscuit-policy/1")
         with self.assertRaisesRegex(peers.EvidenceError, "wrong required profile"):
             self.check("gnap-biscuit/1")
