@@ -275,20 +275,33 @@ class ComparisonTests(unittest.TestCase):
         for keys, value, reason in (
             (["schema"], "gnap-peer-plan/2", "versioned plan"),
             (["expected"], {}, "named cases"),
+            (["expected"], ["allow"], "named cases"),
+            (["expected"], {"": "identity"}, "named cases"),
+            (["expected"], {"allow": 7}, "named cases"),
             (["run", "profile"], " ", "profile or environment"),
+            (["run", "profile"], "C.1\n", "profile or environment"),
+            (["run", "direction"], "as", "distinct ordered roles"),
+            (["run", "direction"], ["client"], "distinct ordered roles"),
+            (["run", "direction"], ["client", "as", "rs"], "distinct ordered roles"),
+            (["run", "direction"], ["client", 7], "distinct ordered roles"),
             (["run", "direction"], ["client", "client"], "distinct ordered roles"),
             (["run", "roles", "client", "implementation"], "gnap-as", "project role or revision"),
             (["run", "roles", "client", "owner"], "davlgd/gnap", "repository and owner disagree"),
             (["run", "roles", "as", "repository"], "EXAMPLE.invalid/example/server", "repository and owner"),
             (["run", "roles", "as", "implementation"], ".", "empty implementation basename"),
+            (["run", "roles", "as", "implementation"], "server\n", "invalid peer or revision"),
+            (["run", "roles", "as", "implementation"], 5, "invalid peer or revision"),
             (["run", "roles", "client", "revision"], "c" * 40, "project role or revision"),
             (["run", "roles", "as", "revision"], "HEAD", "invalid peer or revision"),
             (["run", "roles", "as", "revision"], "0" * 40, "invalid peer or revision"),
             (["run", "commands"], ["shell"], "argument lists"),
+            (["run", "commands"], {"adapter": []}, "argument lists"),
             (["run", "commands"], [], "argument lists"),
             (["run", "commands"], [[]], "argument lists"),
             (["run", "commands"], [["adapter", ""]], "argument lists"),
             (["run", "environment"], {}, "profile or environment"),
+            (["run", "environment"], ["os"], "profile or environment"),
+            (["run", "environment", "os"], 7, "profile or environment"),
             (["run", "environment"], {"adapter_revision": REVISION}, "profile or environment"),
             (["run", "fixture", "kind"], "live", "synthetic fixture"),
             (["run", "fixture", "origin"], "", "invalid synthetic fixture provenance"),
@@ -304,6 +317,9 @@ class ComparisonTests(unittest.TestCase):
                 self.pin_plan()
                 with self.assertRaisesRegex(peers.EvidenceError, reason):
                     self.verify()
+                code, diagnostic = self.cli(json.dumps(self.report))
+                self.assertEqual(code, 2)
+                self.assertIn(reason, diagnostic)
 
     def cli(self, document, *, pin=None, initial_revision=REVISION,
             final_revision=REVISION, final_environment=ENV):
