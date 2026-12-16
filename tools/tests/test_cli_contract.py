@@ -546,11 +546,13 @@ class CliContract(unittest.TestCase):
     def test_unknown_lifecycle_fixture_and_cli_scenarios(self):
         with self.assertRaisesRegex(cli.LedgerError, "^Unknown lifecycle fixture$"):
             cli.lifecycle(lambda *_: self.fail("unexpected CLI invocation"), "0.8.0", "unknown")
-        for command, case in (("lifecycle", "unknown"), ("probe", "success")):
+        for command, status, case in (("lifecycle", 2, "unknown"), ("probe", 1, "success"),
+                                      ("discover", 2, "invalid_client")):
             report = self.network_report(command)
-            capture = {"exit": 2, "stdout": json.dumps(report), "stderr": ""}
+            capture = {"exit": status, "stdout": json.dumps(report), "stderr": ""}
+            cli.network(capture, "0.8.0", command, report["target"], status)
             with self.assertRaisesRegex(cli.LedgerError, "^Unexpected CLI scenario$"):
-                cli.network(capture, "0.8.0", command, report["target"], 2, case=case)
+                cli.network(capture, "0.8.0", command, report["target"], status, case=case)
 
     def test_lifecycle_rejects_consistent_but_wrong_observations(self):
         report = self.network_report("lifecycle")
@@ -586,10 +588,14 @@ class CliContract(unittest.TestCase):
             cli.network(capture, "0.8.0", "lifecycle", report["target"], 2, case="invalid_client")
 
         check()
-        report["profile"]["rotate_key"] = 0
-        with self.assertRaisesRegex(cli.LedgerError, "Unexpected lifecycle plan"):
-            check()
-        report["profile"]["rotate_key"] = False
+        profile = report["profile"]
+        for key, value in (("access", 1), ("access", 5.0), ("resource", True), ("resource", 0),
+                           ("rotate_key", True), ("rotate_key", 0), ("wait", False)):
+            report["profile"] = dict(profile, **{key: value})
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(
+                    cli.LedgerError, "^Unexpected lifecycle plan$"):
+                check()
+        report["profile"] = profile
         row["outcome"] = "inconclusive"
         report["summary"].update(inconclusive=2, skipped=6)
         with self.assertRaisesRegex(cli.LedgerError, "inconsistent observations"):
@@ -604,6 +610,39 @@ class CliContract(unittest.TestCase):
             report["summary"]["inconclusive"] = value
             with self.assertRaisesRegex(cli.LedgerError, "contradictory"):
                 self.network(report)
+
+    def test_network_requires_exact_capture_fields_and_text_stdout(self):
+        for command, status in (("discover", 2), ("probe", 1), ("lifecycle", 2)):
+            report = self.network_report(command)
+            args = ("0.8.0", command, report["target"], status)
+            capture = {"exit": status, "stdout": json.dumps(report), "stderr": ""}
+            cli.network(capture, *args)
+            # json.loads would also accept the same report as bytes.
+            with self.subTest(command=command, change="bytes"), self.assertRaisesRegex(
+                    cli.LedgerError, "^Unexpected CLI stdout$"):
+                cli.network(dict(capture, stdout=capture["stdout"].encode()), *args)
+            for field in ("exit", "stdout", "stderr", "extra"):
+                changed = capture.copy()
+                if field == "extra":
+                    changed[field] = None
+                else:
+                    del changed[field]
+                with self.subTest(command=command, field=field), self.assertRaisesRegex(
+                        cli.LedgerError, "^Unexpected or missing fields in CLI capture$"):
+                    cli.network(changed, *args)
+
+    def test_network_checks_exact_summary_and_profile_fields(self):
+        report = self.network_report("lifecycle")
+        self.network(report)
+        for field, remove, reason in (
+            ("summary", "passed", "^Unexpected or missing fields in summary$"),
+            ("profile", "wait", "^Unexpected lifecycle plan$"),
+        ):
+            missing = report[field].copy()
+            del missing[remove]
+            for changed in (missing, dict(report[field], extra=0)):
+                with self.subTest(field=field, keys=list(changed)), self.assertRaisesRegex(cli.LedgerError, reason):
+                    self.network(dict(report, **{field: changed}))
 
     def test_network_process_and_header(self):
         report = self.network_report("probe")
@@ -626,12 +665,15 @@ class CliContract(unittest.TestCase):
             ([], "missing findings"), ([row, row], "Unexpected finding"),
             ([dict(row, id="")], "Unexpected finding"), ([dict(row, detail=" ")], "Unexpected finding"),
             ([dict(row, reference=1)], "Unexpected finding"), ([dict(row, outcome="other")], "Unexpected finding"),
+            ([{k: v for k, v in row.items() if k != "reference"}], "Unexpected or missing fields in finding"),
             ([dict(row, extra="extra")], "Unexpected or missing fields in finding"),
         ]:
             with self.subTest(rows=rows), self.assertRaisesRegex(cli.LedgerError, reason):
                 self.network(dict(report, findings=rows))
 
     def test_network_timestamp_and_required_fields(self):
+        for valid in (0, 2**64 - 1):
+            self.network(dict(self.network_report(), started=valid))
         for change, reason in (({"started": -1}, "invalid start time"), ({"started": True}, "invalid start time"),
                                ({"started": 2**64}, "invalid start time"), ({"profile": None}, "Unexpected or missing fields")):
             with self.subTest(change=change), self.assertRaisesRegex(cli.LedgerError, reason):
