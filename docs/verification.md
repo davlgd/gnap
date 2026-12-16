@@ -125,6 +125,7 @@ python3 -B tools/check_upgrade.py
 python3 -B tools/check_consumers.py
 python3 -B tools/check_contracts.py
 python3 -B tools/check_recovery.py
+python3 -B tools/integration_review.py examples
 ```
 
 The [registry rehearsal](support-matrix.md#upgrade-a-registry-enum) checks how a new variant affects a downstream match and stored JSON.
@@ -158,6 +159,8 @@ To keep a private SDK receipt, run `python3 -B tools/sdk_evidence.py` without an
 The [review by role](../conformance/review/README.md) reconciles the 611 normative occurrences with individual decisions. Run `python3 -B tools/normative_index.py check` to validate the tables. The separate replay runs the selected Rust cases and both Appendix C scenarios against committed sources. It records the toolchain and checks each role independently.
 
 Run `python3 -B tools/qualify.py check` to check the acceptance and control rows for each selected decision, the cited excerpts and the topic seals. This command checks sources only. Reviewers judge what each assertion covers.
+
+Run `python3 -B tools/integration_review.py check` to reconcile the 76 [integration procedures](../conformance/integration/README.md). Run `python3 -B tools/scope_review.py check` to review the [profile choices](../conformance/integration/scope.md) for all 620 assignments and seven guidance entries. Both commands work offline. Collect deployment evidence separately.
 
 Compare the [report](../conformance/qualification/README.md) with a fresh SDK replay. Run direct SDK, browser and process checks separately.
 
