@@ -187,7 +187,7 @@ class LifecycleServer(HTTPServer):
 
 
 class LifecyclePeer(BaseHTTPRequestHandler):
-    """Reply to a fixed local script and keep only the calls and access list."""
+    """Reply to a fixed local script and retain only one verdict per request."""
 
     timeout = 5
 
@@ -196,7 +196,7 @@ class LifecyclePeer(BaseHTTPRequestHandler):
 
     def parse_request(self):
         parsed = super().parse_request()
-        self.server.observed.append((self.command, getattr(self, "path", None), None))
+        self.server.observed.append(False)
         return parsed
 
     def handle_call(self):
@@ -205,11 +205,15 @@ class LifecyclePeer(BaseHTTPRequestHandler):
         if self.command == "POST" and self.path == "/as":
             access = parse(body)["access_token"]["access"]
         index = len(self.server.observed) - 1
-        self.server.observed[index] = (self.command, self.path, access)
         if index >= len(self.server.script):
             self.send_error(400)
             return
-        status, reply = self.server.script[index]
+        method, path, requested, token, (status, reply) = self.server.script[index]
+        expected = [] if token is None else ["GNAP " + token]
+        self.server.observed[index] = (
+            (self.command, self.path, access) == (method, path, requested)
+            and self.headers.get_all("Authorization", []) == expected
+        )
         data = b"" if reply is None else json.dumps(reply).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -239,21 +243,21 @@ def lifecycle(run, version, case):
         if case == "success":
             args.extend(["--access", "read", "--rotate-key", "--resource", origin + "/file"])
             large = {"file": "x" * 40960}
+            discovery = {"grant_request_endpoint": url, "padding": "x" * 10240}
             peer.script = [
-                (200, {"grant_request_endpoint": url, "padding": "x" * 10240}),
-                issued("first"), (200, large), issued("next"), (200, large), (204, None), (401, large),
-            ]
-            expected = [
-                ("OPTIONS", "/as", None), ("POST", "/as", ["read"]), ("GET", "/file", None),
-                ("POST", "/manage", None), ("GET", "/file", None), ("DELETE", "/manage", None),
-                ("GET", "/file", None),
+                ("OPTIONS", "/as", None, None, (200, discovery)),
+                ("POST", "/as", ["read"], None, issued("first")),
+                ("GET", "/file", None, "first", (200, large)),
+                ("POST", "/manage", None, "manage-first", issued("next")),
+                ("GET", "/file", None, "next", (200, large)),
+                ("DELETE", "/manage", None, "manage-next", (204, None)),
+                ("GET", "/file", None, "next", (401, large)),
             ]
         else:
             require(case == "invalid_client", "Unknown lifecycle fixture")
             requested = ["--rotate-key", "--read-only", "-V", "--access=read", "-r"]
             args.extend("--access=" + item for item in requested)
-            peer.script = [(400, {"error": "invalid_client"})]
-            expected = [("POST", "/as", requested)]
+            peer.script = [("POST", "/as", requested, None, (400, {"error": "invalid_client"}))]
         thread = threading.Thread(target=peer.serve_forever, args=(0.05,))
         thread.start()
         try:
@@ -263,7 +267,7 @@ def lifecycle(run, version, case):
             thread.join()
             if peer.failed:
                 raise LedgerError("Lifecycle fixture failed") from None
-        require(peer.observed == expected, f"{case}: unexpected lifecycle requests")
+        require(peer.observed == [True] * len(peer.script), f"{case}: unexpected lifecycle requests")
         network(result, version, "lifecycle", url, 0 if case == "success" else 2, case=case)
 
 

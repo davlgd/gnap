@@ -265,6 +265,22 @@ class CliContract(unittest.TestCase):
                     cli.LedgerError, f"^{case}: unexpected lifecycle requests$"):
                 self.drive_lifecycle(case, requests)
 
+    def test_lifecycle_checks_each_synthetic_authorization_before_and_after_rotation(self):
+        for case, calls in (("success", SUCCESS_CALLS), ("invalid_client", REFUSED_CALLS)):
+            for index, (method, path, access, values) in enumerate(calls):
+                first, next_value = (("GNAP manage-first", "GNAP manage-next") if path == "/manage"
+                                     else ("GNAP first", "GNAP next"))
+                other = (next_value,) if values == (first,) else (first,)
+                changes = [("unexpected", other)] if not values else [
+                    ("wrong", other), ("missing", ()), ("duplicate", values * 2)
+                ]
+                for label, changed in changes:
+                    requests = list(calls)
+                    requests[index] = (method, path, access, changed)
+                    with self.subTest(case=case, index=index, change=label), self.assertRaisesRegex(
+                            cli.LedgerError, f"^{case}: unexpected lifecycle requests$"):
+                        self.drive_lifecycle(case, requests)
+
     def test_lifecycle_reports_handler_failure_before_comparing_requests(self):
         post = cli.LifecyclePeer.do_POST
 
@@ -278,7 +294,7 @@ class CliContract(unittest.TestCase):
             with self.subTest(after_reply=after_reply), patch.object(cli.LifecyclePeer, "do_POST", fail), \
                     redirect_stderr(errors), self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
                 self.drive_lifecycle("invalid_client", REFUSED_CALLS)
-            self.assertEqual(errors.getvalue(), "")
+            self.assertFalse(bool(errors.getvalue()), "Lifecycle handler wrote diagnostics")
 
     def test_lifecycle_only_tolerates_early_close_on_file_reads(self):
         send_headers = cli.LifecyclePeer.end_headers
