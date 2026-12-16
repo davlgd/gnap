@@ -112,7 +112,7 @@ class Qualifications(unittest.TestCase):
                        assertion="The enabled response omits the token format list.",
                        limit="Only the enabled response is checked here.",
                        reproduce="cargo test --locked -p gnap-as --test resource_registration")
-        # Select a specific occurrence when a second test checks the same field.
+        # Pin this direct citation to its line. test_file_excerpt covers ambiguous matches.
         lines = (idx.ROOT / path).read_text().splitlines()
         number = next(i for i, line in enumerate(lines, 1) if row["excerpt"] in line)
         row["reference"] = f"{path}#{number}"
