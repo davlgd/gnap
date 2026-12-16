@@ -211,6 +211,11 @@ jobs:
         run: python3 -B tools/check_consumers.py
       - name: Exercise wire formats and adapters outside the SDK workspace
         run: python3 -B tools/check_contracts.py
+      - name: Reopen a transactional adapter after interrupted issuance
+        timeout-minutes: 10
+        run: |
+          rustfmt +1.95.0 --edition 2024 --check compatibility/restart/main.rs
+          python3 -B tools/check_restart.py
       - name: Compare recovered grants with uninterrupted and replayed transitions
         run: python3 -B tools/check_recovery.py
 
