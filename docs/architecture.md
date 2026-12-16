@@ -102,9 +102,13 @@ For durable storage, transact the aggregate and indexes together, preserve ident
 
 ### Reopen a SQLite store
 
-On Unix with Rust 1.95.0, Python 3.11 or later and a C compiler, run `python3 -B tools/check_restart.py` from the repository root. The [supervisor](../tools/check_restart.py) compiles an external [consumer](../compatibility/restart/main.rs) with the published 0.10.0 SDK and bundled SQLite. The test uses synthetic state and a [public RFC test key](../crates/gnap-as/tests/fixtures/README.md). Requests go through the AS handler without a network connection.
+On Unix, install Rust 1.95.0 through rustup. Include the rustfmt component for the [formatting check](verification.md#minimum-supported-rust-version). You also need Python 3.11 or later and a C compiler. Run `python3 -B tools/check_restart.py` from the repository root.
+
+The [supervisor](../tools/check_restart.py) compiles an external [consumer](../compatibility/restart/main.rs) with the published 0.10.0 SDK and bundled SQLite. The test uses synthetic state and a [public RFC test key](../crates/gnap-as/tests/fixtures/README.md). Requests go through the AS handler without a network connection.
 
 The [adapter](../compatibility/restart/store.rs) stores one opaque token per grant and supports redirect with polling. It uses a 64 KiB aggregate budget and a version 1 grant checkpoint. Each replacement holds a SQLite write transaction from the revision check through the aggregate and index updates. The in-memory SDK store checks the proposed transition. SQLite assigns identities and enforces uniqueness across grants.
+
+The example checks the encoder directly on copies of one issued grant. It must reject a user code, a second token, derivation metadata, a token identifier or a different client on the token. Removing any one of these checks must expose acceptance of that input. The decoder rejects unknown fields and an empty checkpoint.
 
 After interaction, a signed continuation triggers issuance. The supervisor kills the writer at a marker inside the storage call. Each case opens the database in a fresh server process.
 
