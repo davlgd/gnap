@@ -160,7 +160,24 @@ The [runner](../tools/check_migration.py) first tries a copy with only the facad
 
 For 0.11.0 repeat the two edits against the [prepared directory source](releasing.md#test-the-unpacked-crates). Use a stage outside the checkout with `build/package/*.crate`, `vendor/` and an `inventory.json` array listing each of the twelve SDK archives by package `name` and hexadecimal `sha256`. Set `revision` to the full commit embedded in the archives.
 
+These SDK steps require no third-party dependency changes. Cargo can silently select older patches when the staged workspace lacks the consumer’s locked versions. The runner reports every added or removed package version, source and checksum outside the SDK and stops on any difference. Keep the failed log and review the differences.
+
+Prepare a private copy of the stage for the migration. Set `stage` to that copy. Add any missing third-party packages from the published consumer’s lockfile without replacing existing files. Run these commands from the repository root after the published run above.
+
 ```bash
+consumer=$(mktemp -d)
+mkdir "$consumer/src"
+cp "$logs/published/0.10.0/Cargo.toml" "$logs/published/0.10.0/Cargo.lock" "$consumer/"
+cp compatibility/migration.rs "$consumer/src/main.rs"
+cargo +1.95.0 vendor --offline --locked --versioned-dirs \
+  --manifest-path "$consumer/Cargo.toml" "$consumer/vendor"
+for package in "$consumer"/vendor/*; do
+  name=$(basename "$package")
+  case "$name" in gnap-*) continue ;; esac
+  if [ ! -e "$stage/vendor/$name" ]; then
+    cp -R "$package" "$stage/vendor/"
+  fi
+done
 python3 -B tools/check_migration.py --stage "$stage" --revision "$revision" \
   --output "$logs/candidate"
 ```
