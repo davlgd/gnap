@@ -76,11 +76,11 @@ The [contract runner](../tools/check_contracts.py) builds [external calls](../co
 | 0.3.0 | Baseline of 2,004 distinct records across twelve crates. |
 | 0.4.0 to 0.6.0 | 2,005 records. The additional `gnap_conformance::cli::c2` also appears under `gnap::conformance`. Both Appendix C checks inspect issued tokens. |
 | 0.7.0 to 0.9.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
-| 0.10.0 and workspace | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
+| 0.10.0, 0.11.0 and workspace | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
-On macOS arm64, we matched 72 archive checksums for 0.3.0 through 0.8.0 to Cargo's crates.io resolutions and their source revisions to six release tags. On the same platform, the [publication check](../tools/check_published.py) matched twelve archives each to [0.9.0](https://github.com/davlgd/gnap/commit/e8ba9dbd6c6047428472801e0159ecf5ddcd9e84) and [0.10.0](https://github.com/davlgd/gnap/commit/202760835cc52a1d77d42e605c4704c4f39204ac). The workspace and post-publication checks compare features and compiler floors with the inventory.
+On macOS arm64, we matched 72 archive checksums for 0.3.0 through 0.8.0 to Cargo's crates.io resolutions and their source revisions to six release tags. On the same platform, the [publication check](../tools/check_published.py) matched twelve archives each to [0.9.0](https://github.com/davlgd/gnap/commit/e8ba9dbd6c6047428472801e0159ecf5ddcd9e84), [0.10.0](https://github.com/davlgd/gnap/commit/202760835cc52a1d77d42e605c4704c4f39204ac) and [0.11.0](https://github.com/davlgd/gnap/commit/5f395693d1d7677179e6225d1e51c1b61fa11a72). The workspace and post-publication checks compare features and compiler floors with the inventory.
 
 Both checks inspect the SDK versions and sources Cargo resolves with all features defined by each temporary consumer enabled. Before each pin, the runner compares the names, versions and sources of every locked SDK package with Cargo's graph. A difference stops the check. The workspace check uses paths to the local crates. The published check pins direct and transitive SDK packages in each temporary lockfile, including for the installation examples. The mixed upgrade case keeps two SDK versions. Each `--locked` import check uses that consumer’s lockfile. Third-party dependencies resolve afresh and can change the result on the same SDK commit.
 
@@ -213,12 +213,12 @@ Once all twelve crates are published, verify their versions, package contents an
 
 After publication and tagging, add the release to `PUBLISHED` in version order in the [consumer runner](../tools/check_consumers.py). Keep earlier patch versions in the list. For a new patch, keep the same minor version in both installation examples and pass the full patch version and commit to the publication check. Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
 
-Run these checks with the published version and its full release commit. For example, to check 0.10.0 from the checkout that lists it last:
+Run these checks with the published version and its full release commit. For example, to check 0.11.0 from the checkout that lists it last:
 
 ```bash
-python3 -B tools/check_published.py 0.10.0 202760835cc52a1d77d42e605c4704c4f39204ac
-python3 -B tools/check_consumers.py --published 0.10.0
-python3 -B tools/check_contracts.py --published 0.10.0
+python3 -B tools/check_published.py 0.11.0 5f395693d1d7677179e6225d1e51c1b61fa11a72
+python3 -B tools/check_consumers.py --published 0.11.0
+python3 -B tools/check_contracts.py --published 0.11.0
 python3 -B tools/check_upgrade.py
 ```
 
