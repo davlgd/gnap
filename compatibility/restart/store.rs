@@ -95,10 +95,10 @@ fn decode(bytes: &[u8]) -> Result<GrantAggregate> {
 pub fn check_budget(original: &GrantAggregate) {
     let mut a = original.clone();
     a.record.as_nonce = Some(String::new());
-    let padding = 65_536 - encode(&a).unwrap().len();
+    let padding = RECORD_BYTES - encode(&a).unwrap().len();
     a.record.as_nonce = Some("x".repeat(padding));
     let mut bytes = encode(&a).unwrap();
-    assert_eq!(bytes.len(), 65_536);
+    assert_eq!(bytes.len(), RECORD_BYTES);
     assert!(decode(&bytes).unwrap().record.as_nonce == a.record.as_nonce);
     a.record.as_nonce.as_mut().unwrap().push('x');
     assert!(matches!(encode(&a), Err(StoreError::Exhausted)));
