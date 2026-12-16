@@ -98,7 +98,39 @@ If the store commits issuance on continuation but loses the acknowledgement, the
 
 Losing the acknowledgement of interaction completion returns a storage error without a finish directive. The handle is already spent. A committed DELETE can also return 503 with the continuation already retired. Retrying deletion with that credential yields an invalid continuation.
 
-For durable storage, transact the aggregate and indexes together, preserve identity allocation and replay reservations across restart, and protect backups like live state. Confirm recovery after interruption at each commit stage. Reconcile outstanding issuance and expiry before resuming service. The examples demonstrate neither database recovery nor continuity across processes.
+For durable storage, transact the aggregate and indexes together, preserve identity allocation and replay reservations across restart, and protect backups like live state. Confirm recovery after interruption at each commit stage. Reconcile outstanding issuance and expiry before resuming service. The reference store and HTTP applications remain volatile.
+
+### Reopen a SQLite store
+
+On Unix, install Rust 1.95.0 through rustup. Include the rustfmt component for the [formatting check](verification.md#minimum-supported-rust-version). You also need Python 3.11 or later and a C compiler. Run `python3 -B tools/check_restart.py` from the repository root.
+
+The [supervisor](../tools/check_restart.py) compiles an external [consumer](../compatibility/restart/main.rs) with the published 0.10.0 SDK and bundled SQLite. The test uses synthetic state and a [public RFC test key](../crates/gnap-as/tests/fixtures/README.md). Requests go through the AS handler without a network connection.
+
+The [adapter](../compatibility/restart/store.rs) stores one opaque token per grant and supports redirect with polling. It uses a 64 KiB aggregate budget and a version 1 grant checkpoint. Each replacement holds a SQLite write transaction from the revision check through the aggregate and index updates. The in-memory SDK store checks the proposed transition. SQLite assigns identities and enforces uniqueness across grants.
+
+The example checks the encoder directly on copies of one issued grant. It must reject a user code, a second token, derivation metadata, a token identifier or a different client on the token. Removing any one of these checks must expose acceptance of that input. The decoder rejects unknown fields and an empty checkpoint.
+
+After interaction, a signed continuation triggers issuance. The supervisor kills the writer at a marker inside the storage call. Each case opens the database in a fresh server process.
+
+| Case | Expected state on reopening | Check |
+| --- | --- | --- |
+| `normal` | Acknowledged issuance at revision 2 | Refuse the spent continuation |
+| `before` | Completed interaction at revision 1, no token | Sign a fresh poll and issue once |
+| `after` | Committed issuance at revision 2, no acknowledgement | Refuse the spent continuation |
+
+All three cases must reach `issued` equal to `[1, 2, 1]` for grant ID, revision and token count. The normal run records issuance at second 1005 and only the `read` right. The `before` case issues a new token at the same poll time after rollback. Only the `after` interruption tests recovery of a previously committed token. Both results must match the normal run’s `issued_at` and `read_only` observations. Two modified copies change the stored time or remove the right before the `after` interruption. Each must fail the corresponding comparison on reopening.
+
+A third copy commits the grant row before updating its indexes. The supervisor interrupts the second transaction at the usual `before` marker. On reopening, the revision check must catch revision 2 where rollback should have left revision 1.
+
+A management DELETE uses the stored token under test supervision. A client that missed the acknowledgement cannot retrieve that token by polling. The supervisor also builds a copy without the management index. The grant still loads and DELETE must fail.
+
+Two connections compete for one revision of a second grant. The first writer pauses after checking its revision. SQLite must report a busy lock to the second writer before it can check the same revision. After the first commit, the second writer must report a conflict. In a separate copy with deferred transactions, the second writer must reach the revision check too early.
+
+Each intact case removes both grants and checks for remaining aliases. Proof reservations commit separately and survive grant cleanup. The fixture retains five reservations, or six with the extra poll, until its temporary directory is removed.
+
+Read `commit_ns` as one successful issuance commit, including the fresh poll in the rollback case. The `reopen_ns` interval covers opening SQLite through the first decoded read. The `retained_bytes` count measures the database file before DELETE. These local samples exclude process startup and network time.
+
+The test interrupts the process immediately before commit or after commit before acknowledgement. It doesn't simulate interruption inside SQLite's commit, host power loss, disk failure, backup restoration or replication. You still own key protection, retention limits, operator access and recovery on the target hardware.
 
 ## Trust and identity
 
