@@ -115,6 +115,15 @@ class ComparisonTests(unittest.TestCase):
                 with self.assertRaisesRegex(peers.EvidenceError, "basename collides"):
                     self.verify()
 
+    def test_project_control_executables_cannot_identify_an_independent_peer(self):
+        for executable in ("identity_peer", "resource_servers", "jose_peer", "policy_peer"):
+            for name in (executable, f"examples/{executable.upper()}"):
+                with self.subTest(name=name):
+                    self.plan["run"]["roles"]["as"]["implementation"] = name
+                    self.pin_plan()
+                    with self.assertRaisesRegex(peers.EvidenceError, "basename collides"):
+                        self.verify()
+
     def test_independent_implementation_name_collisions(self):
         for name, reason in (("as", "basename collides"), ("server/client", "basename collides"),
                              ("server/..", "empty implementation basename")):
