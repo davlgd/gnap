@@ -84,7 +84,7 @@ def execute(binary, cwd, *args):
     except subprocess.TimeoutExpired:
         raise LedgerError(f"{args[0]}: no exit within {TIMEOUT} seconds") from None
     require(all(MARKER.encode() not in stream for stream in (run.stdout, run.stderr)),
-            "A synthetic argument appeared in the output")
+            "A synthetic marker appeared in the output")
     return {"exit": run.returncode, "stdout": run.stdout.decode(), "stderr": run.stderr.decode()}
 
 
@@ -250,14 +250,15 @@ def lifecycle(run, version, case):
             args.extend(["--access", "read", "--rotate-key", "--resource", origin + "/file"])
             large = {"file": "x" * 40960}
             discovery = {"grant_request_endpoint": url, "padding": "x" * 10240}
+            first, rotated = MARKER + "-first", MARKER + "-next"
             peer.script = [
                 ("OPTIONS", "/as", None, None, (200, discovery)),
-                ("POST", "/as", ["read"], None, issued("first")),
-                ("GET", "/file", None, "first", (200, large)),
-                ("POST", "/manage", None, "manage-first", issued("next")),
-                ("GET", "/file", None, "next", (200, large)),
-                ("DELETE", "/manage", None, "manage-next", (204, None)),
-                ("GET", "/file", None, "next", (401, large)),
+                ("POST", "/as", ["read"], None, issued(first)),
+                ("GET", "/file", None, first, (200, large)),
+                ("POST", "/manage", None, "manage-" + first, issued(rotated)),
+                ("GET", "/file", None, rotated, (200, large)),
+                ("DELETE", "/manage", None, "manage-" + rotated, (204, None)),
+                ("GET", "/file", None, rotated, (401, large)),
             ]
         else:
             require(case == "invalid_client", "Unknown lifecycle fixture")

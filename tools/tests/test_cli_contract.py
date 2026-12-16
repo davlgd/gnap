@@ -17,14 +17,16 @@ from tools import check_cli as cli
 
 
 LITERALS = ["--rotate-key", "--read-only", "-V", "--access=read", "-r"]
+FIRST, ROTATED = f"GNAP {cli.MARKER}-first", f"GNAP {cli.MARKER}-next"
+MANAGE_FIRST, MANAGE_ROTATED = f"GNAP manage-{cli.MARKER}-first", f"GNAP manage-{cli.MARKER}-next"
 SUCCESS_CALLS = [
     ("OPTIONS", "/as", None, ()),
     ("POST", "/as", ["read"], ()),
-    ("GET", "/file", None, ("GNAP first",)),
-    ("POST", "/manage", None, ("GNAP manage-first",)),
-    ("GET", "/file", None, ("GNAP next",)),
-    ("DELETE", "/manage", None, ("GNAP manage-next",)),
-    ("GET", "/file", None, ("GNAP next",)),
+    ("GET", "/file", None, (FIRST,)),
+    ("POST", "/manage", None, (MANAGE_FIRST,)),
+    ("GET", "/file", None, (ROTATED,)),
+    ("DELETE", "/manage", None, (MANAGE_ROTATED,)),
+    ("GET", "/file", None, (ROTATED,)),
 ]
 REFUSED_CALLS = [("POST", "/as", LITERALS, ())]
 
@@ -58,8 +60,8 @@ class CliContract(unittest.TestCase):
                 (prefix + error, "usage error"),
                 (prefix + "sys.exit(2)", "usage error"),
                 (prefix + error + "print('extra')\nsys.exit(2)", "usage error"),
-                (prefix + "print(sys.argv)", "synthetic argument"),
-                (prefix + "print(sys.argv, file=sys.stderr)", "synthetic argument"),
+                (prefix + "print(sys.argv)", "synthetic marker"),
+                (prefix + "print(sys.argv, file=sys.stderr)", "synthetic marker"),
             ]:
                 binary.write_text("#!/usr/bin/env python3\n" + body)
                 binary.chmod(0o700)
@@ -197,7 +199,7 @@ class CliContract(unittest.TestCase):
         capture = dict(self.saved, exit=status, stdout=json.dumps(report))
         cli.network(capture, "0.8.0", report["command"], report["target"], status)
 
-    def drive_lifecycle(self, case, calls, *, allow_disconnect=False):
+    def drive_lifecycle(self, case, calls, *, allow_disconnect=False, on_issue=None):
         """Keep the CLI report valid while varying the actual HTTP exchange."""
         def fake_run(command, url, *args):
             target = urlsplit(url)
@@ -220,7 +222,9 @@ class CliContract(unittest.TestCase):
                     client.endheaders(body)
                     with client.getresponse() as response:
                         if path != "/file":
-                            response.read()
+                            data = response.read()
+                            if on_issue and method == "POST" and response.status == 200:
+                                on_issue(json.loads(data)["access_token"])
                 except (ConnectionError, IncompleteRead):
                     if not allow_disconnect:
                         raise
@@ -271,8 +275,8 @@ class CliContract(unittest.TestCase):
     def test_lifecycle_checks_each_synthetic_authorization_before_and_after_rotation(self):
         for case, calls in (("success", SUCCESS_CALLS), ("invalid_client", REFUSED_CALLS)):
             for index, (method, path, access, values) in enumerate(calls):
-                first, next_value = (("GNAP manage-first", "GNAP manage-next") if path == "/manage"
-                                     else ("GNAP first", "GNAP next"))
+                first, next_value = ((MANAGE_FIRST, MANAGE_ROTATED) if path == "/manage"
+                                     else (FIRST, ROTATED))
                 other = (next_value,) if values == (first,) else (first,)
                 changes = [("unexpected", other)] if not values else [
                     ("wrong", other), ("missing", ()), ("duplicate", values * 2)
@@ -283,6 +287,22 @@ class CliContract(unittest.TestCase):
                     with self.subTest(case=case, index=index, change=label), self.assertRaisesRegex(
                             cli.LedgerError, f"^{case}: unexpected lifecycle requests$"):
                         self.drive_lifecycle(case, requests)
+
+    def test_each_emitted_value_is_detected_in_either_cli_stream(self):
+        checks = []
+
+        def check_issued(token):
+            for value in (token["value"], token["manage"]["access_token"]["value"]):
+                for stream in ("stdout", "stderr"):
+                    result = subprocess.CompletedProcess(["cli", "lifecycle"], 0, stdout=b"", stderr=b"")
+                    setattr(result, stream, b"unexpected " + value.encode())
+                    with patch.object(cli.subprocess, "run", return_value=result), self.assertRaisesRegex(
+                            cli.LedgerError, "^A synthetic marker appeared in the output$"):
+                        cli.execute("cli", ".", "lifecycle")
+                    checks.append(stream)
+
+        self.drive_lifecycle("success", SUCCESS_CALLS, on_issue=check_issued)
+        self.assertEqual(checks, ["stdout", "stderr"] * 4)
 
     def test_lifecycle_reports_handler_failure_before_comparing_requests(self):
         post = cli.LifecyclePeer.do_POST
