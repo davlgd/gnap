@@ -112,15 +112,46 @@ class Installation(unittest.TestCase):
     def package(name, version="0.9.0"):
         return {"id": f"{name}@{version}", "name": name, "version": version,
                 "source": consumers.REGISTRY,
-                "manifest_path": f"/registry/src/index.crates.io-abc/{name}-{version}/Cargo.toml"}
+                "manifest_path": f"/registry/src/index.crates.io-1949cf8c6b5b557f/{name}-{version}/Cargo.toml"}
 
-    def resolve(self, rows, release="0.9.0", mixed=False):
+    def consumer(self):
+        return Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    @staticmethod
+    def metadata(path, packages, *, locked=None, nodes=()):
+        entries = []
+        for package in packages if locked is None else locked:
+            entries.append("[[package]]")
+            for key in ("name", "version", "source"):
+                if package.get(key) is not None:
+                    entries.append(f"{key} = {json.dumps(package[key])}")
+        (path / "Cargo.lock").write_text("\n".join(entries), encoding="utf-8")
+        return json.dumps({"packages": packages, "resolve": {"nodes": nodes}})
+
+    def resolve(self, rows, release="0.9.0", mixed=False, *, locked=None):
+        path = self.consumer()
         with patch.object(consumers.subprocess, "check_output",
-                          return_value=json.dumps({"packages": rows})) as cargo:
-            result = consumers.resolved(Path("consumer"), release, {"gnap", "gnap-types"}, mixed)
+                          return_value=self.metadata(path, rows, locked=locked)) as cargo:
+            result = consumers.resolved(path, release, {"gnap", "gnap-types"}, mixed)
         self.assertIn("--locked", cargo.call_args.args[0])
         self.assertIn("--all-features", cargo.call_args.args[0])
         return result
+
+    def test_locked_sdk_inventory_must_match_before_pinning(self):
+        active = [self.package("gnap"), self.package("gnap-types")]
+        unrelated = self.package("third-party")
+        self.assertEqual(self.resolve(active, locked=active + [unrelated]), active)
+        newer = self.package("gnap-types", "0.9.1")
+        hidden = self.package("gnap-rs", "0.9.1")
+        with patch.object(consumers.subprocess, "run") as update:
+            for rows, locked in [
+                ([active[0], newer], [active[0], newer, hidden]),
+                (active, active + [hidden]), (active, active[:1]), (active, active + active[:1]),
+                (active, [active[0], newer]), (active, [active[0], active[1] | {"source": None}]),
+            ]:
+                with self.subTest(locked=locked), self.assertRaisesRegex(ValueError, "Cargo.lock differ from metadata"):
+                    self.resolve(rows, locked=locked)
+            update.assert_not_called()
 
     def test_resolved_sources_and_versions_include_transitive_dependencies(self):
         packages = [self.package("gnap"), self.package("gnap-types")]
@@ -137,14 +168,16 @@ class Installation(unittest.TestCase):
     def test_published_source_layout_checks_each_component(self):
         facade = self.package("gnap")
         types = self.package("gnap-types")
-        for index in ("index.crates.io-abc", "github.com-abc"):
+        for index in ("index.crates.io-1949cf8c6b5b557f", "github.com-25cdd57fae9f0462"):
             path = f"/registry/src/{index}/gnap-types-0.9.0/Cargo.toml"
             rows = [facade, types | {"manifest_path": path}]
             self.assertEqual(self.resolve(rows), rows)
-        for directory in ("/registry/src/index.crates.io-abc/other-0.9.0",
+        for directory in ("/registry/src/index.crates.io-1949cf8c6b5b557f/other-0.9.0",
                           "/registry/src/vendor/gnap-types-0.9.0",
-                          "/registry/vendor/index.crates.io-abc/gnap-types-0.9.0",
-                          "/cache/src/index.crates.io-abc/gnap-types-0.9.0"):
+                          "/registry/src/github.com-25cdd57fae9f0463/gnap-types-0.9.0",
+                          "/registry/src/index.crates.io-1949cf8c6b5b5570/gnap-types-0.9.0",
+                          "/registry/vendor/index.crates.io-1949cf8c6b5b557f/gnap-types-0.9.0",
+                          "/cache/src/index.crates.io-1949cf8c6b5b557f/gnap-types-0.9.0"):
             with self.subTest(directory=directory), self.assertRaisesRegex(ValueError, "crates.io source"):
                 self.resolve([facade, types | {"manifest_path": f"{directory}/Cargo.toml"}])
 
@@ -180,9 +213,9 @@ class Installation(unittest.TestCase):
                         for i, name in enumerate(names)]
             nodes = [{"id": package["id"], "dependencies": [p["id"] for p in packages[i+1:i+2]]}
                      for i, package in enumerate(packages)]
-            return json.dumps({"packages": packages[::-1], "resolve": {"nodes": nodes}})
+            return self.metadata(path, packages[::-1], nodes=nodes)
 
-        path = Path("consumer")
+        path = self.consumer()
         with patch.object(consumers.subprocess, "check_output", side_effect=map(graph, range(5))), \
                 patch.object(consumers.subprocess, "run") as update:
             packages = consumers.resolved(path, "0.9.0", set(names))
@@ -196,11 +229,11 @@ class Installation(unittest.TestCase):
         current = [self.package(name) for name in ("gnap", "gnap-types", "gnap-registry")]
         old = [self.package(name, "0.3.0") for name in ("gnap-types", "gnap-registry")]
         newer = self.package("gnap-registry", "0.3.1")
-        before = {"packages": [*current, old[0], newer],
-                  "resolve": {"nodes": [{"id": newer["id"], "dependencies": []}]}}
-        path = Path("mixed")
-        with patch.object(consumers.subprocess, "check_output", side_effect=[
-                json.dumps(before), json.dumps({"packages": current + old})]), \
+        path = self.consumer()
+        graphs = ([*current, old[0], newer], current + old)
+        snapshots = (self.metadata(path, rows, nodes=[{"id": newer["id"], "dependencies": []}])
+                     for rows in graphs)
+        with patch.object(consumers.subprocess, "check_output", side_effect=snapshots), \
                 patch.object(consumers.subprocess, "run") as update:
             consumers.resolved(path, "0.9.0", {p["name"] for p in current}, mixed=True)
         update.assert_called_once_with([*consumers.CARGO, "update", "-p", "gnap-registry@0.3.1",
@@ -208,11 +241,12 @@ class Installation(unittest.TestCase):
 
     def test_unsuccessful_pin_cannot_pass_or_loop(self):
         newer = self.package("gnap-types", "0.9.1")
-        graph = {"packages": [newer], "resolve": {"nodes": [{"id": newer["id"], "dependencies": []}]}}
-        with patch.object(consumers.subprocess, "check_output", return_value=json.dumps(graph)), \
+        path = self.consumer()
+        graph = self.metadata(path, [newer], nodes=[{"id": newer["id"], "dependencies": []}])
+        with patch.object(consumers.subprocess, "check_output", return_value=graph), \
                 patch.object(consumers.subprocess, "run") as update, \
                 self.assertRaisesRegex(ValueError, "cannot pin"):
-            consumers.resolved(Path("consumer"), "0.9.0", {"gnap-types"})
+            consumers.resolved(path, "0.9.0", {"gnap-types"})
         self.assertEqual(update.call_count, 1)
 
     def test_archive_sha_revision_and_unpacked_source(self):

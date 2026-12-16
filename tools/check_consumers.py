@@ -1,11 +1,13 @@
 """Compile downstream imports at the SDK compiler floor, outside the workspace."""
 
 import argparse
+from collections import Counter
 import itertools
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 CARGO = ["cargo", "+1.95.0"]
@@ -28,6 +30,13 @@ def crate(module):
 
 SDK = {"gnap", *(crate(m) for m in SHARED | ROLES)}
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+# Cargo 1.95.0 uses these directory names for the crates.io sparse and Git indexes.
+CRATES_IO_INDEXES = {"index.crates.io-1949cf8c6b5b557f", "github.com-25cdd57fae9f0462"}
+
+
+def sdk_inventory(packages):
+    return Counter((p["name"], p["version"], p.get("source")) for p in packages
+                   if p["name"] == "gnap" or p["name"].startswith("gnap-"))
 
 
 def locked_packages(path, expected):
@@ -38,6 +47,11 @@ def locked_packages(path, expected):
         data = json.loads(subprocess.check_output(
             [*CARGO, "metadata", "--locked", "--format-version", "1", "--all-features"], cwd=path
         ))
+        # These standalone consumers enable every root feature. Stop before
+        # choosing a parent if the graph ever omits a locked SDK package.
+        lock = tomllib.loads((path / "Cargo.lock").read_text(encoding="utf-8"))
+        if sdk_inventory(lock["package"]) != sdk_inventory(data["packages"]):
+            raise ValueError(f"{path.name}: SDK packages in Cargo.lock differ from metadata")
         pending = {}
         for package in data["packages"]:
             name, version = package["name"], package["version"]
@@ -79,7 +93,7 @@ def resolved(path, published, required, mixed=False):
             # These checks require Cargo's unpacked crates.io sources.
             source = Path(p["manifest_path"]).resolve().parent
             if (p["source"] != REGISTRY or source.name != f"{name}-{p['version']}"
-                    or not source.parent.name.startswith(("index.crates.io-", "github.com-"))
+                    or source.parent.name not in CRATES_IO_INDEXES
                     or source.parent.parent.name != "src" or source.parent.parent.parent.name != "registry"):
                 raise ValueError(f"{name}: expected crates.io source")
         elif p["source"] is not None or Path(p["manifest_path"]).resolve() != (
