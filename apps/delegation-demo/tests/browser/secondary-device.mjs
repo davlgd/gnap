@@ -187,6 +187,8 @@ export async function secondaryDevice(browser, origin, helpers) {
   await lookup(right, first.code, false);
   const river = await finish(first, true);
   const sky = await finish(second, true);
+  check(second.entry === offered && second.entry !== sky.view.identity.as_endpoint,
+    'offered code entry differs from the verified grant endpoint');
   // Check association after both approvals so two successes alone cannot pass.
   for (const [result, name] of [[river, 'River'], [sky, 'Sky']]) {
     const identity = result.view.identity;
