@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+import errno
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -225,6 +226,8 @@ class SyntheticPeer(FixturePeer):
 class LifecyclePeer(FixturePeer):
     """Reply to a fixed local script and retain only one verdict per request."""
 
+    platform = sys.platform
+
     def handle_call(self):
         # The default verdict is a mismatch. Reply to unexpected input
         # without treating it as an internal error of the fixture.
@@ -254,8 +257,13 @@ class LifecyclePeer(FixturePeer):
         try:
             self.end_headers()
             self.wfile.write(data)
-        except (BrokenPipeError, ConnectionResetError):
-            if self.command != "GET" or self.path != "/file":
+        except OSError as error:
+            # The client may close a file response after the status. On
+            # Darwin a write to that closed socket can report EPROTOTYPE.
+            closed = isinstance(error, (BrokenPipeError, ConnectionResetError)) or (
+                self.platform == "darwin" and type(error) is OSError and error.errno == errno.EPROTOTYPE
+            )
+            if self.command != "GET" or self.path != "/file" or not closed:
                 raise
 
     do_POST = do_OPTIONS = do_GET = do_DELETE = handle_call

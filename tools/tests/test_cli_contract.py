@@ -1,6 +1,7 @@
 """Refuse superficially successful or contradictory CLI captures."""
 
 from contextlib import redirect_stderr
+import errno
 from http.client import HTTPConnection, HTTPResponse, IncompleteRead
 from io import StringIO
 import json
@@ -561,12 +562,26 @@ class CliContract(unittest.TestCase):
             send_headers(peer)
             if (peer.command, peer.path) == interrupted:
                 observed.append(peer.command)
-                raise error(cli.MARKER)
+                raise error(number, cli.MARKER)
 
-        for error in (BrokenPipeError, ConnectionResetError):
-            with self.subTest(error=error.__name__), patch.object(cli.LifecyclePeer, "end_headers", disconnect):
+        for platform, error, number, accepted in (
+            ("linux", BrokenPipeError, errno.EPIPE, True),
+            ("linux", ConnectionResetError, errno.ECONNRESET, True),
+            ("darwin", OSError, errno.EPROTOTYPE, True),
+            ("linux", OSError, errno.EPROTOTYPE, False),
+            ("darwin", OSError, errno.EIO, False),
+            ("darwin", TimeoutError, errno.ETIMEDOUT, False),
+            ("darwin", TimeoutError, errno.EPROTOTYPE, False),
+        ):
+            with self.subTest(platform=platform, error=error.__name__, number=number), \
+                    patch.object(cli.LifecyclePeer, "platform", platform), \
+                    patch.object(cli.LifecyclePeer, "end_headers", disconnect):
                 interrupted, observed = ("GET", "/file"), []
-                self.drive_lifecycle("success", SUCCESS_CALLS)
+                if accepted:
+                    self.drive_lifecycle("success", SUCCESS_CALLS)
+                else:
+                    with self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
+                        self.drive_lifecycle("success", SUCCESS_CALLS)
                 self.assertEqual(observed, ["GET"] * 3)
                 # A complete 204 needs no body. Only the server can detect this failure.
                 interrupted, observed = ("DELETE", "/manage"), []
@@ -574,12 +589,18 @@ class CliContract(unittest.TestCase):
                     self.drive_lifecycle("success", SUCCESS_CALLS)
                 self.assertEqual(observed, ["DELETE"])
 
-        error = TimeoutError
-        interrupted, observed = ("GET", "/file"), []
-        with patch.object(cli.LifecyclePeer, "end_headers", disconnect), \
-                self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
-            self.drive_lifecycle("success", SUCCESS_CALLS)
-        self.assertEqual(observed, ["GET"] * 3)
+        # Vary just the method or just the path of a file read. The write
+        # failure must win over the resulting script mismatch.
+        error, number = OSError, errno.EPROTOTYPE
+        for method, path in (("GET", "/other"), ("POST", "/file")):
+            interrupted, observed = (method, path), []
+            calls = SUCCESS_CALLS.copy()
+            calls[2] = (method, path, None, (FIRST,))
+            with self.subTest(method=method, path=path), patch.object(cli.LifecyclePeer, "platform", "darwin"), \
+                    patch.object(cli.LifecyclePeer, "end_headers", disconnect), \
+                    self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
+                self.drive_lifecycle("success", calls, allow_disconnect=True)
+            self.assertEqual(observed, [method])
 
     def test_unknown_lifecycle_fixture_and_cli_scenarios(self):
         with self.assertRaisesRegex(cli.LedgerError, "^Unknown lifecycle fixture$"):
