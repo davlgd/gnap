@@ -148,7 +148,12 @@ fn recover(rolled_back: bool) {
     }
     let server = server(store);
     if rolled_back {
-        assert_eq!(original.revision, Revision(1));
+        assert_eq!(
+            original.revision,
+            Revision(1),
+            "rollback reopened revision {} instead of 1",
+            original.revision.0
+        );
         assert_eq!(original.aggregate.record.grant.state(), State::Pending);
         assert!(
             original.aggregate.record.interaction_completed && original.aggregate.tokens.is_empty()

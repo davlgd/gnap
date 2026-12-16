@@ -119,6 +119,27 @@ def changed_issuance(work, path, target, baseline):
             raise RuntimeError(f"Missed changed {field}")
 
 
+def split_commit(work, path, target):
+    """Commit only the grant row. Leave the index changes in the original rollback case."""
+    line = 'tx.execute("DELETE FROM names WHERE owner=?1", [id.0])'
+    split = """
+        let tx = if self.interrupt == Some("before") && !aggregate.tokens.is_empty() {
+            tx.commit().map_err(unavailable)?;
+            self.write()?
+        } else {
+            tx
+        };
+        """
+    binary, folder = mutate(work, path, target, "split", line, split + line)
+    folder.mkdir()
+    interrupt(binary, folder, "before")
+    check = subprocess.run([binary, "resume"], cwd=folder, text=True, timeout=TIMEOUT,
+                           capture_output=True)
+    if check.returncode != 101 or "rollback reopened revision 2 instead of 1" not in check.stderr:
+        raise RuntimeError("Split commit must expose revision 2 on reopening")
+    print("Detected a separately committed grant row at revision 2")
+
+
 def missing_index(work, path, target):
     """Omit one alias and require the actual operation to fail."""
     binary, folder = mutate(work, path, target, "missing-index",
@@ -165,9 +186,10 @@ def main():
         for stage in ("before", "after"):
             scenario(binary, work / stage, stage, baseline)
         changed_issuance(work, path, target, baseline)
+        split_commit(work, path, target)
         missing_index(work, path, target)
         deferred_writer(work, path, target)
-    print("Removed seven synthetic stores and their temporary projects")
+    print("Removed eight synthetic stores and their temporary projects")
 
 
 if __name__ == "__main__":
