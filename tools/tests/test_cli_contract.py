@@ -301,23 +301,24 @@ class CliContract(unittest.TestCase):
 
         def disconnect(peer):
             send_headers(peer)
-            if peer.path == interrupted:
+            if (peer.command, peer.path) == interrupted:
                 observed.append(peer.command)
                 raise error(cli.MARKER)
 
         for error in (BrokenPipeError, ConnectionResetError):
             with self.subTest(error=error.__name__), patch.object(cli.LifecyclePeer, "end_headers", disconnect):
-                interrupted, observed = "/file", []
+                interrupted, observed = ("GET", "/file"), []
                 self.drive_lifecycle("success", SUCCESS_CALLS)
                 self.assertEqual(observed, ["GET"] * 3)
-                interrupted, observed = "/as", []
+                # A complete 204 needs no body. Only the server can detect this failure.
+                interrupted, observed = ("DELETE", "/manage"), []
                 with self.assertRaisesRegex(cli.LedgerError, "^Lifecycle fixture failed$"):
-                    self.drive_lifecycle("invalid_client", REFUSED_CALLS)
-                self.assertEqual(observed, ["POST"])
+                    self.drive_lifecycle("success", SUCCESS_CALLS)
+                self.assertEqual(observed, ["DELETE"])
 
     def test_unknown_lifecycle_fixture_and_cli_scenarios(self):
         with self.assertRaisesRegex(cli.LedgerError, "^Unknown lifecycle fixture$"):
-            cli.lifecycle(self.fail, "0.8.0", "unknown")
+            cli.lifecycle(lambda *_: self.fail("unexpected CLI invocation"), "0.8.0", "unknown")
         for command, case in (("lifecycle", "unknown"), ("probe", "success")):
             report = self.network_report(command)
             capture = {"exit": 2, "stdout": json.dumps(report), "stderr": ""}
