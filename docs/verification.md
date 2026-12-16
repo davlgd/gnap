@@ -10,6 +10,8 @@ CI runs these first, and starts the costly jobs only once they pass. They use th
 
 ```bash
 cargo fmt --all --check
+rustfmt --edition 2024 --check compatibility/registry.rs compatibility/wire.rs
+rustfmt --edition 2024 --check compatibility/recovery.rs compatibility/calls.rs
 for app in delegation-demo conformance-web biscuit-files; do
   cargo fmt --manifest-path "apps/$app/Cargo.toml" --check
 done
@@ -113,18 +115,19 @@ Use `identity-node-client` in both commands to compare the [Node.js client](web-
 
 ## Minimum supported Rust version
 
-Install Rust 1.95.0 through rustup. The [upgrade rehearsal](getting-started.md#rehearse-the-upgrade) checks the direct and facade APIs together, including the interaction start migration and the expected compiler errors.
+Install Rust 1.95.0 with the rustfmt component through rustup. The [upgrade rehearsal](getting-started.md#rehearse-the-upgrade) checks the direct and facade APIs together, including the interaction start migration and the expected compiler errors.
 
 ```bash
 cargo +1.95.0 build --workspace --locked
 python3 -B tools/public_api.py
-# Install the rustfmt component for 1.95.0 before regenerating the fixture.
 rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py
 python3 -B tools/check_upgrade.py
 python3 -B tools/check_consumers.py
 python3 -B tools/check_contracts.py
 python3 -B tools/check_recovery.py
 ```
+
+The [registry rehearsal](support-matrix.md#upgrade-a-registry-enum) checks how a new variant affects a downstream match and stored JSON.
 
 The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk), [external adapter tests](architecture.md#external-adapters) and [store recovery tests](architecture.md#store-recovery) resolve third-party dependencies afresh. Each consumer uses its own lockfile with the local SDK or the exact published SDK versions under test. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
 

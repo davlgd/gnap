@@ -4,6 +4,10 @@
 
 `gnap-core` adds `Grant::checkpoint` and `Grant::from_checkpoint`. Stores can [save and restore the grant state machine](docs/architecture.md#store-recovery) without recording every operation. Existing adapters need no changes.
 
+The [proposed compatibility policy](docs/compatibility.md) covers Rust calls, registry updates and CLI reports. Downstream checks compile generic calls and verify that imports of disabled facade modules fail.
+
+The [role review](conformance/qualification/README.md) distinguishes acceptance from control evidence. The [comparison guide](docs/interop.md#check-an-independent-comparison-offline) explains how to record observations from independently maintained implementations.
+
 ## 0.9.0
 
 The public SDK API is unchanged from 0.8.0. The [upgrade guide](docs/getting-started.md#upgrade-from-030-or-later) covers direct and incremental upgrades from 0.3.0, including the 0.7.0 changes to detailed interaction starts and custom Serde types.
