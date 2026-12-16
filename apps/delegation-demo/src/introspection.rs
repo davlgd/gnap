@@ -280,6 +280,7 @@ impl HttpTransport for Http {
         }
         response::receive(outgoing, RESPONSE_WAIT, RESPONSE_BUDGET, MAX_RESPONSE).map_err(|err| {
             match err {
+                response::Failure::Runtime => "local HTTP runtime unavailable",
                 response::Failure::Headers => "introspection transport unavailable",
                 response::Failure::Body => "introspection response unavailable",
                 response::Failure::Size => "introspection response too large",

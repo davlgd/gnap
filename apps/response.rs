@@ -5,6 +5,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
+    Runtime,
     Headers,
     Body,
     Size,
@@ -19,10 +20,7 @@ pub(crate) fn receive(
     total: Duration,
     limit: usize,
 ) -> Result<HttpResponse, Failure> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|_| Failure::Headers)?;
+    let runtime = build_runtime().map_err(|_| Failure::Runtime)?;
     let result = runtime.block_on(async {
         let end = Instant::now() + total;
         let result = timeout_at(end, collect(request, wait, limit)).await;
@@ -36,6 +34,16 @@ pub(crate) fn receive(
     // already started can finish independently of the application worker.
     runtime.shutdown_background();
     result
+}
+
+fn build_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    #[cfg(test)]
+    if fixture::FAIL_NEXT_BUILD.replace(false) {
+        return Err(std::io::Error::other("simulated runtime failure"));
+    }
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
 }
 
 async fn collect(
@@ -83,6 +91,10 @@ pub(crate) mod fixture {
     use std::net::{TcpListener, TcpStream};
     use std::thread;
 
+    thread_local! {
+        pub(super) static FAIL_NEXT_BUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
     fn accept(listener: &TcpListener) -> TcpStream {
         let end = Instant::now() + Duration::from_secs(5);
         loop {
@@ -120,6 +132,12 @@ pub(crate) mod fixture {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let send = connect(format!("http://{}", listener.local_addr().unwrap()));
+        FAIL_NEXT_BUILD.set(true);
+        assert_eq!(send().unwrap_err(), "local HTTP runtime unavailable");
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
         let peer = thread::spawn(move || {
             let mut requests = Vec::new();
             for index in 0..4 {

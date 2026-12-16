@@ -274,6 +274,7 @@ impl HttpTransport for Network {
         }
         response::receive(b, RESPONSE_WAIT, RESPONSE_BUDGET, crate::MAX_BODY)
             .map_err(|err| match err {
+                response::Failure::Runtime => "local HTTP runtime unavailable",
                 response::Failure::Headers => "upstream unavailable",
                 response::Failure::Body => "upstream body unavailable",
                 response::Failure::Size => "upstream response too large",

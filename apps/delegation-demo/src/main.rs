@@ -686,6 +686,7 @@ impl HttpTransport for Network {
         }
         response::receive(builder, RESPONSE_WAIT, RESPONSE_BUDGET, MAX_LAB_RESPONSE)
             .map_err(|err| match err {
+                response::Failure::Runtime => "local HTTP runtime unavailable",
                 response::Failure::Headers => "upstream unavailable",
                 response::Failure::Body => "upstream response unavailable",
                 response::Failure::Size => "upstream response exceeds 64 KiB",
