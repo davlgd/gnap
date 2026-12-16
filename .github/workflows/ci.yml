@@ -197,6 +197,7 @@ jobs:
       - name: Compare all-feature declarations with the reviewed SDK inventory
         run: python3 -B tools/public_api.py
       - name: Rehearse a registry promotion outside the workspace
+        timeout-minutes: 10
         run: rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py
       - name: Rehearse upgrades from published releases and check mixed versions
         timeout-minutes: 10
