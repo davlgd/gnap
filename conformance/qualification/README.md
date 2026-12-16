@@ -48,7 +48,7 @@ Edit one topic table. Copy the occurrence and role exactly from the [review tabl
 
 For a direct SDK command with `--exact`, the checker looks for the excerpt inside the named Rust function. It uses the [same indentation convention](../review/README.md#maintain-the-index) as the index. It checks the final function name within the cited file. Review the package, target and module path separately.
 
-The two Chromium commands name Rust tests. The checker requires the delegation demo command with `browser-tests` and matches each exact selector to its expected browser script. Read the driver and its helpers to see which assertions the journey reaches. For commands without an exact selector, check the selected tests and their calls yourself.
+Every `browser` row requires the delegation demo command with `browser-tests` and `--exact`. The checker matches the named Rust test to its expected Chromium script. Read the driver and its helpers to see which assertions the journey reaches. For SDK commands without an exact selector, check the selected tests and their calls yourself.
 
 Read the cited tests and compare both criteria with the actual assertions. A digest only identifies the reviewed material. After review, print the fingerprint for the changed topic and replace that topic's `.sha256` file with the output. Repeat the static check.
 
