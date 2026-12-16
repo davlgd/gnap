@@ -223,6 +223,8 @@ jobs:
           python3 -B tools/check_restart.py
       - name: Compare recovered grants with uninterrupted and replayed transitions
         run: python3 -B tools/check_recovery.py
+      - name: Exercise client, AS and RS integration examples
+        run: python3 -B tools/integration_review.py examples
 
   ecosystem:
     name: Real application consumers

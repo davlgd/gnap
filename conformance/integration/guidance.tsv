@@ -1,0 +1,8 @@
+anchor	role	decision
+rfc9635:section-appendix.d-1	registrant	Use the registry check before projecting field names. Unknown extensions remain subject to policy.
+rfc9635:section-appendix.d-2	designer	No hosted grant request by string. Do not fetch a URL on the strength of a new JSON kind.
+rfc9635:section-appendix.d-3	designer	Detailed starts retain mode. The name method belongs to a proof object.
+rfc9635:section-appendix.d-4	AS	No new response kind. Require explicit negotiation before introducing one.
+rfc9635:section-5.2-1	client	Plain polling and callback collection use different encodings. Check the client POST in both modes.
+rfc9635:section-5.3-1	AS	Patch only the requested fields. A policy can still require new consent.
+rfc9767:section-5.2-1	registrant	Check the existing_access_token string registration against the full XML record.

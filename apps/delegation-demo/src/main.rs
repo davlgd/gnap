@@ -120,7 +120,8 @@ impl CanonicalOrigin {
                     .into(),
                 parsed
                     .port_or_known_default()
-                    .ok_or("APP_ORIGIN requires a port")?,
+                    .filter(|&port| port != 0)
+                    .ok_or("APP_ORIGIN requires a nonzero port")?,
             ),
         })
     }
@@ -2495,6 +2496,27 @@ mod tests {
         assert!(CanonicalOrigin::parse("https://demo.example").is_ok());
         assert!(CanonicalOrigin::parse("http://127.0.0.1:18081").is_ok());
         assert!(CanonicalOrigin::parse("http://[::1]:18081").is_ok());
+    }
+
+    #[test]
+    fn advertised_origins_require_a_nonzero_port() {
+        for base in [
+            "https://demo.example",
+            "http://127.0.0.1",
+            "http://localhost",
+            "http://[::1]",
+        ] {
+            assert_eq!(
+                CanonicalOrigin::parse(&format!("{base}:0")).err(),
+                Some("APP_ORIGIN requires a nonzero port"),
+                "{base}"
+            );
+            for port in [1, 65_535] {
+                let origin = CanonicalOrigin::parse(&format!("{base}:{port}")).unwrap();
+                assert_eq!(origin.authority.1, port);
+            }
+            assert!(CanonicalOrigin::parse(&format!("{base}:65536")).is_err());
+        }
     }
 
     #[test]

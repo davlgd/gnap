@@ -1,0 +1,10 @@
+occurrence	role	configuration	behavior	rationale
+rfc9635:section-3.4-3.6.1:bcp14-2	AS	Identity lab	Omit updated_at	Account history is unavailable. Assertion issuance time would misstate the last change.
+rfc9635:section-3.2.1-2.12.1:bcp14-3	AS	Rotation with a replacement key	Return the public key by value	A separate reference catalogue is unnecessary for an exact binding check.
+rfc9635:section-6.2-6:bcp14-2	AS	Management DELETE	Reject after binding removal	Authentication needs a live binding. Expiry alone may leave that binding available.
+rfc9635:section-9-3.2.1:bcp14-2	AS	Development only	Allow HTTP loopback grant URL in OPTIONS	The local demo needs a loopback listener. Default validation requires HTTPS.
+rfc9635:section-9.1-1:bcp14-1	RS	Files signed write	Deny with 403 and no read challenge	An invalid token and insufficient rights may yield the same denial. Read rights would not enable a write.
+rfc9767:section-3.1-3.2.1:bcp14-3	AS	Development only	Allow HTTP loopback grant URL in RS metadata	The development AS shares its local grant endpoint. Default validation requires HTTPS.
+rfc9767:section-3.1-3.4.1:bcp14-2	AS	Development only	Allow HTTP loopback introspection URL	Local RS fixtures contact the same development AS. Default validation requires HTTPS.
+rfc9767:section-3.1-3.8.1:bcp14-2	AS	Development only	Allow HTTP loopback registration URL	The opt-in RS API shares the development URL policy. Default validation requires HTTPS.
+rfc9767:section-3.3-7.4.1:bcp14-2	RS	JOSE presentation	Omit the introspection proof hint	The resource server chooses the verifier from the returned binding. An unverified header cannot establish the method.

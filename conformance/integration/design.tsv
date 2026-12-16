@@ -1,0 +1,17 @@
+occurrence	role	trigger	decision
+rfc9635:section-8-5:bcp14-4	API designer	Local API catalogue	Review local type names against the AS catalogue. Prefer a controlled URI before sharing a type across unrelated APIs.
+rfc9635:section-8.1-3:bcp14-2	API designer	Local API catalogue	Files and Metadata use distinct read names. Keep the opaque values distinct when changing their labels.
+rfc9635:section-2.5.1-3:bcp14-1	registrant	New start specification	No project start extension. Detailed starts use mode and can carry parameters.
+rfc9635:section-4.1-1:bcp14-1	registrant	New start specification	No new launch method. Document handoff before adding one.
+rfc9635:section-4.2-4:bcp14-1	registrant	New finish specification	Existing redirect and push already define the two fields. No project finish method.
+rfc9635:section-3.4-12:bcp14-1	registrant	New response field	The lab uses registered subject fields. A new field needs separate review.
+rfc9635:section-7.3-17:bcp14-1	proof method	New proof specification	Existing HTTP and JOSE methods define rotation. Specify a rotation path before adding a method.
+rfc9635:section-7.3-17:bcp14-2	proof method	New proof specification	Existing methods define their two-key linkage. No new linkage scheme.
+rfc9635:section-7.3-3:bcp14-1	proof method	New proof specification	The SDK implements defined parameter sets. No project proof parameters.
+rfc9635:section-7.3-7:bcp14-1	proof method	New proof specification	Defined string and object methods use existing defaults. No new default mechanism.
+rfc9635:section-7.3-11:bcp14-1	proof method	New proof specification	The application must still review additional relevant headers. The project defines no new proof method.
+rfc9635:section-7.3-11:bcp14-3	proof method	New proof specification	No new proof inputs. The pinned methods define how to reconstruct inputs.
+rfc9635:section-10-2:bcp14-1	registrant	New registration	No project registration. Compare the GNAP CSV types with their definitions before projection.
+rfc9635:section-10-2:bcp14-2	registrant	New registration	No project registration. Preserve the member kinds of mixed access arrays.
+rfc9635:section-10-2:bcp14-3	registrant	New registration	No project registration. Keep object shape in its defining specification.
+rfc9635:section-10-2:bcp14-4	registrant	New registration	Record each new type separately. Keep the existing combined RFC 9767 records intact.

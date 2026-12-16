@@ -20,7 +20,7 @@ Each occurrence belongs to one of 24 work groups. Nine additional role assignmen
 | [Registries](149.tsv) | 4 | 0 | 0 | 0 | 4 | 0 | [4](149-cases.tsv) |
 | Total | 611 | 468 | 76 | 51 | 16 | 9 | 184 |
 
-A **selected** decision gives the expected behavior of a project profile. A **contract** gives the named integrator a procedure to run. **Excluded** records why the condition does not arise in that role. **Design** assigns a duty to a specification author or registrant. **Divergence** describes where the selected behavior differs from the text and why.
+A **selected** decision gives the expected behavior of a project profile. A [**contract**](../integration/README.md) gives the named integrator a procedure to run. **Excluded** records why the condition does not arise in that role. **Design** assigns a duty to a specification author or registrant. **Divergence** describes where the selected behavior differs from the text and why.
 
 These decisions describe scope. A linked test can cover just a control or one part of a procedure. Of the 468 selected decisions, 137 have no Rust case link. Check the cited source and perform the remaining steps separately. The [unmarked guidance](guidance.tsv) covers selected extension, polling, update and registration advice outside the marker counts.
 
