@@ -1,12 +1,16 @@
 """Integration observations must survive neither changed inputs nor missing records."""
 
 import copy
+import hashlib
+import json
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import integration_review as review
+from tools.tests.git_fixture import GitTestCase
 
 Error = review.ledger.LedgerError
 CLIENT = "rfc9635:section-2.5.2-2.6.1:bcp14-1@client"
@@ -92,3 +96,66 @@ class IntegrationReview(unittest.TestCase):
         self.input["records"][WIRE] = self.input["records"].pop(CLIENT)
         with self.assertRaisesRegex(Error, "Unknown integration contract"):
             self.assess()
+
+
+class IntegrationCommand(GitTestCase):
+    def invoke(self, command, *args):
+        return subprocess.run(
+            [sys.executable, "-B", "tools/integration_review.py", command,
+             "--configuration", self.root / "configuration", *args],
+            cwd=self.root, capture_output=True, text=True, timeout=60,
+        )
+
+    def test_committed_template_and_empty_assessment(self):
+        # Keep the ledger history even on a detached CI checkout. All writes,
+        # including the deliberate change to the table, stay in the private copy.
+        self.git("fetch", "--quiet", "--no-tags", str(review.idx.ROOT), "HEAD")
+        self.git("checkout", "--quiet", "--detach", "FETCH_HEAD")
+        config = self.root / "configuration"
+        config.write_bytes(b"  \n")
+        empty = self.invoke("template")
+        self.assertNotEqual(empty.returncode, 0)
+        self.assertEqual(empty.stderr.strip(), "Empty configuration")
+        self.assertEqual(empty.stdout, "")
+
+        config.write_bytes(b"Synthetic deployment A\n")
+        template = self.invoke("template")
+        self.assertEqual(template.returncode, 0, template.stderr)
+        table = self.root / review.DIRECTORY / "contracts.tsv"
+        index = review.idx.fingerprint(review.idx.checked(self.root))
+        digest = review.idx.fingerprint([index, hashlib.sha256(table.read_bytes()).hexdigest()])
+        data = json.loads(template.stdout)
+        self.assertEqual(data, {"schema": "gnap-integrator/1", "revision": self.git("rev-parse", "HEAD"),
+                                "configuration_sha256": hashlib.sha256(config.read_bytes()).hexdigest(),
+                                "review_sha256": digest, "records": {}})
+
+        records = self.root / "records.json"
+        records.write_text(template.stdout, encoding="utf-8")
+        held = self.invoke("assess", "--records", records)
+        self.assertNotEqual(held.returncode, 0)
+        self.assertEqual(held.stderr.strip(), "Hold deployment review pending integration evidence")
+        report = json.loads(held.stdout)
+        for key in ("revision", "configuration_sha256", "review_sha256"):
+            self.assertEqual(report[key], data[key])
+        self.assertIsNone(report["sdk_sha256"])
+        self.assertEqual(len(report["contracts"]), 76)
+        self.assertEqual(len(report["hold"]), 47)
+        self.assertEqual(report["hold"], sorted(key for key, row in report["contracts"].items()
+                                                if row["strength"] == "obligation"))
+
+        records.write_text(json.dumps({**data, "review_sha256": "0" * 64}), encoding="utf-8")
+        stale = self.invoke("assess", "--records", records)
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertEqual(stale.stderr.strip(), "Wrong integration review or revision")
+        self.assertEqual(stale.stdout, "")
+
+        # Change only a precondition, keeping the table structurally valid.
+        lines = table.read_text(encoding="utf-8").splitlines()
+        fields = lines[1].split("\t")
+        fields[lines[0].split("\t").index("preconditions")] += " (edited)"
+        lines[1] = "\t".join(fields)
+        table.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        changed = self.invoke("template")
+        self.assertNotEqual(changed.returncode, 0)
+        self.assertIn("contracts.tsv': integration input differs from revision", changed.stderr)
+        self.assertEqual(changed.stdout, "")
