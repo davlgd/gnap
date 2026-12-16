@@ -34,6 +34,20 @@ def edit(path, old, new, *, mixed=False):
     manifest.write_text(before.replace(f'"={old}"', f'"={new}"', 1 if mixed else 2), encoding="utf-8")
 
 
+def third_party(path):
+    lock = tomllib.loads((path / "Cargo.lock").read_text(encoding="utf-8"))
+    return {(p["name"], p["version"], p["source"], p["checksum"]) for p in lock["package"]
+            if p["name"] not in SDK and p["name"] != "downstream"}
+
+
+def check_lock(before, after):
+    """These SDK steps require no changes to third-party packages."""
+    if before != after:
+        raise ValueError(f"Third-party lock changed: removed {sorted(before - after)}, "
+                         f"added {sorted(after - before)}")
+    print(f"Preserved {len(after)} third-party package versions, sources and checksums", flush=True)
+
+
 def metadata(path, env):
     return json.loads(subprocess.check_output(
         [*CARGO, "metadata", "--format-version", "1", "--all-features"], cwd=path, env=env
@@ -137,8 +151,11 @@ def run(work, output, stage=None, revision=None):
             metadata(mixed, env)
             expect_error(mixed, "E0308", ("GrantRequest", "gnap_types"), ("let current:",))
         if saved:
+            previous = third_party(path)
             edit(path, next(reversed(saved)), version)
         cli = inspect(path, version, revision, candidate, env)
+        if saved:
+            check_lock(previous, third_party(path))
         folder = output / version
         folder.mkdir()
         for name in ("Cargo.toml", "Cargo.lock"):
