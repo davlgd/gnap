@@ -42,7 +42,6 @@ class ScopeReview(unittest.TestCase):
         self.assertEqual(Counter(r["role"] for r in self.report["guidance"].values()),
                          {"registrant": 2, "designer": 2, "AS": 2, "client": 1})
         self.assertTrue(self.rows.keys().isdisjoint(self.report["guidance"]))
-        self.assertEqual(sum(r.get("configuration") == "Development only" for r in self.rows.values()), 4)
         self.assertIsNone(self.report["discovery_pair_sha256"])
 
     def test_registered_app_is_not_a_lab_start(self):
@@ -160,17 +159,32 @@ class ScopeReview(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(Error, "Missing discovery review for " + re.escape(key)):
                 scope.reconcile("excluded", self.exclusions, changed)
 
-    def test_exact_divergence_requires_reason_and_matching_scope(self):
+    def test_exact_divergence_requires_reason(self):
         rows = {k: v for k, v in self.rows.items() if v["applicability"] == "divergence"}
         data = list(scope.table("divergence"))
         row = next(r for r in data if scope.integration.identity(r) == UPDATED)
         row["rationale"] = " "
         with self.assertRaisesRegex(Error, "Missing rationale for " + UPDATED):
             scope.reconcile("divergence", rows, data)
-        row["rationale"] = rows[UPDATED]["rationale"]
-        row["configuration"] = "Development only"
-        with self.assertRaisesRegex(Error, "Wrong development scope for " + UPDATED):
-            scope.reconcile("divergence", rows, data)
+
+    def test_only_the_four_https_obligations_have_development_exceptions(self):
+        rows = {k: v for k, v in self.rows.items() if v["applicability"] == "divergence"}
+        https = {
+            "rfc9635:section-9-3.2.1:bcp14-2@AS",
+            "rfc9767:section-3.1-3.2.1:bcp14-3@AS",
+            "rfc9767:section-3.1-3.4.1:bcp14-2@AS",
+            "rfc9767:section-3.1-3.8.1:bcp14-2@AS",
+        }
+        self.assertEqual({k for k, row in rows.items() if row["configuration"] == "Development only"}, https)
+        data = list(scope.table("divergence"))
+        for i, row in enumerate(data):
+            key = scope.integration.identity(row)
+            with self.subTest(key=key):
+                self.assertEqual(rows[key]["strength"], "obligation" if key in https else "recommendation")
+                changed = data.copy()
+                changed[i] = dict(row, configuration="Production" if key in https else "Development only")
+                with self.assertRaisesRegex(Error, "^Wrong development scope for " + re.escape(key) + "$"):
+                    scope.reconcile("divergence", rows, changed)
 
     def test_wrong_role_registry_or_view(self):
         for field, value, reason in [
