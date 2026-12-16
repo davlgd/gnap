@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import check_migration as migration
@@ -97,3 +98,67 @@ class StagedPackage(unittest.TestCase):
             with self.subTest(field=next(iter(change))), self.assertRaisesRegex(
                     ValueError, "^gnap: expected the prepared directory source$"):
                 self.check()
+
+    def test_archive_itself_requires_a_direct_path(self):
+        archive = self.stage / "build/package" / f"gnap-rs-{migration.CANDIDATE}.crate"
+        alternate = archive.rename(self.stage / archive.name)
+        archive.symlink_to(alternate)
+        with self.assertRaisesRegex(ValueError, "^gnap-rs-.*: expected a direct path to staged files$"):
+            self.check()
+
+    def test_third_party_packages_also_require_the_prepared_source(self):
+        source = self.stage / "vendor/example-1.0.0"
+        source.mkdir()
+        manifest = source / "Cargo.toml"
+        manifest.write_text("[package]", encoding="utf-8")
+        package = {"name": "example", "version": "1.0.0", "source": migration.REGISTRY,
+                   "manifest_path": str(manifest)}
+        self.packages.append(package)
+        self.assertEqual(len(self.check()), 12)
+        other = shutil.copyfile(manifest, self.app / "Cargo.toml")
+        for change in ({"manifest_path": str(other)}, {"source": None}):
+            self.packages[-1] = package | change
+            with self.subTest(field=next(iter(change))), self.assertRaisesRegex(
+                    ValueError, "^example: expected the prepared directory source$"):
+                self.check()
+
+    def test_only_the_application_can_use_its_local_manifest(self):
+        manifest = self.app / "Cargo.toml"
+        manifest.write_text("[package]", encoding="utf-8")
+        self.packages.append({"name": "downstream", "version": "0.0.0", "source": None,
+                              "manifest_path": str(manifest)})
+        self.assertEqual(len(self.check()), 12)
+        other = shutil.copytree(self.app, self.stage / "other")
+        self.packages[-1]["manifest_path"] = str(other / "Cargo.toml")
+        with self.assertRaisesRegex(ValueError, "^downstream: expected the prepared directory source$"):
+            self.check()
+
+    def inspect(self, packages, checksums):
+        entries = (
+            f'[[package]]\nname="{name}"\nversion="{migration.CANDIDATE}"\n'
+            f'source="{migration.REGISTRY}"\nchecksum="{digest}"\n'
+            for name, digest in sorted(checksums.items())
+        )
+        (self.app / "Cargo.lock").write_text("".join(entries), encoding="utf-8")
+        with patch.object(migration, "metadata", return_value=packages):
+            return migration.inspect(self.app, migration.CANDIDATE, self.revision, self.stage, {})
+
+    def test_candidate_lock_uses_the_archive_checksums(self):
+        lock = {r["name"]: r["sha256"] for r in self.inventory if r["name"] in migration.REQUIRED}
+        self.assertEqual(self.inspect(self.packages, lock), self.source("gnap-conformance"))
+        with self.assertRaisesRegex(ValueError, "^gnap-types: lockfile differs from candidate archive$"):
+            self.inspect(self.packages, lock | {"gnap-types": "b" * 64})
+
+    def test_candidate_graph_is_checked_in_metadata_and_lock_independently(self):
+        inventory = {r["name"]: r["sha256"] for r in self.inventory}
+        lock = {name: inventory[name] for name in migration.REQUIRED}
+        self.assertEqual(self.inspect(self.packages, lock), self.source("gnap-conformance"))
+        # This archive is present and valid but outside this application's graph.
+        extra = {"name": "gnap-rs", "version": migration.CANDIDATE, "source": migration.REGISTRY,
+                 "manifest_path": str(self.source("gnap-rs") / "Cargo.toml")}
+        for source, packages, checksums in (
+            ("metadata", self.packages + [extra], lock),
+            ("lock", self.packages, lock | {"gnap-rs": inventory["gnap-rs"]}),
+        ):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, ": unexpected SDK graph$"):
+                self.inspect(packages, checksums)
