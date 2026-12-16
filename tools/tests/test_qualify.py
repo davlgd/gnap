@@ -154,6 +154,56 @@ class Qualifications(unittest.TestCase):
         result = q.read_slice(idx.ROOT, self.index, 148, [row, missing()])
         self.assertEqual(result[FORMATS, "AS"]["acceptance"]["lines"], [number])
 
+    def test_exact_sdk_excerpt_belongs_to_the_named_test(self):
+        row, _ = self.sdk_source()
+        name = self.index["cases"]["rs-publish"]["test"]
+        command = row["reproduce"] + " -- "
+        for selector in ("--exact " + name, name + " --exact"):
+            q.file_source(idx.ROOT, dict(row, reproduce=command + selector))
+        for selector, reason in [
+            ("--exact response_loss_fresh_proof_and_owner_aliases_reuse_the_immutable_set", "outside exact Rust test"),
+            ("--exact", "one exact test name"),
+            ("--exact --exact", "one exact test name"),
+            ("--exact " + name + " other", "one exact test name"),
+            ("--exact ::" + name, "Invalid exact test name"),
+            ("--exact absent", "Expected one test function"),
+        ]:
+            with self.subTest(selector=selector), self.assertRaisesRegex(Error, reason):
+                q.file_source(idx.ROOT, dict(row, reproduce=command + selector))
+        # A unique match just beyond the function must fail even without a line pin.
+        sibling = dict(row, reproduce=command + "--exact " + name,
+                       reference=row["reference"].split("#")[0],
+                       excerpt="let first = success(api.handle(&first_request, 1000));")
+        with self.assertRaisesRegex(Error, "outside exact Rust test"):
+            q.file_source(idx.ROOT, sibling)
+
+    def test_exact_excerpt_must_be_inside_the_function_body(self):
+        code = ["#[test]", "fn check_it() {", "    first();", "    last();", "}"]
+        row = accepted(kind="sdk", reference="sample.rs", reproduce="cargo test -- --exact check_it")
+        for line in (3, 4):
+            q.exact_source(row, "sample.rs", code, line)
+        for line in (2, 5):
+            with self.subTest(line=line), self.assertRaisesRegex(Error, "outside exact Rust test"):
+                q.exact_source(row, "sample.rs", code, line)
+
+    def test_exact_browser_selector_matches_its_script(self):
+        command = "cd apps/delegation-demo && cargo test --locked --features browser-tests -- "
+        command += "identity::tests::browser::"
+        for script, excerpt, test, other in [
+            ("identity.mjs", "await session.finish()", "identity_redirect", "secondary_device_push"),
+            ("secondary-device.mjs", "ready.push_finish.received", "secondary_device_push", "identity_redirect"),
+        ]:
+            with self.subTest(script=script):
+                row = accepted(kind="browser", reference="apps/delegation-demo/tests/browser/" + script,
+                               excerpt=excerpt, reproduce=command + test + " --exact")
+                q.file_source(idx.ROOT, row)
+                for missing in ("cd apps/delegation-demo && ", "--features browser-tests "):
+                    with self.assertRaisesRegex(Error, "Expected the delegation demo browser test command"):
+                        q.file_source(idx.ROOT, dict(row, reproduce=row["reproduce"].replace(missing, "")))
+                for wrong in (other, "absent"):
+                    with self.assertRaisesRegex(Error, "Wrong browser script"):
+                        q.file_source(idx.ROOT, dict(row, reproduce=command + wrong + " --exact"))
+
     def test_file_excerpt(self):
         name = "apps/delegation-demo/tests/browser/secondary-device.mjs"
         row = accepted(DEVICE, "client", kind="browser", reference=name, reproduce="Run the browser journey.",
