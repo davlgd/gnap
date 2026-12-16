@@ -228,7 +228,7 @@ class MeasurementTests(unittest.TestCase):
               patch.object(measure, "build", return_value={"file_profile": "test", "verify_request": "proof"}),
               patch.object(measure, "observe", side_effect=observe),
               patch.object(measure.sys, "platform", host),
-              patch.object(measure.platform, "processor", return_value=""),
+              patch.object(measure.platform, "processor", return_value="arm" if host == "darwin" else ""),
               patch.object(measure.platform, "machine", return_value="fixture"),
               patch.dict(os.environ, {"RUSTFLAGS": "private text"}),
               redirect_stdout(out)):
@@ -294,6 +294,36 @@ class MeasurementTests(unittest.TestCase):
             code, report = self.collect([], host="darwin", failure=error)
             self.assertEqual(code, 0)
             self.assertEqual(report["cpu"], "fixture")
+
+    def test_workload_report_preserves_the_host_and_run_metadata(self):
+        with (patch.object(measure.platform, "system", return_value="Linux"),
+              patch.object(measure.platform, "release", return_value="6.8"),
+              patch.object(os, "cpu_count", return_value=16), patch.dict(os.environ, clear=True)):
+            code, report = self.collect(["--biscuit-p95-us", "5"])
+        self.assertEqual(code, 0)
+        self.assertEqual(set(report.pop("runs")), {"verify_request", "file_profile", "repeat", "parallel"})
+        self.assertEqual(report, {
+            "commit": "same", "rustc": "version", "cargo": "version", "profile": "release",
+            "platform": ["Linux", "6.8", "fixture"], "cpu": "fixture", "logical_cpus": 16,
+            "build_environment_names": ["RUSTFLAGS"], "biscuit_p95_ns": 5000,
+            "timeout_seconds": 15, "ok": True,
+        })
+
+    def test_macos_uses_the_processor_brand(self):
+        with (patch.object(measure.sys, "platform", "darwin"),
+              patch.object(measure.platform, "processor", return_value="arm"),
+              patch.object(measure, "command", return_value="Fixture CPU") as command):
+            self.assertEqual(measure.host_metadata()["cpu"], "Fixture CPU")
+        command.assert_called_once_with("sysctl", "-n", "machdep.cpu.brand_string")
+
+    def test_unavailable_processor_and_count(self):
+        with (patch.object(measure.sys, "platform", "linux"),
+              patch.object(measure.platform, "processor", return_value=""),
+              patch.object(measure.platform, "machine", return_value=""),
+              patch.object(os, "cpu_count", return_value=None)):
+            metadata = measure.host_metadata()
+        self.assertEqual(metadata["cpu"], "unknown")
+        self.assertIsNone(metadata["logical_cpus"])
 
     def test_inherited_settings_exclude_overridden_paths(self):
         with patch.dict(os.environ, {"CARGO_TARGET_DIR": "target", "CARGO_BUILD_BUILD_DIR": "build",

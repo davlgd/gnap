@@ -225,6 +225,18 @@ The [cleanup workload](../crates/gnap-as/tests/storage.rs) runs eight cycles on 
 
 Investigate any failed case or retained grant. If p95 doubles across two comparable batches, repeat on an idle host before changing capacity. This is a local investigation threshold. Establish deployment budgets with representative traffic before enforcing latency in CI.
 
+### Repeat the Biscuit example
+
+From a clean checkout run `python3 -B tools/check_biscuit.py --count 5`. Save standard output in a fresh file for each run. Keep build diagnostics separately. The first JSON line records the commit, toolchain, lockfile digest, trial count, process timeout and [build variable names](#local-workloads). The runner checks the source revision before and after each successful build and at the end of the run. Discard the comparison if those checks fail.
+
+Compare the header with the [local workload report](#local-workloads). Both record the operating system, release and architecture in `platform`, the processor description in `cpu` and the logical processor count in `logical_cpus`.
+
+Expect five runs of [file_access](../crates/gnap-biscuit/examples/file_access.rs) in each of the development and release profiles. Each process creates its own keys and uses the system clock. The two phases report the result, live decision and elapsed nanoseconds inside authorization. Look for `Ok(())` with `allowed`, then `Err(Denied)` with `revoked`.
+
+A refusal before the live callback reports `unreached` and fails the example even after revocation. A first request can also report `Err(Denied)` with `allowed`. In that case the callback approved the request and a [final time check](../crates/gnap-biscuit/src/lib.rs) refused it. Both results fail the run.
+
+The final five rows cover [sample_biscuit](../crates/gnap-biscuit/tests/file_profile.rs) in the release profile. This fixture uses a fixed time and checks one allowed operation. Compare its timings separately. Any failure makes the command fail even if later trials pass. Successful repetitions cannot identify the cause of an earlier refusal.
+
 ### Integrated operational review
 
 On the proposed revision, install the browser dependencies and export `PLAYWRIGHT_BROWSERS_PATH` as for the [browser journeys](../apps/delegation-demo/README.md). Run the [operational review](../tools/operational_review.py) with local loopback available. Set `REPORT` to a new file outside the checkout.
