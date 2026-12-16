@@ -50,7 +50,7 @@ class Profiles(unittest.TestCase):
 
     def test_exact_profiles(self):
         self.assertEqual({name: len(profile.expected) for name, profile in PROFILES.items()}, {
-            "gnap-c2/1": 4, "gnap-files/1": 6, "gnap-files-derived/1": 8, "gnap-jose/1": 18,
+            "gnap-c2/1": 4, "gnap-files/1": 7, "gnap-files-derived/1": 9, "gnap-jose/1": 18,
             "gnap-biscuit-policy/1": 4, "gnap-biscuit/1": 7,
         })
         for name in PROFILES:
@@ -85,10 +85,36 @@ class Profiles(unittest.TestCase):
         with self.assertRaisesRegex(peers.EvidenceError, "wrong project sender"):
             self.check()
 
+    def test_files_recovery_is_a_distinct_observation(self):
+        for name, others in (("gnap-files/1", 6), ("gnap-files-derived/1", 8)):
+            with self.subTest(name=name):
+                self.prepare(name)
+                cases = self.report["outcomes"]
+                del cases["recover"]
+                self.assertEqual(self.check(), (True, {"observed": others, "missing": 1}))
+                cases["recover"] = deepcopy(cases["read"])
+                with self.assertRaisesRegex(peers.EvidenceError, "outcome disagrees"):
+                    self.check()
+                cases["recover"].update(status="mismatched", actual="Files GET 503 offline",
+                                        difference="still offline after recovery")
+                self.assertEqual(self.check(), (True, {"observed": others, "mismatched": 1}))
+                del self.plan["expected"]["recover"]
+                self.pin()
+                with self.assertRaisesRegex(peers.EvidenceError, "profile cases or criteria changed"):
+                    self.check()
+
+    def test_files_control_cannot_skip_or_repeat_the_first_read_for_recovery(self):
+        for name in ("files", "derived"):
+            output = b"".join(f"PASS {case}\n".encode() for case in peer_controls.EXPECTED[name])
+            for substitute in (b"", b"PASS files read 200 active\n"):
+                changed = output.replace(b"PASS files recover 200 active\n", substitute)
+                with self.subTest(name=name, substitute=substitute), self.assertRaisesRegex(peers.EvidenceError, "control"):
+                    peer_controls.transcript(name, changed)
+
     def test_derivation_is_separate(self):
         self.prepare("gnap-files-derived/1")
         del self.report["outcomes"]["derive"]
-        self.assertEqual(self.check(), (True, {"observed": 7, "missing": 1}))
+        self.assertEqual(self.check(), (True, {"observed": 8, "missing": 1}))
         del self.plan["expected"]["derive"]
         self.pin()
         with self.assertRaisesRegex(peers.EvidenceError, "profile cases or criteria changed"):

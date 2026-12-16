@@ -44,6 +44,7 @@ pub(super) fn run(program: Option<&OsStr>, derive: bool) -> Result<()> {
     }
     cluster.configure(|s| s.instant += grant.continuation.effective_wait())?;
     cluster.peers.expect(&files, read()?, 200, Answer::Active)?;
+    println!("PASS files recover 200 active");
     grant
         .session
         .revoke_grant(now())

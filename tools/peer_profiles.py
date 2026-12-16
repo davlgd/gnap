@@ -21,6 +21,7 @@ READS = {
     "write": "Files PUT 403 inactive",
     "policy": "Files GET 403 missing right",
     "outage": "Files GET 503 offline",
+    "recover": "Files GET 200 active after outage",
     "retire": "Files GET 401 inactive after grant revocation",
 }
 BISCUIT = {

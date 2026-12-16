@@ -18,12 +18,13 @@ from tools.peer_profiles import PROFILES, fixture
 # Keep the transcript contract separate from independent observation labels.
 FILES = ("files discovery and registration", "files read 200 active", "files write 403 inactive",
          "files read 403 missing right", "files read 503 offline")
+RECOVER = "files recover 200 active"
 RETIRED = "files retired 401 inactive"
 EXPECTED = {
     "c2": tuple(f"{mode} push {result}" for mode in ("user_code", "user_code_uri")
                 for result in ("identity", "user_denied")),
-    "files": (*FILES, RETIRED),
-    "derived": (*FILES, "files derive 201 metadata 200 active", RETIRED, "metadata retired 401 inactive"),
+    "files": (*FILES, RECOVER, RETIRED),
+    "derived": (*FILES, "files derive 201 metadata 200 active", RECOVER, RETIRED, "metadata retired 401 inactive"),
     "jose": tuple(f"{method} {alg} {case}" for method in ("jws", "jwsd")
                   for alg in ("RS256", "ES256", "EdDSA")
                   for case in ("ordinary", "linked rotation", "replacement alone refused")),
