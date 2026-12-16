@@ -81,7 +81,9 @@ This channel combines a one-use request reservation with **authority-wide revoca
 
 Use three distinct canonical HTTPS origins without a trailing slash. HTTP is accepted only when an explicit configured origin is loopback. No outbound redirect is followed, and each transport accepts only its configured origin. Incoming Host and URI authority must agree with the role's canonical origin; aliases are refused with 421, not redirected. `Forwarded` and `X-Forwarded-Host` aren't trusted. A TLS-terminating proxy must preserve the original authority; backend HTTP/HTTPS may differ from the public scheme.
 
-Each role listens at the origin its own variable sets, `AS_ORIGIN`, `RS_ORIGIN` or `CLIENT_ORIGIN`, on the port that `PORT` names. A cleartext HTTP origin with `localhost` or `127.0.0.1` binds only `127.0.0.1`; `[::1]` binds only `::1`. No DNS lookup chooses the listening interface. Prefer `127.0.0.1` as in the local examples; clients using `localhost` must support fallback to IPv4 when they try IPv6 first. A local proxy in front of HTTP mode must connect through that loopback interface. There is no environment override for the bind address.
+Set the advertised origins with `AS_ORIGIN`, `RS_ORIGIN` and `CLIENT_ORIGIN`. Omit the default port and use a nonzero value for any explicit port. Set the listening port separately with `PORT`.
+
+A cleartext HTTP origin with `localhost` or `127.0.0.1` binds only `127.0.0.1`; `[::1]` binds only `::1`. No DNS lookup chooses the listening interface. Prefer `127.0.0.1` as in the local examples; clients using `localhost` must support fallback to IPv4 when they try IPv6 first. A local proxy in front of HTTP mode must connect through that loopback interface. There is no environment override for the bind address.
 
 An HTTPS origin binds `0.0.0.0`, so Clever Cloud's TLS-terminating proxy can reach the backend. The application itself still serves HTTP: the proxy and deployment firewall must prevent untrusted direct access to that backend. The Host/authority guard isn't a network-access boundary and doesn't turn cleartext backend traffic into TLS.
 
