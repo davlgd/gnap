@@ -130,6 +130,21 @@ function compact(key, typ, target, bytes, access, changes = {}) {
 
 async function run() {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  if (process.argv[2] === '--verify-fixtures') {
+    const remaining = new Set(['jws', 'jwsd'].flatMap(method =>
+      ['RS256', 'ES256', 'EdDSA'].map(alg => method + ' ' + alg)));
+    for await (const line of lines) {
+      const fixture = JSON.parse(line);
+      const pair = fixture.method + ' ' + fixture.alg;
+      check(remaining.delete(pair), 'unexpected or repeated pair');
+      verifyRust(fixture);
+      console.log('PASS ' + pair + ' ordinary');
+      console.log('PASS ' + pair + ' linked rotation');
+      console.log('PASS ' + pair + ' replacement alone refused');
+    }
+    check(remaining.size === 0, 'missing pair');
+    return;
+  }
   const reader = lines[Symbol.asyncIterator]();
   const read = async () => {
     const { value, done } = await reader.next();
