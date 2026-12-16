@@ -150,7 +150,8 @@ class IntegrationCommand(GitTestCase):
         self.assertEqual(stale.stdout, "")
 
         # Change only a precondition, keeping the table structurally valid.
-        lines = table.read_text(encoding="utf-8").splitlines()
+        original = table.read_bytes()
+        lines = original.decode("utf-8").splitlines()
         fields = lines[1].split("\t")
         fields[lines[0].split("\t").index("preconditions")] += " (edited)"
         lines[1] = "\t".join(fields)
@@ -159,3 +160,13 @@ class IntegrationCommand(GitTestCase):
         self.assertNotEqual(changed.returncode, 0)
         self.assertIn("contracts.tsv': integration input differs from revision", changed.stderr)
         self.assertEqual(changed.stdout, "")
+
+        # Keep the exact table and tool on disk. A matching table digest alone
+        # must not authorize an untracked copy of the reviewer.
+        table.write_bytes(original)
+        self.git("update-index", "--force-remove", "tools/integration_review.py")
+        self.git("commit", "-qm", "omit the integration review tool")
+        missing = self.invoke("template")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertEqual(missing.stderr.strip(), "Uncommitted integration input")
+        self.assertEqual(missing.stdout, "")
