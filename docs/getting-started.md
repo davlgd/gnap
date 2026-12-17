@@ -147,9 +147,9 @@ Start with the exact published versions of `gnap` and `gnap-types` at 0.9.0. Ena
 
 Edit both exact requirements to 0.10.0 in the same manifest. Keep the existing lockfile in place. Resolve with `cargo metadata --format-version 1 --all-features`, review the diff and run `cargo build --locked`. The request needs no conversion. Check the producer version in each saved `gnap-conformance/1` report against the version that wrote the file. Compare commands, finding IDs and outcomes across versions. The runner also checks each fresh capture against the [reviewed observations](../tools/normative_profiles.py).
 
-At 0.10.0 enable the example's `checkpoint` feature and keep it enabled through the 0.11.0 step. This is the first step that stores a pending grant. The example restores it and checks the five-second wait. A checkpoint omits the surrounding storage records. See [store recovery](architecture.md#store-recovery) for the application responsibilities. There is no 0.9.0 checkpoint reader. Keep backups and plan how to preserve newer decisions before any downgrade.
+At 0.10.0 enable the example's `checkpoint` feature and keep it enabled for every later step. This is the first step that stores a pending grant. The example restores it and checks the five-second wait. A checkpoint omits the surrounding storage records. See [store recovery](architecture.md#store-recovery) for the application responsibilities. There is no 0.9.0 checkpoint reader. Keep backups and plan how to preserve newer decisions before any downgrade.
 
-Run the published steps on Rust 1.95.0. Each run needs a fresh output directory outside the checkout.
+Repeat the two requirement changes for 0.11.0. Run all three published steps on Rust 1.95.0. Each run needs a fresh output directory outside the checkout.
 
 ```bash
 logs=$(mktemp -d)
@@ -158,18 +158,18 @@ python3 -B tools/check_migration.py --output "$logs/published"
 
 The [runner](../tools/check_migration.py) first tries a copy with only the facade upgraded. The assignment must fail with Rust error E0308. Each successful step reads every earlier generation and retains the manifests, lockfiles, JSON and available checkpoints. A failed run may leave partial evidence. Check the exit status and save the log with the output.
 
-For 0.11.0 repeat the two edits against the [prepared directory source](releasing.md#test-the-unpacked-crates). Use a stage outside the checkout with `build/package/*.crate`, `vendor/` and an `inventory.json` array listing each of the twelve SDK archives by package `name` and hexadecimal `sha256`. Set `revision` to the full commit embedded in the archives.
+For 0.12.0 repeat the two edits against the [prepared directory source](releasing.md#test-the-unpacked-crates). Use a stage outside the checkout with `build/package/*.crate`, `vendor/` and an `inventory.json` array listing each of the twelve SDK archives by package `name` and hexadecimal `sha256`. Set `revision` to the full commit embedded in the archives.
 
 These SDK steps require no third-party dependency changes. Cargo can silently select older patches when the staged workspace lacks the consumer’s locked versions. The runner reports every added or removed package version, source and checksum outside the SDK and stops on any difference. Keep the failed log and review the differences.
 
-Keep both lockfiles from the same published run. The candidate run starts from its 0.9.0 lockfile with `--locked` and verifies that the file stays byte-identical through that first step. Use the same seed with both toolchains.
+Keep all three lockfiles from the same published run. The candidate run starts from its 0.9.0 lockfile with `--locked` and verifies that the file stays byte-identical through that first step. Use the same seed with both toolchains.
 
 Prepare a private copy of the stage for the migration. Set `stage` to that copy. Add any missing third-party packages from the published consumer’s lockfile without replacing existing files. Run these commands from the repository root after the published run above.
 
 ```bash
 consumer=$(mktemp -d)
 mkdir "$consumer/src"
-cp "$logs/published/0.10.0/Cargo.toml" "$logs/published/0.10.0/Cargo.lock" "$consumer/"
+cp "$logs/published/0.11.0/Cargo.toml" "$logs/published/0.11.0/Cargo.lock" "$consumer/"
 cp compatibility/migration.rs "$consumer/src/main.rs"
 cargo +1.95.0 vendor --offline --locked --versioned-dirs \
   --manifest-path "$consumer/Cargo.toml" "$consumer/vendor"
@@ -184,7 +184,7 @@ python3 -B tools/check_migration.py --stage "$stage" --revision "$revision" \
   --seed-lock "$logs/published/0.9.0/Cargo.lock" --output "$logs/candidate"
 ```
 
-Repeat with `--toolchain 1.98.0` and a new output directory for the packaging toolchain. Each run repeats both published steps and builds the candidate offline with a fresh Cargo home and target directory. The consumer must resolve all ten SDK dependencies from the prepared source. These observations cover the synthetic application and its saved forms. Test your own adapters and data before switching.
+Repeat with `--toolchain 1.98.0` and a new output directory for the packaging toolchain. Each run repeats all three published steps and builds the candidate offline with a fresh Cargo home and target directory. The consumer must resolve all ten SDK dependencies from the prepared source. These observations cover the synthetic application and its saved forms. Test your own adapters and data before switching.
 
 ## Run an HTTP application
 
