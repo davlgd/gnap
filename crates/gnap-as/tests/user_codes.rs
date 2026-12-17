@@ -194,6 +194,7 @@ fn requested_code_modes_preserve_uri_and_complete_by_poll_redirect_or_push() {
 fn normalization_has_one_bounded_case_insensitive_crockford_meaning() {
     for input in [
         "A10B2345",
+        "a10B2345",
         "a l o b 2 3 4 5",
         "a-i-o-b-2-3-4-5",
         "A\n1\t0B!23🙂45",
