@@ -210,6 +210,9 @@ export async function secondaryDevice(browser, origin, helpers) {
         'remaining owner attempts after each lookup');
       ticket = reply.ticket;
     }
+    await reloadOwner(owner);
+    check(await remaining.isVisible() && (await remaining.innerText()).startsWith('0 of five attempts remain'),
+      'reloading preserves the exhausted owner budget');
     await owner.locator('#code').fill(client.code);
     const { reply, sent, retry } = await send(owner, '/code/lookup', owner.locator('#lookup button'), 429);
     check(ticket && sent.ticket === ticket && sent.code === client.code && retry === undefined,
