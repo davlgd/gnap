@@ -841,6 +841,7 @@ async fn shared_limit_advises_retry_only_after_the_last_admitted_lookup() {
     let owner_id = second.strip_prefix("gnap_owner=").unwrap();
     {
         let mut entries = app.code_entries.lock().unwrap();
+        assert_eq!(entries.attempts.len(), SESSION_ATTEMPTS);
         entries.attempts.resize(GLOBAL_ATTEMPTS - 1, Instant::now());
     }
 
