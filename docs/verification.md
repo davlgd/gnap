@@ -170,6 +170,8 @@ The [review by role](../conformance/review/README.md) reconciles the 611 normati
 
 Run `python3 -B tools/qualify.py check` to check the acceptance and control rows for each selected decision, the cited excerpts and the topic seals. This command checks sources only. Reviewers judge what each assertion covers.
 
+Run `python3 -B tools/triage.py check` on committed sources to follow the [incomplete criteria from 0.11.0](../conformance/triage/README.md). Check each hold before recommending a release.
+
 Run `python3 -B tools/integration_review.py check` to reconcile the 76 [integration procedures](../conformance/integration/README.md). Run `python3 -B tools/scope_review.py check` to review the [profile choices](../conformance/integration/scope.md) for all 620 assignments and seven guidance entries. Both commands work offline. Collect deployment evidence separately.
 
 Compare the [report](../conformance/qualification/README.md) with a fresh SDK replay. Run direct SDK, browser and process checks separately.
