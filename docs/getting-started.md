@@ -147,9 +147,9 @@ Start with the exact published versions of `gnap` and `gnap-types` at 0.9.0. Ena
 
 Edit both exact requirements to 0.10.0 in the same manifest. Keep the existing lockfile in place. Resolve with `cargo metadata --format-version 1 --all-features`, review the diff and run `cargo build --locked`. The request needs no conversion. Check the producer version in each saved `gnap-conformance/1` report against the version that wrote the file. Compare commands, finding IDs and outcomes across versions. The runner also checks each fresh capture against the [reviewed observations](../tools/normative_profiles.py).
 
-At 0.10.0 enable the example's `checkpoint` feature and keep it enabled for every later step. This is the first step that stores a pending grant. The example restores it and checks the five-second wait. A checkpoint omits the surrounding storage records. See [store recovery](architecture.md#store-recovery) for the application responsibilities. There is no 0.9.0 checkpoint reader. Keep backups and plan how to preserve newer decisions before any downgrade.
+Enable `checkpoint` from 0.10.0 onward. The example stores a pending grant, restores it and checks the five-second wait. A checkpoint omits the surrounding storage records. See [store recovery](architecture.md#store-recovery) for the application responsibilities. There is no 0.9.0 checkpoint reader. Keep backups and plan how to preserve newer decisions before any downgrade.
 
-Repeat the two requirement changes for 0.11.0. Run all three published steps on Rust 1.95.0. Each run needs a fresh output directory outside the checkout.
+Update both requirements to 0.11.0. Run the three steps on Rust 1.95.0 in a new directory outside the checkout.
 
 ```bash
 logs=$(mktemp -d)

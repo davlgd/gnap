@@ -22,7 +22,7 @@ Use the [facade](../crates/gnap/README.md) or the corresponding component crate 
 
 | Boundary | What to rely on |
 | --- | --- |
-| Registry values | Preserve unrecognized strings with `Unregistered`. The [proposed policy](compatibility.md) for 0.10 through 0.12 reserves new variants in exhaustive enums for breaking releases. Compare stored wire names and review exhaustive matches on upgrade. |
+| Registry values | Keep unknown strings with `Unregistered`. Under the [0.10 to 0.12 proposal](compatibility.md), adding variants to exhaustive enums is a breaking change. Check stored names and exhaustive matches on upgrade. |
 | Errors | Match typed variants and GNAP codes. Keep a fallback for `#[non_exhaustive]` errors such as `ClientError`. Diagnostic wording and debug output can change. |
 | Error representations | A code with a description uses an object. A code alone serializes as a string, even when read from an object. `GnapError` drops unknown members. |
 | Optional fields | Check the field's own contract. A grant request accepts a null `subject` as absent and omits it on output. An explicit null `existing_access_token` is invalid. |
