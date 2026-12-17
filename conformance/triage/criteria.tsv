@@ -90,7 +90,7 @@ rfc9635:section-5-17:bcp14-1@client	obligation	control	partial	partial	sdk	evide
 rfc9635:section-5.1-3:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Trace reconciliation after a lost response. Establish the committed outcome before deciding whether to retry.
 rfc9635:section-5.1-3:bcp14-2@AS	obligation	control	partial	partial	sdk	evidence	Submit the wrong reference before and after the wait on a pending grant. Expect too_fast then invalid_interaction.
 rfc9635:section-5.1-4:bcp14-1@AS	option	acceptance	partial	partial	sdk	evidence	Submit the valid redirect reference. Compare the returned rights or subject with what the owner approved.
-rfc9635:section-5.2-3:bcp14-1@AS	option	acceptance	partial	partial	sdk	evidence	Read both AS replies directly. The newly approved and already approved polls must return the agreed access.
+rfc9635:section-5.2-3:bcp14-1@AS	option	acceptance	partial	partial	sdk	evidence	Inspect both AS replies. A newly approved poll returns the agreed access. An unchanged approved poll rotates the continuation and leaves the held token usable without reissuing it.
 rfc9635:section-5.2-4:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Parse the pending poll response while a reference is due. It must omit both resource tokens and subject data.
 rfc9635:section-5.2-4:bcp14-1@AS	obligation	control	partial	partial	sdk	evidence	Post the matching reference. Check the top-level resource token separately from the continuation credential.
 rfc9635:section-5.3-2:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Apply the same admissible change in pending and approved states. The AS must consider both modifications.

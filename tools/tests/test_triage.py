@@ -86,8 +86,9 @@ class Criteria(unittest.TestCase):
                 t.build(review, self.table)
 
     def test_required_records_cannot_be_substituted(self):
-        first, second, *rest = self.table
-        self.assertEqual(first["key"], CLIENT)
+        first = next(row for row in self.table if row["key"] == CLIENT and row["criterion"] == "acceptance")
+        second, *rest = (row for row in self.table if row is not first)
+        stale = "partial" if first["current"] == "full" else "full"
         for records, error in (
             ([second, *rest], "Incomplete criteria"),
             ([second, second, *rest], "Repeated criterion"),
@@ -95,8 +96,7 @@ class Criteria(unittest.TestCase):
             ([dict(first, criterion="control"), second, *rest], "Incomplete criteria"),
             ([dict(first, strength="option"), second, *rest], "Incomplete criteria"),
             ([dict(first, baseline="missing"), second, *rest], "Incomplete criteria"),
-            ([dict(first, current="full", disposition="closed", owner="-", observation="-"), second, *rest],
-             "Stale extent"),
+            ([dict(first, current=stale), second, *rest], "Stale extent"),
         ):
             with self.subTest(first=records[0]), self.assertRaisesRegex(Error, error):
                 t.build(self.review, records)
@@ -111,7 +111,8 @@ class Criteria(unittest.TestCase):
                 t.build(review, self.table)
 
     def test_priority_and_evidence_limits(self):
-        row = self.table[0]
+        row = dict(key=CLIENT, criterion="acceptance", strength="obligation", current="partial",
+                   owner="sdk", disposition="evidence", observation="Inspect the raw request.")
         for strength, priority in (("obligation", "high"), ("recommendation", "normal"), ("option", "optional")):
             self.assertEqual(t.followup(dict(row, strength=strength))["priority"], priority)
         for disposition, owner in (("evidence", "application"), ("comparison", "reviewer"),
@@ -174,8 +175,7 @@ class Command(GitTestCase):
         self.git("checkout", "--quiet", "--detach", "FETCH_HEAD")
         self.table = self.root / t.TABLE
         self.original = self.table.read_bytes()
-        self.changed = self.original.replace(b"\tsdk\tevidence\t", b"\tsdk\tdefect\t", 1)
-        self.assertNotEqual(self.original, self.changed)
+        self.changed = self.original + b"\n"
 
     def invoke(self, command, data=b""):
         return subprocess.run([sys.executable, "-B", "tools/triage.py", command],
@@ -194,14 +194,19 @@ class Command(GitTestCase):
             self.assertIn(result["revision"].encode(), checked.stdout)
 
     def test_cli_preserves_gaps_and_rejects_altered_reports(self):
-        self.table.write_bytes(self.changed)
+        rows = list(t.idx.table(self.table, t.COLUMNS))
+        affected = next(row for row in rows if row["strength"] == "obligation" and row["current"] == "partial")
+        affected.update(owner="sdk", disposition="defect", observation="Reproduce the synthetic discrepancy.")
+        hold = affected["key"] + " " + affected["criterion"]
+        lines = [t.COLUMNS.split(), *[row.values() for row in rows]]
+        self.table.write_text("".join("\t".join(line) + "\n" for line in lines), encoding="utf-8")
         self.git("commit", "--quiet", "-am", "Record a synthetic defect")
         output = self.invoke("report")
         self.assertEqual(output.returncode, 0, output.stderr)
         result = json.loads(output.stdout)
         self.assertEqual(result["revision"], self.git("rev-parse", "HEAD"))
         self.assertEqual(result["baseline"], t.BASE)
-        self.assertIn(CLIENT + " acceptance", result["holds"])
+        self.assertEqual(result["holds"], [hold])
         for command in ("check", "verify"):
             held = self.invoke(command, output.stdout)
             self.assertNotEqual(held.returncode, 0)
@@ -212,7 +217,7 @@ class Command(GitTestCase):
                 summary = " | ".join([group, str(len(statuses)), *map(str, counts)])
                 self.assertIn(summary.encode(), held.stdout)
             self.assertIn(b"Hold for mandatory criteria", held.stderr)
-            self.assertIn((CLIENT + " acceptance").encode(), held.stderr)
+            self.assertIn(hold.encode(), held.stderr)
         for group in ("gap", "obligation"):
             altered = copy.deepcopy(result)
             del next(row for row in altered["decisions"] if row["group"] == group)["control"]
@@ -251,7 +256,7 @@ class Command(GitTestCase):
         with patch.object(t.peers, "checked_files", switch):
             result = t.report(self.root)
         self.assertEqual(self.table.read_bytes(), self.changed)
-        self.assertNotIn(CLIENT + " acceptance", result["holds"])
+        self.assertEqual(result["holds"], [])
 
 
 if __name__ == "__main__":
