@@ -207,7 +207,14 @@ async function run() {
     return JSON.parse(line.value);
   };
   let posts = 0;
+  const suffixes = new Set();
   async function exchange(message) {
+    if (message.kind === 'post' && message.url === grant) {
+      const { uri } = JSON.parse(message.body).interact.finish;
+      const suffix = /^https:\/\/client\.example\/finish\/([\w-]+)$/.exec(uri)?.[1];
+      check(suffix && !suffixes.has(suffix), 'distinct callback suffixes');
+      suffixes.add(suffix);
+    }
     server.stdin.write(JSON.stringify(message) + '\n');
     const reply = await read();
     if (message.kind === 'post') check(reply.proofs === ++posts, 'AS proof count');
@@ -225,6 +232,7 @@ async function run() {
       const denied = await begin(exchange, mode, proofKey());
       pairs.push({ mode, approved, denied });
     }
+    check(suffixes.size === 6, 'six callback addresses');
     for (const pair of pairs) await decide(exchange, pair);
     for (const pair of pairs) {
       await collect(exchange, pair, pin);

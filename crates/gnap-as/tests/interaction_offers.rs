@@ -159,3 +159,30 @@ fn standalone_lookup_preserves_case_aliases_and_significant_symbols() {
         gnap_core::State::Pending
     );
 }
+
+#[test]
+fn changing_only_the_interaction_path_preserves_the_grant_hash() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use gnap_as::Finish;
+    use gnap_types::interact::InteractCallback;
+    use sha2::{Digest, Sha256};
+
+    let signer = Ed25519Signer::generate("local").unwrap();
+    let request = signed(&signer, "redirect");
+    let finish = |path: &str| {
+        let as_ = server(&signer, Decision::RequireInteraction, path);
+        let offer = reply(&as_, &request, 200);
+        let redirect = offer["interact"]["redirect"].as_str().unwrap();
+        let (prefix, handle) = redirect.rsplit_once('/').unwrap();
+        assert_eq!(prefix, path);
+        let Finish::Redirect { uri } = as_.complete_interaction(handle, NOW + 1).unwrap() else {
+            panic!("expected redirect");
+        };
+        let callback = InteractCallback::from_redirect(&uri).unwrap();
+        let nonce = offer["interact"]["finish"].as_str().unwrap();
+        let input = format!("client-nonce\n{nonce}\n{}\n{GRANT}", callback.interact_ref);
+        assert_eq!(callback.hash, URL_SAFE_NO_PAD.encode(Sha256::digest(input)));
+        (handle.to_owned(), nonce.to_owned(), callback)
+    };
+    assert_eq!(finish(INTERACTION), finish("https://as.example/consent"));
+}
