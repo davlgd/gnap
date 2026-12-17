@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0
+
+The public SDK API is unchanged from 0.11.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.11.0 with one lockfile.
+
+New tests cover browser consent, static user codes and the client key that binds a continuation offer. The [proof tests](crates/gnap-as/tests/proof_controls.rs) check key rotation and the creation time of HTTP signatures.
+
+The [review by role](conformance/triage/README.md) tracks the evidence behind each decision that lacked a complete assessment in 0.11.0. For each partial criterion, you can see who can check it and what to observe.
+
 ## 0.11.0
 
 The public SDK API is unchanged from 0.10.0. The [upgrade guide](docs/getting-started.md#keep-the-lockfile-and-previous-data) shows how to keep your lockfile, saved requests, CLI reports and grant checkpoints across upgrades.

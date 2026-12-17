@@ -1,6 +1,6 @@
 [package]
 name = "gnap-core"
-version = "0.11.0"
+version = "0.12.0"
 description = "The GNAP grant state machine (RFC 9635 §1.5), pure and free of I/O"
 keywords = ["gnap", "rfc9635", "state-machine", "authorization"]
 categories = ["authentication", "data-structures"]

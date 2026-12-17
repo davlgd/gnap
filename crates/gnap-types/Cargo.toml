@@ -1,6 +1,6 @@
 [package]
 name = "gnap-types"
-version = "0.11.0"
+version = "0.12.0"
 description = "Data model for the GNAP protocol (RFC 9635, RFC 9767): serialization, polymorphism, validation"
 keywords = ["gnap", "rfc9635", "oauth", "authorization", "serde"]
 categories = ["authentication", "data-structures", "encoding"]
