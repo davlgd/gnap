@@ -39,7 +39,7 @@ export async function secondaryDevice(browser, origin, helpers) {
     ]);
     check(response.request().method() === 'POST' && response.status() === status
       && !response.headers().location, 'POST ' + path + ' status');
-    return { reply: await response.json(), sent: response.request().postDataJSON() };
+    return { reply: await response.json(), sent: response.request().postDataJSON(), retry: response.headers()['retry-after'] };
   }
 
   async function start(action) {
@@ -98,7 +98,7 @@ export async function secondaryDevice(browser, origin, helpers) {
         && await owner.locator('#error').innerText() === reply.error
         && Object.keys(reply).every(key => ['error', 'remaining', 'ticket'].includes(key)),
         'generic refusal without grant details');
-      return;
+      return reply;
     }
     await owner.locator('#consent').waitFor();
     check(reply.identity === true && await owner.locator('#identity').isVisible()
@@ -195,6 +195,37 @@ export async function secondaryDevice(browser, origin, helpers) {
       'verified identity belongs to the chosen owner');
   }
   check(river.view.identity.subject !== sky.view.identity.subject, 'distinct verified subjects');
+
+  // Both approvals retired their codes. A fresh owner on each displayed page
+  // has five lookups left, with no attempt yet spent on a consent decision.
+  async function exhausted(client) {
+    step('checking owner lookup limits');
+    const owner = await screen(client.entry);
+    const remaining = owner.locator('#remaining');
+    let ticket;
+    for (let count = 4; count >= 0; count--) {
+      const reply = await lookup(owner, client.code, false);
+      check(reply.remaining === count && await remaining.isVisible()
+        && (await remaining.innerText()).startsWith(count + ' attempts remain.'),
+        'remaining owner attempts after each lookup');
+      ticket = reply.ticket;
+    }
+    await reloadOwner(owner);
+    check(await remaining.isVisible() && (await remaining.innerText()).startsWith('0 of five attempts remain'),
+      'reloading preserves the exhausted owner budget');
+    await owner.locator('#code').fill(client.code);
+    const { reply, sent, retry } = await send(owner, '/code/lookup', owner.locator('#lookup button'), 429);
+    check(ticket && sent.ticket === ticket && sent.code === client.code && retry === undefined,
+      'owner limit on the next lookup without shared retry advice');
+    await owner.locator('#lookup button:enabled').waitFor();
+    check(reply.error === "This owner's five attempts are exhausted. Wait for the session to expire."
+      && Object.keys(reply).length === 1 && await owner.locator('#error').isVisible()
+      && await owner.locator('#error').innerText() === reply.error && !await owner.locator('#consent').isVisible(),
+      'visible owner exhaustion message');
+    await owner.context().close();
+  }
+  await exhausted(first);
+  await exhausted(second);
 
   for (const action of [plain, withUri]) {
     const client = await start(action);

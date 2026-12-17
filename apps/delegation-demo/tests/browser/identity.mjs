@@ -56,7 +56,10 @@ async function consent(browser, origin, choice) {
   await page.goto(origin);
   await state(page, 'new');
   stage = 'starting identity grant';
-  await button(page, 'start-identity').click();
+  const [navigation] = await Promise.all([
+    page.waitForResponse(origin + '/interact/*'),
+    button(page, 'start-identity').click(),
+  ]);
   await page.waitForURL(origin + '/interact/*');
   await state(page, 'pending');
   check(await page.locator('#identity-consent').isVisible(), 'identity disclosure prompt');
@@ -71,6 +74,16 @@ async function consent(browser, origin, choice) {
     check(response.status() === 200, 'session status');
     return response.json();
   };
+  const { interaction_uri: offered } = await status();
+  check(navigation.url() === offered && page.url() === offered
+    && navigation.request().isNavigationRequest() && navigation.request().method() === 'GET'
+    && navigation.status() === 200, 'GET on the offered interaction');
+  const unknown = origin + '/interact/unknown-local-fixture';
+  check(offered !== unknown, 'distinct interaction fixture');
+  const missing = await observer.goto(unknown);
+  check(missing.url() === unknown && missing.request().method() === 'GET'
+    && missing.status() === 404 && await observer.locator('#identity-consent').count() === 0,
+    'unknown interaction in the same browser session');
   await beforeContinuation({ status }, 'pending');
 
   // Hold each real navigation until both sessions await their own callback.

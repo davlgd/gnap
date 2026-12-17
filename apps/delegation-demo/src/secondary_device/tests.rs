@@ -769,3 +769,98 @@ fn the_offer_requires_exactly_the_requested_code_mode() {
         }
     }
 }
+
+#[tokio::test]
+async fn shared_limit_advises_retry_only_after_the_last_admitted_lookup() {
+    use gnap_as::UserCodeStore;
+
+    let app = crate::tests::test_app();
+    let (_, step) = pending(&app);
+    let offer = step
+        .response()
+        .interact
+        .as_ref()
+        .unwrap()
+        .user_code_uri
+        .as_ref()
+        .unwrap();
+    assert_eq!(offer.uri, "https://demo.example/code");
+    let unknown = if offer.code == "AAAAAAAA" {
+        "BBBBBBBB"
+    } else {
+        "AAAAAAAA"
+    };
+    assert_eq!(
+        gnap_as::normalize_user_code(unknown).as_deref(),
+        Some(unknown)
+    );
+    assert!(app.storage.lookup_user_code(unknown).unwrap().is_none());
+
+    let router = application_router(app.clone(), CanonicalOrigin::parse(&app.origin).unwrap());
+    let open = async || {
+        let (status, headers, page) = router_call(&router, "GET", "/code", "", Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let cookie = headers["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        (cookie.to_owned(), ticket(&page).to_owned())
+    };
+    let lookup = async |cookie: &str, ticket: &str| {
+        router_call(
+            &router,
+            "POST",
+            "/code/lookup",
+            cookie,
+            json!({"ticket":ticket,"code":unknown}),
+        )
+        .await
+    };
+
+    // Reach the owner limit through the form, with room in the shared window.
+    let (first, mut csrf) = open().await;
+    for remaining in (0..SESSION_ATTEMPTS).rev() {
+        let (ordinary, headers, body) = lookup(&first, &csrf).await;
+        assert_eq!(ordinary, StatusCode::BAD_REQUEST);
+        assert!(!headers.contains_key("retry-after"));
+        let invalid: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(invalid["error"], INVALID);
+        assert_eq!(invalid["remaining"], remaining);
+        csrf = invalid["ticket"].as_str().unwrap().to_owned();
+    }
+    let (blocked, headers, body) = lookup(&first, &csrf).await;
+    assert_eq!(blocked, StatusCode::TOO_MANY_REQUESTS);
+    assert!(!headers.contains_key("retry-after"));
+    assert!(body.contains("This owner's five attempts are exhausted."));
+
+    // One shared slot remains for a new owner with their full allowance.
+    let (second, csrf) = open().await;
+    assert_ne!(first, second);
+    let owner_id = second.strip_prefix("gnap_owner=").unwrap();
+    {
+        let mut entries = app.code_entries.lock().unwrap();
+        assert_eq!(entries.attempts.len(), SESSION_ATTEMPTS);
+        entries.attempts.resize(GLOBAL_ATTEMPTS - 1, Instant::now());
+    }
+
+    let (ordinary, headers, body) = lookup(&second, &csrf).await;
+    assert_eq!(ordinary, StatusCode::BAD_REQUEST);
+    assert!(!headers.contains_key("retry-after"));
+    let invalid: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(invalid["error"], INVALID);
+    assert_eq!(invalid["remaining"], SESSION_ATTEMPTS - 1);
+    let next = invalid["ticket"].as_str().unwrap();
+    let (shared, headers, body) = lookup(&second, next).await;
+    assert_eq!(shared, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(headers["retry-after"], "60");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"error":"The shared attempt budget is exhausted. Wait one minute."})
+    );
+    let entries = app.code_entries.lock().unwrap();
+    let owner = &entries.owners[owner_id];
+    assert_eq!(owner.attempts, 1);
+    assert_eq!(owner.ticket, next);
+}
