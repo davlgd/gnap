@@ -195,8 +195,8 @@ fn the_previous_proof_binds_the_proposed_key() {
     }
 }
 
-// Verify the previous HTTP signature alone to distinguish it from the
-// replacement proof. Recompute the digest so verification reaches the key.
+// Keep only the previous HTTP signature for independent verification.
+// Callers that change the body must first recompute its content digest.
 fn previous_only(call: &HttpRequest) -> HttpRequest {
     let mut previous = call.clone();
     previous
