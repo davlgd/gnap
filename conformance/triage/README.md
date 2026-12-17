@@ -1,6 +1,6 @@
 # Follow up a role decision
 
-Find the occurrence and role in the [criteria table](criteria.tsv). Each row tracks one acceptance check or control that needed evidence in [0.11.0](https://github.com/davlgd/gnap/commit/5f395693d1d7677179e6225d1e51c1b61fa11a72). The table keeps the original extent when the current assessment changes. Read the [qualification](../qualification/README.md) for what each assertion covers under the stated condition.
+Find the occurrence and role in the [criteria table](criteria.tsv). Each row tracks one acceptance check or control that needed evidence in [0.11.0](https://github.com/davlgd/gnap/commit/5f395693d1d7677179e6225d1e51c1b61fa11a72). The table keeps the original extent. Read the [qualification](../qualification/README.md) for the scope of each assertion.
 
 ## Read the groups
 
@@ -9,7 +9,7 @@ We count a pair once, even when both criteria need work. A missing criterion tak
 | Group in 0.11.0 | Pairs | Incomplete criteria | Scope |
 | --- | ---: | ---: | --- |
 | Partial obligations | 123 | 155 | 122 markers. Section 7.3 assigns one to both the AS and the RS. |
-| Gaps | 17 | 23 | Ten obligations, four recommendations and three options. Six also have partial acceptance. |
+| Gaps | 17 | 23 | 10 obligations, 4 recommendations, 3 options. Six have partial acceptance. |
 | Other partial decisions | 37 | 43 | Ten recommendations and 27 options. |
 
 The [review](../review/README.md) assigns 620 roles. Of the 468 selected pairs, 291 start with two full criteria. The checker requires those pairs and every full counterpart in the table to retain that assessment. The other 152 assignments and seven guidance entries keep their own scope.
@@ -25,7 +25,7 @@ python3 -B tools/triage.py report > "$report"
 python3 -B tools/triage.py verify < "$report"
 ```
 
-The report joins all 177 pairs to both current criteria. Look up a key such as `rfc9635:section-7.3-1:bcp14-1@RS`. Read the condition, source, procedure, assertion and limit together. The separate [SDK replay](../review/README.md#reproduce-the-review) records execution. A full criterion applies only to the reviewed assertion.
+The report covers 177 pairs. Look up `rfc9635:section-7.3-1:bcp14-1@RS`. Read the condition, source, procedure, assertion and limit together. The separate [SDK replay](../review/README.md#reproduce-the-review) records execution. A full criterion applies only to the reviewed assertion.
 
 `report` preserves open work even on a hold. `verify` compares the complete report with a fresh calculation at the same revision. Both `check` and `verify` exit unsuccessfully and list the affected criteria if a selected obligation lacks evidence for a control or acceptance, or has a confirmed defect. Hold the release recommendation until you resolve the blocker and repeat the review.
 
@@ -36,7 +36,7 @@ The key identifies the protocol role. The owner takes the next action in `observ
 | Disposition | Owner | Evidence to collect |
 | --- | --- | --- |
 | `evidence` | `sdk` or `application` | Exercise the named operation under matched conditions. Inspect the result directly. |
-| `defect` | `sdk` or `application` | Reproduce an implementation mismatch and link the failing case. Check the repair with the same case. |
+| `defect` | `sdk` or `application` | Link a reproducible failure. Use the same case to verify the fix. |
 | `comparison` | `reviewer` | Recalculate independently or run a separate fixture. Record who maintains each participant. |
 | `deployment` | `integrator` | Check delivery, storage or recovery in the operating environment. |
 | `closed` | — | Read the assertion and its limits in the report. |
@@ -45,7 +45,7 @@ A partial assertion alone gives no evidence of an implementation defect. A proje
 
 The checker assigns `hold` to an obligation with missing evidence or a confirmed defect. Other open obligations have `high` priority. Recommendations have `normal` priority and options have `optional` priority. Keep each condition in view when selecting work.
 
-When you review an assertion, update the [qualification](../qualification/README.md#review-a-change) first. Match `current` to that extent. Keep the original key, criterion, strength and baseline. For a full criterion set `disposition` to `closed` and use a dash for the owner and observation. Commit the changes together and repeat the checks.
+Update the [qualification](../qualification/README.md#review-a-change) first. Match `current` to that extent. Keep the original key, criterion, strength and baseline. For full coverage, set `disposition` to `closed` and use a dash for the owner and observation. Commit both changes and rerun the checks.
 
 ## Reproduce the baseline
 
