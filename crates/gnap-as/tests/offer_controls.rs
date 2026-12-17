@@ -267,6 +267,22 @@ fn a_failed_handback_keeps_the_committed_offer() {
     assert_eq!(intact.revision, before.revision);
     assert!(intact.aggregate.record.interaction_completed);
 
+    // Proof verification spent the nonce before offer preparation failed.
+    let replay = reply(&server.handle(&early, NOW + 2), 400);
+    assert_eq!(replay["error"]["code"], "invalid_client");
+    assert!(
+        replay["error"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("has already been seen")
+    );
+    assert!(replay.get("continue").is_none());
+    assert!(replay.get("access_token").is_none());
+    let unchanged = pending(&server, &original, &signer);
+    assert_eq!(unchanged.id, before.id);
+    assert_eq!(unchanged.revision, before.revision);
+    assert!(unchanged.aggregate.record.interaction_completed);
+
     // A fresh proof can still use the same offer. Only this handback commits.
     let retry = poll(&signer, &original, NOW + 2);
     assert_ne!(
