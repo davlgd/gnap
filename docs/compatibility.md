@@ -1,6 +1,6 @@
 # Plan an SDK upgrade
 
-This is the proposed compatibility policy for [0.10](https://github.com/davlgd/gnap/milestone/7) and [0.11](https://github.com/davlgd/gnap/milestone/8). The maintainer decides which guarantees to adopt for 1.0. Keep all GNAP dependencies on the same release and read the [migration notes](../CHANGELOG.md) before changing a requirement.
+This is the proposed compatibility policy for [0.10](https://github.com/davlgd/gnap/milestone/7), [0.11](https://github.com/davlgd/gnap/milestone/8) and [0.12](https://github.com/davlgd/gnap/milestone/9). The maintainer decides which guarantees to adopt for 1.0. Keep all GNAP dependencies on the same release and read the [migration notes](../CHANGELOG.md) before changing a requirement.
 
 ## What a compatible upgrade preserves
 
