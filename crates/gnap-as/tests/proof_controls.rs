@@ -332,6 +332,9 @@ fn only_management_follows_the_rotated_resource_key() {
                 .unwrap();
             assert_eq!(changed.key, Some(proposed));
             let management = changed.manage.unwrap();
+            assert_eq!(offer.uri, CONTINUE);
+            assert_ne!(management.uri, offer.uri);
+            assert_ne!(management.access_token.value, offer.access_token.value);
             now.set(NOW + 2);
             session.rotate_token(None, now.get()).unwrap();
             assert_eq!(session.continuation(), Some(&offer));
@@ -364,7 +367,7 @@ fn only_management_follows_the_rotated_resource_key() {
             assert!(proves(manage, method, &new, NOW + 2));
             assert!(!proves(manage, method, &old, NOW + 2));
             let continuation = &calls[3];
-            targets(continuation, verb, CONTINUE, &offer.access_token.value);
+            targets(continuation, verb, &offer.uri, &offer.access_token.value);
             assert!(proves(continuation, method, &old, NOW + 5));
             assert!(!proves(continuation, method, &new, NOW + 5));
         }
