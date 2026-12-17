@@ -184,7 +184,7 @@ python3 -B tools/check_migration.py --stage "$stage" --revision "$revision" \
   --seed-lock "$logs/published/0.9.0/Cargo.lock" --output "$logs/candidate"
 ```
 
-Repeat with `--toolchain 1.98.0` and a new output directory for the packaging toolchain. Each run repeats all three published steps and builds the candidate offline with a fresh Cargo home and target directory. The consumer must resolve all ten SDK dependencies from the prepared source. These observations cover the synthetic application and its saved forms. Test your own adapters and data before switching.
+Repeat with `--toolchain 1.98.0` and a new output directory. Both runs replay the three published steps and build the candidate offline with a fresh Cargo home and target directory. The consumer must resolve all ten SDK dependencies from the prepared source. These observations cover the synthetic application and its saved forms. Test your own adapters and data before switching.
 
 ## Run an HTTP application
 
