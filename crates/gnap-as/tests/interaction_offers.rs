@@ -119,3 +119,43 @@ fn only_the_pending_decision_offers_interaction() {
     assert!(denied.get("continue").is_none());
     assert!(denied.get("interact").is_none());
 }
+
+#[test]
+fn standalone_lookup_preserves_case_aliases_and_significant_symbols() {
+    use gnap_as::{InteractionError, UserCodeStore, normalize_user_code};
+
+    let signer = Ed25519Signer::generate("local").unwrap();
+    let as_ = server(&signer, Decision::RequireInteraction, INTERACTION)
+        .with_user_code_uri("https://as.example/code")
+        .unwrap();
+    let offer = reply(&as_, &signed(&signer, "user_code"), 200);
+    let displayed = offer["interact"]["user_code"].as_str().unwrap();
+    // The second draw ("local-2") fixes an assigned code with letters and a digit.
+    assert_eq!(displayed, "XYVR5NCH");
+    let assigned = as_.storage().lookup_user_code(displayed).unwrap().unwrap();
+    let handle = assigned.aggregate.record.interact_handle.unwrap();
+    let resolve = |input| as_.resolve_user_code(input, NOW + 1);
+    assert_eq!(resolve(displayed).unwrap(), handle);
+    assert_eq!(normalize_user_code("xyvr5nch").as_deref(), Some(displayed));
+    assert_eq!(resolve("xyvr5nch").unwrap(), handle);
+
+    // Keep length and case fixed. Neither alternative is an alphabet alias.
+    for (spelling, canonical) in [("xyvr5nck", "XYVR5NCK"), ("xyvr6nch", "XYVR6NCH")] {
+        assert_eq!(normalize_user_code(spelling).as_deref(), Some(canonical));
+        assert!(as_.storage().lookup_user_code(canonical).unwrap().is_none());
+        assert!(
+            matches!(resolve(spelling), Err(InteractionError::UnknownInteraction)),
+            "{spelling}"
+        );
+    }
+    assert_eq!(resolve(displayed).unwrap(), handle);
+    let retained = as_.storage().lookup_user_code(displayed).unwrap().unwrap();
+    assert_eq!(
+        (retained.id, retained.revision),
+        (assigned.id, assigned.revision)
+    );
+    assert_eq!(
+        retained.aggregate.record.grant.state(),
+        gnap_core::State::Pending
+    );
+}
