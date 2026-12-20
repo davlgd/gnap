@@ -52,6 +52,33 @@ fn arbitrary_content_and_exact_target_are_preserved_and_signed() {
     );
     assert!(verifies(&request, &RefCell::default()));
 
+    {
+        use gnap_crypto::digest::{DigestAlgorithm, content_digest};
+        use gnap_crypto::httpsig::{Component, Message, parse_covered_components, signature_base};
+        let input = request.header_value("signature-input").unwrap();
+        let raw = input.strip_prefix("sig1=").unwrap();
+        let covered = parse_covered_components(raw).unwrap();
+        assert!(covered.contains(&Component::Method));
+        assert!(covered.contains(&Component::TargetUri));
+        assert!(covered.contains(&Component::Authorization));
+        assert!(covered.contains(&Component::ContentDigest));
+        let body = request.body.as_deref().unwrap();
+        let digest = request.header_value("content-digest").unwrap();
+        assert_eq!(digest, content_digest(body, DigestAlgorithm::Sha256));
+        let message = Message {
+            method: &request.method,
+            target_uri: &request.url,
+            content_digest: Some(digest),
+            authorization: request.header_value("authorization"),
+            other: Vec::new(),
+        };
+        let base = signature_base(&message, &covered, raw).unwrap();
+        let method = format!(r#""@method": {}"#, unsigned.method);
+        let target = format!(r#""@target-uri": {URL}"#);
+        assert!(base.lines().any(|line| line == method));
+        assert!(base.lines().any(|line| line == target));
+    }
+
     for alteration in 0..4 {
         let mut changed = request.clone();
         match alteration {
@@ -93,11 +120,30 @@ fn a_fresh_signature_is_needed_for_each_use() {
     let request = HttpRequest::new("GET", URL);
     let first = sign_request(request.clone(), &signer(), None, NOW).unwrap();
     let second = sign_request(request, &signer(), None, NOW).unwrap();
+    // sign_request_labelled calls fresh_nonce. Its 16 bytes from
+    // getrandom::fill encode as 22 unpadded base64url characters.
+    let nonce = |call: &HttpRequest| {
+        let input = call.header_value("signature-input").unwrap();
+        let raw = input.strip_prefix("sig1=").unwrap();
+        let parameters = gnap_crypto::httpsig::parse_signature_params(raw).unwrap();
+        assert_eq!(parameters.created, Some(NOW));
+        let value = parameters.nonce.unwrap();
+        assert_eq!(value.len(), 22);
+        assert!(
+            value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        );
+        value
+    };
+    let nonces = [nonce(&first), nonce(&second)];
+    assert_ne!(nonces[0], nonces[1]);
     let seen = RefCell::default();
     assert!(verifies(&first, &seen));
     assert!(!verifies(&first, &seen));
     assert!(verifies(&second, &seen));
     assert_eq!(seen.borrow().len(), 2);
+    assert_eq!(*seen.borrow(), HashSet::from(nonces));
 }
 
 #[test]

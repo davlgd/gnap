@@ -26,6 +26,8 @@ mod bindings;
 mod concurrency;
 #[path = "key_rotation/consumers.rs"]
 mod consumers;
+#[path = "key_rotation/proofs.rs"]
+mod proofs;
 #[path = "key_rotation/session.rs"]
 mod session;
 
@@ -499,23 +501,50 @@ fn capability_permission_and_proof_parameters_have_distinct_refusals() {
         );
         unchanged(&server, &tokens[0], &before);
     }
-    for proof in [json!("mtls"), json!({"method": "httpsig", "x-extra": true})] {
+    for (proof, bearer, reason) in [
+        (
+            json!("mtls"),
+            false,
+            "key rotation cannot change the proof method or parameters",
+        ),
+        (
+            json!({"method": "httpsig", "x-extra": true}),
+            false,
+            "the requested public key cannot be used with httpsig",
+        ),
+        (
+            json!("httpsig"),
+            true,
+            "a bearer token has no bound key to rotate",
+        ),
+    ] {
         let server = server(true, true);
-        let tokens = grant(&server);
+        let mut tokens = grant(&server);
+        if bearer {
+            tokens[0] = store_bearer(&server, &tokens[0]);
+        }
+        assert_eq!(tokens[0].is_bearer(), bearer);
         let before = snapshot(&server, &tokens[0]);
         let mut key = serde_json::to_value(presented(new_key())).unwrap();
         key["proof"] = proof;
         let request = rotate_request(&tokens[0], &presented(new_key()), Some(json!({"key": key})));
-        assert_eq!(
-            error_code(&server.handle(&request, NOW + 1)),
-            "invalid_rotation"
-        );
+        let refused = server.handle(&request, NOW + 1);
+        assert_eq!(error_code(&refused), "invalid_rotation");
+        let body: Value = serde_json::from_slice(&refused.body).unwrap();
+        assert_eq!(body["error"]["description"], reason);
+        assert!(body.get("access_token").is_none());
         unchanged(&server, &tokens[0], &before);
     }
+    // Use a supported object form to reach the parameter comparison itself.
+    check_explicit_parameters();
 }
 
 #[test]
 fn rotation_cannot_add_explicit_httpsig_parameters() {
+    check_explicit_parameters();
+}
+
+fn check_explicit_parameters() {
     let server = server(true, true);
     let tokens = grant(&server);
     let before = snapshot(&server, &tokens[0]);
@@ -713,26 +742,30 @@ fn disabling_key_rotation_does_not_forget_an_already_rebound_token() {
     unchanged(&server, &refreshed, &before);
 }
 
+// The issuer above produces bound tokens. Install a valid bearer record
+// through the public store API to test the management boundary.
+fn store_bearer(server: &Server, token: &AccessToken) -> AccessToken {
+    let mut seeded = snapshot(server, token);
+    let record = seeded.aggregate.tokens.get_mut(handle(token)).unwrap();
+    record
+        .token
+        .flags
+        .push(gnap_registry::AccessTokenFlag::Bearer);
+    record.token.validate().unwrap();
+    let bearer = record.token.clone();
+    server
+        .storage()
+        .compare_exchange(seeded.id, seeded.revision, seeded.aggregate)
+        .unwrap();
+    bearer
+}
+
 #[test]
 fn a_bearer_token_cannot_gain_a_binding_even_when_key_rotation_is_disabled() {
     for capability in [false, true] {
         let server = server(capability, true);
         let mut tokens = grant(&server);
-        // The issuer above produces bound tokens. Install a valid bearer
-        // record through the public store API to test the management boundary;
-        // this is not evidence that the issuance path offers bearer tokens.
-        let mut seeded = snapshot(&server, &tokens[0]);
-        let record = seeded.aggregate.tokens.get_mut(handle(&tokens[0])).unwrap();
-        record
-            .token
-            .flags
-            .push(gnap_registry::AccessTokenFlag::Bearer);
-        record.token.validate().unwrap();
-        tokens[0] = record.token.clone();
-        server
-            .storage()
-            .compare_exchange(seeded.id, seeded.revision, seeded.aggregate)
-            .unwrap();
+        tokens[0] = store_bearer(&server, &tokens[0]);
         assert!(tokens[0].is_bearer());
         let before = snapshot(&server, &tokens[0]);
         let request = rotate_request(&tokens[0], &presented(new_key()), None);
@@ -784,24 +817,83 @@ fn old_proof_with_nonce(token: &AccessToken, nonce: Option<String>) -> HttpReque
         .header("Signature", signature)
 }
 
+fn verify_rotation_pair(
+    request: &HttpRequest,
+    memory: &MemoryStorage,
+) -> Result<gnap_crypto::AcceptedRotation, gnap_crypto::VerifyError> {
+    use gnap_as::RotationNonceStore;
+    use gnap_crypto::{Expectations, RotationProof, SignedRequest, verify_key_rotation};
+
+    fn proof<'a>(verifier: &'a Ps256Verifier, kid: &'a str) -> RotationProof<'a> {
+        RotationProof {
+            verifier,
+            expectations: Expectations {
+                now: NOW + 1,
+                max_clock_skew: 0,
+                key_id: Some(kid),
+            },
+            policy: &|params| params.nonce.is_some(),
+        }
+    }
+    verify_key_rotation(
+        &SignedRequest {
+            method: &request.method,
+            target_uri: &request.url,
+            headers: &request.headers,
+            body: request.body.as_deref(),
+        },
+        &proof(&old_key().verifier(), old_key().key_id()),
+        &proof(&new_key().verifier(), new_key().key_id()),
+        &|a: Option<&str>, b: Option<&str>, at| memory.remember_nonce_pair(a, b, at),
+    )
+}
+
 #[test]
 fn each_missing_rotation_link_preserves_the_previous_binding() {
-    for link in ["signature", "signature-input"] {
+    for link in ["signature", "signature-input", "sig1", "replacement"] {
         let server = server(true, true);
         let tokens = grant(&server);
         let before = snapshot(&server, &tokens[0]);
         let old = old_proof_with_nonce(&tokens[0], Some("old-proof".into()));
         let nonce = Some("new-proof".to_owned());
-        let partial = sign_replacement(old.clone(), new_key(), nonce.clone(), Some(link));
+        let intact = add_new_proof_with_nonce(old.clone(), new_key(), nonce.clone());
+        let partial = if matches!(link, "sig1" | "replacement") {
+            let mut request = intact.clone();
+            let prefix = format!("{link}=");
+            request
+                .headers
+                .retain(|(_, value)| !value.starts_with(&prefix));
+            assert_eq!(request.headers.len() + 2, intact.headers.len());
+            request
+        } else {
+            sign_replacement(old, new_key(), nonce, Some(link))
+        };
+        let memory = MemoryStorage::new();
+        assert!(matches!(verify_rotation_pair(&partial, &memory),
+            Err(gnap_crypto::VerifyError::Rejected(reason)) if reason.contains("linked key-rotation signature pair")));
+        assert_eq!(memory.remembered_nonces().unwrap(), 0);
+        let reserved = server.storage().remembered_nonces().unwrap();
+        let response = server.handle(&partial, NOW + 1);
+        assert_eq!(error_code(&response), "invalid_rotation", "{link}");
+        let refused: Value = serde_json::from_slice(&response.body).unwrap();
         assert_eq!(
-            error_code(&server.handle(&partial, NOW + 1)),
-            "invalid_rotation",
-            "{link}"
+            refused["error"]["description"],
+            "both linked key proofs must be valid and fresh"
         );
+        assert!(refused.get("access_token").is_none());
         unchanged(&server, &tokens[0], &before);
-        // Keep the entire old proof and both nonces. Restore only the missing link.
-        let intact = add_new_proof_with_nonce(old, new_key(), nonce);
-        single(&server.handle(&intact, NOW + 1));
+        assert_eq!(server.storage().remembered_nonces().unwrap(), reserved);
+        // Restore the missing proof or link with both original nonces.
+        let pair = verify_rotation_pair(&intact, &memory).unwrap();
+        assert_eq!(pair.previous.label, "sig1");
+        assert_eq!(pair.replacement.label, "replacement");
+        assert_eq!(memory.remembered_nonces().unwrap(), 2);
+        let rotated = single(&server.handle(&intact, NOW + 1));
+        assert_eq!(
+            rotated.key,
+            Some(Key::ByValue(Box::new(presented(new_key()))))
+        );
+        assert_eq!(server.storage().remembered_nonces().unwrap(), reserved + 2);
     }
 }
 
@@ -866,4 +958,86 @@ fn rotation_rejects_duplicate_proof_fields_before_they_can_be_overwritten() {
     assert!(String::from_utf8_lossy(&response.body).contains("requested key cannot be read"));
     unchanged(&server, &tokens[0], &before);
     assert_eq!(single(&rotate(r#""httpsig""#)).access, tokens[0].access);
+}
+
+struct Observation {
+    input: String,
+    signature: Vec<u8>,
+}
+
+#[test]
+fn the_replacement_covers_the_previous_proof_and_both_bind_the_management_token() {
+    use base64::{
+        Engine as _,
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    };
+    use gnap_crypto::httpsig::{parse_covered_components, parse_signatures};
+    use sha2::{Digest, Sha256};
+
+    for method in ["httpsig", "jws", "jwsd"] {
+        let (sent, token, previous, replacement) = Observation::rotate(method);
+        let authorization = format!("GNAP {token}");
+        assert_eq!(
+            sent.combined_header_value("authorization").as_deref(),
+            Some(authorization.as_str())
+        );
+        let body = sent.body.as_deref().unwrap();
+
+        if method == "httpsig" {
+            let digest = format!("sha-256=:{}:", STANDARD.encode(Sha256::digest(body)));
+            assert_eq!(
+                sent.combined_header_value("content-digest").as_deref(),
+                Some(digest.as_str())
+            );
+            let pairs = parse_signatures(
+                &sent.combined_header_value("signature-input").unwrap(),
+                &sent.combined_header_value("signature").unwrap(),
+            )
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+            assert_eq!(pairs.len(), 2);
+            for (name, observed) in [("previous", &previous), ("replacement", &replacement)] {
+                let member = pairs.iter().find(|pair| pair.label == name).unwrap();
+                assert_eq!(member.signature, observed.signature);
+                let covered = parse_covered_components(&member.raw_params).unwrap();
+                assert!(covered.contains(&Component::Authorization));
+                assert!(covered.contains(&Component::ContentDigest));
+                for expected in [
+                    format!(r#""authorization": {authorization}"#),
+                    format!(r#""content-digest": {digest}"#),
+                    format!(r#""@signature-params": {}"#, member.raw_params),
+                ] {
+                    assert!(observed.input.lines().any(|line| line == expected));
+                }
+            }
+            let old = pairs.iter().find(|pair| pair.label == "previous").unwrap();
+            let signature = format!(
+                r#""signature";key="previous": :{}:"#,
+                STANDARD.encode(&previous.signature)
+            );
+            let input = format!(r#""signature-input";key="previous": {}"#, old.raw_params);
+            assert!(replacement.input.lines().any(|line| line == signature));
+            assert!(replacement.input.lines().any(|line| line == input));
+        } else {
+            let (inner, content) = previous.jose_parts();
+            let (outer, nested) = replacement.jose_parts();
+            assert_eq!(nested, previous.compact().as_bytes());
+            assert_eq!(inner["typ"], format!("gnap-binding-rotation-{method}"));
+            assert_eq!(outer["typ"], format!("gnap-binding-{method}"));
+            let ath = URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()));
+            assert_eq!(inner["ath"], ath);
+            assert_eq!(outer["ath"], ath);
+            let transmitted = if method == "jws" {
+                assert_eq!(sent.header_value("content-type"), Some("application/jose"));
+                let json: Value = serde_json::from_slice(&content).unwrap();
+                assert_eq!(json["key"]["proof"], method);
+                std::str::from_utf8(body).unwrap()
+            } else {
+                assert_eq!(content, Sha256::digest(body).to_vec());
+                sent.header_value("detached-jws").unwrap()
+            };
+            assert_eq!(transmitted, replacement.compact());
+        }
+    }
 }

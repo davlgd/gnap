@@ -637,6 +637,22 @@ fn an_extra_covered_field_is_read_from_the_message() {
     let received = demo_message().with_fields(&input.components, lookup);
     verify(&received, &input.components, raw, &sig, &signer.verifier()).expect("the field is read");
 
+    let mut changed = headers;
+    changed[2].1 = "c ";
+    let altered = demo_message().with_fields(&input.components, |name| {
+        changed
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| *v)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        altered.other,
+        [(r#""x-extra""#.to_owned(), "a, c".to_owned())]
+    );
+    let verdict = verify(&altered, &input.components, raw, &sig, &signer.verifier());
+    assert!(matches!(verdict, Err(ProofError::Verification(_))));
+
     // Covered but absent from the message: the base cannot be built (§2.5).
     let bare = demo_message().with_fields(&input.components, |_| Vec::<&str>::new());
     let e = verify(&bare, &input.components, raw, &sig, &signer.verifier()).unwrap_err();

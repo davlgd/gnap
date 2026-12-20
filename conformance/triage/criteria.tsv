@@ -1,8 +1,8 @@
 key	strength	criterion	baseline	current	owner	disposition	observation
 rfc9635:section-2.1-1:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-2.1.1-2.4.1:bcp14-2@client	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-2.1.1-4.2.1:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Read the resource after rotation. The RS must verify the proof from the current signer for that label.
-rfc9635:section-2.1.1-4.2.1:bcp14-1@client	obligation	control	partial	partial	sdk	evidence	Repeat that resource read with the same token and previous signer. The RS must refuse it.
+rfc9635:section-2.1.1-4.2.1:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-2.1.1-4.2.1:bcp14-1@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-2.1.1-5:bcp14-2@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-2.1.2-1:bcp14-3@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-2.3-1:bcp14-1@client	obligation	control	partial	full	-	closed	-
@@ -119,49 +119,49 @@ rfc9635:section-6.1-6:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.1-7:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.1-7:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.1-8:bcp14-1@AS	obligation	control	partial	full	-	closed	-
-rfc9635:section-6.1.1-3:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Count signing calls while varying proof declarations. A change to the method or parameters must fail before either signer runs.
-rfc9635:section-6.1.1-3:bcp14-1@client	obligation	control	partial	partial	sdk	evidence	Compare an added algorithm declaration with a switch preserving string httpsig. Only the latter may proceed.
+rfc9635:section-6.1.1-3:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-6.1.1-3:bcp14-1@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-6.1.1-4:bcp14-2@client	obligation	acceptance	partial	partial	reviewer	comparison	Calculate the proposed body digest independently. Match it to the digest covered by the previous signature.
-rfc9635:section-6.1.1-4:bcp14-3@client	obligation	acceptance	partial	partial	sdk	evidence	Read the replacement signature input directly. It must name both components of the accepted previous signature.
-rfc9635:section-6.1.1-7:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	With rotation enabled compare changed proof declarations and a stored bearer token. Expect invalid_rotation for each unsupported change.
+rfc9635:section-6.1.1-4:bcp14-3@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-6.1.1-7:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.2-1:bcp14-1@AS	recommendation	control	partial	full	-	closed	-
 rfc9635:section-7.3-18.1.1:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3-18.1.1:bcp14-1@client	obligation	control	missing	full	-	closed	-
-rfc9635:section-7.3-18.2.1:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Compare the replacement proof with the actual previous proof. Include the exact inner JWS in the JOSE comparison.
-rfc9635:section-7.3.1.1-2.1.1:bcp14-1@signer	obligation	acceptance	partial	partial	sdk	evidence	Read each covered component from the replacement input. Signature and Signature-Input must both use the previous label.
-rfc9635:section-7.3.1.1-9:bcp14-1@verifier	obligation	control	partial	partial	sdk	evidence	Omit each link and each whole proof separately. Require refusal in the verifier and at the AS until both proofs are restored.
+rfc9635:section-7.3-18.2.1:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.1.1-2.1.1:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.1.1-9:bcp14-1@verifier	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.1-4:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.1-5.2.1:bcp14-4@client	option	acceptance	partial	full	-	closed	-
 rfc9635:section-7.1-5.2.1:bcp14-4@client	option	control	partial	full	-	closed	-
 rfc9635:section-7.1-12:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-7.1-12:bcp14-3@client	obligation	acceptance	partial	partial	sdk	evidence	Use the signer selected for a held token at the RS. Expect acceptance of the signed resource operation.
-rfc9635:section-7.1-12:bcp14-3@client	obligation	control	partial	partial	sdk	evidence	Compare the selected signer with another fixture key sharing its identifier. Only the bound signer may get resource access.
+rfc9635:section-7.1-12:bcp14-3@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.1-12:bcp14-3@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.1.2-1:bcp14-3@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.1.2-1:bcp14-3@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3-1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3-1:bcp14-1@AS	obligation	control	partial	full	-	closed	-
-rfc9635:section-7.3-1:bcp14-1@RS	obligation	control	partial	partial	sdk	evidence	Check the RS verdict for distinct keys with one name and identical rights. Expect Denied for the other key.
+rfc9635:section-7.3-1:bcp14-1@RS	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3-11:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-7.3-12:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Match the signer selected by the client to the binding returned to the RS in one successful read.
-rfc9635:section-7.3-12:bcp14-1@client	obligation	control	partial	partial	sdk	evidence	Repeat the client read using a second fixture signer with the same identifier. The RS must deny that call.
-rfc9635:section-7.3-12:bcp14-2@client	obligation	acceptance	partial	partial	sdk	evidence	Inspect each method on a token-bearing call. Require covered Authorization for HTTP signatures and protected ath for both JOSE methods.
+rfc9635:section-7.3-12:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3-12:bcp14-1@client	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3-12:bcp14-2@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3-12:bcp14-2@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3-14:bcp14-1@client	obligation	control	missing	full	-	closed	-
-rfc9635:section-7.3.1-3.2.1:bcp14-1@signer	obligation	control	partial	partial	sdk	evidence	Check explicit algorithm declarations throughout the exchange. Missing or mismatched names must fail at the client and AS. Verify the RS identity separately.
+rfc9635:section-7.3.1-3.2.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.1-3.4.1:bcp14-1@signer	obligation	acceptance	partial	partial	reviewer	comparison	Read explicit declarations outside the signer. Each must select sha-256 even on a bodyless request.
 rfc9635:section-7.3.1-6:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-7.3.1-6:bcp14-2@signer	obligation	acceptance	partial	partial	sdk	evidence	Compare the signed request body with the wire digest. The named method must use SHA-256 over those exact bytes.
+rfc9635:section-7.3.1-6:bcp14-2@signer	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.1-6:bcp14-2@signer	obligation	control	partial	full	-	closed	-
-rfc9635:section-7.3.1-8:bcp14-1@signer	obligation	acceptance	partial	partial	sdk	evidence	Inspect the covered components. The method and full target including its query must match the actual call.
+rfc9635:section-7.3.1-8:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.1-11.2.1:bcp14-1@signer	obligation	acceptance	partial	partial	reviewer	comparison	Calculate SHA-256 separately over the submitted bytes. The high-level signer’s Content-Digest must match.
-rfc9635:section-7.3.1-14:bcp14-1@signer	option	control	partial	partial	sdk	evidence	Change only the value of one included field in a fixture. The original signature must no longer verify.
+rfc9635:section-7.3.1-14:bcp14-1@signer	option	control	partial	full	-	closed	-
 rfc9635:section-7.3.1-15:bcp14-3@signer	obligation	control	missing	full	-	closed	-
-rfc9635:section-7.3.1-15:bcp14-5@signer	recommendation	acceptance	partial	partial	sdk	evidence	Trace the source of the 16 random bytes and compare two same-second signatures. Their nonces must differ.
+rfc9635:section-7.3.1-15:bcp14-5@signer	recommendation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.1-15:bcp14-6@verifier	obligation	acceptance	partial	partial	integrator	deployment	Record atomic reservations across the full configured window. The store must accept one use of each nonce and refuse repeats.
 rfc9635:section-7.3.1-16:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.1-16:bcp14-1@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.1-16:bcp14-2@signer	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-7.3.1-27:bcp14-1@signer	option	acceptance	partial	partial	sdk	evidence	Pair the emitted Signature and Signature-Input entries by name. Each signer must have exactly one matching pair.
+rfc9635:section-7.3.1-27:bcp14-1@signer	option	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.3-5.4.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.3-5.8.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.3-5.10.1:bcp14-2@signer	obligation	acceptance	partial	full	-	closed	-

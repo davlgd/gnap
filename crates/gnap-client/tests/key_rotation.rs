@@ -263,6 +263,7 @@ fn a_key_rotation_request_carries_two_linked_proofs_the_verifier_accepts() {
     let accepted = verify_pair(&sent, &new_verifier, 1_050, &memory).unwrap();
     assert_eq!(accepted.previous.label, "previous");
     assert_eq!(accepted.replacement.label, "replacement");
+    check_replacement_coverage(&sent, &accepted);
     assert_ne!(
         accepted.previous.params.nonce,
         accepted.replacement.params.nonce
@@ -270,7 +271,6 @@ fn a_key_rotation_request_carries_two_linked_proofs_the_verifier_accepts() {
     assert_eq!(memory.0.lock().unwrap().len(), 2);
     // The same request again is a replay of both nonces.
     assert!(verify_pair(&sent, &new_verifier, 1_050, &memory).is_err());
-
     // Without either proof the link is gone, whichever signature remains.
     for dropped in ["previous=", "replacement="] {
         let mut stripped = sent.clone();
@@ -598,12 +598,12 @@ fn a_bearer_token_is_refused_before_anything_leaves() {
     assert!(signed_by(&as_.last(), &sk.verifier(), "gnap-demo", 1_051));
 }
 
-struct CountSignatures {
-    signer: Arc<Ps256Signer>,
+struct CountSignatures<S> {
+    signer: Arc<S>,
     calls: AtomicUsize,
 }
-impl CountSignatures {
-    const fn new(signer: Arc<Ps256Signer>) -> Self {
+impl<S> CountSignatures<S> {
+    const fn new(signer: Arc<S>) -> Self {
         Self {
             signer,
             calls: AtomicUsize::new(0),
@@ -613,7 +613,7 @@ impl CountSignatures {
         self.calls.load(Ordering::SeqCst)
     }
 }
-impl Signer for CountSignatures {
+impl<S: Signer> Signer for CountSignatures<S> {
     fn sign(&self, data: &[u8]) -> Result<Vec<u8>, gnap_crypto::ProofError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.signer.sign(data)
@@ -624,6 +624,80 @@ impl Signer for CountSignatures {
     fn algorithm(&self) -> &'static str {
         self.signer.algorithm()
     }
+}
+
+fn check_replacement_coverage(request: &HttpRequest, accepted: &gnap_crypto::AcceptedRotation) {
+    use gnap_crypto::httpsig::{Component, parse_covered_components, parse_signatures};
+
+    let pairs = parse_signatures(
+        &request.combined_header_value("signature-input").unwrap(),
+        &request.combined_header_value("signature").unwrap(),
+    )
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()
+    .unwrap();
+    assert_eq!(pairs.len(), 2);
+    let replacement = pairs
+        .iter()
+        .find(|pair| pair.label == accepted.replacement.label)
+        .unwrap();
+    let covered = parse_covered_components(&replacement.raw_params).unwrap();
+    for field in ["signature", "signature-input"] {
+        let link = Component::DictionaryMember {
+            field: field.into(),
+            key: accepted.previous.label.clone(),
+        };
+        assert_eq!(
+            covered.iter().filter(|item| **item == link).count(),
+            1,
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn proof_declaration_changes_stop_before_either_rotation_signature() {
+    let original = CountSignatures::new(Arc::new(signer()));
+    let ed = Arc::new(gnap_crypto::Ed25519Signer::generate("next").unwrap());
+    let next = Arc::new(CountSignatures::new(ed.clone()));
+    let key = |proof: Value| -> Key {
+        serde_json::from_value(json!({"proof":proof,"jwk":ed.public_jwk().unwrap()})).unwrap()
+    };
+    let named = key(json!("httpsig"));
+    let explicit = key(json!({"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-256"}));
+    assert!(gnap_crypto::httpsig::supports_parameters(
+        explicit.as_value().unwrap(),
+        next.algorithm()
+    ));
+    let wire = FakeAs::with(vec![
+        &managed(false),
+        &rebound(REBOUND, Some(serde_json::to_value(&named).unwrap()), "R2"),
+    ]);
+    let mut session = Session::new(&wire, &original, ENDPOINT);
+    session.start(&request(), 1_000).unwrap();
+    assert_eq!((original.calls(), next.calls()), (1, 0));
+    for changed in [key(json!("jws")), explicit] {
+        let result = session.rotate_key(None, next.clone(), &changed, 1_001);
+        assert!(matches!(result, Err(ClientError::Usage(reason))
+            if reason.contains("httpsig proofing method with the same parameters")));
+        assert_eq!(original.calls(), 1);
+        assert_eq!(next.calls(), 0);
+        assert_eq!(wire.sent(), 1);
+        assert_eq!(
+            session.usable_tokens(1_001).unwrap()[0].value.as_str(),
+            ISSUED
+        );
+    }
+    // The string declaration permits the switch from PS256 to Ed25519.
+    assert_ne!(original.algorithm(), next.algorithm());
+    let rotated = session
+        .rotate_key(None, next.clone(), &named, 1_001)
+        .unwrap();
+    assert_eq!(rotated.key, Some(named));
+    assert_eq!(rotated.value.as_str(), REBOUND);
+    assert_eq!((original.calls(), next.calls()), (2, 1));
+    assert_eq!(wire.sent(), 2);
+    assert_eq!(session.signer_for(None).unwrap().key_id(), next.key_id());
 }
 
 #[test]
