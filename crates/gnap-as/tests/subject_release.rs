@@ -103,5 +103,8 @@ fn conflicting_subject_identifiers_have_one_fixed_http_error() {
         first == second,
         "the response must be independent of both subjects and the issuer"
     );
-    assert!(first.body == b"server configuration: subject identifiers name different parties");
+    assert_eq!(
+        first.body.as_slice(),
+        b"server configuration: subject identifiers name different parties"
+    );
 }
