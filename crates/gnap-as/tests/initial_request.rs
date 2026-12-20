@@ -7,6 +7,7 @@ use gnap_client::{HttpRequest, HttpResponse, HttpTransport, Session, sign_reques
 use gnap_crypto::{Ed25519Signer, PublicKey, Verifier};
 use gnap_registry::ErrorCode;
 use gnap_types::{GrantRequest, access::AccessItem, client::Client};
+use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::{Value, from_slice, from_value, json, to_vec};
 use std::cell::OnceCell;
 
@@ -54,7 +55,11 @@ impl KeyResolver for Keys<'_> {
         if client.as_reference() == Some("registered") {
             return Some(Box::new(self.0?.verifier()));
         }
-        let jwk = client.as_value()?.key.as_value()?.jwk.as_ref()?;
+        let key = &client.as_value()?.key;
+        if key.as_reference() == Some("registered-key") {
+            return Some(Box::new(self.0?.verifier()));
+        }
+        let jwk = key.as_value()?.jwk.as_ref()?;
         Some(Box::new(PublicKey::for_httpsig(jwk).ok()?))
     }
 }
@@ -78,7 +83,34 @@ fn server(registered: Option<&Ed25519Signer>) -> Server<'_> {
 
 struct Capture<'a> {
     server: Server<'a>,
-    wire: OnceCell<(Value, Value, u16)>,
+    wire: OnceCell<(Value, Value, u16, Vec<Value>)>,
+}
+
+// Visit each top-level name before decoding the object can collapse duplicates.
+fn token_members(body: &[u8]) -> Vec<Value> {
+    struct Members;
+    impl<'de> Visitor<'de> for Members {
+        type Value = Vec<Value>;
+
+        fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            out.write_str("a grant object")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut members = Vec::new();
+            while let Some((name, value)) = map.next_entry::<String, Value>()? {
+                if name == "access_token" {
+                    members.push(value);
+                }
+            }
+            Ok(members)
+        }
+    }
+
+    let mut decoder = serde_json::Deserializer::from_slice(body);
+    let members = decoder.deserialize_map(Members).unwrap();
+    decoder.end().unwrap();
+    members
 }
 
 impl HttpTransport for Capture<'_> {
@@ -92,7 +124,9 @@ impl HttpTransport for Capture<'_> {
             Some("application/json")
         );
         assert!(request.header_value("signature").is_some());
-        let sent: Value = from_slice(request.body.as_ref().unwrap()).unwrap();
+        let body = request.body.as_deref().unwrap();
+        let members = token_members(body);
+        let sent: Value = from_slice(body).unwrap();
         assert!(sent.is_object());
         let response = self.server.handle(&request, NOW);
         assert!(response.has_no_store());
@@ -102,12 +136,16 @@ impl HttpTransport for Capture<'_> {
         );
         let received: Value = from_slice(&response.body).unwrap();
         assert!(received.is_object());
-        assert!(self.wire.set((sent, received, response.status)).is_ok());
+        assert!(
+            self.wire
+                .set((sent, received, response.status, members))
+                .is_ok()
+        );
         Ok(response)
     }
 }
 
-fn exchange(mut fields: Value, status: u16) -> (Value, Value) {
+fn capture(mut fields: Value, status: u16) -> (Value, Value, Vec<Value>) {
     let signer = Ed25519Signer::generate("example").unwrap();
     fields["client"] = json!({"key":{"proof":"httpsig","jwk":signer.public_jwk().unwrap()}});
     let transport = Capture {
@@ -116,11 +154,16 @@ fn exchange(mut fields: Value, status: u16) -> (Value, Value) {
     };
     let result = Session::new(&transport, &signer, ENDPOINT)
         .start(&from_value(fields.clone()).unwrap(), NOW);
-    let (sent, received, observed) = transport.wire.into_inner().unwrap();
+    let (sent, received, observed, members) = transport.wire.into_inner().unwrap();
     assert_eq!(observed, status);
     assert_eq!(sent, fields);
     assert_eq!(result.is_ok(), status == 200);
     assert_eq!(received.get("error").is_none(), status == 200);
+    (sent, received, members)
+}
+
+fn exchange(fields: Value, status: u16) -> (Value, Value) {
+    let (sent, received, _) = capture(fields, status);
     (sent, received)
 }
 
@@ -171,10 +214,15 @@ fn resource_and_identity_grants_have_distinct_requests_and_outcomes() {
 #[test]
 fn a_pair_of_labels_reaches_policy_and_missing_labels_do_not() {
     let pair = json!([{"label":"a","access":["read"]},{"label":"b","access":["write"]}]);
-    let (sent, pending) = exchange(
+    let (sent, pending, members) = capture(
         json!({"access_token":pair,"interact":{"start":["redirect"]}}),
         200,
     );
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].as_array().unwrap().len(), 2);
+    assert_eq!(members[0], pair);
+    let repeated = br#"{"access_token":[],"nested":{"access_token":[]},"access\u005ftoken":[1]}"#;
+    assert_eq!(token_members(repeated), [json!([]), json!([1])]);
     assert_eq!(sent["access_token"], pair);
     assert!(pending["interact"]["redirect"].is_string());
     let signer = Ed25519Signer::generate("registered").unwrap();
@@ -217,6 +265,40 @@ fn the_same_reference_depends_on_registration() {
     assert_eq!(signed(&known, &signer, &body).status, 200);
     let other = Ed25519Signer::generate("registered").unwrap();
     assert_eq!(signed(&known, &other, &body).status, 400);
+}
+
+#[test]
+fn both_key_forms_survive_the_signed_client_exchange() {
+    let signer = Ed25519Signer::generate("example").unwrap();
+    let inline = json!({"proof":"httpsig","jwk":signer.public_jwk().unwrap()});
+    for (key, known) in [
+        (inline, true),
+        (json!("registered-key"), true),
+        (json!("unknown-key"), false),
+    ] {
+        let client = json!({"key":key,"class_id":"reader","display":{"name":"Reader"}});
+        let grant =
+            from_value(json!({"client":client,"access_token":{"access":["read"]}})).unwrap();
+        let transport = Capture {
+            server: server(Some(&signer)),
+            wire: OnceCell::new(),
+        };
+        let result = Session::new(&transport, &signer, ENDPOINT).start(&grant, NOW);
+        let (sent, reply, status, _) = transport.wire.into_inner().unwrap();
+        assert_eq!(sent["client"], client);
+        let decoded: GrantRequest = from_value(sent).unwrap();
+        assert_eq!(decoded.client, grant.client);
+        let received_key = serde_json::to_value(&decoded.client.as_value().unwrap().key).unwrap();
+        assert_eq!(received_key, key);
+        assert_eq!(result.is_ok(), known);
+        if known {
+            assert_eq!(status, 200);
+            assert_eq!(reply["access_token"]["access"], json!(["read"]));
+        } else {
+            assert_eq!(status, 400);
+            assert_eq!(reply["error"]["code"], "invalid_client");
+        }
+    }
 }
 
 #[test]

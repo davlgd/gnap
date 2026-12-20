@@ -110,18 +110,15 @@ type Server = AuthorizationServer<AlwaysInteract, OneKey, MemoryStorage, Counted
 
 /// Hands each request straight to a server, and keeps what went by.
 ///
-/// Generic over the key resolver and the nonce source, so a deliberately broken
-/// one of either can be wired in.
-struct Direct<'a, K: KeyResolver, N: Nonces> {
-    server: &'a AuthorizationServer<AlwaysInteract, K, MemoryStorage, N>,
+/// Keep the same transport across policies, key resolvers and nonce sources.
+struct Direct<'a, K: KeyResolver, N: Nonces, P: Policy = AlwaysInteract> {
+    server: &'a AuthorizationServer<P, K, MemoryStorage, N>,
     now: Cell<u64>,
     exchanges: RefCell<Vec<(HttpRequest, HttpResponse)>>,
 }
 
-impl<'a, K: KeyResolver, N: Nonces> Direct<'a, K, N> {
-    const fn wrapping(
-        server: &'a AuthorizationServer<AlwaysInteract, K, MemoryStorage, N>,
-    ) -> Self {
+impl<'a, K: KeyResolver, N: Nonces, P: Policy> Direct<'a, K, N, P> {
+    const fn wrapping(server: &'a AuthorizationServer<P, K, MemoryStorage, N>) -> Self {
         Self {
             server,
             now: Cell::new(1_000),
@@ -130,7 +127,7 @@ impl<'a, K: KeyResolver, N: Nonces> Direct<'a, K, N> {
     }
 }
 
-impl<K: KeyResolver, N: Nonces> HttpTransport for Direct<'_, K, N> {
+impl<K: KeyResolver, N: Nonces, P: Policy> HttpTransport for Direct<'_, K, N, P> {
     type Error = String;
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, String> {
         let response = self.server.handle(&request, self.now.get());
@@ -146,10 +143,20 @@ fn server() -> Server {
 }
 
 fn server_at(grant: &str) -> Server {
-    AuthorizationServer::new(
+    with_policy(
+        grant,
         AlwaysInteract {
             interacted: Cell::new(false),
         },
+    )
+}
+
+fn with_policy<P: Policy>(
+    grant: &str,
+    policy: P,
+) -> AuthorizationServer<P, OneKey, MemoryStorage, Counted> {
+    AuthorizationServer::new(
+        policy,
         OneKey(RSA_SPKI),
         MemoryStorage::new(),
         Counted(Cell::new(0)),
@@ -314,6 +321,53 @@ fn request() -> GrantRequest {
     .unwrap()
 }
 
+fn approved_pair(signer: &Ps256Signer) -> serde_json::Value {
+    use gnap_as::TokenApproval;
+    use serde_json::{Value, json};
+
+    struct Pair;
+    impl Policy for Pair {
+        fn evaluate(&self, _: &GrantRequest) -> Decision {
+            // Return the approvals in the opposite order and grant a subset.
+            Decision::ApproveTokens {
+                tokens: vec![
+                    TokenApproval {
+                        requested_label: Some("pictures".into()),
+                        access: vec![AccessItem::Reference("view".into())],
+                    },
+                    TokenApproval {
+                        requested_label: Some("documents".into()),
+                        access: vec![AccessItem::Reference("read".into())],
+                    },
+                ],
+                subject: None,
+            }
+        }
+    }
+
+    let as_ = with_policy(GRANT, Pair);
+    let transport = Direct::wrapping(&as_);
+    let mut client = Session::new(&transport, signer, GRANT);
+    let requested = json!([
+        {"label":"documents","access":["read","write"]},
+        {"label":"pictures","access":["view","edit"]}
+    ]);
+    let grant = serde_json::from_value(json!({
+        "client":"client-541-ab","access_token":requested
+    }))
+    .unwrap();
+    assert!(matches!(client.start(&grant, 1_000), Ok(Step::Approved(_))));
+    let exchanges = transport.exchanges.borrow();
+    let [(posted, reply)] = exchanges.as_slice() else {
+        panic!("one initial grant exchange");
+    };
+    assert_eq!(reply.status, 200);
+    assert!(reply.has_no_store());
+    let sent: Value = serde_json::from_slice(posted.body.as_deref().unwrap()).unwrap();
+    assert_eq!(sent["access_token"], requested);
+    serde_json::from_slice(&reply.body).unwrap()
+}
+
 /// The whole redirect flow, both roles real.
 ///
 /// GNAP-9635-§2-M06 — the request is a JSON object sent as the POST content.
@@ -387,6 +441,16 @@ fn a_client_and_a_server_complete_a_grant() {
         0,
         "the approved grant left no pending record"
     );
+
+    // On a second grant the policy approves only a subset for each label.
+    let wire = approved_pair(&signer);
+    let issued = wire["access_token"].as_array().unwrap();
+    assert_eq!(issued.len(), 2);
+    for (label, right) in [("documents", "read"), ("pictures", "view")] {
+        let token = issued.iter().find(|token| token["label"] == label).unwrap();
+        assert_eq!(token["access"], serde_json::json!([right]), "{label}");
+        assert!(token["value"].as_str().is_some_and(|s| !s.is_empty()));
+    }
 }
 
 /// GNAP-9635-§7.3.1-M19 — an unsigned request is refused by the server.
@@ -400,10 +464,22 @@ fn the_server_refuses_an_unsigned_request() {
     assert_eq!(response.status, 400);
     let text = String::from_utf8_lossy(&response.body);
     assert!(text.contains("invalid_client"), "{text}");
+    let wire: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+    assert!(
+        wire["error"]["description"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    assert_eq!(wire["error"]["code"], "invalid_client");
+    assert!(wire.get("access_token").is_none());
+    assert!(as_.storage().is_empty().unwrap());
     assert!(
         response.has_no_store(),
         "even an error carries no-store (§3)"
     );
+    let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
+    let proven = gnap_client::sign_request(bare, &signer, None, 1_000).unwrap();
+    assert_eq!(as_.handle(&proven, 1_000).status, 200);
 }
 
 /// GNAP-9635-§7.3.1-M18 — a tampered body no longer matches its digest.
@@ -2505,6 +2581,52 @@ fn only_this_grants_continuation_token_reaches_this_grant() {
     );
 }
 
+fn subject_request() -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "client":"client-541-ab",
+        "subject":{"sub_id_formats":["opaque"]},
+        "access_token":{"access":["dolphin-metadata"]},
+        "interact":{"start":["redirect"]}
+    }))
+    .unwrap()
+}
+
+fn pending_and_denied_subject() -> (serde_json::Value, serde_json::Value) {
+    struct DenyAfterInteraction;
+    impl Policy for DenyAfterInteraction {
+        fn evaluate(&self, _: &GrantRequest) -> Decision {
+            Decision::RequireInteraction
+        }
+        fn evaluate_after_interaction(&self, _: &GrantRequest) -> Decision {
+            Decision::Deny(gnap_registry::ErrorCode::UserDenied)
+        }
+    }
+    let as_ = with_policy(GRANT, DenyAfterInteraction);
+    let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
+    let offered = as_.handle(&signed_grant(&signer, &subject_request(), 1_000), 1_000);
+    assert_eq!(offered.status, 200);
+    let pending: serde_json::Value = serde_json::from_slice(&offered.body).unwrap();
+    let redirect = pending["interact"]["redirect"].as_str().unwrap();
+    let handle = redirect.rsplit('/').next().unwrap();
+    assert!(matches!(
+        as_.complete_interaction(handle, 1_005),
+        Ok(Finish::SendTheUserBack)
+    ));
+    let cont = continuation_of(&offered);
+    let poll = signed_continuation(
+        &signer,
+        "POST",
+        &cont.uri,
+        cont.access_token.value.as_str(),
+        None,
+        1_010,
+    );
+    let refused = as_.handle(&poll, 1_010);
+    assert_eq!(refused.status, 400);
+    let denial: serde_json::Value = serde_json::from_slice(&refused.body).unwrap();
+    (pending, denial)
+}
+
 /// GNAP-9635-§3.4-M01 — "The AS MUST return the subject field only in cases
 /// where the AS is sure that the RO and the end user are the same party. This
 /// can be accomplished through some forms of interaction with the RO."
@@ -2540,20 +2662,9 @@ fn subject_information_is_released_only_on_a_ground_the_as_can_stand_on() {
     }
 
     let served = |ground: SubjectGround| {
-        let as_ = AuthorizationServer::new(
-            ApproveWithSubject(ground),
-            OneKey(RSA_SPKI),
-            MemoryStorage::new(),
-            Counted(Cell::new(0)),
-            Endpoints {
-                grant: GRANT.into(),
-                continuation: CONTINUE.into(),
-                interaction: "https://as.example/i".into(),
-                token_management: "https://as.example/token".into(),
-            },
-        );
+        let as_ = with_policy(GRANT, ApproveWithSubject(ground));
         let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
-        let body = serde_json::to_vec(&request()).unwrap();
+        let body = subject_request();
         as_.handle(&signed_grant(&signer, &body, 1_000), 1_000)
     };
 
@@ -2574,6 +2685,14 @@ fn subject_information_is_released_only_on_a_ground_the_as_can_stand_on() {
     let parsed: gnap_types::message::GrantResponse =
         serde_json::from_slice(&response.body).unwrap();
     assert!(parsed.subject.is_some(), "the subject is released");
+
+    let (pending, denial) = pending_and_denied_subject();
+    assert!(pending.get("subject").is_none());
+    assert!(pending.get("access_token").is_none());
+    assert_eq!(denial["error"]["code"], "user_denied");
+    assert!(denial.get("subject").is_none());
+    assert!(denial.get("access_token").is_none());
+    assert!(denial.get("continue").is_none());
 }
 
 /// GNAP-9635-§2.1.1-M02 — "If this field is included in the request, the AS
@@ -2814,6 +2933,24 @@ fn an_instance_identifier_is_only_worth_the_key_attached_to_it() {
         "{}",
         body_of(&response)
     );
+    let wrong_id: gnap_types::GrantResponse = serde_json::from_slice(&response.body).unwrap();
+    let reason = wrong_id.error.unwrap();
+    assert_eq!(reason.code, gnap_registry::ErrorCode::InvalidClient);
+    assert!(reason.description.unwrap().contains("keyid"));
+
+    // Keep the registered ID and change only the signing key.
+    let other = Ps256Signer::generate(2048, "gnap-demo").unwrap();
+    assert_eq!(other.key_id(), signer.key_id());
+    assert_ne!(other.public_jwk().unwrap(), signer.public_jwk().unwrap());
+    let refused = as_.handle(&signed_grant(&other, &body, 1_000), 1_000);
+    assert_eq!(refused.status, 400);
+    let wrong_key: gnap_types::GrantResponse = serde_json::from_slice(&refused.body).unwrap();
+    let reason = wrong_key.error.unwrap();
+    assert_eq!(reason.code, gnap_registry::ErrorCode::InvalidClient);
+    let diagnostic = reason.description.unwrap();
+    assert!(diagnostic.contains("verification:"), "{diagnostic}");
+    assert!(!diagnostic.contains("keyid"));
+    assert_eq!(as_.storage().len().unwrap(), 1);
 }
 
 /// GNAP-9635-§2.3-M08 — "If the same public key is sent by value on different
@@ -3822,9 +3959,32 @@ fn polling_keeps_the_interaction_open_in_the_browser_usable() {
 /// GNAP-9635-§2.4.1-M02 applies when §5.3 brings a new user reference too.
 #[test]
 fn an_unknown_user_reference_in_a_modification_is_refused() {
-    let as_ = server();
+    const KNOWN: &str = "example%20reader-Aa";
+    struct Recognise<'a>(&'a RefCell<Vec<String>>);
+    impl Policy for Recognise<'_> {
+        fn recognises_user(&self, reference: &str) -> bool {
+            self.0.borrow_mut().push(reference.to_owned());
+            reference == KNOWN
+        }
+        fn evaluate(&self, _: &GrantRequest) -> Decision {
+            Decision::RequireInteraction
+        }
+    }
+
+    let seen = RefCell::new(Vec::new());
+    let as_ = with_policy(GRANT, Recognise(&seen));
     let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
-    let cont = pending_grant(&as_, &signer);
+    let transport = Direct::wrapping(&as_);
+    let mut client = Session::new(&transport, &signer, GRANT);
+    let mut initial = request();
+    initial.user = Some(gnap_types::user::User::ByReference(KNOWN.into()));
+    let Step::Pending(offer) = client.start(&initial, 1_000).unwrap() else {
+        panic!("recognizing a user does not grant consent");
+    };
+    assert!(offer.interact.is_some() && offer.access_token.is_none());
+    assert_eq!(seen.borrow().len(), 1);
+    assert_eq!(seen.borrow()[0].as_bytes(), KNOWN.as_bytes());
+    let cont = offer.r#continue.unwrap();
     let patch = signed_continuation(
         &signer,
         "PATCH",
@@ -3835,6 +3995,7 @@ fn an_unknown_user_reference_in_a_modification_is_refused() {
     );
     let response = as_.handle(&patch, 1_010);
     assert_eq!(response.status, 400, "{}", body_of(&response));
+    assert_eq!(&*seen.borrow(), &[KNOWN, "unknown-user"]);
     let response: gnap_types::message::GrantResponse =
         serde_json::from_slice(&response.body).unwrap();
     assert_eq!(response.error.unwrap().code.as_str(), "unknown_user");
@@ -4125,11 +4286,16 @@ fn rotation_refusal_preserves_value_rights_lifetime_and_timestamp() {
 fn lifetime_omission_is_preserved_and_overflowing_issuance_fails() {
     let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
     let as_ = lifetime_server(None, true);
-    let transport = LifetimeDirect(&as_, Cell::new(1_000));
+    let transport = Direct::wrapping(&as_);
     let mut client = Session::new(&transport, &signer, GRANT);
     client.start(&request(), 1_000).unwrap();
+    let wire: serde_json::Value =
+        serde_json::from_slice(&transport.exchanges.borrow()[0].1.body).unwrap();
+    let token = &wire["access_token"];
+    assert!(token["value"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(token.get("expires_in").is_none());
     assert_eq!(client.usable_tokens(u64::MAX).unwrap()[0].expires_in, None);
-    transport.1.set(2_000);
+    transport.now.set(2_000);
     let rotated = client.rotate_token(None, 2_000).unwrap();
     assert_eq!(rotated.expires_in, None);
     let handle = rotated
@@ -4298,6 +4464,27 @@ fn repeated_flags_are_distinct_from_malformed_requests() {
     ]);
     let control = signed_grant(&signer, &serde_json::to_vec(&body).unwrap(), 1000);
     assert_eq!(server().handle(&control, 1000).status, 200);
+
+    // Use one signed JSON path and vary a single field of the same pair.
+    let as_ = server();
+    let submit = |payload: &serde_json::Value| {
+        as_.handle(
+            &signed_grant(&signer, &serde_json::to_vec(payload).unwrap(), 1000),
+            1000,
+        )
+    };
+    body["access_token"][1] = serde_json::json!({"label":"b","access":["write"]});
+    let mut repeated = body.clone();
+    repeated["access_token"][0]["flags"] = serde_json::json!(["x", "x"]);
+    assert_grant_error(&submit(&repeated), &InvalidFlag);
+    let mut duplicate = body.clone();
+    duplicate["access_token"][1]["label"] = serde_json::json!("a");
+    assert_grant_error(&submit(&duplicate), &InvalidRequest);
+    assert!(as_.storage().is_empty().unwrap());
+    let pending = submit(&body);
+    assert_eq!(pending.status, 200);
+    let offer: gnap_types::GrantResponse = serde_json::from_slice(&pending.body).unwrap();
+    assert!(offer.interact.is_some() && offer.r#continue.is_some() && offer.error.is_none());
 }
 
 #[test]
