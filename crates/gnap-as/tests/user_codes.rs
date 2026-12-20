@@ -142,7 +142,8 @@ fn requested_code_modes_preserve_uri_and_complete_by_poll_redirect_or_push() {
                 now: Cell::new(1_000),
             };
             let mut client = Session::new(&direct, &signer, ENDPOINT).supporting(&modes);
-            let pending = client.start(&request(&modes, finish), 1_000).unwrap();
+            let input = request(&modes, finish);
+            let pending = client.start(&input, 1_000).unwrap();
             let response = pending.response().interact.as_ref().unwrap();
             assert_eq!(response.user_code.is_some(), modes.contains(&"user_code"));
             assert_eq!(
@@ -160,18 +161,46 @@ fn requested_code_modes_preserve_uri_and_complete_by_poll_redirect_or_push() {
             }
             let formatted = format!("{} - {}", code[..4].to_ascii_lowercase(), &code[4..]);
             let handle = f.server.resolve_user_code(&formatted, 1_001).unwrap();
+            let canonical = f.server.resolve_user_code(code, 1_001).unwrap();
+            let mixed = format!("{}{}", code[..4].to_ascii_lowercase(), &code[4..]);
+            assert!(mixed.bytes().any(|b| b.is_ascii_lowercase()));
+            assert!(mixed.bytes().any(|b| b.is_ascii_uppercase()));
+            assert_eq!(
+                f.server.resolve_user_code(&mixed, 1_001).unwrap(),
+                canonical
+            );
+            assert_eq!(canonical, handle);
+            let incomplete = format!("{}é", &code[..7]);
+            assert!(normalize_user_code(&incomplete).is_none());
+            assert!(matches!(
+                f.server.resolve_user_code(&incomplete, 1_001),
+                Err(InteractionError::UnknownInteraction)
+            ));
             assert_ne!(handle, code);
             if let Some(redirect) = &response.redirect {
                 assert!(redirect.ends_with(&handle));
             }
             let saved = f.storage.lookup_user_code(code).unwrap().unwrap();
             assert!(!saved.aggregate.record.interaction_completed);
+            let pending_id = saved.id;
+            let record = saved.aggregate.record;
+            assert_eq!(record.interact_handle.as_deref(), Some(canonical.as_str()));
+            assert_eq!(record.request, input);
+            let nonce = record.as_nonce.unwrap();
+            assert_ne!(nonce, "");
+            if finish.is_some() {
+                assert_eq!(response.finish.as_ref(), Some(&nonce));
+            }
             match f.server.complete_interaction(&handle, 1_001).unwrap() {
                 Finish::SendTheUserBack => assert!(finish.is_none()),
                 Finish::Redirect { uri } => client.accept_redirect(&uri, 1_001).unwrap(),
                 Finish::Push { body, .. } => client.accept_push(&body, 1_001).unwrap(),
             }
             assert!(f.server.resolve_user_code(code, 1_002).is_err());
+            assert!(matches!(
+                f.server.resolve_user_code(&mixed, 1_002),
+                Err(InteractionError::UnknownInteraction)
+            ));
             assert!(f.server.complete_interaction(&handle, 1_002).is_err());
             assert!(f.storage.lookup_user_code(code).unwrap().is_none());
             let saved = f
@@ -181,6 +210,10 @@ fn requested_code_modes_preserve_uri_and_complete_by_poll_redirect_or_push() {
                 .unwrap();
             assert!(saved.aggregate.record.user_code.is_none());
             assert!(saved.aggregate.record.interact_handle.is_none());
+            assert!(saved.aggregate.record.interaction_completed);
+            assert_eq!(saved.id, pending_id);
+            assert_eq!(saved.aggregate.record.request, input);
+            assert_eq!(saved.aggregate.record.as_nonce.as_ref(), Some(&nonce));
             direct.now.set(1_005);
             assert!(matches!(
                 client.continue_grant(1_005).unwrap(),
@@ -209,6 +242,83 @@ fn normalization_has_one_bounded_case_insensitive_crockford_meaning() {
         normalize_user_code(&format!("{}12345678", " ".repeat(120))).as_deref(),
         Some("12345678")
     );
+
+    // This synthetic draw gives the live code both a zero and a one.
+    let signer = Ps256Signer::from_pkcs1_pem(KEY, "client").unwrap();
+    let mut f = fixture();
+    f.source
+        .0
+        .lock()
+        .unwrap()
+        .forced
+        .extend(["as-nonce".into(), "example-code-32".into()]);
+    f.server = f.server.with_user_code_uri(ENTRY).unwrap();
+    let direct = Direct {
+        server: &f.server,
+        now: Cell::new(1_000),
+    };
+    let pending = Session::new(&direct, &signer, ENDPOINT)
+        .start(&request(&["user_code"], None), 1_000)
+        .unwrap();
+    let issued = code(&pending);
+    assert!(!issued.contains(['O', 'I', 'L']));
+    let expected = f.server.resolve_user_code(issued, 1_001).unwrap();
+    for (digit, alias) in [('0', "O"), ('1', "I"), ('1', "L")] {
+        let entry = issued.replace(digit, alias);
+        assert_ne!(entry, issued);
+        assert_eq!(normalize_user_code(&entry).as_deref(), Some(issued));
+        assert_eq!(f.server.resolve_user_code(&entry, 1_001).unwrap(), expected);
+    }
+}
+
+#[test]
+fn redirect_and_code_starts_expire_on_the_same_second() {
+    let signer = Ps256Signer::from_pkcs1_pem(KEY, "client").unwrap();
+    for mode in ["redirect", "user_code", "user_code_uri"] {
+        // Use fresh grants so the deadline refusal cannot be caused by reuse.
+        for at in [1_599, 1_600] {
+            let mut f = fixture();
+            f.server = f.server.with_user_code_uri(ENTRY).unwrap();
+            let direct = Direct {
+                server: &f.server,
+                now: Cell::new(1_000),
+            };
+            let pending = Session::new(&direct, &signer, ENDPOINT)
+                .start(&request(&[mode], None), 1_000)
+                .unwrap();
+            let offer = pending.response().interact.as_ref().unwrap();
+            assert_eq!(offer.expires_in, Some(600));
+            let handle = if mode == "redirect" {
+                offer
+                    .redirect
+                    .as_ref()
+                    .unwrap()
+                    .rsplit('/')
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            } else {
+                let entry = code(&pending);
+                let handle = f.server.resolve_user_code(entry, 1_599).unwrap();
+                if at == 1_600 {
+                    assert!(matches!(
+                        f.server.resolve_user_code(entry, at),
+                        Err(InteractionError::Expired)
+                    ));
+                }
+                handle
+            };
+            let completion = f.server.complete_interaction(&handle, at);
+            if at == 1_599 {
+                assert!(matches!(completion, Ok(Finish::SendTheUserBack)), "{mode}");
+            } else {
+                assert!(
+                    matches!(completion, Err(InteractionError::Expired)),
+                    "{mode}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -593,6 +703,36 @@ fn start_order_is_independent_of_enabled_code_entry() {
     }
 }
 
+struct ObservePost<'a> {
+    direct: &'a Direct<'a>,
+    sent: std::cell::RefCell<Vec<HttpRequest>>,
+}
+
+impl HttpTransport for ObservePost<'_> {
+    type Error = std::convert::Infallible;
+    fn send(&self, request: HttpRequest) -> Result<HttpResponse, Self::Error> {
+        self.sent.borrow_mut().push(request.clone());
+        self.direct.send(request)
+    }
+}
+
+impl ObservePost<'_> {
+    fn continuation(&self, pending: &Step) -> Option<Value> {
+        let sent = self.sent.borrow();
+        let [_, post] = sent.as_slice() else {
+            panic!("expected one continuation")
+        };
+        assert_eq!(post.method, "POST");
+        assert_eq!(
+            post.url,
+            pending.response().r#continue.as_ref().unwrap().uri
+        );
+        post.body
+            .as_deref()
+            .map(|bytes| serde_json::from_slice(bytes).unwrap())
+    }
+}
+
 #[test]
 fn each_finish_matches_the_committed_interaction() {
     use gnap_crypto::hash::{HashMethod, InteractionHashInput, interaction_hash};
@@ -606,7 +746,11 @@ fn each_finish_matches_the_committed_interaction() {
     };
     for method in [None, Some("redirect"), Some("push")] {
         direct.now.set(1_000);
-        let mut session = Session::new(&direct, &signer, ENDPOINT);
+        let wire = ObservePost {
+            direct: &direct,
+            sent: std::cell::RefCell::default(),
+        };
+        let mut session = Session::new(&wire, &signer, ENDPOINT);
         let pending = session
             .start(&request(&["redirect"], method), 1_000)
             .unwrap();
@@ -632,6 +776,7 @@ fn each_finish_matches_the_committed_interaction() {
             (None, Finish::SendTheUserBack) => None,
             (Some("redirect"), Finish::Redirect { uri }) => {
                 let callback = InteractCallback::from_redirect(&uri).unwrap();
+                assert_ne!(Some(&callback.interact_ref), offer.finish.as_ref());
                 for (field, value, missing) in [
                     ("hash", &callback.hash, "interact_ref"),
                     ("interact_ref", &callback.interact_ref, "hash"),
@@ -642,10 +787,14 @@ fn each_finish_matches_the_committed_interaction() {
                 Some(callback)
             }
             (Some("push"), Finish::Push { body, .. }) => {
-                Some(InteractCallback::from_push(&body).unwrap())
+                let callback = InteractCallback::from_push(&body).unwrap();
+                let pushed: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(pushed["interact_ref"], callback.interact_ref);
+                Some(callback)
             }
             _ => panic!("unexpected finish method"),
         };
+        let committed_ref = read().interact_ref;
         if let Some(callback) = callback {
             let committed = read();
             assert!(
@@ -673,11 +822,18 @@ fn each_finish_matches_the_committed_interaction() {
             assert!(session.accept_callback(&wrong, 1_001).is_err());
             session.accept_callback(&callback, 1_001).unwrap();
         }
+        assert_eq!(wire.sent.borrow().len(), 1);
         direct.now.set(1_005);
         assert!(matches!(
             session.continue_grant(1_005).unwrap(),
             Step::Approved(_)
         ));
         assert!(read().interact_ref.is_none());
+        let post = wire.continuation(&pending);
+        if let Some(reference) = committed_ref {
+            assert_eq!(post.unwrap()["interact_ref"], reference);
+        } else {
+            assert!(method.is_none() && post.is_none());
+        }
     }
 }

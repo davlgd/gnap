@@ -36,7 +36,14 @@ fn signer() -> Ps256Signer {
 }
 struct Keys;
 impl KeyResolver for Keys {
-    fn resolve(&self, _: &Client) -> Option<Box<dyn Verifier>> {
+    fn resolve(&self, client: &Client) -> Option<Box<dyn Verifier>> {
+        if let Some(key) = client.as_value().and_then(|client| client.key.as_value()) {
+            let jwk = key.jwk.as_ref()?;
+            let public = gnap_crypto::PublicKey::for_jws(jwk)
+                .or_else(|_| gnap_crypto::PublicKey::for_httpsig(jwk))
+                .ok()?;
+            return Some(Box::new(public));
+        }
         Some(Box::new(signer().verifier()))
     }
 }
@@ -64,6 +71,8 @@ struct ObservedContext {
     id: Option<GrantId>,
     reference: Option<String>,
     previous: GrantRequest,
+    modification: Option<State>,
+    proposed: GrantRequest,
 }
 struct OpenPolicy(Rc<Control>);
 impl Policy for OpenPolicy {
@@ -73,13 +82,27 @@ impl Policy for OpenPolicy {
                 access: request.access_token.as_ref().unwrap().tokens[0]
                     .access
                     .clone(),
-                subject: None,
+                subject: request.subject.as_ref().map(|_| gnap_as::ReleasedSubject {
+                    ground: gnap_as::SubjectGround::EstablishedOtherwise("synthetic owner"),
+                    subject: Box::new(
+                        serde_json::from_value(serde_json::json!({
+                            "sub_ids":[{"format":"opaque","id":"owner"}]
+                        }))
+                        .unwrap(),
+                    ),
+                }),
             },
             Choice::Interact => Decision::RequireInteraction,
             Choice::Deny => Decision::Deny(gnap_registry::ErrorCode::RequestDenied),
         }
     }
     fn evaluate_context(&self, request: &GrantRequest, context: EvaluationContext<'_>) -> Decision {
+        let modification = match context {
+            EvaluationContext::Modification(snapshot) => {
+                Some(snapshot.aggregate.record.grant.state())
+            }
+            _ => None,
+        };
         let (id, reference, previous) = match context {
             EvaluationContext::Initial => (None, None, request.clone()),
             EvaluationContext::Modification(snapshot)
@@ -93,6 +116,8 @@ impl Policy for OpenPolicy {
             id,
             reference,
             previous,
+            modification,
+            proposed: request.clone(),
         });
         self.evaluate(request)
     }
@@ -303,6 +328,14 @@ fn approved_poll_rotates_only_continuation_and_patch_replaces_the_old_tokens() {
     assert_eq!(current.aggregate.tokens.len(), 1);
     assert_eq!(control.contexts.borrow()[1].id, Some(first.id));
     assert_eq!(control.contexts.borrow()[1].previous, request());
+    let mut proposed = request();
+    proposed.access_token = patch().access_token;
+    let history = control.contexts.borrow();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[1].modification, Some(State::Approved));
+    assert_eq!(history[1].proposed, proposed);
+    assert_eq!(current.aggregate.record.request, proposed);
+    assert_eq!(first.aggregate.record.request, request());
 }
 
 #[test]
@@ -509,6 +542,7 @@ fn each_approval_reconsiders_whether_to_keep_the_grant_open() {
     let mut client = Session::new(&transport, &key, GRANT);
     client.start(&request(), 1_000).unwrap();
     let old = held(&client, 1_000);
+    let offer = client.continuation().unwrap().clone();
     control.open.set(false);
     transport.now.set(1_005);
     client.modify_grant(&patch(), 1_005).unwrap();
@@ -520,6 +554,33 @@ fn each_approval_reconsiders_whether_to_keep_the_grant_open() {
         "read",
         1_005
     ));
+    let id = control.contexts.borrow()[1].id.unwrap();
+    let stored = || {
+        server
+            .storage()
+            .lookup(GrantSelector::Id(id))
+            .unwrap()
+            .unwrap()
+    };
+    let closed = stored();
+    assert!(closed.aggregate.record.continuation_token.is_none());
+    let reply = call(
+        &server,
+        "PATCH",
+        &offer.uri,
+        &offer.access_token.value,
+        Some(serde_json::to_vec(&patch()).unwrap()),
+        1_010,
+    );
+    assert_eq!(reply.status, 400);
+    let refused: GrantResponse = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(
+        refused.error.unwrap().code,
+        gnap_registry::ErrorCode::InvalidContinuation
+    );
+    assert!(refused.r#continue.is_none() && refused.access_token.is_none());
+    assert_eq!(stored().revision, closed.revision);
+    assert_eq!(control.contexts.borrow().len(), 2);
 }
 
 #[test]
@@ -622,8 +683,62 @@ fn an_unrotated_grant_uses_the_stored_client_proof_for_continuation_and_deletion
     }
 }
 
+fn return_from_owner(server: &Server, pending: &Step, now: u64) -> InteractCallback {
+    let redirect = pending
+        .response()
+        .interact
+        .as_ref()
+        .unwrap()
+        .redirect
+        .as_deref()
+        .unwrap();
+    let Finish::Redirect { uri } = server
+        .complete_interaction(redirect.rsplit('/').next().unwrap(), now)
+        .unwrap()
+    else {
+        panic!("missing redirect");
+    };
+    InteractCallback::from_redirect(&uri).unwrap()
+}
+
 #[test]
 fn replacing_pending_interaction_invalidates_the_old_handle_and_callback() {
+    // Explicit renewal after expiry keeps the original rights.
+    let (renewed, policy) = server();
+    policy.choice.set(Choice::Interact);
+    let key = signer();
+    let transport = Direct {
+        server: &renewed,
+        now: Cell::new(1_000),
+    };
+    let mut session = Session::new(&transport, &key, GRANT);
+    let offered = session.start(&request(), 1_000).unwrap();
+    let expired = offered.response().interact.as_ref().unwrap();
+    let deadline = 1_000 + expired.expires_in.unwrap();
+    let expired_uri = expired.redirect.as_deref().unwrap();
+    let previous = expired_uri.rsplit('/').next().unwrap();
+    assert!(matches!(
+        renewed.complete_interaction(previous, deadline),
+        Err(gnap_as::InteractionError::Expired)
+    ));
+    transport.now.set(deadline);
+    let renewal = ContinueRequest {
+        interact: request().interact,
+        ..Default::default()
+    };
+    let pending = session.modify_grant(&renewal, deadline).unwrap();
+    let fresh = pending.response().interact.as_ref().unwrap();
+    assert_ne!(fresh.redirect, expired.redirect);
+    assert_ne!(fresh.finish, expired.finish);
+    assert_eq!(policy.contexts.borrow()[1].proposed, request());
+    assert!(
+        renewed
+            .complete_interaction(previous, deadline + 1)
+            .is_err()
+    );
+    return_from_owner(&renewed, &pending, deadline + 1);
+
+    // A separate grant changes only the rights, before the first offer expires.
     let (server, control) = server();
     control.choice.set(Choice::Interact);
     let key = signer();
@@ -647,6 +762,12 @@ fn replacing_pending_interaction_invalidates_the_old_handle_and_callback() {
     let old_callback = InteractCallback::from_redirect(&uri).unwrap();
     transport.now.set(1_005);
     let second = client.modify_grant(&patch(), 1_005).unwrap();
+    let mut changed = request();
+    changed.access_token = patch().access_token;
+    assert_eq!(control.contexts.borrow()[1].previous, request());
+    assert_eq!(control.contexts.borrow()[1].proposed, changed);
+    assert!(matches!(second, Step::Pending(_)));
+    assert!(second.response().access_token.is_none());
     let second_interaction = second.response().interact.as_ref().unwrap();
     assert_ne!(first_interaction.finish, second_interaction.finish);
     assert_ne!(first_interaction.redirect, second_interaction.redirect);
@@ -679,6 +800,8 @@ fn replacing_pending_interaction_invalidates_the_old_handle_and_callback() {
     assert_eq!(snapshot.aggregate.record.grant.state(), State::Pending);
     assert!(!snapshot.aggregate.record.interaction_completed);
     assert!(snapshot.aggregate.record.interact_ref.is_none());
+    let fresh_callback = return_from_owner(&server, &second, 1_011);
+    assert_ne!(fresh_callback.interact_ref, old_callback.interact_ref);
 }
 
 fn assert_closed(server: &Server, continuation: &TokenValue, id: GrantId, revoked: bool) {
@@ -914,6 +1037,71 @@ fn a_reference_after_approval_closes_only_continuation() {
         assert_closed(&server, credential, before.id, false);
         assert!(rs_accepts(&server, &access.value, "write", 1_020));
     }
+
+    // Present the same wrong reference while still pending. The first
+    // refusal replaces the continuation and starts a new wait period.
+    let (server, control) = server();
+    control.choice.set(Choice::Interact);
+    let key = signer();
+    let transport = Direct {
+        server: &server,
+        now: Cell::new(1_000),
+    };
+    let mut client = Session::new(&transport, &key, GRANT);
+    let pending = client.start(&request(), 1_000).unwrap();
+    let callback = return_from_owner(&server, &pending, 1_001);
+    let mut offer = client.continuation().unwrap().clone();
+    let mut now = 1_000 + offer.effective_wait() - 1;
+    let wrong = "other-reference";
+    assert_ne!(wrong, callback.interact_ref);
+    for expected in [TooFast, gnap_registry::ErrorCode::InvalidInteraction] {
+        let saved = server
+            .storage()
+            .lookup(GrantSelector::Continuation(
+                offer.access_token.value.as_str(),
+            ))
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.aggregate.record.grant.state(), State::Pending);
+        assert_eq!(
+            saved.aggregate.record.interact_ref.as_deref(),
+            Some(callback.interact_ref.as_str())
+        );
+        let reply = call(
+            &server,
+            "POST",
+            &offer.uri,
+            &offer.access_token.value,
+            Some(serde_json::to_vec(&serde_json::json!({"interact_ref":wrong})).unwrap()),
+            now,
+        );
+        assert_eq!(reply.status, 400);
+        let result: GrantResponse = serde_json::from_slice(&reply.body).unwrap();
+        assert_eq!(result.error.unwrap().code, expected);
+        assert!(result.access_token.is_none() && result.subject.is_none());
+        let next = result.r#continue.unwrap();
+        assert_ne!(next.access_token.value, offer.access_token.value);
+        now += next.effective_wait();
+        offer = next;
+    }
+    control.choice.set(Choice::Approve);
+    let accepted = call(
+        &server,
+        "POST",
+        &offer.uri,
+        &offer.access_token.value,
+        Some(
+            serde_json::to_vec(&serde_json::json!({"interact_ref":callback.interact_ref})).unwrap(),
+        ),
+        now,
+    );
+    assert_eq!(accepted.status, 200);
+    assert!(
+        serde_json::from_slice::<GrantResponse>(&accepted.body)
+            .unwrap()
+            .access_token
+            .is_some()
+    );
 }
 
 #[test]

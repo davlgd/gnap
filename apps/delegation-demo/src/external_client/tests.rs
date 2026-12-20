@@ -577,6 +577,71 @@ fn browser() -> reqwest::blocking::Client {
         .build()
         .unwrap()
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pending_external_grant_uses_one_registration_for_key_and_callback() {
+    let (app, _, _) = crate::trace_session_tests::lab(SESSION_LIFETIME).await;
+    tokio::task::spawn_blocking(move || {
+        let transport = Network(browser());
+        let other = Ps256Signer::generate(2048, "external-workbench-test").unwrap();
+        let clients = [
+            (signer(), "https://first.example/lifecycle/callback"),
+            (&other, "https://second.example/lifecycle/callback"),
+        ];
+        let config = clients
+            .map(|(key, callback)| json!({"jwk":key.public_jwk().unwrap(), "callback":callback}));
+        app.decisions.lock().unwrap().external =
+            Registry::parse(Some(&serde_json::to_string(&config).unwrap()), &app.origin).unwrap();
+        for (index, (key, callback)) in clients.into_iter().enumerate() {
+            let mut input = request(callback);
+            input.client =
+                serde_json::from_value(json!({"key":introspection::public_key(key)})).unwrap();
+            let response = transport.send(signed(&app, &input, key)).unwrap();
+            assert_eq!(response.status, 200);
+            let grant: GrantResponse = serde_json::from_slice(&response.body).unwrap();
+            assert!(grant.access_token.is_none() && grant.r#continue.is_some());
+            let redirect = grant.interact.unwrap().redirect.unwrap();
+            let handle = redirect.rsplit('/').next().unwrap();
+            let snapshot = app
+                .storage
+                .lookup(GrantSelector::Interaction(handle))
+                .unwrap()
+                .unwrap();
+            let pending = snapshot.aggregate.record.request;
+            assert_eq!(pending, input);
+            let presented = pending.client.as_value().unwrap().key.as_value().unwrap();
+            let finish = pending.interact.as_ref().unwrap().finish.as_ref().unwrap();
+            {
+                let decisions = app.decisions.lock().unwrap();
+                let registration = &decisions.external.allowed[index];
+                assert_eq!(presented, &registration.key);
+                assert_eq!(finish.uri.as_deref(), Some(registration.callback.as_str()));
+                assert!(std::ptr::eq(
+                    decisions.external.profile(&pending).unwrap(),
+                    registration
+                ));
+            }
+
+            // Both callbacks are registered. Change only the selected destination.
+            input
+                .interact
+                .as_mut()
+                .unwrap()
+                .finish
+                .as_mut()
+                .unwrap()
+                .uri = Some(clients[1 - index].1.into());
+            let refused = transport.send(signed(&app, &input, key)).unwrap();
+            assert_eq!(refused.status, 400);
+            let body: Value = serde_json::from_slice(&refused.body).unwrap();
+            assert_eq!(body["error"]["code"], "request_denied");
+            assert!(body.get("interact").is_none() && body.get("continue").is_none());
+        }
+    })
+    .await
+    .unwrap();
+}
+
 fn ticket(page: &str) -> String {
     page.split("name=\"ticket\" value=\"")
         .nth(1)

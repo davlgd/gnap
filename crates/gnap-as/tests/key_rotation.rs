@@ -372,14 +372,49 @@ fn rotating_one_token_preserves_client_identity_and_sibling_state() {
     let value_rotated = single(&server.handle(&current, NOW + 2));
     assert_eq!(value_rotated.key, rotated.key);
     let manage = value_rotated.manage.as_ref().unwrap();
-    let revoke = sign_request(
-        HttpRequest::new("DELETE", &manage.uri),
-        new_key(),
-        Some(&manage.access_token.value),
-        NOW + 3,
+    let before_delete = snapshot(&server, &value_rotated);
+    // Keep the new key ID, URI and active credential. Only the key
+    // material signing the first DELETE differs from the current binding.
+    let other = Ps256Signer::from_pkcs1_pem(
+        include_str!("fixtures/rfc9421-b12.pkcs1.pem"),
+        new_key().key_id(),
     )
     .unwrap();
+    assert_eq!(other.key_id(), new_key().key_id());
+    assert_ne!(other.public_jwk().unwrap(), new_key().public_jwk().unwrap());
+    let delete = |signer: &Ps256Signer| {
+        sign_request(
+            HttpRequest::new("DELETE", &manage.uri),
+            signer,
+            Some(&manage.access_token.value),
+            NOW + 3,
+        )
+        .unwrap()
+    };
+    let invalid = delete(&other);
+    let refused = server.handle(&invalid, NOW + 3);
+    assert_eq!(error_code(&refused), "invalid_client");
+    let reason: Value = serde_json::from_slice(&refused.body).unwrap();
+    assert!(
+        reason["error"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("verification:")
+    );
+    unchanged(&server, &value_rotated, &before_delete);
+    let revoke = delete(new_key());
+    assert_eq!(
+        invalid.header_value("authorization"),
+        revoke.header_value("authorization")
+    );
     assert_eq!(server.handle(&revoke, NOW + 3).status, 204);
+    assert!(
+        server
+            .storage()
+            .lookup(GrantSelector::Management(handle(&value_rotated)))
+            .unwrap()
+            .is_none()
+    );
     assert!(
         snapshot(&server, &tokens[1])
             .aggregate

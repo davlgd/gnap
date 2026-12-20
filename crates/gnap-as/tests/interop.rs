@@ -1032,13 +1032,11 @@ fn with_a_signature_that_cannot_verify(
     request
 }
 
-/// The continuation an error response hands back (§5-M11).
+/// Read the new continuation from a pending response or a recoverable error.
 fn continuation_of(response: &HttpResponse) -> gnap_types::message::Continue {
     let parsed: gnap_types::message::GrantResponse =
         serde_json::from_slice(&response.body).expect("a grant response");
-    parsed
-        .r#continue
-        .expect("an error the grant survives carries a new continuation (RFC 9635 §5)")
+    parsed.r#continue.expect("a new continuation (RFC 9635 §5)")
 }
 
 fn body_of(response: &HttpResponse) -> String {
@@ -1540,6 +1538,8 @@ fn an_interaction_reference_is_spent_when_it_is_used() {
 /// the only thing that produces one is a `Finish` this call never returns.
 #[test]
 fn an_unknown_interaction_is_not_finished() {
+    use gnap_as::{GrantSelector, GrantStore};
+
     let as_ = server();
     assert_eq!(
         as_.complete_interaction("a-handle-nobody-issued", 1_005),
@@ -1549,12 +1549,37 @@ fn an_unknown_interaction_is_not_finished() {
     // Even with a live grant beside it, and a redirect finish on that grant,
     // an unknown handle yields no directive to redirect anyone.
     let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
-    let cont = pending_grant(&as_, &signer);
+    let transport = Direct::wrapping(&as_);
+    let mut client = Session::new(&transport, &signer, GRANT);
+    let step = client.start(&request(), 1_000).unwrap();
+    let cont = step.response().r#continue.as_ref().unwrap();
+    let offer = step.response().interact.as_ref().unwrap();
+    let handle = interaction_handle(offer.redirect.as_deref().unwrap());
     assert!(!cont.uri.is_empty(), "a grant is waiting on an interaction");
     assert_eq!(
         as_.complete_interaction("still-not-a-handle", 1_005),
         Err(InteractionError::UnknownInteraction)
     );
+    let Finish::Redirect { uri } = as_.complete_interaction(handle, 1_005).unwrap() else {
+        panic!("the live grant negotiated a redirect");
+    };
+    assert!(uri.starts_with("https://client.example.net/cb?"));
+    let callback = InteractCallback::from_redirect(&uri).unwrap();
+    let saved = as_
+        .storage()
+        .lookup(GrantSelector::Continuation(
+            cont.access_token.value.as_str(),
+        ))
+        .unwrap()
+        .unwrap();
+    let pending = saved.aggregate.record;
+    assert_eq!(pending.grant.state(), State::Pending);
+    assert_eq!(
+        pending.interact_ref.as_deref(),
+        Some(callback.interact_ref.as_str())
+    );
+    assert_ne!(callback.interact_ref, offer.finish.as_deref().unwrap());
+    client.accept_redirect(&uri, 1_005).unwrap();
 }
 
 /// GNAP-9635-§4.2.2 — the push method carries the same two values as a JSON
@@ -1780,6 +1805,27 @@ fn continuation_authentication_precedes_the_wait_check() {
         assert!(message.r#continue.is_none());
         assert_eq!(lookup().revision, before.revision);
     }
+    let due = now + 1;
+    let current = signed_continuation(&signer, "POST", &cont.uri, token, None, due);
+    let response = as_.handle(&current, due);
+    assert_eq!(response.status, 200);
+    let replacement = continuation_of(&response);
+    let fresh = replacement.access_token.value.as_str();
+    assert_ne!(fresh, token);
+    assert!(
+        as_.storage()
+            .lookup(GrantSelector::Continuation(token))
+            .unwrap()
+            .is_none()
+    );
+    let after = as_
+        .storage()
+        .lookup(GrantSelector::Continuation(fresh))
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.id, before.id);
+    assert_ne!(after.revision, before.revision);
+    assert_eq!(after.aggregate.record.grant.state(), State::Pending);
 }
 
 /// §5 requires too_fast before interpreting an authenticated continuation.
@@ -1815,17 +1861,26 @@ fn continuation_wait_precedes_content_checks_and_preserves_the_reference() {
         let id = lookup(cont.access_token.value.as_str()).unwrap().id;
         let mut now = 1_000;
         // The replacement starts a fresh wait, even past the original deadline.
-        for (early, expected) in [(true, TooFast), (true, TooFast), (false, on_time)] {
+        for (verb, content, early, expected) in [
+            ("POST", None, true, TooFast),
+            ("PATCH", Some("{}"), true, TooFast),
+            ("DELETE", None, true, TooFast),
+            (method, Some(body), true, TooFast),
+            (method, Some(body), true, TooFast),
+            (method, Some(body), false, on_time),
+        ] {
             now += cont.wait.unwrap() - u64::from(early);
             let token = cont.access_token.value.as_str();
             let call = signed_continuation(
                 &signer,
-                method,
+                verb,
                 &cont.uri,
                 token,
-                Some(body.as_bytes().to_vec()),
+                content.map(|value| value.as_bytes().to_vec()),
                 now,
             );
+            assert_eq!(call.method, verb);
+            assert_eq!(call.body.as_deref(), content.map(str::as_bytes));
             let response = as_.handle(&call, now);
             assert_grant_error(&response, &expected);
             assert!(lookup(token).is_none());
@@ -1854,6 +1909,13 @@ fn continuation_wait_precedes_content_checks_and_preserves_the_reference() {
         let grant: gnap_types::message::GrantResponse =
             serde_json::from_slice(&response.body).unwrap();
         assert!(grant.access_token.is_some());
+        let issued = grant.access_token.unwrap();
+        assert_eq!(issued.tokens.len(), 1);
+        let approved = [AccessItem::Reference("dolphin-metadata".into())];
+        assert_eq!(
+            issued.tokens[0].access.as_deref(),
+            Some(approved.as_slice())
+        );
     }
 }
 
@@ -2475,12 +2537,24 @@ fn a_client_refused_too_fast_retries_with_what_the_as_handed_back() {
 /// polling the moment the RO answers, and the reference secures nothing.
 #[test]
 fn polling_does_not_stand_in_for_the_interaction_reference() {
-    let as_ = server();
+    let as_ = with_policy(GRANT, OpenMetadata);
     let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
-    let cont = pending_grant(&as_, &signer);
+    let transport = Direct::wrapping(&as_);
+    let mut client = Session::new(&transport, &signer, GRANT);
+    let mut grant = request();
+    grant.subject = Some(serde_json::from_str(r#"{"sub_id_formats":["opaque"]}"#).unwrap());
+    let start = client.start(&grant, 1_000).unwrap();
+    let cont = start.response().r#continue.as_ref().unwrap();
 
     // `request()` negotiates a redirect finish, so a reference is owed.
-    let redirect = format!("https://as.example/i/{}", "nonce0002");
+    let redirect = start
+        .response()
+        .interact
+        .as_ref()
+        .unwrap()
+        .redirect
+        .as_deref()
+        .unwrap();
     let Finish::Redirect { uri } = as_
         .complete_interaction(redirect.rsplit('/').next().unwrap(), 1_005)
         .expect("the RO answered")
@@ -2506,9 +2580,13 @@ fn polling_does_not_stand_in_for_the_interaction_reference() {
         "polling must not collect a grant whose reference is still owed: {}",
         body_of(&response)
     );
+    let pending: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+    assert!(pending.get("access_token").is_none());
+    assert!(pending.get("subject").is_none());
 
     // The same grant, continued the way §5.1 requires.
     let second = continuation_of(&response);
+    assert_ne!(cont.access_token.value, second.access_token.value);
     let returning = signed_continuation(
         &signer,
         "POST",
@@ -2525,6 +2603,24 @@ fn polling_does_not_stand_in_for_the_interaction_reference() {
     let response = as_.handle(&returning, 1_020);
     assert_eq!(response.status, 200, "{}", body_of(&response));
     assert!(body_of(&response).contains("access_token"));
+    let reply: gnap_types::GrantResponse = serde_json::from_slice(&response.body).unwrap();
+    assert!(reply.subject.is_some());
+    let issued = reply.access_token.unwrap();
+    assert_eq!(issued.tokens.len(), 1);
+    let resource = &issued.tokens[0];
+    let current = reply.r#continue.unwrap().access_token.value;
+    assert_ne!(resource.value, second.access_token.value);
+    assert_ne!(resource.value, current);
+    assert_eq!(
+        resource.access,
+        Some(vec![AccessItem::Reference("dolphin-metadata".into())])
+    );
+    let metadata = Metadata::new();
+    assert_eq!(metadata.read(&as_, &signer, &current, 1_020), None);
+    assert_eq!(
+        metadata.read(&as_, &signer, &resource.value, 1_020),
+        Some("dolphin")
+    );
 }
 
 /// GNAP-9635-§5-MN03 — "Access tokens other than the continuation access tokens
@@ -3113,14 +3209,23 @@ fn an_interaction_is_used_once_and_does_not_keep() {
     // §3.3 — the client is told how long it has, rather than left to guess.
     let lifetime = interact.expires_in.expect("the AS states a lifetime");
     assert_eq!(lifetime, gnap_as::INTERACTION_LIFETIME);
+    assert_eq!(lifetime, 600);
 
-    // §4.1-M02 — a second late, it is refused.
+    // At the deadline the abandoned handle has expired.
     assert_eq!(
         as_.complete_interaction(&handle, 1_000 + lifetime),
         Err(InteractionError::Expired)
     );
 
-    // Within the window, it works exactly once (§4-M04, §4.1-M03).
+    // Start another grant so the server clock never needs to run backwards.
+    let as_ = server();
+    let transport = Direct::wrapping(&as_);
+    let live = Session::new(&transport, &signer, GRANT)
+        .start(&request(), 1_000)
+        .unwrap();
+    let offer = live.response().interact.as_ref().unwrap();
+    assert_eq!(offer.expires_in, Some(lifetime));
+    let handle = interaction_handle(offer.redirect.as_deref().unwrap()).to_owned();
     assert!(
         as_.complete_interaction(&handle, 1_000 + lifetime - 1)
             .is_ok()
@@ -3130,6 +3235,30 @@ fn an_interaction_is_used_once_and_does_not_keep() {
         Err(InteractionError::UnknownInteraction),
         "the handle is spent by the completion that used it"
     );
+
+    for mode in ["user_code", "user_code_uri"] {
+        let server = server()
+            .with_user_code_uri("https://as.example/code")
+            .unwrap();
+        let transport = Direct::wrapping(&server);
+        let mut client = Session::new(&transport, &signer, GRANT).supporting(&[mode]);
+        let mut grant = request();
+        grant.interact.as_mut().unwrap().start =
+            serde_json::from_value(serde_json::json!([mode])).unwrap();
+        let step = client.start(&grant, 1_000).unwrap();
+        let offer = step.response().interact.as_ref().unwrap();
+        assert_eq!(offer.expires_in, Some(600));
+        let code = if mode == "user_code" {
+            offer.user_code.as_deref().unwrap()
+        } else {
+            &offer.user_code_uri.as_ref().unwrap().code
+        };
+        let live_handle = server.resolve_user_code(code, 1_599).unwrap();
+        let expired = server.resolve_user_code(code, 1_600);
+        assert_eq!(expired.unwrap_err(), InteractionError::Expired, "{mode}");
+        let completion = server.complete_interaction(&live_handle, 1_600);
+        assert_eq!(completion.unwrap_err(), InteractionError::Expired, "{mode}");
+    }
 }
 
 /// The token management API, both roles real (§6).
@@ -3679,6 +3808,7 @@ fn an_unusable_rotation_preserves_the_original_token() {
         assert_eq!(response.status, 400, "{}", body_of(&response));
         let parsed: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
         assert_eq!(parsed["error"]["code"], "invalid_rotation");
+        assert!(parsed.get("access_token").is_none());
         let preserved = as_.storage().get_token("oldhandle").unwrap();
         assert_eq!(preserved.issued_at, original.issued_at);
         assert_eq!(preserved.token, original.token);
@@ -3694,6 +3824,19 @@ fn an_unusable_rotation_preserves_the_original_token() {
         assert_eq!(response.status, 200, "{}", body_of(&response));
         let rotated: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
         assert_eq!(rotated["access_token"]["value"], "goodaccess");
+        let old = original.management_token.as_str();
+        let resource = rotated["access_token"]["value"].as_str().unwrap();
+        let next = rotated["access_token"]["manage"]["access_token"]["value"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            retry.header_value("authorization"),
+            Some(format!("GNAP {old}").as_str())
+        );
+        assert_ne!(resource, old);
+        assert_ne!(resource, next);
+        assert_ne!(old, next);
+        assert_eq!(next, "goodmanagement");
         assert_eq!(
             rotated["access_token"]["access"],
             serde_json::json!(["read"])
@@ -3923,17 +4066,173 @@ fn unknown_and_unauthorized_management_handles_are_indistinguishable() {
     }
 }
 
+/// Consent approves a metadata read and leaves the grant open for polling.
+struct OpenMetadata;
+
+impl Policy for OpenMetadata {
+    fn evaluate(&self, _: &GrantRequest) -> Decision {
+        Decision::RequireInteraction
+    }
+
+    fn evaluate_after_interaction(&self, request: &GrantRequest) -> Decision {
+        Decision::Approve {
+            access: vec![AccessItem::Reference("dolphin-metadata".into())],
+            subject: request.subject.as_ref().map(|_| ReleasedSubject {
+                ground: SubjectGround::RoInteractedHere,
+                subject: serde_json::from_str(r#"{"sub_ids":[{"format":"opaque","id":"reader"}]}"#)
+                    .unwrap(),
+            }),
+        }
+    }
+
+    fn keep_grant_open(&self, _: &GrantRequest) -> bool {
+        true
+    }
+}
+
+/// A local resource with its own proof key, one known client and one right.
+struct Metadata {
+    signer: gnap_crypto::Ed25519Signer,
+    rs_nonces: MemoryStorage,
+    client_nonces: MemoryStorage,
+}
+
+impl gnap_as::ResourceServerResolver for Metadata {
+    fn resolve(
+        &self,
+        rs: &gnap_types::rs::ResourceServer,
+    ) -> Option<gnap_as::ResolvedResourceServer> {
+        (rs.as_reference() == Some("metadata")).then(|| gnap_as::ResolvedResourceServer {
+            id: gnap_as::RsId("metadata".into()),
+            key: serde_json::from_value(serde_json::json!({
+                "proof":"httpsig","jwk":self.signer.public_jwk().unwrap()
+            }))
+            .unwrap(),
+        })
+    }
+}
+
+impl gnap_as::IntrospectionPolicy for Metadata {
+    fn evaluate(
+        &self,
+        rs: &gnap_types::rs::ResourceServer,
+        token: &gnap_as::TokenRecord,
+        access: Option<&[AccessItem]>,
+    ) -> gnap_as::IntrospectionDecision {
+        let right = vec![AccessItem::Reference("dolphin-metadata".into())];
+        if rs.as_reference() != Some("metadata")
+            || token.client.as_reference() != Some("client-541-ab")
+            || token.token.access.as_ref() != Some(&right)
+            || access != Some(right.as_slice())
+        {
+            return gnap_as::IntrospectionDecision::Inactive;
+        }
+        let key = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
+        gnap_as::IntrospectionDecision::Active {
+            access: right,
+            key: Some(
+                serde_json::from_value(serde_json::json!({
+                    "proof":"httpsig","jwk":key.public_jwk().unwrap()
+                }))
+                .unwrap(),
+            ),
+        }
+    }
+}
+
+impl Metadata {
+    fn new() -> Self {
+        Self {
+            signer: gnap_crypto::Ed25519Signer::generate("metadata").unwrap(),
+            rs_nonces: MemoryStorage::new(),
+            client_nonces: MemoryStorage::new(),
+        }
+    }
+
+    fn read(
+        &self,
+        server: &AuthorizationServer<OpenMetadata, OneKey, MemoryStorage, Counted>,
+        client: &Ps256Signer,
+        token: &gnap_types::token::TokenValue,
+        now: u64,
+    ) -> Option<&'static str> {
+        use gnap_as::NonceStore;
+        use gnap_crypto::verify::{Expectations, SignedRequest, verify_request};
+        use gnap_types::rs::IntrospectionResponse;
+        const ENDPOINT: &str = "https://as.example/introspect";
+
+        let get = HttpRequest::new("GET", "https://rs.example/metadata");
+        let call = gnap_client::sign_request(get, client, Some(token), now).unwrap();
+        assert_eq!(call.method, "GET");
+        assert_eq!(call.url, "https://rs.example/metadata");
+        let presented = call
+            .header_value("authorization")
+            .unwrap()
+            .strip_prefix("GNAP ")
+            .unwrap();
+        let query = serde_json::json!({
+            "resource_server":"metadata","access_token":presented,
+            "proof":"httpsig","access":["dolphin-metadata"]
+        });
+        let post =
+            HttpRequest::new("POST", ENDPOINT).json_body(serde_json::to_vec(&query).unwrap());
+        let proof = gnap_client::sign_request(post, &self.signer, None, now).unwrap();
+        let api = server
+            .resource_server_api(self, self, &self.rs_nonces, ENDPOINT)
+            .unwrap();
+        let reply = api.handle(&proof, now);
+        assert_eq!(reply.status, 200);
+        let result: IntrospectionResponse = serde_json::from_slice(&reply.body).unwrap();
+        let IntrospectionResponse::Active(active) = result else {
+            return None;
+        };
+        assert_eq!(active.iss, GRANT);
+        assert_eq!(
+            active.access,
+            [AccessItem::Reference("dolphin-metadata".into())]
+        );
+        let binding = active.key.as_ref().unwrap().as_value().unwrap();
+        let key = gnap_crypto::PublicKey::for_httpsig(binding.jwk.as_ref().unwrap()).unwrap();
+        verify_request(
+            &SignedRequest {
+                method: &call.method,
+                target_uri: &call.url,
+                headers: &call.headers,
+                body: call.body.as_deref(),
+            },
+            &key,
+            &Expectations {
+                now,
+                max_clock_skew: 0,
+                key_id: binding.jwk_key_id(),
+            },
+            &|nonce: &str, at: u64| self.client_nonces.remember_nonce(nonce, at),
+        )
+        .unwrap();
+        Some("dolphin")
+    }
+}
+
 /// GNAP-9635-§5.2 — polling an unchanged pending request must leave its
 /// offered interaction usable until completion or expiry (§4.1).
 #[test]
 fn polling_keeps_the_interaction_open_in_the_browser_usable() {
-    let as_ = server();
+    use gnap_as::{GrantSelector, GrantStore};
+
+    let as_ = with_policy(GRANT, OpenMetadata);
     let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
     let transport = Direct::wrapping(&as_);
     let mut client = Session::new(&transport, &signer, GRANT);
     let mut initial = request();
     initial.interact.as_mut().unwrap().finish = None;
     let step = client.start(&initial, 1_000).unwrap();
+    let first = &step
+        .response()
+        .r#continue
+        .as_ref()
+        .unwrap()
+        .access_token
+        .value;
     let redirect = step
         .response()
         .interact
@@ -3947,6 +4246,23 @@ fn polling_keeps_the_interaction_open_in_the_browser_usable() {
         client.continue_grant(1_010).unwrap(),
         Step::Pending(_)
     ));
+    let body = |index: usize| -> serde_json::Value {
+        let calls = transport.exchanges.borrow();
+        let (poll, reply) = &calls[index];
+        assert_eq!(poll.method, "POST");
+        assert!(poll.body.is_none());
+        assert_eq!(reply.status, 200);
+        serde_json::from_slice(&reply.body).unwrap()
+    };
+    let pending = body(1);
+    assert!(pending.get("interact").is_none());
+    assert!(pending.get("access_token").is_none());
+    let second = &client.continuation().unwrap().access_token.value;
+    assert_ne!(first, second);
+    assert_eq!(
+        pending["continue"]["access_token"]["value"],
+        second.as_str()
+    );
     as_.complete_interaction(redirect.rsplit('/').next().unwrap(), 1_011)
         .expect("a poll must not discard the interaction already open in the browser");
     transport.now.set(1_020);
@@ -3954,6 +4270,45 @@ fn polling_keeps_the_interaction_open_in_the_browser_usable() {
         client.continue_grant(1_020).unwrap(),
         Step::Approved(_)
     ));
+    let newly = body(2);
+    let held = client.usable_tokens(1_020).unwrap()[0].clone();
+    let lookup = |token: &str| {
+        as_.storage()
+            .lookup(GrantSelector::Continuation(token))
+            .unwrap()
+    };
+    let previous = newly["continue"]["access_token"]["value"].as_str().unwrap();
+    let id = lookup(previous).unwrap().id;
+    assert_eq!(
+        newly["access_token"]["access"],
+        serde_json::json!(["dolphin-metadata"])
+    );
+    assert_eq!(newly["access_token"]["value"], held.value.as_str());
+    let metadata = Metadata::new();
+    assert_eq!(
+        metadata.read(&as_, &signer, &held.value, 1_020),
+        Some("dolphin")
+    );
+    transport.now.set(1_030);
+    client.continue_grant(1_030).unwrap();
+    let unchanged = body(3);
+    assert!(unchanged.get("access_token").is_none());
+    let replacement = &client.continuation().unwrap().access_token.value;
+    assert_eq!(
+        unchanged["continue"]["access_token"]["value"],
+        replacement.as_str()
+    );
+    assert_ne!(previous, replacement.as_str());
+    assert!(lookup(previous).is_none());
+    let stored = lookup(replacement.as_str()).unwrap();
+    assert_eq!(stored.id, id);
+    assert_eq!(stored.aggregate.tokens.len(), 1);
+    assert_eq!(stored.aggregate.tokens.values().next().unwrap().token, held);
+    assert_eq!(client.usable_tokens(1_030).unwrap(), [&held]);
+    assert_eq!(
+        metadata.read(&as_, &signer, &held.value, 1_030),
+        Some("dolphin")
+    );
 }
 
 /// GNAP-9635-§2.4.1-M02 applies when §5.3 brings a new user reference too.

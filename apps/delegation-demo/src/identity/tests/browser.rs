@@ -131,9 +131,21 @@ async fn run(scenario: &str, expected: &str) {
         router
     };
     let serving = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let expire_return = scenario == "redirect";
     std::thread::spawn(move || {
         let http = reqwest::Client::builder().tls_certs_only([cert]);
-        run_worker(worker, receiver, http, now);
+        // Only the first redirect session reads this pair of client times:
+        // one at start and one at its unmodified browser return. All other
+        // sessions, the AS and the continuation waits keep their real clocks.
+        let start = now();
+        let times = std::cell::RefCell::new([start, start + FINISH_TIMEOUT.get()].into_iter());
+        run_worker(worker, receiver, http, || {
+            if expire_return {
+                times.borrow_mut().next().unwrap_or_else(now)
+            } else {
+                now()
+            }
+        });
     });
     driver.stdin.take().unwrap().write_all(b"ready\n").unwrap();
     let started = Instant::now();
