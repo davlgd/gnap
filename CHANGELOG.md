@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0
+
+The public SDK API is unchanged from 0.13.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.13.0 with one lockfile.
+
+The [grant tests](crates/gnap-as/tests/initial_request.rs) count fields in a signed request before parsing it into a map. They check how the authorization server handles repeated flags and labels. The [token tests](crates/gnap-as/tests/multiple_tokens.rs) follow each label into the response.
+
+The [delegation lab](apps/delegation-demo/src/identity/tests/device.rs) checks which subject identifiers each client receives. The [review by role](conformance/triage/README.md) records the results for 33 more RFC 9635 criteria, including discovery and error responses.
+
 ## 0.13.0
 
 The public SDK API is unchanged from 0.12.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.12.0 with one lockfile.
