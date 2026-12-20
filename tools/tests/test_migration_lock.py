@@ -10,10 +10,18 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import check_migration as migration
+from tools.check_consumers import PUBLISHED
 from tools.check_migration import check_lock, third_party
 
 
 class MigrationLock(unittest.TestCase):
+    def test_published_steps_precede_a_distinct_candidate(self):
+        # A duplicate candidate would replace a published step in run().
+        steps = tuple(migration.RELEASES)
+        self.assertEqual(steps, PUBLISHED[PUBLISHED.index("0.9.0"):])
+        versions = [tuple(map(int, v.split("."))) for v in (*steps, migration.CANDIDATE)]
+        self.assertEqual(versions, sorted(set(versions)))
+
     def test_compare_every_non_sdk_release(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
