@@ -131,21 +131,21 @@ rfc9635:section-7.3-18.2.1:bcp14-1@client	obligation	acceptance	partial	partial	
 rfc9635:section-7.3.1.1-2.1.1:bcp14-1@signer	obligation	acceptance	partial	partial	sdk	evidence	Read each covered component from the replacement input. Signature and Signature-Input must both use the previous label.
 rfc9635:section-7.3.1.1-9:bcp14-1@verifier	obligation	control	partial	partial	sdk	evidence	Omit each link and each whole proof separately. Require refusal in the verifier and at the AS until both proofs are restored.
 rfc9635:section-7.1-4:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-7.1-5.2.1:bcp14-4@client	option	acceptance	partial	partial	sdk	evidence	Import the proposed JWK for the chosen proof method in the client. A valid key must be usable before the request leaves.
+rfc9635:section-7.1-5.2.1:bcp14-4@client	option	acceptance	partial	full	-	closed	-
 rfc9635:section-7.1-5.2.1:bcp14-4@client	option	control	partial	full	-	closed	-
 rfc9635:section-7.1-12:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.1-12:bcp14-3@client	obligation	acceptance	partial	partial	sdk	evidence	Use the signer selected for a held token at the RS. Expect acceptance of the signed resource operation.
 rfc9635:section-7.1-12:bcp14-3@client	obligation	control	partial	partial	sdk	evidence	Compare the selected signer with another fixture key sharing its identifier. Only the bound signer may get resource access.
 rfc9635:section-7.1.2-1:bcp14-3@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.1.2-1:bcp14-3@client	obligation	control	partial	full	-	closed	-
-rfc9635:section-7.3-1:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Verify the initial grant under the declared method. The presented and resolved JOSE keys must both support the same proof.
-rfc9635:section-7.3-1:bcp14-1@AS	obligation	control	partial	partial	sdk	evidence	Compare attached and detached JOSE grants under distinct fixture keys sharing a name. Neither key alone may satisfy both bindings.
+rfc9635:section-7.3-1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3-1:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3-1:bcp14-1@RS	obligation	control	partial	partial	sdk	evidence	Check the RS verdict for distinct keys with one name and identical rights. Expect Denied for the other key.
 rfc9635:section-7.3-11:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3-12:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Match the signer selected by the client to the binding returned to the RS in one successful read.
 rfc9635:section-7.3-12:bcp14-1@client	obligation	control	partial	partial	sdk	evidence	Repeat the client read using a second fixture signer with the same identifier. The RS must deny that call.
 rfc9635:section-7.3-12:bcp14-2@client	obligation	acceptance	partial	partial	sdk	evidence	Inspect each method on a token-bearing call. Require covered Authorization for HTTP signatures and protected ath for both JOSE methods.
-rfc9635:section-7.3-12:bcp14-2@client	obligation	control	partial	partial	sdk	evidence	Compare bound and unbound signed fixtures on all three methods. Incomplete token coverage must fail.
+rfc9635:section-7.3-12:bcp14-2@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3-14:bcp14-1@client	obligation	control	missing	full	-	closed	-
 rfc9635:section-7.3.1-3.2.1:bcp14-1@signer	obligation	control	partial	partial	sdk	evidence	Check explicit algorithm declarations throughout the exchange. Missing or mismatched names must fail at the client and AS. Verify the RS identity separately.
 rfc9635:section-7.3.1-3.4.1:bcp14-1@signer	obligation	acceptance	partial	partial	reviewer	comparison	Read explicit declarations outside the signer. Each must select sha-256 even on a bodyless request.
@@ -162,35 +162,35 @@ rfc9635:section-7.3.1-16:bcp14-1@signer	obligation	acceptance	partial	full	-	clo
 rfc9635:section-7.3.1-16:bcp14-1@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.1-16:bcp14-2@signer	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.1-27:bcp14-1@signer	option	acceptance	partial	partial	sdk	evidence	Pair the emitted Signature and Signature-Input entries by name. Each signer must have exactly one matching pair.
-rfc9635:section-7.3.3-5.4.1:bcp14-1@signer	obligation	control	partial	partial	sdk	evidence	Compare detached RSA signatures in the same fixture. RS256 must succeed and PS256 must fail under this profile.
-rfc9635:section-7.3.3-5.8.1:bcp14-1@signer	obligation	control	partial	partial	sdk	evidence	Compare a case mismatch with a correctly signed DELETE carrying content. The former must fail the htm check and the latter must pass.
-rfc9635:section-7.3.3-5.10.1:bcp14-2@signer	obligation	acceptance	partial	partial	sdk	evidence	Inspect the protected header for a bodyless request. It must contain exactly one uri with a string value.
-rfc9635:section-7.3.3-5.12.1:bcp14-1@signer	obligation	control	partial	partial	sdk	evidence	Vary time representation and skew separately. Only integer timestamps inside the configured interval may pass.
-rfc9635:section-7.3.3-18:bcp14-1@verifier	obligation	acceptance	partial	partial	sdk	evidence	Count the detached fields on receipt. Verify one compact proof with the expected segments before accepting the request.
+rfc9635:section-7.3.3-5.4.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3.3-5.8.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3.3-5.10.1:bcp14-2@signer	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.3-5.12.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3.3-18:bcp14-1@verifier	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.3-18:bcp14-4@verifier	obligation	acceptance	partial	partial	reviewer	comparison	Inspect an initial detached grant outside the SDK. Match all five required fields and the applicable identifier and token hash.
 rfc9635:section-7.3.3-18:bcp14-4@verifier	obligation	control	partial	partial	reviewer	comparison	Check each required member against an intact detached grant. Missing conditional fields must fail when their conditions apply.
-rfc9635:section-7.3.3-18:bcp14-5@verifier	obligation	acceptance	partial	partial	sdk	evidence	Check each permitted detached algorithm on a fresh well-typed header. Every supported combination must verify.
-rfc9635:section-7.3.3-18:bcp14-6@verifier	obligation	control	partial	partial	sdk	evidence	Compare method, query and credential mismatches against one detached proof. Each refusal must name the corresponding field.
-rfc9635:section-7.3.4-5.2.1:bcp14-1@signer	obligation	control	partial	partial	sdk	evidence	Compare attached grants with and without the required identifier. Only the matching JWK identifier may pass.
+rfc9635:section-7.3.3-18:bcp14-5@verifier	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.3-18:bcp14-6@verifier	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3.4-5.2.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.4-5.2.1:bcp14-2@signer	obligation	acceptance	partial	partial	reviewer	comparison	Inspect the initial attached grant independently. Its protected kid must agree with the JWK and resolver name.
 rfc9635:section-7.3.4-5.4.1:bcp14-1@signer	obligation	acceptance	partial	partial	reviewer	comparison	Import the initial attached grant’s public JWK independently. Key type, curve where applicable and JOSE algorithm must agree.
 rfc9635:section-7.3.4-5.4.1:bcp14-1@signer	obligation	control	partial	partial	reviewer	comparison	Compare an attached RSA grant against RS256 and PS256 declarations. Only RS256 belongs to this profile.
-rfc9635:section-7.3.4-5.4.1:bcp14-3@signer	obligation	control	partial	partial	sdk	evidence	Present the attached fixture with alg set to none. The algorithm check must refuse it even with signature bytes present.
-rfc9635:section-7.3.4-5.4.1:bcp14-4@signer	obligation	control	partial	partial	sdk	evidence	Compare an intact attached header with one lacking alg. Require a missing-algorithm error.
-rfc9635:section-7.3.4-5.6.1:bcp14-1@signer	obligation	control	partial	partial	sdk	evidence	Compare an attached round trip with the signed wrong-type vector. Only the latter should fail the type check.
-rfc9635:section-7.3.4-5.8.1:bcp14-1@signer	obligation	acceptance	partial	partial	sdk	evidence	Read the protected htm from the attached JSON request. Its spelling must be exactly PATCH.
-rfc9635:section-7.3.4-5.12.1:bcp14-1@signer	obligation	control	partial	partial	sdk	evidence	Advance the clock beyond the allowed skew for a valid attached fixture. The same proof must now fail freshness checks.
-rfc9635:section-7.3.4-6:bcp14-1@signer	obligation	acceptance	partial	partial	sdk	evidence	Read the protected first segment of the signed continuation PATCH. Its ath must match the credential sent.
-rfc9635:section-7.3.4-6:bcp14-1@signer	obligation	control	partial	partial	sdk	evidence	Compare an initial grant with a token-bearing request. The latter must include the protected token hash.
-rfc9635:section-7.3.4-7.2.1:bcp14-2@signer	obligation	control	partial	partial	sdk	evidence	Check an attached proof without a credential binding. The shared verifier must reject it when a credential is present.
-rfc9635:section-7.3.4-8:bcp14-1@verifier	obligation	acceptance	partial	partial	sdk	evidence	Trace authenticated JSON through the RS and AS. The handler must see the verified bytes and the approved grant must reflect the change.
-rfc9635:section-7.3.4-8:bcp14-1@verifier	obligation	control	partial	partial	sdk	evidence	Compare original and altered content at both receivers. Only the authentic bytes may reach the handler or change access.
-rfc9635:section-7.3.4-16:bcp14-1@verifier	obligation	acceptance	partial	partial	sdk	evidence	Inspect and verify the received application/jose body. It must contain one compact proof whose payload matches the JSON sent.
-rfc9635:section-7.3.4-16:bcp14-2@verifier	obligation	acceptance	partial	partial	sdk	evidence	Record signature verification and reservation in order. Only successful verification against the expected key may precede a reservation.
-rfc9635:section-7.3.4-16:bcp14-2@verifier	obligation	control	partial	partial	sdk	evidence	Compare altered attached content with a resolver alias. The first must fail the signature check and the second must fail the identity check.
+rfc9635:section-7.3.4-5.4.1:bcp14-3@signer	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3.4-5.4.1:bcp14-4@signer	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3.4-5.6.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3.4-5.8.1:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.4-5.12.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3.4-6:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.4-6:bcp14-1@signer	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3.4-7.2.1:bcp14-2@signer	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3.4-8:bcp14-1@verifier	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.4-8:bcp14-1@verifier	obligation	control	partial	full	-	closed	-
+rfc9635:section-7.3.4-16:bcp14-1@verifier	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.4-16:bcp14-2@verifier	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.4-16:bcp14-2@verifier	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.4-16:bcp14-3@verifier	obligation	acceptance	partial	partial	reviewer	comparison	Read the first segment of an attached grant independently. Match the five mandatory fields, kid for a JWK and ath for a token.
 rfc9635:section-7.3.4-16:bcp14-3@verifier	obligation	control	partial	partial	reviewer	comparison	Check complete attached proofs with and without tokens. Each required omission must fail only where that field applies.
-rfc9635:section-7.3.4-16:bcp14-4@verifier	obligation	control	partial	partial	sdk	evidence	Compare the signed wrong-type vector with a key alias in separate attached grants. Require distinct type and identity refusals.
+rfc9635:section-7.3.4-16:bcp14-4@verifier	obligation	control	partial	full	-	closed	-
 rfc9635:section-9-3.4.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-9.1-2:bcp14-2@RS	option	acceptance	partial	full	-	closed	-
 rfc9635:section-9.1-2:bcp14-2@RS	option	control	partial	full	-	closed	-

@@ -6,13 +6,14 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use gnap_crypto::jws::{DETACHED_JWS_HEADER, JOSE_MEDIA_TYPE, MAX_DETACHED_JWS_BYTES};
 use gnap_crypto::{
     Ed25519Signer, Es256Signer, Expectations, JwkSigner, JwsKey, JwsMethod, JwsParams, JwsProof,
-    JwsReplayMemory, Ps256Signer, PublicKey, ReplayCache, ReplayId, Rs256Signer, Rs256Verifier,
-    SignedRequest, Signer, Verifier, VerifyError, sign_jws, sign_jws_rotation,
+    JwsReplayMemory, ProofError, Ps256Signer, PublicKey, ReplayCache, ReplayId, Rs256Signer,
+    Rs256Verifier, SignedRequest, Signer, Verifier, VerifyError, sign_jws, sign_jws_rotation,
     unverified_attached_payload, unverified_rotation_content, verify_jws_request,
     verify_jws_rotation,
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
+use std::cell::RefCell;
 use std::sync::{Barrier, Mutex};
 
 // Public test material from RFC 9421 Appendices B.1.2 to B.1.4 and RFC 9635
@@ -70,6 +71,7 @@ const fn params(token: Option<&str>) -> JwsParams<'_> {
 }
 
 /// A request as it travels: its headers, and the content it carries.
+#[derive(Clone)]
 struct Wire {
     method: String,
     uri: String,
@@ -159,6 +161,20 @@ fn digest(content: &[u8]) -> Vec<u8> {
     Sha256::digest(content).to_vec()
 }
 
+fn attached_grant(jwk: &Map<String, Value>) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "client": {"key": {"proof": "jws", "jwk": jwk}},
+        "access_token": {"access": ["read"]}
+    }))
+    .unwrap()
+}
+
+fn attached_with(header: &Value, content: &[u8], signer: &dyn Signer) -> Wire {
+    let compact = forge(header, content, signer);
+    assert_ne!(compact.rsplit_once('.').unwrap().1, "");
+    Wire::new(JwsProof::Attached(compact), content, None)
+}
+
 /// RFC 9635 §7.3.3 and §7.3.4: both examples are valid `RS256` signatures
 /// under the published key, and both carry `"typ":"gnap-binding+jwsd"`,
 /// which the normative text and the registered media types spell with a
@@ -196,12 +212,110 @@ fn rfc9635_examples_are_rs256_signatures_with_a_typ_the_profile_refuses() {
         ));
         assert!(reason.contains("typ"), "{reason}");
     }
+
+    // Compare the published vector with an ordinary RS256 grant, then
+    // present that same fixture key under a different name.
+    let signer = rs256();
+    let mut jwk = signer.public_jwk().unwrap();
+    let approved = PublicKey::for_jws(&jwk).unwrap();
+    let binding = key(&approved, "client");
+    let grant = attached_grant(&jwk);
+    let valid = Wire::new(
+        sign_jws(JwsMethod::Jws, &params(None), &grant, &signer).unwrap(),
+        &grant,
+        None,
+    );
+    let accepted =
+        verify_jws_request(JwsMethod::Jws, &valid.request(), &binding, &forgetful()).unwrap();
+    assert_eq!(accepted.content, grant);
+
+    jwk.insert("kid".into(), json!("alias"));
+    let mut header = jwsd_header(&signer);
+    header["typ"] = json!("gnap-binding-jws");
+    header["kid"] = json!("alias");
+    let alias = attached_with(&header, &attached_grant(&jwk), &signer);
+    let presented = PublicKey::for_jws(&jwk).unwrap();
+    verify_jws_request(
+        JwsMethod::Jws,
+        &alias.request(),
+        &key(&presented, "client"),
+        &forgetful(),
+    )
+    .unwrap();
+    let reason = rejection(verify_jws_request(
+        JwsMethod::Jws,
+        &alias.request(),
+        &binding,
+        &forgetful(),
+    ));
+    assert!(reason.contains("kid must be rsa-key"), "{reason}");
+}
+
+// Named fields also reject duplicate members during deserialization.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Protected {
+    alg: String,
+    kid: String,
+    typ: String,
+    htm: String,
+    uri: String,
+    created: u64,
+    ath: Option<String>,
+}
+
+fn inspect_compact(
+    wire: &Wire,
+    method: JwsMethod,
+    content: &[u8],
+    token: Option<&str>,
+    signer: &dyn Signer,
+) {
+    let detached: Vec<_> = wire
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("Detached-JWS"))
+        .map(|(_, value)| value.as_str())
+        .collect();
+    let attached = method == JwsMethod::Jws && !content.is_empty();
+    let compact = if attached {
+        assert_eq!(detached, [] as [&str; 0]);
+        std::str::from_utf8(&wire.body).unwrap()
+    } else {
+        assert_eq!(detached.len(), 1);
+        detached[0]
+    };
+    let parts: Vec<_> = compact.split('.').collect();
+    assert_eq!(parts.len(), 3);
+    let bytes = URL_SAFE_NO_PAD.decode(parts[0]).unwrap();
+    let object: Map<String, Value> = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(object.contains_key("ath"), token.is_some());
+    let header: Protected = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(header.uri, URI);
+    assert_eq!(header.htm, "POST");
+    assert_eq!(header.created, NOW);
+    assert_eq!(header.kid, signer.key_id());
+    assert_eq!(header.alg, signer.algorithm());
+    assert_eq!(header.typ, format!("gnap-binding-{}", method.name()));
+    assert_eq!(
+        header.ath,
+        token.map(|value| URL_SAFE_NO_PAD.encode(digest(value.as_bytes())))
+    );
+    let expected = if attached || content.is_empty() {
+        content.to_vec()
+    } else {
+        digest(content)
+    };
+    assert_eq!(URL_SAFE_NO_PAD.decode(parts[1]).unwrap(), expected);
+    assert_ne!(URL_SAFE_NO_PAD.decode(parts[2]).unwrap(), [] as [u8; 0]);
 }
 
 /// Every algorithm, both methods, with and without content and access token.
 #[test]
 fn every_algorithm_round_trips_with_both_methods() {
+    let mut algorithms = Vec::new();
     for (signer, public) in signers() {
+        algorithms.push(signer.algorithm());
         for method in [JwsMethod::Jws, JwsMethod::Jwsd] {
             for content in [CONTENT, b""] {
                 for token in [None, Some("80UPRY5NM33OMUKMKSKU")] {
@@ -213,6 +327,7 @@ fn every_algorithm_round_trips_with_both_methods() {
                         "{method:?} {content:?}"
                     );
                     let wire = Wire::new(proof, content, token);
+                    inspect_compact(&wire, method, content, token, signer.as_ref());
                     let cache = ReplayCache::new(16, SKEW);
                     let accepted = verify_jws_request(
                         method,
@@ -234,6 +349,7 @@ fn every_algorithm_round_trips_with_both_methods() {
             }
         }
     }
+    assert_eq!(algorithms, ["RS256", "ES256", "EdDSA"]);
 }
 
 /// The `jwsd` payload is the raw digest, encoded once, as in the §7.3.3
@@ -289,6 +405,82 @@ fn the_content_is_the_one_the_key_signed() {
         &forgetful(),
     ));
     assert!(reason.contains("signature"), "{reason}");
+}
+
+struct RecordingKey<'a> {
+    public: PublicKey,
+    input: &'a str,
+    signature: Vec<u8>,
+    events: RefCell<Vec<&'static str>>,
+}
+
+impl Verifier for RecordingKey<'_> {
+    fn verify(&self, data: &[u8], signature: &[u8]) -> Result<(), ProofError> {
+        assert_eq!(data, self.input.as_bytes());
+        assert_eq!(signature, self.signature);
+        let result = self.public.verify(data, signature);
+        self.events.borrow_mut().push(if result.is_ok() {
+            "verified"
+        } else {
+            "refused"
+        });
+        result
+    }
+
+    fn algorithm(&self) -> &'static str {
+        self.public.algorithm()
+    }
+
+    fn expected_key_id(&self) -> Option<&str> {
+        self.public.expected_key_id()
+    }
+}
+
+#[test]
+fn an_attached_proof_is_reserved_only_after_successful_verification() {
+    let signer = es256();
+    let other = Es256Signer::generate(signer.key_id()).unwrap();
+    let wire = Wire::new(
+        sign_jws(JwsMethod::Jws, &params(None), CONTENT, &signer).unwrap(),
+        CONTENT,
+        None,
+    );
+    let compact = std::str::from_utf8(&wire.body).unwrap();
+    let (input, signature) = compact.rsplit_once('.').unwrap();
+    let cache = ReplayCache::new(1, SKEW);
+    for (jwk, matches) in [
+        (other.public_jwk().unwrap(), false),
+        (signer.public_jwk().unwrap(), true),
+    ] {
+        let verifier = RecordingKey {
+            public: PublicKey::for_jws(&jwk).unwrap(),
+            input,
+            signature: URL_SAFE_NO_PAD.decode(signature).unwrap(),
+            events: RefCell::default(),
+        };
+        let reserve = |ids: &[ReplayId], now| {
+            assert_eq!(ids.len(), 1);
+            assert_eq!(ids[0].created(), NOW);
+            assert_eq!(now, NOW);
+            verifier.events.borrow_mut().push("reserved");
+            cache.reserve(ids, now)
+        };
+        let result = verify_jws_request(
+            JwsMethod::Jws,
+            &wire.request(),
+            &key(&verifier, "client"),
+            &reserve,
+        );
+        if matches {
+            assert_eq!(result.unwrap().content, CONTENT);
+            assert_eq!(verifier.events.into_inner(), ["verified", "reserved"]);
+            assert_eq!(cache.len(), 1);
+        } else {
+            assert!(rejection(result).contains("JWS signature"));
+            assert_eq!(verifier.events.into_inner(), ["refused"]);
+            assert!(cache.is_empty());
+        }
+    }
 }
 
 /// Key rotation, for both methods and across algorithms: the previous key
@@ -513,6 +705,25 @@ fn the_replay_cache_retains_inclusively_and_refuses_when_full() {
 fn created_is_checked_against_the_clock_inclusively() {
     let signer = ed25519();
     let public = PublicKey::for_jws(&signer.public_jwk().unwrap()).unwrap();
+    for created in [json!(-1), json!(1.5), json!(NOW.to_string())] {
+        let mut header = jwsd_header(&signer);
+        header["created"] = created;
+        let wire = Wire::new(
+            JwsProof::Detached(forge(&header, &digest(CONTENT), &signer)),
+            CONTENT,
+            None,
+        );
+        let reason = rejection(verify_jws_request(
+            JwsMethod::Jwsd,
+            &wire.request(),
+            &key(&public, "client"),
+            &forgetful(),
+        ));
+        assert!(
+            reason.contains("created member must be a nonnegative integer"),
+            "{reason}"
+        );
+    }
     for (created, skew, accepted) in [
         (NOW - SKEW, SKEW, true),
         (NOW + SKEW, SKEW, true),
@@ -541,7 +752,45 @@ fn created_is_checked_against_the_clock_inclusively() {
             &ReplayCache::new(4, skew),
         );
         assert_eq!(result.is_ok(), accepted, "created {created}, skew {skew}");
+        if !accepted {
+            assert!(rejection(result).contains("outside the tolerated clock skew"));
+        }
     }
+    // Keep the attached proof unchanged while moving only the receiving clock.
+    let attached = Wire::new(
+        sign_jws(JwsMethod::Jws, &params(None), CONTENT, &signer).unwrap(),
+        CONTENT,
+        None,
+    );
+    let check = |now| {
+        let mut binding = key(&public, "client");
+        binding.expectations.now = now;
+        verify_jws_request(JwsMethod::Jws, &attached.request(), &binding, &forgetful())
+    };
+    assert_eq!(check(NOW + SKEW).unwrap().content, CONTENT);
+    assert!(rejection(check(NOW + SKEW + 1)).contains("outside the tolerated clock skew"));
+}
+
+#[test]
+fn an_attached_header_requires_the_signing_algorithm() {
+    let signer = ed25519();
+    let public = PublicKey::for_jws(&signer.public_jwk().unwrap()).unwrap();
+    let mut header = jwsd_header(&signer);
+    header["typ"] = json!("gnap-binding-jws");
+    let check = |header: &Value| {
+        let wire = attached_with(header, CONTENT, &signer);
+        verify_jws_request(
+            JwsMethod::Jws,
+            &wire.request(),
+            &key(&public, "client"),
+            &forgetful(),
+        )
+    };
+    assert_eq!(check(&header).unwrap().content, CONTENT);
+    header["alg"] = json!("none");
+    assert!(rejection(check(&header)).contains("JWS alg must be the key's"));
+    header.as_object_mut().unwrap().remove("alg");
+    assert!(rejection(check(&header)).contains("protected header lacks alg"));
 }
 
 /// Each member of the protected header has to be what the profile says.
@@ -632,6 +881,23 @@ fn the_protected_header_is_a_closed_profile() {
 fn the_kid_must_be_the_expected_one() {
     let signer = es256();
     let public = PublicKey::for_jws(&signer.public_jwk().unwrap()).unwrap();
+    let grant = attached_grant(&signer.public_jwk().unwrap());
+    let check = |header: &Value| {
+        let wire = attached_with(header, &grant, &signer);
+        verify_jws_request(
+            JwsMethod::Jws,
+            &wire.request(),
+            &key(&public, "client"),
+            &forgetful(),
+        )
+    };
+    let mut header = jwsd_header(&signer);
+    header["typ"] = json!("gnap-binding-jws");
+    assert_eq!(check(&header).unwrap().content, grant);
+    header["kid"] = json!("another-key");
+    assert!(rejection(check(&header)).contains("kid must be p256-key"));
+    header.as_object_mut().unwrap().remove("kid");
+    assert!(rejection(check(&header)).contains("kid must be p256-key"));
     let payload = digest(CONTENT);
     let mut other = jwsd_header(&signer);
     other["kid"] = json!("another-key");
@@ -862,20 +1128,25 @@ fn the_method_and_uri_match_the_request() {
             &forgetful(),
         )
     };
-    let mut put = Wire::new(
-        sign_jws(JwsMethod::Jwsd, &params(None), CONTENT, &signer).unwrap(),
-        CONTENT,
-        None,
-    );
-    put.method = "PUT".into();
-    assert!(rejection(check(&put)).contains("htm"));
-    let mut elsewhere = Wire::new(
-        sign_jws(JwsMethod::Jwsd, &params(None), CONTENT, &signer).unwrap(),
-        CONTENT,
-        None,
-    );
-    elsewhere.uri = "https://server.example.com/gnap?x=1".into();
-    assert!(rejection(check(&elsewhere)).contains("uri"));
+    for token in [None, Some("token")] {
+        let original = Wire::new(
+            sign_jws(JwsMethod::Jwsd, &params(token), CONTENT, &signer).unwrap(),
+            CONTENT,
+            token,
+        );
+        assert_eq!(check(&original).unwrap().content, CONTENT);
+        let mut put = original.clone();
+        put.method = "PUT".into();
+        assert!(rejection(check(&put)).contains("htm"));
+        let mut elsewhere = original.clone();
+        elsewhere.uri = "https://server.example.com/gnap?x=1".into();
+        assert!(rejection(check(&elsewhere)).contains("uri"));
+        let mut changed = original;
+        changed
+            .without("Authorization")
+            .header("Authorization", "GNAP another-token");
+        assert!(rejection(check(&changed)).contains("ath"));
+    }
 
     let fragment = format!("{URI}#part");
     let mut header = jwsd_header(&signer);
@@ -888,6 +1159,14 @@ fn the_method_and_uri_match_the_request() {
     wire.uri = fragment;
     assert!(rejection(check(&wire)).contains("uri"));
 
+    let mut lower = jwsd_header(&signer);
+    lower["htm"] = json!("post");
+    let mismatch = Wire::new(
+        JwsProof::Detached(forge(&lower, &digest(CONTENT), &signer)),
+        CONTENT,
+        None,
+    );
+    assert!(rejection(check(&mismatch)).contains("htm"));
     let mut delete = Wire::new(
         sign_jws(
             JwsMethod::Jwsd,
@@ -903,22 +1182,39 @@ fn the_method_and_uri_match_the_request() {
         None,
     );
     delete.method = "DELETE".into();
-    check(&delete).expect("a method usually without content may still have some");
+    let accepted = check(&delete).expect("a method usually without content may still have some");
+    assert_eq!(accepted.content, CONTENT);
 }
 
 /// A signer or verifier of an algorithm outside the JOSE profile is refused,
 /// and so are a method or URI a proof can't carry.
 #[test]
 fn signing_refuses_what_the_profile_excludes() {
-    let ps256 = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "ps256-key").unwrap();
+    let ps256 = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "rsa-key").unwrap();
     assert!(sign_jws(JwsMethod::Jwsd, &params(None), CONTENT, &ps256).is_err());
+    let Err(ProofError::Signing(reason)) =
+        sign_jws(JwsMethod::Jwsd, &params(None), CONTENT, &ps256)
+    else {
+        panic!("expected a signing error for PS256");
+    };
+    assert!(reason.contains("PS256 isn't accepted"), "{reason}");
     let verifier = ps256.verifier();
     let rs256 = rs256();
+    assert_eq!(rs256.thumbprint(), ps256.thumbprint());
     let wire = Wire::new(
         sign_jws(JwsMethod::Jwsd, &params(None), CONTENT, &rs256).unwrap(),
         CONTENT,
         None,
     );
+    let approved = PublicKey::for_jws(&rs256.public_jwk().unwrap()).unwrap();
+    let accepted = verify_jws_request(
+        JwsMethod::Jwsd,
+        &wire.request(),
+        &key(&approved, "client"),
+        &forgetful(),
+    )
+    .unwrap();
+    assert_eq!(accepted.content, CONTENT);
     let reason = rejection(verify_jws_request(
         JwsMethod::Jwsd,
         &wire.request(),
