@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0
+
+The public SDK API is unchanged from 0.14.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.14.0 with one lockfile.
+
+The [client tests](crates/gnap-client/src/session/tests/receipt.rs) check when the polling interval starts. In the delegation lab, [browser tests](apps/delegation-demo/src/identity/tests/browser.rs) exercise consent and refusal. The [callback tests](apps/delegation-demo/src/push_finish/tests/receivers.rs) check both redirect and push before the client sends the interaction reference.
+
+The [lifecycle tests](crates/gnap-conformance/tests/lifecycle.rs) follow access through token replacement and revocation. The [review by role](conformance/triage/README.md) records 60 more RFC 9635 criteria for interaction, continuation and token management.
+
 ## 0.14.0
 
 The public SDK API is unchanged from 0.13.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.13.0 with one lockfile.
