@@ -221,6 +221,13 @@ jobs:
         run: |
           rustfmt +1.95.0 --edition 2024 --check compatibility/restart/main.rs
           python3 -B tools/check_restart.py
+      - name: Check SQLite recovery, HTTP delivery and nonce reservations with the workspace
+        timeout-minutes: 10
+        run: |
+          rustfmt +1.95.0 --edition 2024 --check compatibility/durable/main.rs compatibility/reservations/main.rs
+          python3 -B tools/check_durable.py
+          python3 -B tools/check_delivery.py
+          python3 -B tools/check_reservations.py
       - name: Compare recovered grants with uninterrupted and replayed transitions
         run: python3 -B tools/check_recovery.py
       - name: Exercise client, AS and RS integration examples
