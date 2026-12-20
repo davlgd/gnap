@@ -241,7 +241,28 @@ class PeerEvidenceTests(unittest.TestCase):
         self.assertFalse(run.call_args.kwargs.get("capture_output"))
         self.assertIsNone(run.call_args.kwargs.get("stderr"))
         self.assertEqual(run.call_args.kwargs["start_new_session"], peers.os.name == "posix")
-        child.communicate.assert_called_once_with(timeout=peers.COMPARISON_TIMEOUT_SECONDS)
+        self.assertIsNone(run.call_args.kwargs.get("stdin"))
+        child.communicate.assert_called_once_with(input=None, timeout=peers.COMPARISON_TIMEOUT_SECONDS)
+
+    @patch.object(peers.subprocess, "Popen")
+    def test_an_empty_fixture_still_closes_the_input_pipe(self, run):
+        child = run.return_value.__enter__.return_value
+        child.returncode = 0
+        child.communicate.return_value = (b"", None)
+        with patch.object(peers.os, "killpg", create=True):
+            peers.run_process(["peer"], cwd=peers.ROOT, timeout=5, data=b"")
+        self.assertEqual(run.call_args.kwargs.get("stdin"), subprocess.PIPE)
+        child.communicate.assert_called_once_with(input=b"", timeout=5)
+
+    def test_fixture_bytes_and_diagnostics_use_separate_pipes(self):
+        echo = ("import sys; sys.stdout.buffer.write(sys.stdin.buffer.read()); "
+                "sys.stderr.buffer.write(b'diagnostic')")
+        fixture = bytes([0, 10, 255])
+        result = peers.run_process([sys.executable, "-I", "-c", echo], cwd=peers.ROOT,
+                                   timeout=10, data=fixture, stderr=subprocess.PIPE)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, fixture)
+        self.assertEqual(result.stderr, b"diagnostic")
 
     @unittest.skipUnless(peers.os.name == "posix", "requires a process group")
     def test_interrupt_stops_group_before_cleaning_fixtures(self):

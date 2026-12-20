@@ -221,16 +221,17 @@ def run_comparison(command, *, env):
 
 
 @exits.defer(True)
-def run_process(command, *, cwd, timeout, env=None, stderr=None, encoding=None):
+def run_process(command, *, cwd, timeout, env=None, stderr=None, encoding=None, data=None):
     """Run a local check and stop its process group before returning on Unix."""
     # On Unix, a child of Cargo may still hold stdout after the driver exits.
-    with subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, env=env, stderr=stderr, encoding=encoding,
+    with subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE if data is not None else None,
+                          stdout=subprocess.PIPE, env=env, stderr=stderr, encoding=encoding,
                           start_new_session=os.name == "posix") as process:
         try:
             # Only interrupt the long wait. At this point the cleanup below
             # owns the child, including when a signal arrived during startup.
             with exits.defer(False):
-                output, errors = process.communicate(timeout=timeout)
+                output, errors = process.communicate(input=data, timeout=timeout)
         finally:
             # A driver can exit while workers still use the temporary directory.
             # The separate session cannot receive the terminal's interrupt.
