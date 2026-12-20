@@ -625,6 +625,17 @@ fn the_profile_boundaries_are_refused() {
 /// is an attached JWS (§§2.1.1 and 7.3.4).
 #[test]
 fn an_attached_jws_preserves_the_repeated_flag_error() {
+    use gnap_registry::ErrorCode;
+    use std::cell::Cell;
+
+    struct Refuse<'a>(ErrorCode, &'a Cell<bool>);
+    impl Policy for Refuse<'_> {
+        fn evaluate(&self, _: &GrantRequest) -> Decision {
+            self.1.set(true);
+            Decision::Deny(self.0.clone())
+        }
+    }
+
     let signer = Ed25519Signer::generate("client").unwrap();
     let server = server(true);
     let send = |flags: &[&str]| {
@@ -649,6 +660,46 @@ fn an_attached_jws_preserves_the_repeated_flag_error() {
 
     assert!(granted(&send(&["x"])).access_token.is_some());
     assert_eq!(server.storage().len().unwrap(), 1);
+
+    // Exercise the HTTP spelling of each registered code independently of
+    // the protocol condition that would normally select it.
+    let codes = [
+        ErrorCode::InvalidRequest,
+        ErrorCode::InvalidClient,
+        ErrorCode::InvalidInteraction,
+        ErrorCode::InvalidFlag,
+        ErrorCode::InvalidRotation,
+        ErrorCode::KeyRotationNotSupported,
+        ErrorCode::InvalidContinuation,
+        ErrorCode::UserDenied,
+        ErrorCode::RequestDenied,
+        ErrorCode::UnknownInteraction,
+        ErrorCode::UnknownUser,
+        ErrorCode::TooFast,
+        ErrorCode::TooManyAttempts,
+    ];
+    assert_eq!(codes.len(), ErrorCode::REGISTERED.len());
+    let body = grant_body(&signer, &json!("jws"));
+    for (code, registered) in codes.into_iter().zip(ErrorCode::REGISTERED) {
+        let reached = Cell::new(false);
+        let as_ = AuthorizationServer::new(
+            Refuse(code, &reached),
+            PresentedKey,
+            MemoryStorage::new(),
+            Counted::default(),
+            endpoints(),
+        )
+        .with_jose_proofs(true);
+        let grant = grant_call(&body).signed(JwsMethod::Jws, &signer);
+        let denied = as_.handle(&grant, NOW);
+        assert!(reached.get());
+        assert_eq!(denied.status, 400);
+        assert!(denied.has_no_store());
+        let emitted = error_code(&denied);
+        assert!(emitted.is_ascii());
+        assert_eq!(emitted.as_bytes(), registered.as_bytes());
+        assert!(as_.storage().is_empty().unwrap());
+    }
 }
 
 /// A detached proof binds the JSON content: content changed after signing is

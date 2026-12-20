@@ -30,7 +30,7 @@ const GRANT: &str = "https://as.example/gnap";
 const INTROSPECT: &str = "https://as.example/introspect";
 const REGISTER: &str = "https://as.example/resources";
 const DISCOVERY: &str = "https://as.example/.well-known/gnap-as-rs";
-const FILE: &str = "https://files.example/documents/1";
+const FILE: &str = "https://files.example/documents/1?view=%2F";
 const READ: &str = "documents:read";
 
 fn right(value: &str) -> AccessItem {
@@ -405,6 +405,19 @@ fn journey(detailed: bool) {
 
 #[test]
 fn verified_challenge_leads_to_one_approved_read_right_until_revocation() {
+    let exchange = Exchange::new();
+    let reference = exchange.register();
+    let read = HttpRequest::new("GET", FILE);
+    let detailed = format!(r#"GNAP as_uri="{GRANT}", access="{reference}", referrer="{FILE}""#);
+    for (enabled, expected) in [(true, detailed.as_str()), (false, "GNAP")] {
+        let response = exchange.resource(&read, &reference, enabled);
+        assert_eq!(response.status, 401);
+        assert_eq!(response.header_value("www-authenticate"), Some(expected));
+        let parsed = ResourceChallenge::parse(&response, FILE, GRANT).unwrap();
+        assert_eq!(parsed.grant_endpoint(), GRANT);
+        assert_eq!(parsed.access(), enabled.then_some(reference.as_str()));
+        assert_eq!(parsed.referrer(), enabled.then_some(FILE));
+    }
     journey(true);
 }
 
@@ -418,24 +431,55 @@ fn the_client_never_contacts_an_as_on_a_conflicting_challenge() {
     let exchange = Exchange::new();
     let reference = exchange.register();
     let response = exchange.resource(&HttpRequest::new("GET", FILE), &reference, true);
+    let before = exchange.calls.borrow().len();
+    assert_eq!(before, 1);
+    assert_eq!(exchange.calls.borrow()[0].url, REGISTER);
     let resolve = |response: &HttpResponse| {
         let challenge = ResourceChallenge::parse(response, FILE, GRANT)?;
+        assert_eq!(challenge.referrer(), Some(FILE));
+        assert_eq!(exchange.calls.borrow().len(), before);
         discover(&exchange, challenge.grant_endpoint())
     };
     for (expected, substituted, reason) in [
         (FILE, "https://files.example/documents/2", "referrer"),
+        (
+            FILE,
+            "https://files.example/documents/2?view=%2F",
+            "referrer",
+        ),
+        (
+            FILE,
+            "https://Files.example/documents/1?view=%2F",
+            "referrer",
+        ),
+        (
+            FILE,
+            "https://files.example/documents/1?view=%2f",
+            "referrer",
+        ),
+        (
+            FILE,
+            "https://files.example/documents/1?view=%30",
+            "referrer",
+        ),
+        (FILE, "https://files.example/documents/1", "referrer"),
         (GRANT, "https://foreign.example/gnap", "grant endpoint"),
         (GRANT, "https://as.example/other", "grant endpoint"),
     ] {
         let mut conflicting = response.clone();
         let field = &mut conflicting.headers[0].1;
         *field = field.replace(expected, substituted);
+        assert_ne!(conflicting.headers, response.headers);
         let error = resolve(&conflicting).unwrap_err();
         assert!(matches!(error,gnap_client::ClientError::Parse(msg) if msg.contains(reason)));
         assert_eq!(exchange.calls.borrow().len(), 1);
     }
     assert_eq!(resolve(&response).unwrap().grant_request_endpoint, GRANT);
     assert_eq!(exchange.calls.borrow().len(), 2);
+    assert_eq!(
+        exchange.calls.borrow()[1],
+        HttpRequest::new("OPTIONS", GRANT)
+    );
 }
 
 #[test]
@@ -490,6 +534,36 @@ fn the_example_route_offers_no_read_reference_for_a_write() {
     assert_eq!(response.status, 401);
     assert_eq!(response.header_value("www-authenticate"), Some("GNAP"));
     assert_eq!(response.body, b"");
+
+    // The route emits a bare challenge for a write. Exercise the receiver
+    // separately with every subset of the three read hints.
+    let parameters = [
+        format!(r#"as_uri="{GRANT}""#),
+        format!(r#"access="{reference}""#),
+        format!(r#"referrer="{FILE}""#),
+    ];
+    let mut fields = HashSet::new();
+    for mask in 0..8 {
+        let hints = parameters
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| mask & (1 << index) != 0)
+            .map(|(_, hint)| hint.as_str())
+            .collect::<Vec<_>>();
+        let mut candidate = response.clone();
+        if !hints.is_empty() {
+            candidate.headers[0].1 = format!("GNAP {}", hints.join(", "));
+        }
+        fields.insert(candidate.headers[0].1.clone());
+        let parsed = ResourceChallenge::parse(&candidate, FILE, GRANT).unwrap();
+        assert_eq!(parsed.grant_endpoint(), GRANT);
+        assert_eq!(
+            parsed.access(),
+            (mask & 2 != 0).then_some(reference.as_str())
+        );
+        assert_eq!(parsed.referrer(), (mask & 4 != 0).then_some(FILE));
+    }
+    assert_eq!(fields.len(), 8);
 }
 
 #[test]

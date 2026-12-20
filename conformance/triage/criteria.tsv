@@ -1,19 +1,19 @@
 key	strength	criterion	baseline	current	owner	disposition	observation
-rfc9635:section-2.1-1:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Count one access_token member and two entries in the raw request before parsing can collapse duplicate names.
-rfc9635:section-2.1.1-2.4.1:bcp14-2@client	obligation	acceptance	partial	partial	sdk	evidence	Serialize a one-item array and a longer array. Every item must carry a label.
+rfc9635:section-2.1-1:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-2.1.1-2.4.1:bcp14-2@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-2.1.1-4.2.1:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Read the resource after rotation. The RS must verify the proof from the current signer for that label.
 rfc9635:section-2.1.1-4.2.1:bcp14-1@client	obligation	control	partial	partial	sdk	evidence	Repeat that resource read with the same token and previous signer. The RS must refuse it.
-rfc9635:section-2.1.1-5:bcp14-2@AS	obligation	control	partial	partial	sdk	evidence	Compare one flag, repeated flags and repeated labels on the same path. Expect success, invalid_flag and invalid_request respectively.
-rfc9635:section-2.1.2-1:bcp14-3@client	obligation	control	partial	partial	sdk	evidence	Construct two distinct rights with one label. Check that the client detects the label conflict before sending them.
-rfc9635:section-2.3-1:bcp14-1@client	obligation	control	partial	partial	sdk	evidence	Decode the server response to an unsigned grant. With a description present, error.code must equal invalid_client.
-rfc9635:section-2.3-4.2.1:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Round-trip both key forms through the client. The decoded object must preserve the supplied public key or reference.
-rfc9635:section-2.3-12:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Prepare a grant with an inline symmetric key. Expect SymmetricByValue and zero outbound requests.
-rfc9635:section-2.3.1-3:bcp14-1@AS	obligation	control	partial	partial	sdk	evidence	Compare two refusals. A wrong kid on the registered key must fail the keyid check. Different key material under the right kid must fail signature verification.
-rfc9635:section-3-2.4.1:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Request two tokens and match each issued label to its approved rights.
-rfc9635:section-3.6-3.2.1:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Enumerate emitted error strings and compare their exact bytes with the registry. A duplicate flag must yield invalid_flag.
-rfc9635:section-8-5:bcp14-3@AS	obligation	acceptance	partial	partial	sdk	evidence	Submit type strings differing in case, spaces or composition. The AS must preserve the differences.
-rfc9635:section-8-5:bcp14-3@AS	obligation	control	partial	partial	sdk	evidence	Change only Unicode composition. The second spelling must not grant access to the first spelling’s rights.
-rfc9635:section-8.1-5:bcp14-1@client	option	acceptance	partial	partial	sdk	evidence	Send both forms through one client session. Match the reference and the structured right to the issued access.
+rfc9635:section-2.1.1-5:bcp14-2@AS	obligation	control	partial	full	-	closed	-
+rfc9635:section-2.1.2-1:bcp14-3@client	obligation	control	partial	full	-	closed	-
+rfc9635:section-2.3-1:bcp14-1@client	obligation	control	partial	full	-	closed	-
+rfc9635:section-2.3-4.2.1:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-2.3-12:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-2.3.1-3:bcp14-1@AS	obligation	control	partial	full	-	closed	-
+rfc9635:section-3-2.4.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-3.6-3.2.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-8-5:bcp14-3@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-8-5:bcp14-3@AS	obligation	control	partial	full	-	closed	-
+rfc9635:section-8.1-5:bcp14-1@client	option	acceptance	partial	full	-	closed	-
 rfc9635:section-2.5.2-2.4.1:bcp14-1@client	option	acceptance	missing	full	-	closed	-
 rfc9635:section-2.5.2-2.4.1:bcp14-6@AS	option	acceptance	partial	partial	application	evidence	Match the key and callback of a pending external client to one registration. Both must belong to that same entry.
 rfc9635:section-2.5.2-2.6.1:bcp14-2@client	obligation	control	partial	partial	sdk	evidence	Omit the nonce during decoding, then vary its content before sending. None of the invalid forms may reach the AS.
@@ -37,21 +37,21 @@ rfc9635:section-4.2.3-7:bcp14-1@client	obligation	control	partial	partial	sdk	ev
 rfc9635:section-appendix.c-3:bcp14-2@AS	option	control	partial	partial	application	evidence	Remove a required Web feature while retaining code support. The combined report must still flag the Web omission.
 rfc9635:section-appendix.c-3:bcp14-3@client	obligation	acceptance	partial	partial	application	evidence	Finish a redirect grant and a polling code grant. Record only the features each client used.
 rfc9635:section-appendix.c.1-1:bcp14-1@client	obligation	control	partial	partial	application	evidence	Compare an accepted browser return with wrong-hash, crossed-session and expired returns. Only the accepted return may complete.
-rfc9635:section-2.4.1-1:bcp14-1@client	option	acceptance	partial	partial	sdk	evidence	Send a recognized user reference through the client. The AS must receive the original string byte for byte.
-rfc9635:section-2.4.1-5:bcp14-1@AS	obligation	control	partial	partial	sdk	evidence	Use a recognized reference on the initial grant. Expect pending consent, then unknown_user for an unknown reference on modification.
+rfc9635:section-2.4.1-1:bcp14-1@client	option	acceptance	partial	full	-	closed	-
+rfc9635:section-2.4.1-5:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-2.5.2.2-4:bcp14-1@client	obligation	acceptance	partial	partial	integrator	deployment	Observe a push client on a device past the wait. Without delivery there must be no receipt, continuation POST or identity.
 rfc9635:section-2.5.2.2-4:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Trace a genuine callback for approval and denial. Delivery must precede the signed continuation in each trace.
 rfc9635:section-3.3.3-1:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-3.3.3-1:bcp14-2@AS	obligation	control	missing	full	-	closed	-
 rfc9635:section-3.3.4-2.2.1:bcp14-2@AS	obligation	acceptance	partial	partial	sdk	evidence	Resolve the canonical and mixed-case spellings of a URI code separately. Both must select the same interaction.
 rfc9635:section-3.3.4-6:bcp14-1@AS	option	control	partial	partial	application	evidence	Open the grant endpoint in the browser alongside the code entry page. Only the latter may offer code entry.
-rfc9635:section-3.4-3.2.1:bcp14-1@AS	obligation	control	partial	partial	application	evidence	Inspect the lab’s denial and access-only replies. Neither may disclose a subject identifier.
-rfc9635:section-3.4-3.4.1:bcp14-1@AS	obligation	control	partial	partial	sdk	evidence	Remove the assertion field entirely. Omission, an empty array and two assertions must all fail verification.
-rfc9635:section-3.4-10:bcp14-2@AS	obligation	acceptance	partial	partial	application	evidence	Match each disclosed iss_sub to the signed subject for that issuer before the lab releases identity.
-rfc9635:section-3.4-10:bcp14-2@AS	obligation	control	partial	partial	application	evidence	Change only the asserted subject. Disclosure must fail for that issuer. Check the opaque mapping separately.
-rfc9635:section-3.4-11:bcp14-1@client	obligation	acceptance	partial	partial	application	evidence	Trace one accepted signed identity through the client. Match its endpoint, issuer, key, audience, nonce and time to the stored context.
-rfc9635:section-3.4-11:bcp14-1@client	obligation	control	partial	partial	application	evidence	Vary each context field separately. The same signed assertion must pass just before expiry and fail at the deadline.
-rfc9635:section-3.4-13:bcp14-1@AS	obligation	control	partial	partial	application	evidence	Inspect the denial body and pending offer. Both must omit subject data and premature interaction claims must fail.
+rfc9635:section-3.4-3.2.1:bcp14-1@AS	obligation	control	partial	full	-	closed	-
+rfc9635:section-3.4-3.4.1:bcp14-1@AS	obligation	control	partial	full	-	closed	-
+rfc9635:section-3.4-10:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-3.4-10:bcp14-2@AS	obligation	control	partial	full	-	closed	-
+rfc9635:section-3.4-11:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-3.4-11:bcp14-1@client	obligation	control	partial	full	-	closed	-
+rfc9635:section-3.4-13:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-4.1.2-2:bcp14-2@AS	obligation	control	missing	full	-	closed	-
 rfc9635:section-4.1.2-2:bcp14-3@AS	recommendation	control	partial	partial	sdk	evidence	Replace one valid symbol with a non-ASCII mark. The incomplete code must not resolve.
 rfc9635:section-4.1.2-3:bcp14-1@AS	recommendation	acceptance	partial	partial	sdk	evidence	Compare generated codes with normalized entries. Canonical output omits O, I and L while entry maps them to their digits.
@@ -105,16 +105,16 @@ rfc9635:section-5.3-11:bcp14-1@AS	option	control	partial	partial	sdk	evidence	Pa
 rfc9635:section-5.3-11:bcp14-2@AS	option	control	partial	partial	sdk	evidence	Close the grant and try another change. The AS must reject the later modification.
 rfc9635:section-5.4-3:bcp14-1@AS	recommendation	acceptance	partial	partial	sdk	evidence	Require a 204 for deletion and refusal of both original tokens at the RS in the same journey.
 rfc9635:section-5.4-3:bcp14-2@AS	recommendation	control	partial	partial	sdk	evidence	Inspect two tokens issued together before revocation. Each must have management information.
-rfc9635:section-3.2-3:bcp14-1@AS	obligation	control	partial	partial	sdk	evidence	Request multiple tokens. Neither a pending offer nor a terminal user_denied response may issue any resource token.
-rfc9635:section-3.2.1-2.2.1:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Round-trip generated token values through the AS encoder and TokenValue. Punctuation and trailing padding must survive byte for byte.
-rfc9635:section-3.2.1-2.4.1:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Compare the requested labels with each response slot for one and many entries. Every spelling must match.
-rfc9635:section-3.2.1-2.4.1:bcp14-2@AS	option	acceptance	partial	partial	sdk	evidence	Inspect raw JSON after an unlabelled single request. Require omission of label and reject an explicit null.
-rfc9635:section-3.2.1-2.8.1:bcp14-3@AS	obligation	acceptance	partial	partial	sdk	evidence	Observe the prepared resource token before publication. Its access field must be a validated array.
-rfc9635:section-3.2.1-2.10.1:bcp14-3@AS	option	acceptance	partial	partial	sdk	evidence	Inspect the raw opaque token without a configured lifetime. The expires_in member must be absent.
+rfc9635:section-3.2-3:bcp14-1@AS	obligation	control	partial	full	-	closed	-
+rfc9635:section-3.2.1-2.2.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-3.2.1-2.4.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-3.2.1-2.4.1:bcp14-2@AS	option	acceptance	partial	full	-	closed	-
+rfc9635:section-3.2.1-2.8.1:bcp14-3@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-3.2.1-2.10.1:bcp14-3@AS	option	acceptance	partial	full	-	closed	-
 rfc9635:section-3.2.1-4.4.1:bcp14-3@AS	obligation	control	partial	partial	sdk	evidence	Compare a DELETE with invalid proof and a signed retry. Only the valid call may consume the management credential.
 rfc9635:section-3.2.1-4.4.1:bcp14-8@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-3.2.1-4.4.1:bcp14-8@client	obligation	control	partial	partial	sdk	evidence	Exchange the two live credentials in the session. Both operations must fail with the wrong credential.
-rfc9635:section-3.2.1-7:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Prepare an explicitly flagged token. Verify that every emitted name occurs once before publishing it.
+rfc9635:section-3.2.1-7:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.1-6:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Look up the old token and call the old management route after the same commit. Both must fail.
 rfc9635:section-6.1-7:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Compare the replacement token with the management credentials before and after the change. All three values must be distinct.
 rfc9635:section-6.1-7:bcp14-2@AS	obligation	acceptance	partial	partial	sdk	evidence	Inspect the POST response on the wire. Require status 200 and a rotated access_token containing manage.uri.
@@ -191,10 +191,10 @@ rfc9635:section-7.3.4-16:bcp14-2@verifier	obligation	control	partial	partial	sdk
 rfc9635:section-7.3.4-16:bcp14-3@verifier	obligation	acceptance	partial	partial	reviewer	comparison	Read the first segment of an attached grant independently. Match the five mandatory fields, kid for a JWK and ath for a token.
 rfc9635:section-7.3.4-16:bcp14-3@verifier	obligation	control	partial	partial	reviewer	comparison	Check complete attached proofs with and without tokens. Each required omission must fail only where that field applies.
 rfc9635:section-7.3.4-16:bcp14-4@verifier	obligation	control	partial	partial	sdk	evidence	Compare the signed wrong-type vector with a key alias in separate attached grants. Require distinct type and identity refusals.
-rfc9635:section-9-3.4.1:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Compare start names with the registry. Expect redirect in both configurations and both code modes when enabled.
-rfc9635:section-9.1-2:bcp14-2@RS	option	acceptance	partial	partial	sdk	evidence	Compare bare and detailed read challenges. The detailed challenge must contain all three hints and the bare one must omit them.
-rfc9635:section-9.1-2:bcp14-2@RS	option	control	partial	partial	sdk	evidence	Request a write in detailed mode. The challenge must stay bare and the client must parse all eight hint combinations.
-rfc9635:section-9.1-4:bcp14-2@client	obligation	acceptance	partial	partial	sdk	evidence	Observe the client before AS contact. Only the exact configured referrer including path and query may pass.
+rfc9635:section-9-3.4.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-9.1-2:bcp14-2@RS	option	acceptance	partial	full	-	closed	-
+rfc9635:section-9.1-2:bcp14-2@RS	option	control	partial	full	-	closed	-
+rfc9635:section-9.1-4:bcp14-2@client	obligation	acceptance	partial	full	-	closed	-
 rfc9767:section-2.1.14-1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9767:section-2.1.14-1:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9767:section-2.1.14-4:bcp14-2@AS	obligation	control	partial	full	-	closed	-

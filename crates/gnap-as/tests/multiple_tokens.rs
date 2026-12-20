@@ -2,10 +2,10 @@
 
 use gnap_as::{
     AuthorizationServer, Decision, EncodedToken, Endpoints, GrantSelector, GrantStore, KeyResolver,
-    MemoryStorage, Nonces, Policy, TokenApproval, TokenEncoder, TokenEncodingContext,
+    MemoryStorage, Nonces, Policy, Storage, TokenApproval, TokenEncoder, TokenEncodingContext,
     TokenEncodingError,
 };
-use gnap_client::{HttpRequest, HttpResponse, sign_request};
+use gnap_client::{ClientError, HttpRequest, HttpResponse, HttpTransport, Session, sign_request};
 use gnap_crypto::{
     proof::Verifier,
     ps256::{Ps256Signer, Ps256Verifier},
@@ -106,10 +106,23 @@ fn fixture(
     outcomes: Vec<Outcome>,
 ) -> (Server, Rc<Cell<usize>>) {
     let calls = Rc::new(Cell::new(0));
-    let server = AuthorizationServer::new(
-        Selection(tokens),
+    let server =
+        server_with(Selection(tokens), MemoryStorage::new(), script).with_token_encoder(Encoder {
+            calls: calls.clone(),
+            outcomes: RefCell::new(outcomes.into()),
+        });
+    (server, calls)
+}
+
+fn server_with<P: Policy, S: Storage>(
+    policy: P,
+    storage: S,
+    script: &[&str],
+) -> AuthorizationServer<P, Key, S, Counter> {
+    AuthorizationServer::new(
+        policy,
         Key,
-        MemoryStorage::new(),
+        storage,
         Counter {
             count: Cell::new(0),
             script: RefCell::new(script.iter().map(|s| (*s).into()).collect()),
@@ -121,11 +134,6 @@ fn fixture(
             token_management: "https://as.example/token".into(),
         },
     )
-    .with_token_encoder(Encoder {
-        calls: calls.clone(),
-        outcomes: RefCell::new(outcomes.into()),
-    });
-    (server, calls)
 }
 fn request() -> Value {
     json!({"client":"known-client", "access_token":[
@@ -133,8 +141,8 @@ fn request() -> Value {
         {"label":"reports", "access":["reports"]}
     ]})
 }
-fn send(
-    server: &Server,
+fn send<P: Policy, S: Storage, E: TokenEncoder>(
+    server: &AuthorizationServer<P, Key, S, Counter, E>,
     method: &str,
     uri: &str,
     body: Option<&Value>,
@@ -167,6 +175,137 @@ fn both() -> Vec<TokenApproval> {
         approval(Some("reports"), "reports"),
         approval(Some("documents"), "read"),
     ]
+}
+
+struct Recording {
+    server: Server,
+    calls: RefCell<Vec<HttpRequest>>,
+    omit_manage: bool,
+}
+
+impl Recording {
+    fn new(omit_manage: bool) -> Self {
+        Self {
+            server: fixture(both(), &[], vec![]).0,
+            calls: RefCell::default(),
+            omit_manage,
+        }
+    }
+}
+
+impl HttpTransport for Recording {
+    type Error = String;
+
+    fn send(&self, request: HttpRequest) -> Result<HttpResponse, String> {
+        let mut calls = self.calls.borrow_mut();
+        let mut response = self
+            .server
+            .handle(&request, 1_000 + u64::try_from(calls.len()).unwrap());
+        if self.omit_manage && calls.is_empty() {
+            let mut body: Value = serde_json::from_slice(&response.body).unwrap();
+            body["access_token"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("manage")
+                .unwrap();
+            response.body = serde_json::to_vec(&body).unwrap();
+        }
+        calls.push(request);
+        Ok(response)
+    }
+}
+
+#[test]
+fn duplicate_labels_for_distinct_rights_stop_before_transport() {
+    let transport = Recording::new(false);
+    let signer = Ps256Signer::from_pkcs1_pem(PRIVATE, "test-key").unwrap();
+    let mut session = Session::new(&transport, &signer, ENDPOINT);
+    let mut wire = request();
+    wire["access_token"][0]["access"] = json!(["read"]);
+    let valid: GrantRequest = serde_json::from_value(wire.clone()).unwrap();
+    let mut duplicate = valid.clone();
+    let slots = &mut duplicate.access_token.as_mut().unwrap().tokens;
+    assert_ne!(slots[0].access, slots[1].access);
+    slots[1].label = slots[0].label.clone();
+    assert!(matches!(
+        session.start(&duplicate, 1_000),
+        Err(ClientError::Usage(reason)) if reason.contains("access_token[1]: duplicate label `documents`")
+    ));
+    assert!(transport.calls.borrow().is_empty());
+    session.start(&valid, 1_000).unwrap();
+    let calls = transport.calls.borrow();
+    assert_eq!(calls.len(), 1);
+    let posted: Value = serde_json::from_slice(calls[0].body.as_deref().unwrap()).unwrap();
+    assert_eq!(posted["access_token"], wire["access_token"]);
+}
+
+#[test]
+fn inline_symmetric_keys_stop_before_transport() {
+    use gnap_types::key::KeyError;
+    let transport = Recording::new(false);
+    let signer = Ps256Signer::from_pkcs1_pem(PRIVATE, "test-key").unwrap();
+    let mut session = Session::new(&transport, &signer, ENDPOINT);
+    let mut wire = request();
+    wire["client"] = json!({"key":{"proof":"httpsig","jwk":{
+        "kty":"oct", "kid":"test-key", "alg":"HS256", "k":"AA"
+    }}});
+    let invalid: GrantRequest = serde_json::from_value(wire.clone()).unwrap();
+    let key = invalid.client.as_value().unwrap().key.as_value().unwrap();
+    assert_eq!(key.validate(), Err(KeyError::SymmetricByValue));
+    assert!(matches!(
+        session.start(&invalid, 1_000),
+        Err(ClientError::Usage(reason)) if reason == format!("client.key: {}", KeyError::SymmetricByValue)
+    ));
+    assert!(transport.calls.borrow().is_empty());
+    wire["client"]["key"]["jwk"] = Value::Object(signer.public_jwk().unwrap());
+    session
+        .start(&serde_json::from_value(wire.clone()).unwrap(), 1_000)
+        .unwrap();
+    let calls = transport.calls.borrow();
+    assert_eq!(calls.len(), 1);
+    let posted: Value = serde_json::from_slice(calls[0].body.as_deref().unwrap()).unwrap();
+    assert_eq!(posted["client"], wire["client"]);
+}
+
+#[test]
+fn the_opaque_encoder_preserves_generated_token68_bytes() {
+    use gnap_types::token::AccessToken;
+    let request = json!({"client":"known-client", "access_token":{"access":["read"]}});
+    for padding in ["", "=", "=="] {
+        let generated = format!("Az09-._~+/{padding}");
+        let server = server_with(
+            Selection(vec![approval(None, "read")]),
+            MemoryStorage::new(),
+            &[&generated],
+        );
+        let response = send(&server, "POST", ENDPOINT, Some(&request), None, 1_000);
+        assert_eq!(response.status, 200);
+        let wire: Value = serde_json::from_slice(&response.body).unwrap();
+        let raw = wire["access_token"]["value"].as_str().unwrap();
+        assert_eq!(raw.as_bytes(), generated.as_bytes());
+        let decoded: AccessToken = serde_json::from_value(wire["access_token"].clone()).unwrap();
+        assert_eq!(decoded.value, TokenValue::new(&generated).unwrap());
+        assert_eq!(decoded.value.as_str().as_bytes(), generated.as_bytes());
+        let stored = server
+            .storage()
+            .lookup(GrantSelector::AccessToken(raw))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.aggregate.tokens.values().next().unwrap().token,
+            decoded
+        );
+    }
+    for invalid in ["a b", "a\"b", "==="] {
+        let server = server_with(
+            Selection(vec![approval(None, "read")]),
+            MemoryStorage::new(),
+            &[invalid],
+        );
+        let response = send(&server, "POST", ENDPOINT, Some(&request), None, 1_000);
+        assert_eq!(response.status, 500);
+        assert!(server.storage().is_empty().unwrap());
+    }
 }
 
 #[test]
@@ -212,7 +351,7 @@ fn partial_approval_of_the_second_slot_stays_an_array() {
 
 #[test]
 fn singleton_selection_preserves_its_optional_label() {
-    for label in [None, Some("documents")] {
+    for label in [None, Some("documents"), Some(" Café/Files ")] {
         let (server, _) = fixture(vec![approval(label, "read")], &[], vec![]);
         let mut request = json!({"client":"known-client", "access_token":{"access":["read"]}});
         if let Some(label) = label {
@@ -223,6 +362,39 @@ fn singleton_selection_preserves_its_optional_label() {
         let response: Value = serde_json::from_slice(&response.body).unwrap();
         assert!(response["access_token"].is_object());
         assert_eq!(response["access_token"]["label"].as_str(), label);
+        let matches = |token: &Value| token.get("label") == request["access_token"].get("label");
+        assert!(matches(&response["access_token"]));
+        if label.is_none() {
+            assert!(response["access_token"].get("label").is_none());
+            let mut null = response["access_token"].clone();
+            null["label"] = Value::Null;
+            assert!(!matches(&null));
+        }
+    }
+    for count in [1, 2] {
+        let mut body = request();
+        let slots = body["access_token"].as_array_mut().unwrap();
+        slots.truncate(count);
+        for (slot, label) in slots
+            .iter_mut()
+            .zip([" Café/Files ", " Cafe\u{301}/Files "])
+        {
+            slot["label"] = json!(label);
+        }
+        let selected = slots
+            .iter()
+            .rev()
+            .map(|slot| approval(slot["label"].as_str(), slot["access"][0].as_str().unwrap()))
+            .collect();
+        let (server, _) = fixture(selected, &[], vec![]);
+        let response = send(&server, "POST", ENDPOINT, Some(&body), None, 1_000);
+        assert_eq!(response.status, 200);
+        let wire: Value = serde_json::from_slice(&response.body).unwrap();
+        let issued = wire["access_token"].as_array().unwrap();
+        assert_eq!(issued.len(), count);
+        for (token, slot) in issued.iter().zip(body["access_token"].as_array().unwrap()) {
+            assert_eq!(token["label"], slot["label"]);
+        }
     }
 }
 

@@ -213,8 +213,24 @@ fn normalization_has_one_bounded_case_insensitive_crockford_meaning() {
 
 #[test]
 fn configuration_is_opt_in_bounded_and_preserved_by_encoder_changes() {
+    let starts = |response: HttpResponse| {
+        assert_eq!(response.status, 200);
+        let body: Value = serde_json::from_slice(&response.body).unwrap();
+        let names = &body["interaction_start_modes_supported"];
+        for name in names.as_array().unwrap() {
+            assert!(
+                gnap_registry::InteractionStartMode::REGISTERED.contains(&name.as_str().unwrap())
+            );
+        }
+        names.clone()
+    };
     let signer = Ps256Signer::from_pkcs1_pem(KEY, "client").unwrap();
     let f = fixture();
+    let options = HttpRequest::new("OPTIONS", ENDPOINT);
+    assert_eq!(
+        starts(f.server.handle(&options, 1_000)),
+        json!(["redirect"])
+    );
     let direct = Direct {
         server: &f.server,
         now: Cell::new(1_000),
@@ -263,10 +279,8 @@ fn configuration_is_opt_in_bounded_and_preserved_by_encoder_changes() {
             .with_user_code_uri(uri)
             .unwrap()
             .with_token_encoder(gnap_as::OpaqueTokenEncoder);
-        let response = server.handle(&HttpRequest::new("OPTIONS", ENDPOINT), 1_000);
-        let body: Value = serde_json::from_slice(&response.body).unwrap();
         assert_eq!(
-            body["interaction_start_modes_supported"],
+            starts(server.handle(&options, 1_000)),
             json!(["redirect", "user_code", "user_code_uri"])
         );
     }
