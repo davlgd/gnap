@@ -16,24 +16,24 @@ rfc9635:section-8-5:bcp14-3@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-8.1-5:bcp14-1@client	option	acceptance	partial	full	-	closed	-
 rfc9635:section-2.5.2-2.4.1:bcp14-1@client	option	acceptance	missing	full	-	closed	-
 rfc9635:section-2.5.2-2.4.1:bcp14-6@AS	option	acceptance	partial	partial	application	evidence	Match the key and callback of a pending external client to one registration. Both must belong to that same entry.
-rfc9635:section-2.5.2-2.6.1:bcp14-2@client	obligation	control	partial	partial	sdk	evidence	Omit the nonce during decoding, then vary its content before sending. None of the invalid forms may reach the AS.
-rfc9635:section-2.5.2-6:bcp14-1@AS	obligation	control	partial	partial	sdk	evidence	Exchange the correct reference with the current credential. Decode the issued token and use it for the agreed right.
-rfc9635:section-2.5.2-6:bcp14-3@client	obligation	acceptance	partial	partial	sdk	evidence	Parse the first continuation body after the callback. Its interact_ref must equal the accepted reference exactly.
-rfc9635:section-3.3-4:bcp14-3@AS	recommendation	acceptance	partial	partial	sdk	evidence	Poll before approval. The credential must change without a new interact field or loss of the original offer.
+rfc9635:section-2.5.2-2.6.1:bcp14-2@client	obligation	control	partial	full	-	closed	-
+rfc9635:section-2.5.2-6:bcp14-1@AS	obligation	control	partial	full	-	closed	-
+rfc9635:section-2.5.2-6:bcp14-3@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-3.3-4:bcp14-3@AS	recommendation	acceptance	partial	full	-	closed	-
 rfc9635:section-3.3-4:bcp14-3@AS	recommendation	control	partial	partial	sdk	evidence	Renew an expired offer and separately change only access. Expect a new start on renewal and fresh consent for the change.
 rfc9635:section-3.3-5:bcp14-1@AS	obligation	control	missing	full	-	closed	-
 rfc9635:section-3.3.1-3:bcp14-1@AS	option	control	missing	full	-	closed	-
 rfc9635:section-4-8:bcp14-1@AS	option	control	partial	partial	sdk	evidence	Require interaction for the same request. The pending offer must disclose neither a resource access token nor subject data.
-rfc9635:section-4-15:bcp14-3@AS	recommendation	acceptance	partial	partial	sdk	evidence	Advance the server clock ten minutes after each kind of offer. Each abandoned start must expire.
+rfc9635:section-4-15:bcp14-3@AS	recommendation	acceptance	partial	full	-	closed	-
 rfc9635:section-4-15:bcp14-3@AS	recommendation	control	partial	partial	sdk	evidence	Compare the last valid second and expiry for both a redirect handle and a code. Only the earlier attempt may resolve.
-rfc9635:section-4.1.1-2:bcp14-2@AS	obligation	control	partial	partial	sdk	evidence	Use the live grant’s own handle on the same server. Completion must yield its negotiated redirect.
+rfc9635:section-4.1.1-2:bcp14-2@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-4.1.1-3:bcp14-5@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-4.1.1-3:bcp14-5@AS	obligation	control	missing	full	-	closed	-
 rfc9635:section-4.2.1-3.4.1:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Parse the redirect. Its interact_ref must match the pending reference and differ from the finish nonce.
 rfc9635:section-4.2.3-1:bcp14-2@client	obligation	acceptance	partial	partial	application	evidence	Drive both callback receivers. Each must validate the hash against its own pending session before advancing.
 rfc9635:section-4.2.3-1:bcp14-2@client	obligation	control	partial	partial	application	evidence	Submit a different digest to both receivers. Neither may send a reference to the AS.
-rfc9635:section-4.2.3-7:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Select sha-256 explicitly during preparation. The session must use that algorithm before starting interaction.
-rfc9635:section-4.2.3-7:bcp14-1@client	obligation	control	partial	partial	sdk	evidence	Prepare sessions with sha256 and PS256 as hash names. Both must fail before interaction starts.
+rfc9635:section-4.2.3-7:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-4.2.3-7:bcp14-1@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-appendix.c-3:bcp14-2@AS	option	control	partial	partial	application	evidence	Remove a required Web feature while retaining code support. The combined report must still flag the Web omission.
 rfc9635:section-appendix.c-3:bcp14-3@client	obligation	acceptance	partial	partial	application	evidence	Finish a redirect grant and a polling code grant. Record only the features each client used.
 rfc9635:section-appendix.c.1-1:bcp14-1@client	obligation	control	partial	partial	application	evidence	Compare an accepted browser return with wrong-hash, crossed-session and expired returns. Only the accepted return may complete.
@@ -80,19 +80,19 @@ rfc9635:section-3.1-2.6.1:bcp14-2@AS	obligation	control	missing	full	-	closed	-
 rfc9635:section-3.1-2.6.1:bcp14-3@AS	obligation	control	missing	full	-	closed	-
 rfc9635:section-3.1-2.6.1:bcp14-5@AS	obligation	control	missing	full	-	closed	-
 rfc9635:section-5-4:bcp14-1@client	obligation	control	partial	full	-	closed	-
-rfc9635:section-5-4:bcp14-2@AS	obligation	acceptance	partial	partial	sdk	evidence	Present the current offer and matching signature together. The AS must accept both before processing the request.
-rfc9635:section-5-14:bcp14-2@client	obligation	acceptance	partial	partial	sdk	evidence	Poll at the instant a reply without wait arrives. The transport must record no new call.
-rfc9635:section-5-14:bcp14-3@client	recommendation	acceptance	partial	partial	sdk	evidence	Delay receipt by a fractional second with wait omitted and with an explicit wait of five seconds. Neither poll may precede five seconds from receipt.
-rfc9635:section-5-14:bcp14-4@AS	obligation	acceptance	partial	partial	sdk	evidence	Send each authenticated verb early against one state. Expect too_fast regardless of POST or PATCH content.
+rfc9635:section-5-4:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-5-14:bcp14-2@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-5-14:bcp14-3@client	recommendation	acceptance	partial	full	-	closed	-
+rfc9635:section-5-14:bcp14-4@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-5-16:bcp14-3@AS	recommendation	control	missing	full	-	closed	-
 rfc9635:section-5-17:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Compare plain callback and modification bodies before signing on each transport. Both must be JSON objects.
 rfc9635:section-5-17:bcp14-1@client	obligation	control	partial	partial	sdk	evidence	Contrast an empty poll with malformed content against the same AS. Only malformed content must yield invalid_request.
 rfc9635:section-5.1-3:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Trace reconciliation after a lost response. Establish the committed outcome before deciding whether to retry.
 rfc9635:section-5.1-3:bcp14-2@AS	obligation	control	partial	partial	sdk	evidence	Submit the wrong reference before and after the wait on a pending grant. Expect too_fast then invalid_interaction.
-rfc9635:section-5.1-4:bcp14-1@AS	option	acceptance	partial	partial	sdk	evidence	Submit the valid redirect reference. Compare the returned rights or subject with what the owner approved.
-rfc9635:section-5.2-3:bcp14-1@AS	option	acceptance	partial	partial	sdk	evidence	Inspect both AS replies. A newly approved poll returns the agreed access. An unchanged approved poll rotates the continuation and leaves the held token usable without reissuing it.
-rfc9635:section-5.2-4:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Parse the pending poll response while a reference is due. It must omit both resource tokens and subject data.
-rfc9635:section-5.2-4:bcp14-1@AS	obligation	control	partial	partial	sdk	evidence	Post the matching reference. Check the top-level resource token separately from the continuation credential.
+rfc9635:section-5.1-4:bcp14-1@AS	option	acceptance	partial	full	-	closed	-
+rfc9635:section-5.2-3:bcp14-1@AS	option	acceptance	partial	full	-	closed	-
+rfc9635:section-5.2-4:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-5.2-4:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-5.3-2:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Apply the same admissible change in pending and approved states. The AS must consider both modifications.
 rfc9635:section-5.3-2:bcp14-2@AS	obligation	acceptance	partial	partial	sdk	evidence	Capture both policy inputs for one change. The old snapshot must stay intact and the new request must include the edit.
 rfc9635:section-5.3-3:bcp14-1@client	option	control	partial	partial	sdk	evidence	Omit a previously set field from a modification. Reload the grant and verify that the field retains its value.
@@ -116,9 +116,9 @@ rfc9635:section-3.2.1-4.4.1:bcp14-8@client	obligation	acceptance	partial	full	-	
 rfc9635:section-3.2.1-4.4.1:bcp14-8@client	obligation	control	partial	partial	sdk	evidence	Exchange the two live credentials in the session. Both operations must fail with the wrong credential.
 rfc9635:section-3.2.1-7:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.1-6:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Look up the old token and call the old management route after the same commit. Both must fail.
-rfc9635:section-6.1-7:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Compare the replacement token with the management credentials before and after the change. All three values must be distinct.
+rfc9635:section-6.1-7:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.1-7:bcp14-2@AS	obligation	acceptance	partial	partial	sdk	evidence	Inspect the POST response on the wire. Require status 200 and a rotated access_token containing manage.uri.
-rfc9635:section-6.1-8:bcp14-1@AS	obligation	control	partial	partial	sdk	evidence	Parse the refused response. It must include an error and omit any replacement access_token.
+rfc9635:section-6.1-8:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-6.1.1-3:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Count signing calls while varying proof declarations. A change to the method or parameters must fail before either signer runs.
 rfc9635:section-6.1.1-3:bcp14-1@client	obligation	control	partial	partial	sdk	evidence	Compare an added algorithm declaration with a switch preserving string httpsig. Only the latter may proceed.
 rfc9635:section-6.1.1-4:bcp14-2@client	obligation	acceptance	partial	partial	reviewer	comparison	Calculate the proposed body digest independently. Match it to the digest covered by the previous signature.

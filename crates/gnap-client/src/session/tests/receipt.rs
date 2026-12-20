@@ -32,13 +32,15 @@ fn refused<T: std::fmt::Debug>(result: &Result<T, ClientError>) {
 #[test]
 fn slow_offer_blocks_every_method_until_five_seconds_after_receipt() {
     let key = signer();
-    for (offer, delay) in [
-        (OFFER.to_owned(), 3000),
-        (OFFER.to_owned(), 3750),
-        (OFFER.replace(r#","wait":5"#, ""), 3000),
+    let omitted = OFFER.replace(r#","wait":5"#, "");
+    for (offer, wait, delay) in [
+        (OFFER, Some(5), 3000),
+        (OFFER, Some(5), 3750),
+        (omitted.as_str(), None, 3000),
+        (omitted.as_str(), None, 3750),
     ] {
         let transport = Script::new(vec![
-            Ok(response(200, &offer)),
+            Ok(response(200, offer)),
             Ok(response(200, APPROVED)),
             Ok(response(204, "")),
         ]);
@@ -52,8 +54,18 @@ fn slow_offer_blocks_every_method_until_five_seconds_after_receipt() {
         let mut session = Session::new(timed, &key, ENDPOINT)
             .with_continuation_clock(move || Duration::from_millis(clock.load(Ordering::Relaxed)));
         session.start(&request(), 0).unwrap();
+        assert_eq!(session.continuation().unwrap().wait, wait);
+        let received = millis.load(Ordering::Relaxed);
+        assert_eq!(received, delay);
         let before = session.protocol.clone();
-        for time in [7000, 1000, delay + 4999] {
+        let immediate = session.continue_grant(received / 1_000);
+        assert!(
+            matches!(immediate, Err(ClientError::Usage(reason)) if reason.contains("wait period"))
+        );
+        assert_eq!(transport.seen.borrow().len(), 1, "no immediate poll");
+        assert_eq!(session.protocol, before);
+        // Keep the Unix guard open so only the receipt clock can refuse.
+        for time in [received, 7000, 1000, received + 4999] {
             millis.store(time, Ordering::Relaxed);
             refused(&session.continue_grant(time.max(7000) / 1000));
             refused(&session.modify_grant(&ContinueRequest::default(), 7));
@@ -61,10 +73,67 @@ fn slow_offer_blocks_every_method_until_five_seconds_after_receipt() {
             assert_eq!(transport.seen.borrow().len(), 1);
             assert_eq!(session.protocol, before);
         }
-        millis.store(delay + 5000, Ordering::Relaxed);
+        millis.store(received + 5000, Ordering::Relaxed);
         assert!(matches!(session.continue_grant(8), Ok(Step::Approved(_))));
         session.revoke_grant(8).unwrap();
         assert_eq!(transport.seen.borrow().len(), 3);
+    }
+}
+
+#[test]
+fn an_explicit_finish_hash_is_resolved_during_preparation() {
+    let key = signer();
+    let named = |name: &str| {
+        let mut grant = request();
+        let interaction = grant.interact.as_mut().unwrap();
+        interaction.finish.as_mut().unwrap().hash_method = Some(name.into());
+        grant
+    };
+    for name in ["sha256", "PS256"] {
+        let transport = Script::new(vec![Ok(response(200, PENDING))]);
+        let mut client = Session::new(&transport, &key, ENDPOINT);
+        let before = client.protocol.clone();
+        let result = client.start(&named(name), 1_000);
+        assert!(matches!(result, Err(ClientError::Usage(reason))
+            if reason.contains(&format!("interact.finish.hash_method `{name}`"))));
+        assert!(transport.seen.borrow().is_empty());
+        assert_eq!(client.protocol, before);
+    }
+
+    // Include a non-default method to distinguish selection from fallback.
+    for (name, method) in [
+        ("sha-256", HashMethod::Sha256),
+        ("sha3-512", HashMethod::Sha3_512),
+    ] {
+        let transport = Script::new(vec![Ok(response(200, PENDING))]);
+        let grant = named(name);
+        let mut preparing = Session::new(&transport, &key, ENDPOINT);
+        preparing
+            .prepare_interaction(grant.interact.as_ref())
+            .unwrap();
+        assert_eq!(preparing.protocol.hash_method, Some(method));
+        assert!(transport.seen.borrow().is_empty());
+
+        let mut client = Session::new(&transport, &key, ENDPOINT);
+        assert!(matches!(client.start(&grant, 1_000), Ok(Step::Pending(_))));
+        assert_eq!(client.protocol.hash_method, Some(method));
+        let calls = transport.seen.borrow();
+        assert_eq!(calls.len(), 1);
+        let posted: serde_json::Value =
+            serde_json::from_slice(calls[0].body.as_deref().unwrap()).unwrap();
+        assert_eq!(posted["interact"]["finish"]["hash_method"], name);
+        let mut accepted = callback();
+        accepted.hash = interaction_hash(
+            &InteractionHashInput {
+                client_nonce: "client-nonce",
+                as_nonce: "as-nonce",
+                interact_ref: &accepted.interact_ref,
+                grant_endpoint: ENDPOINT,
+            },
+            method,
+        )
+        .unwrap();
+        client.accept_callback(&accepted, 1_001).unwrap();
     }
 }
 

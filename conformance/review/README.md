@@ -11,14 +11,14 @@ Each occurrence belongs to one of 24 work groups. Nine additional role assignmen
 | Topic | Markers | Selected | Contract | Excluded | Design | Divergence | Cases |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | [Grants and rights](142.tsv) | 82 | 56 | 16 | 8 | 2 | 0 | [19](142-cases.tsv) |
-| [Web and native interaction](143.tsv) | 94 | 62 | 23 | 8 | 3 | 0 | [29](143-cases.tsv) |
+| [Web and native interaction](143.tsv) | 94 | 62 | 23 | 8 | 3 | 0 | [30](143-cases.tsv) |
 | [Device, push and identity](144.tsv) | 97 | 66 | 24 | 6 | 1 | 1 | [25](144-cases.tsv) |
 | [Continuation](145.tsv) | 71 | 65 | 3 | 3 | 0 | 0 | [11](145-cases.tsv) |
 | [Tokens and rotation](146.tsv) | 76 | 69 | 2 | 2 | 2 | 2 | [27](146-cases.tsv) |
 | [Keys and proofs](147.tsv) | 93 | 83 | 2 | 8 | 4 | 0 | [33](147-cases.tsv) |
 | [Discovery and resource servers](148.tsv) | 94 | 67 | 6 | 16 | 0 | 6 | [39](148-cases.tsv) |
 | [Registries](149.tsv) | 4 | 0 | 0 | 0 | 4 | 0 | [4](149-cases.tsv) |
-| Total | 611 | 468 | 76 | 51 | 16 | 9 | 187 |
+| Total | 611 | 468 | 76 | 51 | 16 | 9 | 188 |
 
 A **selected** decision gives the expected behavior of a project profile. A [**contract**](../integration/README.md) gives the named integrator a procedure to run. **Excluded** records why the condition does not arise in that role. **Design** assigns a duty to a specification author or registrant. **Divergence** describes where the selected behavior differs from the text and why.
 
@@ -69,7 +69,7 @@ python3 -B tools/normative_review.py verify < "$result"
 
 Look up `rfc9635:section-2.1.1-5:bcp14-2` under `occurrences`. Follow its block to the XML text and its AS case to the precise assertion. Repeated flags require `invalid_flag`. The client serialization check cannot establish which error the AS sends. For a breakdown of the decisions by topic and role, consult the `groups` entry in the index.
 
-The 187 labels select 168 distinct Rust tests. The runner requires each selected test exactly once per Cargo target. Its two in-memory Appendix C scenarios also require 36 Web and 72 Secondary Device findings. Each role, start and decision has eight capability findings and a decision check. The client can implement a working subset under Appendix C. These scenarios exercise the full list, interpreting `jwks` as one `jwk` with `alg` under §7.1.
+The 188 labels select 169 distinct Rust tests. The runner requires each selected test exactly once per Cargo target. Its two in-memory Appendix C scenarios also require 36 Web and 72 Secondary Device findings. Each role, start and decision has eight capability findings and a decision check. The client can implement a working subset under Appendix C. These scenarios exercise the full list, interpreting `jwks` as one `jwk` with `alg` under §7.1.
 
 The C.2 receiver observation combines finish and hash checks. Polling alone cannot supply it. The [browser checks](../../docs/verification.md#applications) exercise actual delivery separately. See the [interoperability matrix](../../docs/interop.md) for exchanges across implementations maintained by this project.
 

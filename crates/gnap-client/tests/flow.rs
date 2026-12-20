@@ -464,10 +464,19 @@ fn a_callback_uri_with_a_fragment_never_leaves() {
 #[test]
 fn a_nonce_the_hash_cannot_take_never_leaves() {
     let sk = signer();
+    let as_ = FakeAs::with(vec![PENDING]);
+    let mut client = Session::new(&as_, &sk, ENDPOINT);
+    let mut missing = serde_json::to_value(request()).unwrap();
+    let finish = missing["interact"]["finish"].as_object_mut().unwrap();
+    assert_eq!(finish.remove("nonce").unwrap(), CLIENT_NONCE);
+    let error = serde_json::from_value::<GrantRequest>(missing).unwrap_err();
+    assert!(
+        error.to_string().contains("missing field `nonce`"),
+        "{error}"
+    );
+    assert!(as_.seen.borrow().is_empty());
 
     for nonce in ["", "caf\u{e9}", "one\ntwo"] {
-        let as_ = FakeAs::with(vec![PENDING]);
-        let mut client = Session::new(&as_, &sk, ENDPOINT);
         let request: GrantRequest = serde_json::from_value(serde_json::json!({
             "client": "client-541-ab",
             "access_token": {"access": ["dolphin-metadata"]},
@@ -481,12 +490,22 @@ fn a_nonce_the_hash_cannot_take_never_leaves() {
         let error = client
             .start(&request, 1_000)
             .expect_err("the nonce cannot feed the interaction hash");
+        assert!(matches!(error, ClientError::Usage(_)));
         assert!(error.to_string().contains("nonce"), "{error}");
         assert!(
             as_.seen.borrow().is_empty(),
             "nothing should have been sent"
         );
     }
+    assert!(matches!(
+        client.start(&request(), 1_000),
+        Ok(Step::Pending(_))
+    ));
+    let calls = as_.seen.borrow();
+    assert_eq!(calls.len(), 1);
+    let posted: serde_json::Value =
+        serde_json::from_slice(calls[0].body.as_deref().unwrap()).unwrap();
+    assert_eq!(posted["interact"]["finish"]["nonce"], CLIENT_NONCE);
 }
 
 /// GNAP-9635-§5-M11 — an AS that refuses the call hands the grant back, and the
@@ -970,7 +989,8 @@ fn the_interaction_reference_goes_once_and_only_once() {
     let as_ = FakeAs::with(vec![PENDING, STILL_PENDING, APPROVED]);
     let mut s = Session::new(&as_, &sk, ENDPOINT);
     s.start(&request(), 1_000).unwrap();
-    s.accept_callback(&valid_callback(), 1_005).unwrap();
+    let accepted = valid_callback();
+    s.accept_callback(&accepted, 1_005).unwrap();
 
     // §5.1-M01 — the first continuation carries it, in a POST.
     s.continue_grant(1_100).unwrap();
@@ -978,10 +998,18 @@ fn the_interaction_reference_goes_once_and_only_once() {
         .into_owned();
     assert_eq!(as_.seen.borrow()[1].method, "POST");
     assert!(first.contains("4IFWWIKYBC2PQ6U56NL1"), "{first}");
+    let body: serde_json::Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(body["interact_ref"], accepted.interact_ref);
+    assert_eq!(as_.seen.borrow()[1].url, "https://as.example/continue");
+    assert!(as_.seen.borrow()[1].header_value("signature").is_some());
 
     // §5.1-MN02 — the next one does not, even though the client still knows it.
     s.continue_grant(1_200).unwrap();
     let second = as_.seen.borrow()[2].body.clone();
+    if let Some(bytes) = &second {
+        let body: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        assert!(body.get("interact_ref").is_none());
+    }
     assert!(
         second.is_none() || !String::from_utf8_lossy(&second.unwrap()).contains("4IFWWIKYB"),
         "the reference is single-use and must not be repeated"
