@@ -1068,7 +1068,7 @@ fn mixed_access() -> Value {
 struct MixedRights {
     reports: KeyObject,
     calls: Cell<usize>,
-    disclosure: Cell<Vec<AccessItem>>,
+    disclosure: Cell<Option<Vec<AccessItem>>>,
 }
 impl ResourceServerResolver for MixedRights {
     fn resolve(&self, rs: &ResourceServer) -> Option<ResolvedResourceServer> {
@@ -1093,15 +1093,19 @@ impl IntrospectionPolicy for MixedRights {
             serde_json::to_value(&token.token.access).unwrap(),
             mixed_access()
         );
-        assert_eq!(serde_json::to_value(access).unwrap(), mixed_access());
         // The deployment decides the audience of an ordinary opaque token.
         if rs.as_reference() != Some("files") {
             return IntrospectionDecision::Inactive;
         }
-        // Deliberately over-disclose: the SDK must independently check each
-        // returned description against the stored rights.
+        // Normally echo the request. An explicit disclosure lets us change
+        // only the policy output while the requested rights stay fixed.
+        let access = self
+            .disclosure
+            .take()
+            .inspect(|_| assert_eq!(serde_json::to_value(access).unwrap(), mixed_access()))
+            .unwrap_or_else(|| access.unwrap().to_vec());
         IntrospectionDecision::Active {
-            access: self.disclosure.take(),
+            access,
             key: Some(public(client())),
         }
     }
@@ -1125,14 +1129,11 @@ fn mixed_rights_preserve_exact_types_and_references_and_reject_expansion() {
     let api = server
         .resource_server_api(&policy, &policy, &nonces, ENDPOINT)
         .unwrap();
-    let inspect = |rs: &str, signer: &dyn Signer, disclosure: &Value| {
+    let inspect = |rs: &str, signer: &dyn Signer, access: &Value| {
         let body = json!({
             "resource_server":rs, "access_token":grant["access_token"]["value"],
-            "proof":"httpsig", "access":mixed_access()
+            "proof":"httpsig", "access":access
         });
-        let proposed = serde_json::from_value(disclosure.clone()).unwrap();
-        assert_eq!(serde_json::to_value(&proposed).unwrap(), *disclosure);
-        policy.disclosure.set(proposed);
         let before = policy.calls.get();
         let response = api.handle(&signed(&body, signer, 1_005), 1_005);
         assert_eq!(policy.calls.get(), before + 1);
@@ -1147,7 +1148,7 @@ fn mixed_rights_preserve_exact_types_and_references_and_reject_expansion() {
         assert_eq!(wire["access"], mixed_access());
     };
     check_active();
-    // Keep the request fixed. Only the proposed disclosure changes (§8).
+    // Keep one valid item alongside each altered description (§8).
     for (path, replacement) in [
         ("/0", "View/Me: A"),
         ("/1/type", "café-files"),
@@ -1160,6 +1161,11 @@ fn mixed_rights_preserve_exact_types_and_references_and_reject_expansion() {
         let mut changed = mixed_access();
         *changed.pointer_mut(path).unwrap() = json!(replacement);
         assert_ne!(changed, mixed_access());
+        let proposed = serde_json::from_value(changed.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&proposed).unwrap(), changed);
+        policy.disclosure.set(Some(proposed));
+        inactive(inspect("files", resource_server(), &mixed_access()));
+        // Also check the same change in an echoed request.
         inactive(inspect("files", resource_server(), &changed));
     }
     inactive(inspect("reports", &reports, &mixed_access()));
