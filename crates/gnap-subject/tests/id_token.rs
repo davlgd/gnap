@@ -161,6 +161,19 @@ fn trust_rejects_attribution_conflicts_and_ambiguous_responses() {
             Err(AssertionError::Context)
         );
     }
+    let mut omitted = response.clone();
+    assert!(
+        omitted
+            .as_object_mut()
+            .unwrap()
+            .remove("assertions")
+            .is_some()
+    );
+    assert!(omitted.get("assertions").is_none());
+    assert_eq!(
+        check(omitted, trust.as_endpoint),
+        Err(AssertionError::Context)
+    );
     for assertions in [json!([]), json!([assertion, assertion]), Value::Null] {
         let mut changed = response.clone();
         changed["assertions"] = assertions;
