@@ -78,6 +78,8 @@ struct Settings {
     issue: bool,
     no_derivation: bool,
     answer: access::Answer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    registration: Option<registration::Control>,
 }
 static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     instant: 1000,
@@ -87,6 +89,7 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     issue: false,
     no_derivation: false,
     answer: access::Answer::Active,
+    registration: None,
 });
 fn settings() -> Settings {
     *SETTINGS.lock().unwrap()

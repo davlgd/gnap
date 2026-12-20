@@ -1,11 +1,116 @@
 //! Opaque registrations are immutable, with one authorized right per owner.
-use super::{Cluster, Endpoint, Result, Role, now, wire::reply};
+use super::{Cluster, Endpoint, Result, Role, now, settings, wire::reply};
+use gnap_as::NonceStore;
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport, Session, Step, sign_request};
-use gnap_crypto::Ed25519Signer;
-use gnap_types::{access::AccessItem, message::GrantRequest, rs::ResourceRegistrationResponse};
+use gnap_crypto::{Ed25519Signer, Signer};
+use gnap_types::{
+    access::AccessItem,
+    message::GrantRequest,
+    rs::{ResourceRegistrationRequest, ResourceRegistrationResponse},
+};
 use serde_json::{Value, json};
+use std::cell::Cell;
 
 pub const LIFETIME: u64 = 120;
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Control {
+    MissingAccess,
+    EmptyAccess,
+    OtherEndpoint,
+}
+
+// Only a verified proof reaches the AS nonce store. Keep the same store across
+// requests and observe each call without retaining the nonce.
+pub struct Observation<'a> {
+    store: &'a dyn NonceStore,
+    fresh: Cell<Option<bool>>,
+}
+
+impl NonceStore for Observation<'_> {
+    fn remember_nonce(&self, nonce: &str, now: u64) -> bool {
+        let fresh = self.store.remember_nonce(nonce, now);
+        self.fresh.set(Some(fresh));
+        fresh
+    }
+}
+
+impl<'a> Observation<'a> {
+    pub fn new(store: &'a dyn NonceStore) -> Self {
+        Self {
+            store,
+            fresh: Cell::new(None),
+        }
+    }
+
+    pub fn check(
+        &self,
+        control: Control,
+        mut response: HttpResponse,
+        a: &Endpoint,
+    ) -> HttpResponse {
+        match control {
+            Control::MissingAccess if self.fresh.get().is_none() => (),
+            Control::EmptyAccess if self.fresh.get() == Some(true) => (),
+            Control::MissingAccess | Control::EmptyAccess => return reply(500, b""),
+            Control::OtherEndpoint => {
+                assert!(
+                    accepted(&response, a).is_some(),
+                    "expected valid registration"
+                );
+                let mut body: ResourceRegistrationResponse =
+                    serde_json::from_slice(&response.body).unwrap();
+                body.introspection_endpoint = Some(a.url("/different"));
+                response.body = serde_json::to_vec(&body).unwrap();
+            }
+        }
+        response
+    }
+}
+
+fn inspect(signed: &HttpRequest, role: Role, signer: &Ed25519Signer) {
+    let bytes = signed.body.as_deref().unwrap();
+    let raw: Value = serde_json::from_slice(bytes).unwrap();
+    assert!(
+        raw["resource_server"] == signer.key_id() && signer.key_id() == role.name(),
+        "wrong registration signer"
+    );
+    assert!(
+        raw.get("token_formats_supported").is_none(),
+        "unexpected format preference"
+    );
+    let decoded = || serde_json::from_slice::<ResourceRegistrationRequest>(bytes);
+    match settings().registration {
+        Some(Control::MissingAccess) => {
+            assert!(raw.get("access").is_none(), "expected omitted access");
+            assert!(decoded().is_err(), "omitting access must fail decoding");
+        }
+        Some(Control::EmptyAccess) => {
+            assert!(raw["access"] == json!([]), "expected empty access");
+            assert!(
+                decoded().is_ok_and(|r| r.access.is_empty()),
+                "empty access must decode"
+            );
+        }
+        _ => {
+            let expected = match role {
+                Role::Files => "documents:read",
+                Role::Metadata => "metadata:read",
+                Role::As => unreachable!("no AS registration"),
+            };
+            assert!(
+                raw["access"] == json!([expected]),
+                "wrong registration rights"
+            );
+        }
+    }
+    let mut fields = raw;
+    fields.as_object_mut().unwrap().remove("access");
+    assert_eq!(
+        fields,
+        json!({"resource_server":role.name(),"token_introspection_required":true})
+    );
+}
 
 fn accepted(response: &HttpResponse, a: &Endpoint) -> Option<String> {
     if response.status != 200 || !response.has_json_content_type() {
@@ -39,6 +144,12 @@ fn submit(
 pub fn register(a: &Endpoint, role: Role, signer: &Ed25519Signer, path: &str) -> HttpResponse {
     let mut body = json!({"resource_server":role.name(),"access":[role.right()],"token_introspection_required":true});
     match path {
+        "/register" if settings().registration == Some(Control::MissingAccess) => {
+            body.as_object_mut().unwrap().remove("access");
+        }
+        "/register" if settings().registration == Some(Control::EmptyAccess) => {
+            body["access"] = json!([]);
+        }
         "/register" | "/retry" => (),
         "/format" => body["token_formats_supported"] = json!(["biscuit"]),
         "/conflict" if role == Role::Metadata => body["access"] = json!([Role::Files.right()]),
@@ -57,6 +168,9 @@ pub fn register(a: &Endpoint, role: Role, signer: &Ed25519Signer, path: &str) ->
     let delivery = submit(&request, signer, |signed| {
         if signed.body != request.body {
             return Err("changed registration");
+        }
+        if matches!(path, "/register" | "/retry") {
+            inspect(&signed, role, signer);
         }
         let proof = signed
             .header_value("Signature-Input")
@@ -221,7 +335,55 @@ impl Cluster {
     }
 }
 
+fn check_reference(cluster: &Cluster, expected: Option<&str>) -> Result<()> {
+    let p = &cluster.peers;
+    let file = p.files.resource();
+    let r = p.files.send(HttpRequest::new("GET", &file))?;
+    let challenge =
+        gnap_client::challenge::ResourceChallenge::parse(&r, &file, &p.authority.url("/gnap"))
+            .map_err(|_| "invalid Files challenge")?;
+    if r.status != 401 || challenge.access() != expected {
+        return Err("wrong reference in Files challenge");
+    }
+    Ok(())
+}
+
+fn controls() -> Result<()> {
+    let mut cluster = Cluster::start(|_| {})?;
+    for control in [Control::MissingAccess, Control::EmptyAccess] {
+        cluster.configure(|s| s.registration = Some(control))?;
+        let before = cluster.peers.authority.posts()?;
+        let response = cluster.peers.files.post("/register")?;
+        if response.status != 400
+            || response.body != b"invalid_request"
+            || cluster.peers.authority.posts()? != before + 1
+        {
+            return Err("wrong registration access refusal");
+        }
+    }
+    // Use a fresh Files service with detailed challenges enabled. A cached
+    // reference would be visible to the next unauthenticated reader.
+    cluster.configure(|s| {
+        s.detailed = true;
+        s.registration = Some(Control::OtherEndpoint);
+    })?;
+    let before = cluster.peers.authority.posts()?;
+    let response = cluster.peers.files.post("/register")?;
+    if response.status != 502
+        || !response.body.is_empty()
+        || cluster.peers.authority.posts()? != before + 1
+    {
+        return Err("expected refusal of a different introspection endpoint");
+    }
+    check_reference(&cluster, None)?;
+    cluster.configure(|s| s.registration = None)?;
+    let reference = cluster.peers.files.register("/register")?;
+    check_reference(&cluster, Some(&reference))?;
+    cluster.shutdown()
+}
+
 pub fn scenarios() -> Result<()> {
+    controls()?;
     let mut cluster = Cluster::start(|_| {})?;
     let p = &cluster.peers;
     let files = p.files.register("/retry")?;

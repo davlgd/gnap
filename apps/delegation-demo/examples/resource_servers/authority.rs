@@ -251,9 +251,10 @@ impl<'a> Server<'a> {
         let fixture = self.peers.fixture;
         if request.url == a.url(WELL_KNOWN) || request.url == register || request.url == introspect
         {
+            let observation = super::registration::Observation::new(&self.nonces);
             let mut api = self
                 .server
-                .resource_server_api(self, self, &self.nonces, &introspect)
+                .resource_server_api(self, self, &observation, &introspect)
                 .expect("local endpoints");
             if fixture != Fixture::NoRegistration {
                 api = api
@@ -261,6 +262,11 @@ impl<'a> Server<'a> {
                     .expect("local registration");
             }
             let response = api.handle(&request, now());
+            if request.url == register
+                && let Some(control) = super::settings().registration
+            {
+                return observation.check(control, response, a);
+            }
             if request.url == introspect {
                 return self.observations.record(&request, response, self.peers);
             }
