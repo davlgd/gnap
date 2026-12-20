@@ -1,5 +1,6 @@
 //! RFC 9767 discovery and introspection message boundaries.
 
+use gnap_registry::RsErrorCode;
 use gnap_types::rs::{
     IntrospectionRequest, IntrospectionResponse, ResourceRegistrationRequest,
     ResourceRegistrationResponse, ResourceServer, RsDiscovery, RsErrorResponse,
@@ -152,20 +153,37 @@ fn key_binding_and_duplicate_response_fields_are_not_ambiguous() {
 
 #[test]
 fn rs_errors_are_strings_or_objects_inside_a_single_error_field() {
-    for body in [
-        r#"{"error":"invalid_resource_server"}"#,
-        r#"{"error":{"code":"invalid_access","description":"Not permitted for this RS"}}"#,
+    for (body, expected_code, expected_description) in [
+        (
+            r#"{"error":"invalid_resource_server"}"#,
+            RsErrorCode::InvalidResourceServer,
+            None,
+        ),
+        (
+            r#"{"error":{"code":"invalid_access","description":"Not permitted for this RS"}}"#,
+            RsErrorCode::InvalidAccess,
+            Some("Not permitted for this RS"),
+        ),
     ] {
         let response: RsErrorResponse = serde_json::from_str(body).unwrap();
+        let code = response.error.code.as_str();
+        assert!(!code.is_empty() && code.is_ascii());
+        assert_eq!(response.error.code, expected_code);
+        assert_eq!(response.error.description.as_deref(), expected_description);
+        let envelope = serde_json::to_value(response).unwrap();
+        assert_eq!(envelope.as_object().unwrap().len(), 1);
+        assert!(envelope.get("error").is_some());
         assert_eq!(
-            serde_json::to_value(response).unwrap(),
+            envelope,
             serde_json::from_str::<serde_json::Value>(body).unwrap()
         );
     }
     for body in [
         r#"{"error":"invalid_access","active":false}"#,
+        r#"{"error":{"code":"invalid_access","description":"Denied"},"active":false}"#,
         r#"{"error":false}"#,
         r#"{"error":""}"#,
+        r#"{"error":{"code":""}}"#,
         r#"{"error":"échec"}"#,
         r#"{"error":{"code":"échec"}}"#,
         r#"{"error":{"description":"missing code"}}"#,

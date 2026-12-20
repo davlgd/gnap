@@ -281,6 +281,7 @@ impl Cluster {
             s.issue = false;
             s.no_derivation = false;
             s.answer = super::access::Answer::Active;
+            s.registration = None;
         })?;
         Ok(cluster)
     }

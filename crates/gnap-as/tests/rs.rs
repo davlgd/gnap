@@ -91,7 +91,8 @@ impl Nonces for Counter {
     }
 }
 struct RsPolicy {
-    rs_reference: Cell<Option<String>>,
+    rs_seen: Cell<Option<ResourceServer>>,
+    access_seen: Cell<bool>,
     calls: Cell<usize>,
     wrong_binding: bool,
     empty_disclosure: bool,
@@ -101,7 +102,8 @@ struct RsPolicy {
 impl RsPolicy {
     const fn new() -> Self {
         Self {
-            rs_reference: Cell::new(None),
+            rs_seen: Cell::new(None),
+            access_seen: Cell::new(false),
             calls: Cell::new(0),
             wrong_binding: false,
             empty_disclosure: false,
@@ -117,7 +119,8 @@ impl IntrospectionPolicy for RsPolicy {
         token: &TokenRecord,
         access: Option<&[AccessItem]>,
     ) -> IntrospectionDecision {
-        self.rs_reference.set(rs.as_reference().map(str::to_owned));
+        self.rs_seen.set(Some(rs.clone()));
+        self.access_seen.set(access.is_some());
         self.calls.set(self.calls.get() + 1);
         if let Some(decision) = &self.decision {
             return decision.clone();
@@ -206,6 +209,13 @@ fn signed(body: &Value, signer: &dyn Signer, now: u64) -> HttpRequest {
     )
     .unwrap()
 }
+fn active(response: &HttpResponse) -> Value {
+    assert_eq!(response.status, 200);
+    assert!(response.has_no_store());
+    let wire: Value = serde_json::from_slice(&response.body).unwrap();
+    assert_eq!(wire["active"], true);
+    wire
+}
 fn inactive(response: HttpResponse) {
     assert_eq!(response.status, 200);
     assert!(response.has_no_store());
@@ -227,6 +237,7 @@ fn rs_error(response: HttpResponse, code: &str) {
 fn opaque_issuance_introspection_returns_only_the_rs_view_and_client_binding() {
     let server = server();
     let grant = issue(&server);
+    assert_eq!(grant["access_token"]["access"], json!(["read", "private"]));
     let policy = RsPolicy::new();
     let nonces = MemoryStorage::new();
     let api = server
@@ -262,18 +273,45 @@ fn rs_key_and_client_key_are_not_interchangeable_even_with_the_same_kid() {
         .resource_server_api(&RsKeys, &policy, &nonces, ENDPOINT)
         .unwrap();
     let value = grant["access_token"]["value"].as_str().unwrap();
+    assert_eq!(client().key_id(), resource_server().key_id());
+    assert_ne!(public(client()), public(resource_server()));
     rs_error(
         api.handle(&query(value, client(), 1_005), 1_005),
         "invalid_resource_server",
     );
     assert_eq!(policy.calls.get(), 0);
+    let mut body = json!({"access_token":value, "proof":"httpsig", "access":["read"]});
+    rs_error(
+        api.handle(&signed(&body, resource_server(), 1_005), 1_005),
+        "invalid_request",
+    );
+    assert_eq!(policy.calls.get(), 0);
+    body["resource_server"] = json!(false);
+    rs_error(
+        api.handle(&signed(&body, resource_server(), 1_005), 1_005),
+        "invalid_request",
+    );
+    assert_eq!(policy.calls.get(), 0);
     let request = query(value, resource_server(), 1_005);
-    let response: Value = serde_json::from_slice(&api.handle(&request, 1_005).body).unwrap();
-    let reference = policy.rs_reference.take();
-    assert_eq!(response["active"], true);
+    let response = active(&api.handle(&request, 1_005));
+    let reference = policy
+        .rs_seen
+        .take()
+        .unwrap()
+        .as_reference()
+        .map(str::to_owned);
     assert_eq!(reference.as_deref(), Some("files"));
+    assert_eq!(response["access"], json!(["read"]));
     rs_error(api.handle(&request, 1_005), "invalid_resource_server");
     assert_eq!(policy.calls.get(), 1);
+    body["resource_server"] = json!({"key":public(resource_server())});
+    let inline = active(&api.handle(&signed(&body, resource_server(), 1_005), 1_005));
+    assert_eq!(inline, response);
+    assert_eq!(policy.calls.get(), 2);
+    assert_eq!(
+        serde_json::to_value(policy.rs_seen.take().unwrap()).unwrap(),
+        body["resource_server"]
+    );
     // The local review records only these two values from this synthetic exchange.
     eprintln!(
         "gnap-review-rs {}",
@@ -302,15 +340,30 @@ fn every_request_parameter_is_accounted_for_before_reporting_active() {
         body[name] = value;
         inactive(api.handle(&signed(&body, resource_server(), 1_005), 1_005));
     }
-    // proof is recommended, not required; access is optional.
+    // Keep the same signed caller and token while varying only access.
+    let before = policy.calls.get();
+    let mut body = base.clone();
+    body["access"] = json!(["read"]);
+    active(&api.handle(&signed(&body, resource_server(), 1_005), 1_005));
+    assert_eq!(policy.calls.get(), before + 1);
+    assert!(policy.access_seen.get());
+    assert_eq!(policy.rs_seen.take().unwrap().as_reference(), Some("files"));
+    let omitted = api.handle(&signed(&base, resource_server(), 1_005), 1_005);
+    assert_eq!(omitted.status, 200);
+    assert!(omitted.has_no_store());
     assert_eq!(
-        serde_json::from_slice::<Value>(
-            &api.handle(&signed(&base, resource_server(), 1_005), 1_005)
-                .body
-        )
-        .unwrap()["active"],
+        serde_json::from_slice::<Value>(&omitted.body).unwrap()["active"],
         true
     );
+    assert_eq!(policy.calls.get(), before + 2);
+    assert_eq!(policy.rs_seen.take().unwrap().as_reference(), Some("files"));
+    assert!(!policy.access_seen.get());
+    body["access"] = Value::Null;
+    rs_error(
+        api.handle(&signed(&body, resource_server(), 1_005), 1_005),
+        "invalid_request",
+    );
+    assert_eq!(policy.calls.get(), before + 2);
 }
 
 #[test]
@@ -322,20 +375,28 @@ fn unknown_expired_future_and_as_specific_tokens_disclose_nothing() {
     let api = server
         .resource_server_api(&RsKeys, &policy, &nonces, ENDPOINT)
         .unwrap();
-    for value in [
-        "unknown",
-        grant["continue"]["access_token"]["value"].as_str().unwrap(),
-        grant["access_token"]["manage"]["access_token"]["value"]
-            .as_str()
-            .unwrap(),
-    ] {
+    let resource = grant["access_token"]["value"].as_str().unwrap();
+    let continuation = grant["continue"]["access_token"]["value"].as_str().unwrap();
+    let management = grant["access_token"]["manage"]["access_token"]["value"]
+        .as_str()
+        .unwrap();
+    assert_ne!(continuation, management);
+    assert_ne!(resource, continuation);
+    assert_ne!(resource, management);
+    for value in ["unknown", continuation, management] {
         inactive(api.handle(&query(value, resource_server(), 1_005), 1_005));
+        assert_eq!(policy.calls.get(), 0);
     }
-    let value = grant["access_token"]["value"].as_str().unwrap();
     for now in [999, 1_020, 2_000] {
-        inactive(api.handle(&query(value, resource_server(), now), now));
+        inactive(api.handle(&query(resource, resource_server(), now), now));
+        assert_eq!(policy.calls.get(), 0, "time {now}");
     }
-    assert_eq!(policy.calls.get(), 0);
+    for now in [1_000, 1_005, 1_019] {
+        let before = policy.calls.get();
+        let wire = active(&api.handle(&query(resource, resource_server(), now), now));
+        assert_eq!(wire["access"], json!(["read"]));
+        assert_eq!(policy.calls.get(), before + 1);
+    }
 }
 
 #[test]
@@ -534,16 +595,18 @@ fn either_unavailable_snapshot_returns_an_indeterminate_inactive_response() {
         let api = server
             .resource_server_api(&RsKeys, &policy, &nonces, ENDPOINT)
             .unwrap();
-        inactive(api.handle(
-            &query(
-                grant["access_token"]["value"].as_str().unwrap(),
-                resource_server(),
-                1_005,
-            ),
-            1_005,
-        ));
+        let value = grant["access_token"]["value"].as_str().unwrap();
+        inactive(api.handle(&query(value, resource_server(), 1_005), 1_005));
         assert_eq!(server.storage().reads.get(), fail_at);
         assert_eq!(policy.calls.get(), fail_at - 1);
+        server.storage().fail_at.set(usize::MAX);
+        server.storage().reads.set(0);
+        active(&api.handle(&query(value, resource_server(), 1_005), 1_005));
+        assert_eq!(server.storage().reads.get(), 2);
+        assert_eq!(policy.calls.get(), fail_at);
+        inactive(api.handle(&query("unknown", resource_server(), 1_005), 1_005));
+        assert_eq!(server.storage().reads.get(), 3);
+        assert_eq!(policy.calls.get(), fail_at);
     }
 }
 
@@ -1005,6 +1068,7 @@ fn mixed_access() -> Value {
 struct MixedRights {
     reports: KeyObject,
     calls: Cell<usize>,
+    disclosure: Cell<Option<Vec<AccessItem>>>,
 }
 impl ResourceServerResolver for MixedRights {
     fn resolve(&self, rs: &ResourceServer) -> Option<ResolvedResourceServer> {
@@ -1033,10 +1097,15 @@ impl IntrospectionPolicy for MixedRights {
         if rs.as_reference() != Some("files") {
             return IntrospectionDecision::Inactive;
         }
-        // Deliberately over-disclose: the SDK must independently check each
-        // returned description against the stored rights.
+        // Normally echo the request. An explicit disclosure lets us change
+        // only the policy output while the requested rights stay fixed.
+        let access = self
+            .disclosure
+            .take()
+            .inspect(|_| assert_eq!(serde_json::to_value(access).unwrap(), mixed_access()))
+            .unwrap_or_else(|| access.unwrap().to_vec());
         IntrospectionDecision::Active {
-            access: access.unwrap().to_vec(),
+            access,
             key: Some(public(client())),
         }
     }
@@ -1054,6 +1123,7 @@ fn mixed_rights_preserve_exact_types_and_references_and_reject_expansion() {
         }))
         .unwrap(),
         calls: Cell::new(0),
+        disclosure: Cell::default(),
     };
     let nonces = MemoryStorage::new();
     let api = server
@@ -1090,6 +1160,12 @@ fn mixed_rights_preserve_exact_types_and_references_and_reject_expansion() {
     ] {
         let mut changed = mixed_access();
         *changed.pointer_mut(path).unwrap() = json!(replacement);
+        assert_ne!(changed, mixed_access());
+        let proposed = serde_json::from_value(changed.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&proposed).unwrap(), changed);
+        policy.disclosure.set(Some(proposed));
+        inactive(inspect("files", resource_server(), &mixed_access()));
+        // Also check the same change in an echoed request.
         inactive(inspect("files", resource_server(), &changed));
     }
     inactive(inspect("reports", &reports, &mixed_access()));

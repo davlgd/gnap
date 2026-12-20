@@ -81,6 +81,7 @@ struct Exchange {
     replay: RefCell<HashSet<String>>,
     now: Cell<u64>,
     offline: Cell<bool>,
+    omit_proof_list_once: Cell<bool>,
     calls: RefCell<Vec<HttpRequest>>,
 }
 
@@ -136,7 +137,20 @@ impl HttpTransport for Exchange {
                 .unwrap()
                 .with_resource_registration(REGISTER, self, self.store.as_ref(), &OsNonces)
                 .unwrap();
-            Ok(api.handle(&request, now))
+            let mut response = api.handle(&request, now);
+            if request.url == DISCOVERY && self.omit_proof_list_once.replace(false) {
+                assert_eq!(response.status, 200);
+                let mut document: Value = serde_json::from_slice(&response.body).unwrap();
+                assert_eq!(
+                    document
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("key_proofs_supported"),
+                    Some(json!(["httpsig"]))
+                );
+                response.body = serde_json::to_vec(&document).unwrap();
+            }
+            Ok(response)
         } else {
             Ok(self.server.handle(&request, now))
         }
@@ -164,6 +178,7 @@ impl Exchange {
             nonces: MemoryStorage::new(),
             now: Cell::new(1000),
             offline: Cell::new(false),
+            omit_proof_list_once: Cell::new(false),
             calls: RefCell::default(),
             replay: RefCell::default(),
         }
@@ -350,6 +365,11 @@ fn journey(detailed: bool) {
     let read = exchange.resource(&signed("GET"), &reference, detailed);
     assert_eq!(read.status, 200);
     assert_eq!(read.body, b"document");
+    // Keep the issued token and endpoints. Omit only the AS's optional proof list.
+    exchange.omit_proof_list_once.set(true);
+    let omitted = exchange.resource(&signed("GET"), &reference, detailed);
+    assert!(!exchange.omit_proof_list_once.get());
+    assert_eq!(omitted, read);
     let refused = exchange.resource(&signed("PUT"), &reference, detailed);
     assert_eq!(refused.status, 403);
     assert_eq!(refused.body, b"");

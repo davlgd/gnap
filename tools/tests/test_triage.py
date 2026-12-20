@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools import triage as t
+from tools import check_migration, triage as t
 from tools.tests.git_fixture import GitTestCase
 
 Error = t.idx.ledger.LedgerError
@@ -22,23 +22,37 @@ class Criteria(unittest.TestCase):
     def setUpClass(cls):
         cls.review = t.qualify.build(t.idx.ROOT, t.idx.checked())
         cls.table = list(t.idx.table(t.idx.ROOT / t.TABLE, t.COLUMNS))
+        cls.selected = {f"{r['occurrence']}@{r['role']}": r for r in cls.review["decisions"]
+                        if r["applicability"] == "selected"}
 
-    def test_baseline_against_released_tables_and_current_assertions(self):
-        def original(topic):
-            return subprocess.check_output(
-                ["git", "--no-replace-objects", "show", f"{t.BASE}:conformance/qualification/{topic}.tsv"],
+    def released_extents(self, revision):
+        before = {}
+        for topic in sorted({r["topic"] for r in self.selected.values()}):
+            table = subprocess.check_output(
+                ["git", "--no-replace-objects", "show", f"{revision}:{t.qualify.DIRECTORY}/{topic}.tsv"],
                 cwd=t.idx.ROOT, text=True,
             )
-
-        current = {f"{r['occurrence']}@{r['role']}": r for r in self.review["decisions"]
-                   if r["applicability"] == "selected"}
-        before = {}
-        for topic in sorted({r["topic"] for r in current.values()}):
-            for r in t.idx.table_rows(str(topic), t.qualify.COLUMNS, original(topic)):
-                key = f"{r['occurrence']}@{r['role']}"
-                if key in current:
-                    before[key, r["criterion"]] = r["extent"]
+            for row in t.idx.table_rows(str(topic), t.qualify.COLUMNS, table):
+                key = f"{row['occurrence']}@{row['role']}"
+                if key in self.selected:
+                    pair = key, row["criterion"]
+                    self.assertNotIn(pair, before)
+                    before[pair] = row["extent"]
+        self.assertEqual(before.keys(), {(key, c) for key in self.selected for c in t.qualify.CRITERIA})
         self.assertEqual(len(before), 2 * 468)
+        return before
+
+    def test_preserve_each_criterion_since_the_latest_publication(self):
+        revision = next(reversed(check_migration.RELEASES.values()))
+        order = ["missing", "partial", "full"]
+        for (key, criterion), previous in self.released_extents(revision).items():
+            current = self.selected[key][criterion]["extent"]
+            self.assertGreaterEqual(order.index(current), order.index(previous),
+                                    f"{key} {criterion} fell from {previous} to {current} since {revision}")
+
+    def test_baseline_against_released_tables_and_current_assertions(self):
+        current = self.selected
+        before = self.released_extents(t.BASE)
         result = t.build(self.review, self.table)
         self.assertEqual(result["groups"], {"obligation": 123, "gap": 17, "other": 37})
         self.assertEqual(result["roles"], {"selected": 468, "contract": 76, "excluded": 51,
