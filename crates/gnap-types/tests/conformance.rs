@@ -565,6 +565,13 @@ fn a_symmetric_key_is_never_sent_by_value() {
         serde_json::from_str(r#"{"proof":"httpsig","jwk":{"kty":"RSA","kid":"k","alg":"PS256"}}"#)
             .unwrap();
     assert_eq!(k.validate(), Ok(()));
+    let mut private = k;
+    private
+        .jwk
+        .as_mut()
+        .unwrap()
+        .insert("d".into(), serde_json::json!("dummy"));
+    assert_eq!(private.validate(), Err(KeyError::PrivateByValue("d")));
 }
 
 /// GNAP-9635-§7.1-M02 — "A key presented by value MUST be a public key".

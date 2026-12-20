@@ -1154,6 +1154,13 @@ fn what_the_client_says_about_itself_is_checked_before_it_leaves() {
         assert!(matches!(e, ClientError::Usage(_)), "{e}");
         assert!(e.to_string().contains(expected), "{e}");
         assert!(as_.seen.borrow().is_empty(), "nothing left the client");
+        if body == SYMMETRIC {
+            use gnap_types::key::KeyError;
+            let key = request.client.as_value().unwrap().key.as_value().unwrap();
+            assert_eq!(key.validate(), Err(KeyError::SymmetricByValue));
+            let expected = format!("client.key: {}", KeyError::SymmetricByValue);
+            assert!(matches!(e, ClientError::Usage(reason) if reason == expected));
+        }
     }
 }
 
@@ -1355,7 +1362,10 @@ fn a_private_key_never_leaves_the_client() {
 
 #[test]
 fn httpsig_checks_the_public_key_before_sending_a_grant() {
-    use gnap_crypto::{Ed25519Signer, Es256Signer};
+    use gnap_crypto::{
+        Ed25519Signer, Es256Signer, Expectations, PublicKey, SignedRequest, Signer, Verifier,
+        verify_request,
+    };
     use serde_json::json;
     let signer = Ed25519Signer::generate("same-id").unwrap();
     let real = signer.public_jwk().unwrap();
@@ -1391,17 +1401,74 @@ fn httpsig_checks_the_public_key_before_sending_a_grant() {
             "{error}"
         );
         assert!(wire.seen.borrow().is_empty());
-        session.start(&make(json!({"jwk":real})), 1000).unwrap();
+        let request = make(json!({"jwk":real}));
+        let key = request.client.as_value().unwrap().key.as_value().unwrap();
+        key.validate().unwrap();
+        session.start(&request, 1000).unwrap();
         assert_eq!(wire.seen.borrow().len(), 1);
+
+        // Import the key from the submitted bytes, independently of the session.
+        let sent = wire.seen.borrow();
+        let post = &sent[0];
+        assert_eq!(post.method, "POST");
+        assert_eq!(post.url, ENDPOINT);
+        let body: serde_json::Value =
+            serde_json::from_slice(post.body.as_deref().unwrap()).unwrap();
+        let submitted = &body["client"]["key"];
+        assert_eq!(submitted, &json!({"proof":"httpsig","jwk":real}));
+        let jwk = &submitted["jwk"];
+        assert_eq!(
+            jwk,
+            &json!({
+                "kty":"OKP", "crv":"Ed25519", "x":real["x"], "alg":"EdDSA", "kid":"same-id"
+            })
+        );
+        let public = PublicKey::for_httpsig(jwk.as_object().unwrap()).unwrap();
+        assert_eq!(signer.algorithm(), "EdDSA");
+        assert_eq!(jwk["alg"], public.algorithm());
+        let capture = SignedRequest {
+            method: &post.method,
+            target_uri: &post.url,
+            headers: &post.headers,
+            body: post.body.as_deref(),
+        };
+        let expected = Expectations {
+            now: 1000,
+            max_clock_skew: 0,
+            key_id: Some("same-id"),
+        };
+        let accepted =
+            verify_request(&capture, &public, &expected, &|_: &str, _: u64| true).unwrap();
+        assert_eq!(accepted.params.keyid.as_deref(), jwk["kid"].as_str());
     }
 }
 
 #[test]
 fn an_rs256_jwk_is_valid_for_jose_but_not_for_http_signatures() {
-    use gnap_crypto::{PublicKey, Rs256Signer};
+    use gnap_crypto::{ProofError, PublicKey, Rs256Signer};
     let signer = Rs256Signer::from_pkcs1_pem(RSA_PKCS1, "same-id").unwrap();
     let jwk = signer.public_jwk().unwrap();
     assert!(PublicKey::for_jws(&jwk).is_ok());
+    let ps = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "same-id")
+        .unwrap()
+        .public_jwk()
+        .unwrap();
+    let mut renamed = jwk.clone();
+    renamed.insert("alg".into(), serde_json::json!("PS256"));
+    assert_eq!(ps, renamed);
+    assert!(matches!(
+        PublicKey::for_httpsig(&ps),
+        Ok(PublicKey::Ps256(_))
+    ));
+    assert!(matches!(PublicKey::for_jws(&jwk), Ok(PublicKey::Rs256(_))));
+    assert!(
+        matches!(PublicKey::for_httpsig(&jwk), Err(ProofError::Key(reason))
+        if reason == "JWK: alg RS256 isn't accepted for httpsig")
+    );
+    assert!(
+        matches!(PublicKey::for_jws(&ps), Err(ProofError::Key(reason))
+        if reason == "JWK: alg PS256 isn't accepted for jws and jwsd")
+    );
     let request = serde_json::from_value(serde_json::json!({
         "client":{"key":{"proof":"httpsig","jwk":jwk}}, "access_token":{"access":["read"]}
     }))
