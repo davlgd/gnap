@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from tools.peer_profiles import POLICY, fixture as recipe
 from tools.upstream_source import SUNET_REVISION, checked_source
 
 DIRECTORY = "tools/interop/upstream"
+PROBE_TIMEOUT_SECONDS = 30
 BISCUIT = "gnap-biscuit-policy/1"
 GRANT = "gnap-grant-model/1"
 GO_REVISION = "8c959b915620ec55e672fdf90bd769c874e70257"
@@ -92,11 +94,24 @@ def child(command, env, cwd, data=None, timeout=peers.COMPARISON_TIMEOUT_SECONDS
     return job.stdout
 
 
+def go_context(env):
+    local = {k: env[k] for k in ("HOME", "PATH", "GOPATH", "GOCACHE", "GOMODCACHE", "TMPDIR") if k in env}
+    local.update(GOPROXY="off", GOENV="off", GOWORK="off", GOTOOLCHAIN="local")
+    return local, peers.ROOT / DIRECTORY / "biscuit"
+
+
 def runtime(profile, python):
-    result = peers.environment()
-    versions = {k: result[k] for k in ("os", "arch", "rust", "cargo")}
-    tool = [python, "-IB", "--version"] if profile == GRANT else ["go", "version"]
-    versions["receiver_runtime"] = child(tool, dict(os.environ), peers.ROOT, timeout=30).decode().strip()
+    def version(command, env, cwd=peers.ROOT):
+        return child(command, env, cwd, timeout=PROBE_TIMEOUT_SECONDS).decode().strip()
+
+    sender = dict(os.environ, CARGO_NET_OFFLINE="true")
+    versions = {"os": platform.system(), "arch": platform.machine(),
+                "rust": version(["rustc", "--version"], sender),
+                "cargo": version(["cargo", "--version"], sender)}
+    if profile == GRANT:
+        versions["receiver_runtime"] = version([python, "-IB", "--version"], {})
+    else:
+        versions["receiver_runtime"] = version(["go", "version"], *go_context(os.environ))
     if not all(versions.values()):
         raise FileNotFoundError("unavailable comparison tool")
     return versions
@@ -181,9 +196,7 @@ def check_policy_sender(data, env):
 
 def policy(data, env):
     check_policy_sender(data, env)
-    folder = peers.ROOT / DIRECTORY / "biscuit"
-    local = {k: env[k] for k in ("HOME", "PATH", "GOPATH", "GOCACHE", "GOMODCACHE", "TMPDIR") if k in env}
-    local.update(GOPROXY="off", GOENV="off", GOWORK="off", GOTOOLCHAIN="local")
+    local, folder = go_context(env)
     module = independent.decode(child(GO_SOURCE, local, folder), "Go module")
     require(module["Path"] == GO_MODULE and module["Version"] == GO_VERSION and module["Sum"] == GO_SUM
             and "Replace" not in module, "unexpected Biscuit Go module")

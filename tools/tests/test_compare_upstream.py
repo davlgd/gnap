@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -44,6 +45,34 @@ class Plans(unittest.TestCase):
     def setUp(self):
         suite = {k: peers.record(k, REVISION, "passed", TOOLS) for k in peers.SUITES}
         self.matrix = local.matrix(suite, REVISION, TOOLS)
+
+    def test_expired_sender_probes_report_an_unavailable_comparison(self):
+        fixture, raw, _, pin = prepared(driver.BISCUIT)
+        with tempfile.TemporaryDirectory() as work, patch.object(peers, "checkout", return_value=REVISION):
+            folder = Path(work)
+            (folder / "plan.json").write_bytes(raw)
+            (folder / "fixture.json").write_bytes(fixture)
+            command = ["compare", "run", driver.BISCUIT, work, "--sha256", pin]
+            for blocked in ("rustc", "cargo"):
+                output = io.StringIO()
+
+                def probe(tool, env, cwd, timeout):
+                    self.assertEqual(timeout, 30)
+                    if tool == [blocked, "--version"]:
+                        raise subprocess.TimeoutExpired(tool, timeout)
+                    return b"version"
+
+                with self.subTest(blocked), patch.object(sys, "argv", command), redirect_stdout(output), \
+                        patch.object(peers, "environment", return_value=TOOLS), \
+                        patch.object(driver, "build", return_value=raw), \
+                        patch.object(driver, "execute", return_value=driver.POLICY) as execute, \
+                        patch.object(driver, "child", side_effect=probe):
+                    self.assertEqual(driver.main(), 1)
+                    execute.assert_not_called()
+                    report = json.loads(output.getvalue())
+                    self.assertEqual(independent.verify(raw, pin, fixture, report, self.matrix, REVISION, TOOLS),
+                                     (True, {"unavailable": 7}))
+                    self.assertEqual({row["difference"] for row in report["outcomes"].values()}, {"TimeoutExpired"})
 
     def test_plans_pin_two_different_receivers(self):
         for profile, role, owner, revision, count in (
@@ -130,6 +159,46 @@ class Plans(unittest.TestCase):
 
 
 class Receivers(unittest.TestCase):
+    def test_runtime_probes_only_the_tools_used_by_the_comparison(self):
+        with patch.object(peers, "environment", return_value=TOOLS), \
+                patch.object(driver, "child", return_value=b"version\n") as child:
+            versions = driver.runtime(driver.GRANT, sys.executable)
+        self.assertEqual([call.args[0] for call in child.call_args_list],
+                         [["rustc", "--version"], ["cargo", "--version"], [sys.executable, "-IB", "--version"]])
+        self.assertEqual([call.kwargs["timeout"] for call in child.call_args_list], [30, 30, 30])
+        self.assertEqual(child.call_args_list[-1].args[1], {})
+        self.assertEqual({versions[k] for k in ("cargo", "rust", "receiver_runtime")}, {"version"})
+
+    def test_go_probes_and_receiver_share_the_local_toolchain(self):
+        data = driver.fixture(driver.BISCUIT)
+        module = {"Version": driver.GO_VERSION, "Path": driver.GO_MODULE, "Sum": driver.GO_SUM}
+        inherited = {"GOTOOLCHAIN": "go1.99.0+path", "GOWORK": "other", "GOFLAGS": "other",
+                     "GOPROXY": "other", "GOENV": "other", "PATH": "tools", "GOMODCACHE": "modules"}
+        commands = []
+
+        def tool(command, env, cwd, *args, **kwargs):
+            if command[0] != "go":
+                return b"sender"
+            commands.append(command)
+            self.assertEqual(cwd, peers.ROOT / driver.DIRECTORY / "biscuit")
+            self.assertEqual({k: v for k, v in env.items() if k != "TMPDIR"},
+                             {"GOTOOLCHAIN": "local", "GOENV": "off", "GOPROXY": "off", "GOWORK": "off",
+                              "PATH": "tools", "GOMODCACHE": "modules"})
+            if command == ["go", "version"]:
+                self.assertEqual(kwargs["timeout"], 30)
+                return b"go version local"
+            return {"list": json.dumps(module), "mod": b"all modules verified", "run": b"{}"}[command[1]]
+
+        with patch.dict(os.environ, inherited, clear=True), patch.object(peers, "environment", return_value=TOOLS), \
+                patch.object(driver, "child", side_effect=tool), patch.object(driver, "check_policy_sender"), \
+                patch.object(driver, "policy_decisions", return_value=driver.POLICY), \
+                patch.object(peers, "checkout", return_value=REVISION):
+            versions = driver.runtime(driver.BISCUIT, None)
+            self.assertEqual(versions["receiver_runtime"], "go version local")
+            self.assertEqual(driver.execute(driver.BISCUIT, data, None, None, REVISION, versions), driver.POLICY)
+        self.assertEqual(commands, [["go", "version"], driver.GO_SOURCE, ["go", "mod", "verify"],
+                                    driver.GO, ["go", "version"]])
+
     def test_hash_selection_is_exact(self):
         manifest = "\n".join(WHEELS.values())
         self.assertEqual(sunet.select("--index-url https://example.invalid\n" + manifest), manifest + "\n")
