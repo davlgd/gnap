@@ -919,6 +919,49 @@ fn nonce_is_required_even_when_otherwise_valid_signature_omits_it() {
 
 #[test]
 fn httpsig_requires_one_complete_candidate_and_spends_only_its_nonce() {
+    let paired = |request: &HttpRequest, second: &Ps256Signer| {
+        use gnap_crypto::Verifier;
+        use gnap_crypto::httpsig::{
+            parse_covered_components, parse_signature_params, parse_signatures, signature_base,
+        };
+
+        for field in ["signature", "signature-input"] {
+            let mut labels: Vec<_> = request
+                .header_values(field)
+                .map(|item| item.split_once('=').unwrap().0)
+                .collect();
+            labels.sort_unstable();
+            assert_eq!(labels, ["first", "second"], "{field}");
+        }
+        let pairs = parse_signatures(
+            &request.combined_header_value("signature-input").unwrap(),
+            &request.combined_header_value("signature").unwrap(),
+        )
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+        assert_eq!(pairs.len(), 2);
+        let message = Message {
+            method: &request.method,
+            target_uri: &request.url,
+            authorization: request.header_value("authorization"),
+            content_digest: None,
+            other: Vec::new(),
+        };
+        for (label, nonce, key) in [
+            ("first", "rotate", client()),
+            ("second", "ordinary", second),
+        ] {
+            let pair = pairs.iter().find(|pair| pair.label == label).unwrap();
+            let params = parse_signature_params(&pair.raw_params).unwrap();
+            assert_eq!(params.nonce.as_deref(), Some(nonce));
+            let covered = parse_covered_components(&pair.raw_params).unwrap();
+            let base = signature_base(&message, &covered, &pair.raw_params).unwrap();
+            key.verifier()
+                .verify(base.as_bytes(), &pair.signature)
+                .unwrap();
+        }
+    };
     let nonces = Replay::default();
     let mut first = resource_request("GET");
     // Sign the wrong tag, so the signature itself still verifies.
@@ -947,6 +990,7 @@ fn httpsig_requires_one_complete_candidate_and_spends_only_its_nonce() {
         1000,
         Some("ordinary"),
     );
+    paired(&split, rs());
     assert_eq!(
         check_proof(&split, &nonces),
         Err(AuthorizationError::Denied)
@@ -961,6 +1005,7 @@ fn httpsig_requires_one_complete_candidate_and_spends_only_its_nonce() {
         1000,
         Some("ordinary"),
     );
+    paired(&first, client());
     assert_eq!(check_proof(&first, &nonces), Ok(()));
     assert_eq!(*nonces.0.borrow(), HashSet::from(["ordinary".to_owned()]));
     assert_eq!(
@@ -1060,6 +1105,12 @@ fn httpsig_requires_a_signed_sha256_digest_matching_the_received_body() {
         );
         assert!(nonces.0.borrow().is_empty(), "{case}");
     }
+    let sha256_only = signed(Some(&digest));
+    assert_eq!(check_proof(&sha256_only, &nonces), Ok(()));
+    assert_eq!(*nonces.0.borrow(), HashSet::from(["body".to_owned()]));
+
+    // The combined field is also valid. It uses the same fixed nonce.
+    let nonces = Replay::default();
     assert_eq!(check_proof(&valid, &nonces), Ok(()));
     assert!(nonces.0.borrow().contains("body"));
 }
@@ -1196,6 +1247,7 @@ fn httpsig_parameters_bind_each_side_of_introspection_to_its_own_key() {
     let rs_proof =
         json!({"method":"httpsig","alg":"ecdsa-p256-sha256","content-digest-alg":"sha-256"});
     let empty = json!({"method":"httpsig"});
+    let no_algorithm = json!({"method":"httpsig","content-digest-alg":"sha-256"});
     for (outgoing, incoming, calls, expected) in [
         (&rs_proof, &client_proof, 2, Ok(())),
         (
@@ -1206,6 +1258,12 @@ fn httpsig_parameters_bind_each_side_of_introspection_to_its_own_key() {
         ),
         (&rs_proof, &empty, 2, Err(AuthorizationError::Unavailable)),
         (
+            &rs_proof,
+            &no_algorithm,
+            2,
+            Err(AuthorizationError::Unavailable),
+        ),
+        (
             &client_proof,
             &client_proof,
             0,
@@ -1213,6 +1271,12 @@ fn httpsig_parameters_bind_each_side_of_introspection_to_its_own_key() {
         ),
         (
             &empty,
+            &client_proof,
+            0,
+            Err(AuthorizationError::Unavailable),
+        ),
+        (
+            &no_algorithm,
             &client_proof,
             0,
             Err(AuthorizationError::Unavailable),

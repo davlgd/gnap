@@ -375,6 +375,16 @@ Run the [JOSE comparison](jose-interop.md) with the Node.js version in [mise.tom
 cargo run --quiet --locked --manifest-path apps/delegation-demo/Cargo.toml --example jose_peer
 ```
 
+To inspect the requests the client sends, run the [proof comparison](../apps/delegation-demo/examples/proof_compare/main.rs). A [Node.js reader](../tools/interop/proof-compare/reader.mjs) checks the declared key, covered fields and body digest on HTTP signatures. It also checks the protected headers of attached and detached JWS proofs. The project maintains both sides of this comparison.
+
+```bash
+set -o pipefail
+cargo run --quiet --locked --manifest-path apps/delegation-demo/Cargo.toml --example proof_compare |
+  diff -u tools/interop/proof-compare/expected.txt -
+```
+
+A successful run matches all [nine results](../tools/interop/proof-compare/expected.txt) and prints no diff. Two cover HTTP signatures through key rotation and revocation. Six cover JOSE grants and resource requests, including 78 proofs that each omit one header member. The ninth checks that the client refuses a PS256 declaration for JWS before sending.
+
 CI then starts the applications on the loopback interface and drives them with [`smoke_ecosystem.py`](../tools/smoke_ecosystem.py), [`smoke_lifecycle.py`](../tools/smoke_lifecycle.py), and [`smoke_biscuit.py`](../tools/smoke_biscuit.py). These scenarios use plain HTTP, so they don't exercise certificate validation.
 
 CI also checks the delegation lab with the browser feature enabled. Follow the [Chromium setup and test commands](../apps/delegation-demo/README.md#test-identity-in-chromium). In `apps/delegation-demo`, run Clippy with the same feature.

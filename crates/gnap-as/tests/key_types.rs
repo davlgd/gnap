@@ -80,8 +80,14 @@ fn keys() -> Vec<KeyPair> {
 }
 
 fn server() -> Server {
+    with_policy(Approve)
+}
+
+fn with_policy<P: Policy>(
+    policy: P,
+) -> AuthorizationServer<P, PresentedKey, MemoryStorage, OsNonces> {
     AuthorizationServer::new(
-        Approve,
+        policy,
         PresentedKey,
         MemoryStorage::new(),
         OsNonces,
@@ -307,6 +313,7 @@ fn httpsig_requires_the_declared_digest_before_reserving_the_nonce() {
         json!("httpsig"),
         json!({"method":"httpsig","alg":"ed25519","content-digest-alg":"sha-256"}),
     ] {
+        let fresh = server();
         let server = server();
         let body = serde_json::to_vec(&grant(&signer, &proof)).unwrap();
         let sha512 = content_digest(&body, DigestAlgorithm::Sha512);
@@ -349,8 +356,181 @@ fn httpsig_requires_the_declared_digest_before_reserving_the_nonce() {
         );
         assert!(server.storage().is_empty().unwrap());
         assert_eq!(server.storage().remembered_nonces().unwrap(), 0);
+        let sha256_only = fresh.handle(&with_digest(&sha256), NOW);
+        assert_eq!(sha256_only.status, 200);
+        assert_eq!(fresh.storage().remembered_nonces().unwrap(), 1);
         let response = server.handle(&with_digest(&format!("{sha512}, {sha256}")), NOW);
         assert_eq!(response.status, 200);
         assert_eq!(server.storage().remembered_nonces().unwrap(), 1);
     }
+}
+
+fn refused_proof(response: &HttpResponse, reason: &str) {
+    assert_eq!(response.status, 400, "{reason}");
+    let result: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+    assert_eq!(result["error"]["code"], "invalid_client", "{reason}");
+    let detail = result["error"]["description"].as_str().unwrap();
+    assert!(detail.contains(reason), "{reason}: {detail}");
+    assert!(result.get("access_token").is_none());
+    assert!(result.get("continue").is_none());
+}
+
+#[test]
+fn the_same_key_material_needs_the_same_name_at_both_peers() {
+    let signer = Ed25519Signer::generate("client").unwrap();
+    let server = server();
+    let wire = Direct {
+        server: &server,
+        now: Cell::new(NOW),
+        sent: Cell::new(0),
+    };
+    let original = grant(&signer, &json!("httpsig"));
+    let mut renamed = serde_json::to_value(&original).unwrap();
+    renamed["client"]["key"]["jwk"]["kid"] = json!("renamed");
+    let request = serde_json::from_value(renamed).unwrap();
+    let mut session = Session::new(&wire, &signer, GRANT);
+    assert!(matches!(session.start(&request, NOW),
+        Err(gnap_client::ClientError::Usage(reason)) if reason == "key: JWK kid differs from the signer's key identifier"
+    ));
+    assert_eq!(wire.sent.get(), 0);
+
+    // Sign the renamed grant separately to exercise the AS decision.
+    let raw = HttpRequest::new("POST", GRANT).json_body(serde_json::to_vec(&request).unwrap());
+    let prepared = gnap_client::sign_request(raw, &signer, None, NOW).unwrap();
+    refused_proof(&server.handle(&prepared, NOW), "keyid MUST be set");
+    assert!(server.storage().is_empty().unwrap());
+    assert_eq!(server.storage().remembered_nonces().unwrap(), 0);
+    assert!(matches!(
+        session.start(&original, NOW).unwrap(),
+        Step::Approved(_)
+    ));
+    assert_eq!(wire.sent.get(), 1);
+    assert_eq!(server.storage().remembered_nonces().unwrap(), 1);
+}
+
+struct Counted<'a>(&'a Cell<usize>);
+
+impl Policy for Counted<'_> {
+    fn evaluate(&self, request: &GrantRequest) -> Decision {
+        self.0.set(self.0.get() + 1);
+        Approve.evaluate(request)
+    }
+
+    fn keep_grant_open(&self, _: &GrantRequest) -> bool {
+        true
+    }
+}
+
+fn stored(store: &MemoryStorage, token: &str) -> gnap_as::GrantSnapshot {
+    use gnap_as::{GrantSelector, GrantStore};
+    store
+        .lookup(GrantSelector::Continuation(token))
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn the_as_dispatches_only_a_matching_grant_and_poll() {
+    use gnap_crypto::httpsig::{Component, Message, SignatureInput, Tag, sign};
+    use gnap_crypto::{DigestAlgorithm, content_digest};
+    let signer = Ed25519Signer::generate("client").unwrap();
+    let decisions = Cell::new(0);
+    let server = with_policy(Counted(&decisions));
+    let body = serde_json::to_vec(&grant(&signer, &json!("httpsig"))).unwrap();
+    let digest = content_digest(&body, DigestAlgorithm::Sha256);
+    let mut grant_request = HttpRequest::new("POST", GRANT).json_body(body);
+    grant_request = grant_request.header("Content-Digest", &digest);
+
+    // Keep the request routable and vary just one value at signing time.
+    let check = |request: &HttpRequest, auth: Option<&str>, now, nonce: &str, reserved| {
+        let mut components = vec![Component::Method, Component::TargetUri];
+        let field = if auth.is_some() {
+            components.push(Component::Authorization);
+            "authorization"
+        } else {
+            components.push(Component::ContentDigest);
+            "digest"
+        };
+        let input = SignatureInput {
+            components,
+            created: now,
+            keyid: "client".into(),
+            nonce: Some(nonce.into()),
+            tag: Tag::Gnap,
+        };
+        let complete = Message {
+            method: &request.method,
+            target_uri: &request.url,
+            authorization: auth,
+            content_digest: request.header_value("Content-Digest"),
+            other: Vec::new(),
+        };
+        let apply_proof = |message: &Message<'_>| {
+            let (params, signature) = sign(message, &input, &signer, "client").unwrap();
+            request
+                .clone()
+                .header("Signature-Input", params)
+                .header("Signature", signature)
+        };
+        let revision = || {
+            auth.map(|value| {
+                stored(server.storage(), value.strip_prefix("GNAP ").unwrap()).revision
+            })
+        };
+        let before = revision();
+        let other_digest = content_digest(b"{}", DigestAlgorithm::Sha256);
+        for part in ["method", "target", field] {
+            let mut other = complete.clone();
+            match part {
+                "method" => other.method = "PUT",
+                "target" => other.target_uri = "https://as.example/elsewhere",
+                "digest" => other.content_digest = Some(&other_digest),
+                "authorization" => other.authorization = Some("GNAP different"),
+                _ => unreachable!(),
+            }
+            refused_proof(&server.handle(&apply_proof(&other), now), "verification:");
+            assert_eq!(decisions.get(), usize::from(auth.is_some()), "{part}");
+            assert_eq!(revision(), before, "{part}");
+            assert_eq!(
+                server.storage().remembered_nonces().unwrap(),
+                reserved,
+                "{part}"
+            );
+        }
+        let matching = apply_proof(&complete);
+        if auth.is_none() {
+            let mut changed = matching.clone();
+            changed.body.as_mut().unwrap().push(b' ');
+            refused_proof(
+                &server.handle(&changed, now),
+                "digest does not match the content",
+            );
+            assert!(server.storage().is_empty().unwrap());
+            assert_eq!(decisions.get(), 0);
+            assert_eq!(server.storage().remembered_nonces().unwrap(), 0);
+        }
+        let response = server.handle(&matching, now);
+        assert_eq!(decisions.get(), 1);
+        assert_eq!(response.status, 200);
+        assert_eq!(server.storage().remembered_nonces().unwrap(), reserved + 1);
+        serde_json::from_slice::<serde_json::Value>(&response.body).unwrap()
+    };
+    let response = check(&grant_request, None, NOW, "grant", 0);
+    assert!(response["access_token"]["value"].is_string());
+    let next = &response["continue"];
+    let token = next["access_token"]["value"].as_str().unwrap();
+    let authorization = format!("GNAP {token}");
+    let poll = HttpRequest::new("POST", next["uri"].as_str().unwrap())
+        .header("Authorization", &authorization);
+    let at = NOW + next["wait"].as_u64().unwrap_or(0).max(1);
+    let initial = stored(server.storage(), token);
+    let approved = check(&poll, Some(&authorization), at, "poll", 1);
+    assert!(approved.get("access_token").is_none());
+    let rotated = approved["continue"]["access_token"]["value"]
+        .as_str()
+        .unwrap();
+    assert_ne!(rotated, token);
+    let updated = stored(server.storage(), rotated);
+    assert_eq!(updated.id, initial.id);
+    assert_ne!(updated.revision, initial.revision);
 }

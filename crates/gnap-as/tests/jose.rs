@@ -2,6 +2,7 @@
 //! end: grant, continuation, and token management, for every algorithm they
 //! take, and the boundaries of their activation.
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use gnap_as::{
     AuthorizationServer, Decision, Endpoints, GrantAggregate, GrantId, GrantSelector,
     GrantSnapshot, GrantStore, JwsReplayStore, KeyResolver, MemoryStorage, NonceError, NonceStore,
@@ -13,6 +14,7 @@ use gnap_types::client::Client;
 use gnap_types::http::{HttpRequest, HttpResponse};
 use gnap_types::message::{AsDiscovery, GrantRequest, GrantResponse};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -465,31 +467,62 @@ fn the_proof_needs_the_presented_jwk_and_the_approved_key() {
         endpoints(),
     )
     .with_jose_proofs(true);
-    // An attacker's key, presented under the trusted key's algorithm and `kid`.
-    let attacker = &signers()[2];
-    let body = grant_body(attacker.as_ref(), &json!("jwsd"));
-    for signer in [attacker.as_ref() as &dyn JwkSigner, trusted()] {
-        let response = server.handle(&grant_call(&body).signed(JwsMethod::Jwsd, signer), NOW);
-        assert_eq!(
-            error_code(&response),
-            "invalid_client",
-            "{}",
-            signer.thumbprint()
-        );
-    }
-    // The trusted key, presented and signing, is accepted.
-    let body = grant_body(trusted(), &json!("jwsd"));
-    granted(&server.handle(&grant_call(&body).signed(JwsMethod::Jwsd, trusted()), NOW));
-
-    // The trusted key under another `kid` is refused: the resolver's key names
-    // the `kid` the proof has to carry, as it does for `httpsig`.
+    let other = &signers()[2];
+    assert_eq!(other.algorithm(), trusted().verifier().algorithm());
+    assert_eq!(
+        other.key_id(),
+        trusted().verifier().expected_key_id().unwrap()
+    );
+    assert_ne!(other.thumbprint(), trusted().thumbprint());
     let alias = Alias(trusted());
     for method in [JwsMethod::Jws, JwsMethod::Jwsd] {
+        let body = grant_body(other.as_ref(), &method_name(method));
+        for signer in [other.as_ref() as &dyn JwkSigner, trusted()] {
+            let response = server.handle(&grant_call(&body).signed(method, signer), NOW);
+            assert_eq!(
+                error_code(&response),
+                "invalid_client",
+                "{}",
+                signer.thumbprint()
+            );
+            assert!(String::from_utf8_lossy(&response.body).contains("JWS signature"));
+        }
+        let body = grant_body(trusted(), &method_name(method));
+        let original = grant_call(&body).signed(method, trusted());
+        if method == JwsMethod::Jws {
+            let mut changed: Value = serde_json::from_slice(&body).unwrap();
+            changed["access_token"]["access"] = json!(["write"]);
+            let altered = replace_payload(&original, &serde_json::to_vec(&changed).unwrap());
+            let response = server.handle(&altered, NOW);
+            assert_eq!(error_code(&response), "invalid_client");
+            assert!(String::from_utf8_lossy(&response.body).contains("JWS signature"));
+        }
+        let accepted = granted(&server.handle(&original, NOW));
+        let issued = accepted.access_token.unwrap();
+        assert_eq!(
+            serde_json::to_value(&issued.tokens[0].access).unwrap(),
+            json!(["read"])
+        );
+
+        // The resolver names the original kid even when both the JWK and
+        // its valid signature name an alias of the same key.
         let body = grant_body(&alias, &method_name(method));
         let response = server.handle(&grant_call(&body).signed(method, &alias), NOW + 1);
         assert_eq!(error_code(&response), "invalid_client", "{}", method.name());
         assert!(String::from_utf8_lossy(&response.body).contains("kid"));
+        assert!(String::from_utf8_lossy(&response.body).contains("kid must be ed25519-key"));
     }
+}
+
+fn replace_payload(original: &HttpRequest, content: &[u8]) -> HttpRequest {
+    let mut request = original.clone();
+    let compact = std::str::from_utf8(request.body.as_deref().unwrap()).unwrap();
+    let (protected, rest) = compact.split_once('.').unwrap();
+    let (before, signature) = rest.split_once('.').unwrap();
+    let after = URL_SAFE_NO_PAD.encode(content);
+    assert_ne!(before, after);
+    request.body = Some(format!("{protected}.{after}.{signature}").into_bytes());
+    request
 }
 
 /// A key presented under a `kid` of its own.
@@ -763,6 +796,16 @@ fn the_derivation_handler_serves_an_ordinary_attached_jws() {
     assert_eq!(error_code(&response), "invalid_request");
 }
 
+fn attached_header(request: &HttpRequest) -> Value {
+    assert_eq!(
+        request.header_value("content-type"),
+        Some("application/jose")
+    );
+    let compact = std::str::from_utf8(request.body.as_deref().unwrap()).unwrap();
+    let (protected, _) = compact.split_once('.').unwrap();
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(protected).unwrap()).unwrap()
+}
+
 /// A continuation reads the authenticated content: a modification sent as an
 /// attached JWS, or with a detached one, changes the request it signs.
 #[test]
@@ -771,8 +814,8 @@ fn a_modification_carries_its_authenticated_content() {
         let signer = &signers()[1];
         let server = server(true);
         let body = grant_body(signer.as_ref(), &method_name(method));
-        let response =
-            granted(&server.handle(&grant_call(&body).signed(method, signer.as_ref()), NOW));
+        let initial = grant_call(&body).signed(method, signer.as_ref());
+        let response = granted(&server.handle(&initial, NOW));
         let continuation = response.r#continue.unwrap();
         let modify = Call {
             method: "PATCH",
@@ -781,7 +824,20 @@ fn a_modification_carries_its_authenticated_content() {
             token: Some(continuation.access_token.value.as_str()),
             created: NOW + 5,
         };
-        let response = granted(&server.handle(&modify.signed(method, signer.as_ref()), NOW + 5));
+        let patch = modify.signed(method, signer.as_ref());
+        if method == JwsMethod::Jws {
+            assert!(initial.header_value("authorization").is_none());
+            assert!(attached_header(&initial).get("ath").is_none());
+            let protected = attached_header(&patch);
+            assert_eq!(patch.method, "PATCH");
+            assert_eq!(protected["htm"], patch.method);
+            let field = patch.header_value("authorization").unwrap();
+            let token = field.strip_prefix("GNAP ").unwrap();
+            assert_eq!(token, continuation.access_token.value.as_str());
+            let expected = URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()));
+            assert_eq!(protected["ath"], expected);
+        }
+        let response = granted(&server.handle(&patch, NOW + 5));
         let token = &response
             .access_token
             .expect("the modified request is approved")
