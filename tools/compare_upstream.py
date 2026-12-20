@@ -148,6 +148,12 @@ def check_frame(raw, data):
             "unexpected Rust control")
 
 
+def decisions(raw, cases, label):
+    result = independent.decode(raw, label)
+    require(isinstance(result, dict) and result.keys() <= cases.keys(), f"unexpected fields in {label}")
+    return result
+
+
 def grant(data, env, root, python, work):
     manifest = checked_source(root)
     wheels = dict(line.split()[0].split("==") for line in manifest.splitlines())
@@ -157,10 +163,13 @@ def grant(data, env, root, python, work):
     # Give the adapter a clean environment with no service settings.
     output = child(command, {}, work, json.dumps(wheels).encode() + b"\n" + raw)
     checked_source(root)
-    actual = independent.decode(output, "SUNET decisions")
-    independent.fields(actual, GRANT_CASES, "SUNET decisions")
+    actual = decisions(output, GRANT_CASES, "SUNET decisions")
+    skipped = actual.get("grant") == "refused"
+    if "grant" not in actual:
+        # Proofs are either both evaluated or both skipped, even in a partial report.
+        skipped = "not evaluated" in (actual.get("httpsig"), actual.get("unsigned"))
     for case, decision in actual.items():
-        if case in ("httpsig", "unsigned") and actual["grant"] == "refused":
+        if case in ("httpsig", "unsigned") and skipped:
             valid = ("not evaluated",)
         elif case == "httpsig":
             valid = ("verified", "refused")
@@ -173,12 +182,11 @@ def grant(data, env, root, python, work):
 
 
 def policy_decisions(raw):
-    result = independent.decode(raw, "Go policy decisions")
-    independent.fields(result, FILES, "Go policy decisions")
+    result = decisions(raw, FILES, "Go policy decisions")
     actual = {}
-    for case, (label, instant) in FILES.items():
-        verdict = result[case]
-        require(verdict in {"allow", "resource", "time", "before-issue", "expired", "denied", "no-match"},
+    for case, verdict in result.items():
+        label, instant = FILES[case]
+        require(verdict in ("allow", "resource", "time", "before-issue", "expired", "denied", "no-match"),
                 "unknown Go decision")
         value = "allow" if verdict == "allow" else "deny"
         if verdict != "allow" and (case, verdict) not in {("restricted-photo", "resource"), ("at-cutoff", "time")}:
@@ -215,7 +223,8 @@ def response(plan, pin, actual, failure=None):
         elif value is None:
             status, reason = "missing", "no result"
         elif value == "not evaluated":
-            status, value, reason = "unsupported", None, "receiver declined the grant model"
+            status, value = "unsupported", None
+            reason = "receiver declined the grant model" if "grant" in actual else "receiver skipped proof checks"
         elif expected == value:
             status, reason = "observed", None
         else:

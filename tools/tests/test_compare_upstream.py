@@ -110,6 +110,44 @@ class Plans(unittest.TestCase):
                          (True, {"missing": 1, "unsupported": 2, "mismatched": 1, "observed": 1}))
         with self.assertRaisesRegex(peers.EvidenceError, "unexpected comparison case"):
             driver.response(plan, pin, {**actual, "swapped": "refused"})
+        del actual["grant"]
+        report = driver.response(plan, pin, actual)
+        self.assertEqual(report["outcomes"]["httpsig"]["difference"], "receiver skipped proof checks")
+        self.assertEqual(report["outcomes"]["grant"]["status"], "missing")
+
+    def test_driver_preserves_disagreements_beside_missing_results(self):
+        grant = {**driver.GRANT_CASES, "httpsig": "refused"}
+        del grant["missing-client"]
+        policy = {key: "allow" for key in driver.FILES if key != "at-cutoff"}
+        policy.update({"restricted-photo": "resource", "original-notes": "no-match"})
+        module = {"Version": driver.GO_VERSION, "Path": driver.GO_MODULE, "Sum": driver.GO_SUM}
+        for profile, decisions, changed, absent, observed in (
+                (driver.GRANT, grant, "httpsig", "missing-client", 3),
+                (driver.BISCUIT, policy, "original-notes", "at-cutoff", 5)):
+            fixture, raw, _, pin = prepared(profile)
+            with self.subTest(profile), tempfile.TemporaryDirectory() as work:
+                folder = Path(work)
+                (folder / "plan.json").write_bytes(raw)
+                (folder / "fixture.json").write_bytes(fixture)
+                command = ["compare", "run", profile, work, "--sha256", pin]
+                if profile == driver.GRANT:
+                    command.extend(["--python", sys.executable, "--sunet", work])
+                    steps = [json.dumps(fixtures()).encode()]
+                else:
+                    transcript = "".join(f"PASS {case}\n" for case in driver.controls.EXPECTED["biscuit"]).encode()
+                    steps = [fixture + transcript, json.dumps(module), b"all modules verified"]
+                output = io.StringIO()
+                with patch.object(sys, "argv", command), redirect_stdout(output), \
+                        patch.object(peers, "checkout", return_value=REVISION), \
+                        patch.object(driver, "runtime", return_value=TOOLS), \
+                        patch.object(driver, "checked_source", return_value="\n".join(WHEELS.values())), \
+                        patch.object(driver, "child", side_effect=[*steps, json.dumps(decisions)]):
+                    self.assertEqual(driver.main(), 1)
+                report = json.loads(output.getvalue())
+                self.assertEqual(independent.verify(raw, pin, fixture, report, self.matrix, REVISION, TOOLS),
+                                 (True, {"observed": observed, "missing": 1, "mismatched": 1}))
+                self.assertEqual(report["outcomes"][absent]["status"], "missing")
+                self.assertIn(decisions[changed], report["outcomes"][changed]["actual"])
 
     def test_plan_and_fixture_are_checked_before_execution(self):
         fixture, raw, plan, pin = prepared(driver.BISCUIT)
@@ -159,6 +197,28 @@ class Plans(unittest.TestCase):
 
 
 class Receivers(unittest.TestCase):
+    def test_partial_decisions_still_require_known_cases_and_consistent_proof_checks(self):
+        def grant(actual):
+            with patch.object(driver, "checked_source", return_value="\n".join(WHEELS.values())), \
+                    patch.object(driver, "child", side_effect=[json.dumps(fixtures()).encode(), json.dumps(actual)]):
+                return driver.grant(driver.fixture(driver.GRANT), {}, Path.cwd(), sys.executable, Path.cwd())
+
+        for actual in ({}, {"httpsig": "refused"}, {"grant": "changed", "unsigned": "accepted"},
+                       {"grant": "refused", "unsigned": "not evaluated"}, {"httpsig": "not evaluated"}):
+            self.assertEqual(grant(actual), actual)
+        for actual in ({"grant": "refused", "httpsig": "verified"}, {"grant": "changed", "unsigned": "not evaluated"},
+                       {"httpsig": "not evaluated", "unsigned": "refused"}, {"httpsig": None}):
+            with self.subTest(actual), self.assertRaisesRegex(peers.EvidenceError, "unknown SUNET decision"):
+                grant(actual)
+        for invalid in ([], {"other": "refused"}):
+            with self.assertRaisesRegex(peers.EvidenceError, "unexpected fields in SUNET decisions"):
+                grant(invalid)
+            with self.assertRaisesRegex(peers.EvidenceError, "unexpected fields in Go policy decisions"):
+                driver.policy_decisions(json.dumps(invalid))
+        with self.assertRaisesRegex(peers.EvidenceError, "unknown Go decision"):
+            driver.policy_decisions('{"original-notes":[]}')
+        self.assertEqual(driver.policy_decisions("{}"), {})
+
     def test_runtime_probes_only_the_tools_used_by_the_comparison(self):
         with patch.object(peers, "environment", return_value=TOOLS), \
                 patch.object(driver, "child", return_value=b"version\n") as child:
