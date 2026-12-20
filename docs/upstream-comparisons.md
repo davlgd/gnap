@@ -45,7 +45,9 @@ The [Go tests](../tools/interop/upstream/biscuit/main_test.go) check the parent 
 
 ## Review both plans
 
-The driver uses private pipes for the comparisons. It disables online Cargo resolution and the Go module proxy. The commands below print one SHA-256 per plan.
+The driver uses private pipes for the comparisons. It disables online Cargo resolution and the Go module proxy. It checks the local Go compiler in the adapter directory with the same toolchain settings as the comparison. Each version check has a 30-second limit.
+
+The commands below print one SHA-256 per plan.
 
 ```bash
 python3 -B tools/compare_upstream.py plan gnap-grant-model/1 "$work/grant" \
@@ -91,6 +93,8 @@ python3 -B tools/independent_peers.py --matrix "$work/local.json" \
   --fixture "$work/files/fixture.json" --require-profile gnap-biscuit-policy/1 < "$work/files.json"
 ```
 
-A complete comparison reports `observed=5` for the grant and `observed=7` for the policy. Inspect each case on disagreement. A missing executable or timeout makes the comparison unavailable. A missing case, unsupported feature, mismatched decision or invalid record also prevents success. Preserve failed attempts separately from later runs.
+A complete comparison reports `observed=5` for the grant and `observed=7` for the policy. Inspect each case on disagreement. If the receiver omits a case, the report marks it as missing and keeps the other decisions. Unknown cases and contradictory decisions invalidate the record.
+
+A missing executable or timeout makes the comparison unavailable. A missing case, unsupported feature, mismatched decision or invalid record also prevents success. Preserve failed attempts separately from later runs.
 
 The [five project controls and six recipes](peer-controls.md) keep their own inventory. The five open entries in the local matrix describe its limits. A separate report covers only the direction, versions and inputs it names. Check the source ownership and execution record independently.
