@@ -180,6 +180,7 @@ fn both() -> Vec<TokenApproval> {
 struct Recording {
     server: Server,
     calls: RefCell<Vec<HttpRequest>>,
+    replies: RefCell<Vec<HttpResponse>>,
     omit_manage: bool,
 }
 
@@ -188,6 +189,7 @@ impl Recording {
         Self {
             server: fixture(both(), &[], vec![]).0,
             calls: RefCell::default(),
+            replies: RefCell::default(),
             omit_manage,
         }
     }
@@ -211,6 +213,7 @@ impl HttpTransport for Recording {
             response.body = serde_json::to_vec(&body).unwrap();
         }
         calls.push(request);
+        self.replies.borrow_mut().push(response.clone());
         Ok(response)
     }
 }
@@ -776,6 +779,23 @@ fn check_management_pairs(method: &str) {
             assert_eq!(rotated["label"], target["label"]);
             assert_eq!(rotated["access"], target["access"]);
             assert_eq!(lookup(rotated).unwrap().id, before.id);
+            assert_eq!(calls.get(), 3);
+            let committed = lookup(rotated).unwrap();
+            assert_ne!(committed.revision, before.revision);
+            assert!(lookup(target).is_none());
+            let old_handle = uri.rsplit('/').next().unwrap();
+            assert!(
+                server
+                    .storage()
+                    .lookup(GrantSelector::Management(old_handle))
+                    .unwrap()
+                    .is_none()
+            );
+            let stale = manage(credential, 1_003);
+            assert_eq!(stale.status, 400);
+            let refused: Value = serde_json::from_slice(&stale.body).unwrap();
+            assert_eq!(refused["error"]["code"], "invalid_client");
+            assert_eq!(lookup(rotated).unwrap().revision, committed.revision);
             assert_eq!(calls.get(), 3);
         } else {
             assert_eq!(accepted.status, 204);

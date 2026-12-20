@@ -334,6 +334,19 @@ fn the_client_follows_the_management_offer_of_the_selected_label() {
         }
         let replacement = client.rotate_token(Some("reports"), 1_001).unwrap();
         check_management(&transport.calls.borrow()[1], "POST", &reports);
+        {
+            let replies = transport.replies.borrow();
+            let rotated = &replies[1];
+            assert_eq!(rotated.status, 200);
+            let body: Value = serde_json::from_slice(&rotated.body).unwrap();
+            let entry = &body["access_token"];
+            assert!(entry.is_object());
+            let uri = entry["manage"]["uri"].as_str().unwrap();
+            assert_ne!(uri, "");
+            assert_eq!(uri, replacement.manage.as_ref().unwrap().uri);
+            assert_eq!(entry["value"], replacement.value.as_str());
+            assert_eq!(entry["access"], json!(["reports"]));
+        }
         assert_eq!(replacement.access, reports.access);
         assert_ne!(replacement.value, reports.value);
         assert_ne!(

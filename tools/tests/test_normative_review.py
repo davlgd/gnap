@@ -35,8 +35,8 @@ class ReviewIndex(unittest.TestCase):
         self.assertEqual(sum(r["historical_assessment"] == "Review" for r in rows.values()), 23)
         self.assertEqual(sum(len(r["roles"]) for r in rows.values()), 620)
         self.assertEqual(len(self.index["guidance"]), 7)
-        self.assertEqual(sum(map(len, review.targets(self.index).values())), 169)
-        self.assertEqual(len(self.index["cases"]), 188)
+        self.assertEqual(sum(map(len, review.targets(self.index).values())), 172)
+        self.assertEqual(len(self.index["cases"]), 191)
         self.assertEqual(sum(k.startswith("rfc9767:") for k in rows), 69)
         for key, row in rows.items():
             for role, record in row["roles"].items():
