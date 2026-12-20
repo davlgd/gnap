@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0
+
+The public SDK API is unchanged from 0.12.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.12.0 with one lockfile.
+
+When a policy supplies two different `sub` values for the same `iss`, the authorization server returns a fixed HTTP 500 diagnostic. It keeps the issuer and subject values out of the response. The [validation error](crates/gnap-types/src/user.rs) still gives the policy author the details.
+
+The [resource server example](docs/resource-server-sdk.md) checks the requests that Files and Metadata sign on each registration attempt. It also checks how Files handles a changed introspection endpoint.
+
+The [review by role](conformance/triage/README.md) now records both criteria for all 49 selected RFC 9767 decisions as full within their stated limits. The checks cover local clients, servers and policies. Operators still need to verify their own deployments.
+
 ## 0.12.0
 
 The public SDK API is unchanged from 0.11.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.11.0 with one lockfile.

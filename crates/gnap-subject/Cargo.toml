@@ -1,6 +1,6 @@
 [package]
 name = "gnap-subject"
-version = "0.12.0"
+version = "0.13.0"
 keywords = ["gnap","identity","jwt","authentication"]
 categories = ["authentication", "cryptography"]
 description = "Signed subject assertions for GNAP"
