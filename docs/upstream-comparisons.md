@@ -71,7 +71,7 @@ Compare the [seven decisions](peer-controls.md#biscuit-file-policy), including t
 
 ## Execute and verify
 
-Keep the same checkout and tool versions. Save each report and check each exit status before proceeding. No upstream service receives a request.
+Keep the same checkout and tool versions. Save both reports and check each exit code. Both receivers run locally.
 
 ```bash
 python3 -B tools/compare_upstream.py run gnap-grant-model/1 "$work/grant" \
@@ -93,7 +93,7 @@ python3 -B tools/independent_peers.py --matrix "$work/local.json" \
   --fixture "$work/files/fixture.json" --require-profile gnap-biscuit-policy/1 < "$work/files.json"
 ```
 
-A complete comparison reports `observed=5` for the grant and `observed=7` for the policy. Inspect each case on disagreement. If the receiver omits a case, the report marks it as missing and keeps the other decisions. Unknown cases and contradictory decisions invalidate the record.
+Expect `observed=5` for the grant and `observed=7` for the policy. Inspect any disagreement. The report marks omitted cases as missing and keeps the other decisions. Unknown cases or contradictory decisions invalidate the record.
 
 A missing executable or timeout makes the comparison unavailable. A missing case, unsupported feature, mismatched decision or invalid record also prevents success. Preserve failed attempts separately from later runs.
 
