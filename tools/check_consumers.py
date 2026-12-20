@@ -11,7 +11,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 CARGO = ["cargo", "+1.95.0"]
-PUBLISHED = ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0")
+PUBLISHED = ("0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0")
 
 SHARED = {"registry": "ErrorCode", "types": "GrantRequest",
           "crypto": "ProofError", "core": "State"}

@@ -24,7 +24,7 @@ Run `mise run lint:commits` while the release commit is ahead of `origin/main` a
 
 Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
-For 0.10 through 0.12, use the [proposed compatibility policy](compatibility.md). Record results on the [0.10 review](https://github.com/davlgd/gnap/issues/224), [0.11 review](https://github.com/davlgd/gnap/issues/236) or [0.12 review](https://github.com/davlgd/gnap/issues/263). Repeat these checks on each integrated revision and report any change in scope. Results apply only to the revision tested.
+For 0.10 through 0.18, use the [proposed compatibility policy](compatibility.md). Repeat the checks on each integrated revision and report any change in scope. Record the results and exact commit on the release review issue in the corresponding [milestone](https://github.com/davlgd/gnap/milestones).
 
 ### Evidence for the 0.9.0 decision
 
@@ -76,7 +76,7 @@ The [contract runner](../tools/check_contracts.py) builds [external calls](../co
 | 0.3.0 | Baseline of 2,004 distinct records across twelve crates. |
 | 0.4.0 to 0.6.0 | 2,005 records. The additional `gnap_conformance::cli::c2` also appears under `gnap::conformance`. Both Appendix C checks inspect issued tokens. |
 | 0.7.0 to 0.9.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
-| 0.10.0, 0.11.0 and workspace | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
+| 0.10.0 through 0.12.0 and workspace | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
@@ -213,12 +213,12 @@ Once all twelve crates are published, verify their versions, package contents an
 
 After publication and tagging, add the release to `PUBLISHED` in version order in the [consumer runner](../tools/check_consumers.py). Keep earlier patch versions in the list. For a new patch, keep the same minor version in both installation examples and pass the full patch version and commit to the publication check. Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
 
-Run these checks with the published version and its full release commit. For example, to check 0.11.0 from the checkout that lists it last:
+Run these checks with the published version and its full release commit. For example, to check 0.12.0 from the checkout that lists it last:
 
 ```bash
-python3 -B tools/check_published.py 0.11.0 5f395693d1d7677179e6225d1e51c1b61fa11a72
-python3 -B tools/check_consumers.py --published 0.11.0
-python3 -B tools/check_contracts.py --published 0.11.0
+python3 -B tools/check_published.py 0.12.0 f4c73943fa2b6955609106bdc0cf3f5d708fb288
+python3 -B tools/check_consumers.py --published 0.12.0
+python3 -B tools/check_contracts.py --published 0.12.0
 python3 -B tools/check_upgrade.py
 ```
 
