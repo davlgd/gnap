@@ -60,7 +60,9 @@ On approval, record `approved`, then both `opaque` and `id_token_verified` in ei
 
 ### Observe missing and altered callbacks
 
-Hold the callback at your test sender. After display, mark `approval_confirmed` or `denial_confirmed` on the client clock when you confirm the committed decision with the sender. For `withheld`, keep the callback there. For `altered`, send the test callback with an incorrect hash. Record `push`, then `hash_rejected`. Confirm that the client parsed the JSON and refused the callback because the hash did not match.
+Hold the callback at your test sender. After the client displays the code, confirm the committed decision with the sender. Mark that instant on the client clock as `approval_confirmed` or `denial_confirmed`.
+
+For `withheld`, keep the callback at the sender. For `altered`, send the test callback with an incorrect hash. Record `push`, then `hash_rejected`. Confirm that the client parsed the JSON and refused the callback because the hash did not match.
 
 Watch the receiver and outbound requests past the wait and past the last control event. Record `no_receipt_post_or_identity` at the end only if all three stayed absent throughout. Include signed and unsigned requests in this check. Retain the observation interval. It bounds what you can establish about absence.
 
