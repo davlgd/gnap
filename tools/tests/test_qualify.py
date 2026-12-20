@@ -96,10 +96,16 @@ class Qualifications(unittest.TestCase):
         self.assertEqual(evidence["extent"], "partial")
         self.assertEqual(batch[FORMATS, "AS"]["control"]["extent"], "missing")
 
-    def test_named_test_only(self):
-        other = "let first = success(api.handle(&first_request, 1000));"
+    def sibling_registration_excerpt(self):
         case = self.index["cases"]["rs-publish"]
-        self.assertIn(other, (idx.ROOT / case["path"]).read_text())
+        sibling = self.index["cases"]["rs-owner"]
+        self.assertEqual(sibling["path"], case["path"])
+        self.assertNotEqual(sibling["test"], case["test"])
+        self.assertEqual((idx.ROOT / case["path"]).read_text().count(sibling["literal"]), 1)
+        return sibling["literal"]
+
+    def test_named_test_only(self):
+        other = self.sibling_registration_excerpt()
         with self.assertRaisesRegex(Error, "Stale assertion for rs-publish"):
             q.read_slice(idx.ROOT, self.index, 148, [accepted(excerpt=other), missing()])
 
@@ -176,7 +182,7 @@ class Qualifications(unittest.TestCase):
         # A unique match just beyond the function must fail even without a line pin.
         sibling = dict(row, reproduce=command + "--exact " + name,
                        reference=row["reference"].split("#")[0],
-                       excerpt="let first = success(api.handle(&first_request, 1000));")
+                       excerpt=self.sibling_registration_excerpt())
         with self.assertRaisesRegex(Error, "outside exact Rust test"):
             q.file_source(idx.ROOT, sibling)
 
