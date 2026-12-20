@@ -142,6 +142,8 @@ The [registry rehearsal](support-matrix.md#upgrade-a-registry-enum) checks how a
 
 The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk), [external adapter tests](architecture.md#external-adapters), [store recovery tests](architecture.md#store-recovery) and [SQLite restart test](architecture.md#reopen-a-sqlite-store) resolve third-party dependencies afresh. Each consumer uses its own lockfile with the local SDK or the exact published SDK versions under test. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
 
+Run the [three SQLite tests](durable-consumers.md) against the SDK in your checkout. Compare the four continuation traces and check the results for competing decisions, grant recovery and nonce retention.
+
 ## Claims about the RFCs
 
 ```bash
@@ -175,6 +177,8 @@ Run `python3 -B tools/triage.py check` on committed sources to follow the [incom
 Run `python3 -B tools/integration_review.py check` to reconcile the 76 [integration procedures](../conformance/integration/README.md). Run `python3 -B tools/scope_review.py check` to review the [profile choices](../conformance/integration/scope.md) for all 620 assignments and seven guidance entries. Both commands work offline. Collect deployment evidence separately.
 
 Compare the [report](../conformance/qualification/README.md) with a fresh SDK replay. Run direct SDK, browser and process checks separately.
+
+Use the [device review](device-review.md) for push delivery on a physical client. Keep the deployed revision and configuration with the private observations.
 
 ## Operational checks
 
