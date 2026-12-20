@@ -226,30 +226,41 @@ fn response_loss_fresh_proof_and_owner_aliases_reuse_the_immutable_set() {
     let fixture = Fixture::new();
     let api = fixture.api();
     assert_eq!(fixture.store.lookup("rsr_reference1").unwrap(), None);
+    let register = |request: &HttpRequest| {
+        let response = success(api.handle(request, 1000));
+        let record = fixture
+            .store
+            .lookup(&response.resource_reference)
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.reference, response.resource_reference);
+        assert_eq!(record.owner, RsId("canonical-a".into()));
+        // This profile treats only the outer order and repetition as immaterial.
+        let posted: Value = serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+        let mut names: Vec<String> = serde_json::from_value(posted["access"].clone()).unwrap();
+        names.sort();
+        names.dedup();
+        let expected: Vec<_> = names.into_iter().map(AccessItem::Reference).collect();
+        assert_eq!(record.access, expected);
+        response
+    };
     let first_request = request(
         &json!({"resource_server":"a","access":["archive","folder"]}),
         rs_a(),
     );
-    let first = success(api.handle(&first_request, 1000));
+    let first = register(&first_request);
     assert_eq!(first.introspection_endpoint.as_deref(), Some(INTROSPECT));
     assert!(first.instance_id.is_none());
     let retry = request(
         &json!({"resource_server":"alias-a","access":["folder","archive","folder"],"token_introspection_required":true}),
         rs_a(),
     );
-    assert_eq!(success(api.handle(&retry, 1000)), first);
+    assert_eq!(register(&retry), first);
     let by_value = request(
         &json!({"resource_server":{"key":public(rs_a())},"access":["archive","folder"],"token_introspection_required":false}),
         rs_a(),
     );
-    assert_eq!(success(api.handle(&by_value, 1000)), first);
-    let record = fixture
-        .store
-        .lookup(&first.resource_reference)
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.owner, RsId("canonical-a".into()));
-    assert_eq!(record.access.len(), 2);
+    assert_eq!(register(&by_value), first);
     error(api.handle(&first_request, 1000), "invalid_resource_server");
     assert_eq!(fixture.policy.calls.get(), 3);
 }
@@ -281,13 +292,18 @@ fn client_key_same_kid_wrong_owner_and_forged_body_never_register() {
     error(api.handle(&forged, 1000), "invalid_resource_server");
     assert_eq!(fixture.policy.calls.get(), 0);
     assert_eq!(fixture.references.0.get(), 0);
-    error(
-        api.handle(
-            &request(&json!({"resource_server":"a","access":["other"]}), rs_a()),
-            1000,
-        ),
-        "invalid_access",
-    );
+    // Enumerate this fixture's candidates, counting only references that resolve.
+    let published = || {
+        (1..=fixture.references.0.get())
+            .filter(|n| {
+                fixture
+                    .store
+                    .lookup(&format!("rsr_reference{n}"))
+                    .unwrap()
+                    .is_some()
+            })
+            .count()
+    };
     let other = success(api.handle(
         &request(&json!({"resource_server":"b","access":["other"]}), rs_b()),
         1000,
@@ -301,6 +317,18 @@ fn client_key_same_kid_wrong_owner_and_forged_body_never_register() {
             .owner,
         RsId("canonical-b".into())
     );
+    let before = published();
+    assert_eq!(before, 1);
+    error(
+        api.handle(
+            &request(&json!({"resource_server":"a","access":["other"]}), rs_a()),
+            1000,
+        ),
+        "invalid_access",
+    );
+    assert_eq!(fixture.policy.calls.get(), 2);
+    assert_eq!(published(), before);
+    assert_eq!(fixture.references.0.get(), 1);
 }
 
 #[test]

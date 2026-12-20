@@ -7,7 +7,11 @@ use gnap_as::{
     RsId, StoreError, TokenRecord,
 };
 use gnap_client::sign_request;
-use gnap_crypto::{proof::Verifier, ps256::Ps256Signer};
+use gnap_crypto::{
+    proof::Verifier,
+    ps256::Ps256Signer,
+    verify::{Expectations, SignedRequest, verify_request},
+};
 use gnap_types::{
     access::AccessItem,
     client::Client,
@@ -19,7 +23,8 @@ use gnap_types::{
 };
 use serde_json::{Value, json};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    collections::HashSet,
     num::NonZeroU64,
     sync::{Arc, OnceLock},
 };
@@ -248,7 +253,33 @@ fn manage(
 fn distinct_child_is_bound_to_rs_and_does_not_store_parent_secret() {
     let server = server();
     let parent = issue(&server).access_token.unwrap().tokens.remove(0);
-    let response = derive(&server, &MemoryStorage::new(), &parent, 1000);
+    let request = signed(&body(&parent), rs1(), 1000);
+    let posted: Value = serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+    assert_eq!(posted["client"], "rs1");
+    let presented = TokenValue::new(posted["existing_access_token"].as_str().unwrap()).unwrap();
+    assert_eq!(presented, parent.value);
+    assert_eq!(posted["access_token"]["access"], json!(["metadata"]));
+    let proof = SignedRequest {
+        method: &request.method,
+        target_uri: &request.url,
+        headers: &request.headers,
+        body: request.body.as_deref(),
+    };
+    let expected = Expectations {
+        now: 1000,
+        max_clock_skew: 0,
+        key_id: Some("same-kid"),
+    };
+    let observed = RefCell::new(HashSet::new());
+    let remember = |nonce: &str, _: u64| observed.borrow_mut().insert(nonce.to_owned());
+    verify_request(&proof, &rs1().verifier(), &expected, &remember).unwrap();
+    let response = server.handle_grant_with_derivation(
+        &request,
+        &RsKeys,
+        &Mapping,
+        &MemoryStorage::new(),
+        &|| 1000,
+    );
     let grant = decoded(&response);
     assert!(grant.r#continue.is_none() && grant.interact.is_none() && grant.subject.is_none());
     let child = token(&response);

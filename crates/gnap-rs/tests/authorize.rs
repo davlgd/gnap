@@ -242,8 +242,24 @@ fn endpoint_userinfo_is_refused_without_confusing_at_in_path_or_query() {
 
 #[test]
 fn discovery_cannot_replace_configured_issuer_destination_or_proof() {
+    let signed = request();
+    assert_eq!(
+        authorize(
+            &Scripted::new(),
+            &Replay::default(),
+            &signed,
+            &AudiencePolicy::IntrospectionContext,
+            &permit,
+            || 1000
+        ),
+        Ok(())
+    );
     for (field, value) in [
         ("grant_request_endpoint", json!("https://evil.example/gnap")),
+        (
+            "grant_request_endpoint",
+            json!("https://as.example/other?tenant=one"),
+        ),
         (
             "grant_request_endpoint",
             json!("https://as.example/gnap?tenant=two"),
@@ -264,15 +280,22 @@ fn discovery_cannot_replace_configured_issuer_destination_or_proof() {
             authorize(
                 &transport,
                 &Replay::default(),
-                &request(),
+                &signed,
                 &AudiencePolicy::IntrospectionContext,
                 &permit,
                 || 1000
             ),
             Err(AuthorizationError::Unavailable),
-            "{field}"
+            "{field} = {}",
+            metadata[field]
         );
-        assert_eq!(transport.calls.borrow().len(), 1);
+        assert_eq!(
+            &*transport.calls.borrow(),
+            &[HttpRequest::new(
+                "GET",
+                "https://as.example/.well-known/gnap-as-rs"
+            )]
+        );
     }
     let mut transport = Scripted::new();
     let mut metadata = discovery();
@@ -285,7 +308,7 @@ fn discovery_cannot_replace_configured_issuer_destination_or_proof() {
         authorize(
             &transport,
             &Replay::default(),
-            &request(),
+            &signed,
             &AudiencePolicy::IntrospectionContext,
             &permit,
             || 1000
@@ -432,44 +455,93 @@ fn policy_refusal_preserves_the_nonce_and_a_later_replay_is_refused() {
 
 #[test]
 fn required_rights_are_nonempty_exact_and_not_overridden_by_policy() {
-    let transport = Scripted::new();
+    let mut claims = active();
+    claims["aud"] = json!("files");
+    let transport = Scripted {
+        introspection: response(&claims),
+        ..Scripted::new()
+    };
     let trusted = TrustedAs::new(GRANT, INTROSPECT).unwrap();
     let identity = ResourceServer::ByReference("rs".into());
     let nonces = Replay::default();
-    let authorizer = Authorizer::new(
-        &trusted,
-        &identity,
-        &transport,
-        rs(),
-        &nonces,
-        &AudiencePolicy::IntrospectionContext,
-    );
+    let audience = AudiencePolicy::Exact("files".into());
+    let authorizer = Authorizer::new(&trusted, &identity, &transport, rs(), &nonces, &audience);
+    let read = [right()];
+    let write = [AccessItem::Reference("files:write".into())];
+    let content = br#"{"page":1}"#;
+    let signed = |key: &Ps256Signer| {
+        sign_request(
+            HttpRequest::new("POST", RESOURCE).json_body(content.to_vec()),
+            key,
+            Some(&TokenValue::new(VALUE).unwrap()),
+            1000,
+        )
+        .unwrap()
+    };
+    let request = signed(client());
     assert_eq!(
-        authorizer.authorize(&request(), &[], &permit, || 1000),
+        authorizer.authorize(&request, &[], &permit, || 1000),
         Err(AuthorizationError::Denied)
     );
     assert!(transport.calls.borrow().is_empty());
     assert_eq!(
-        authorizer.authorize(
-            &request(),
-            &[AccessItem::Reference("files:write".into())],
+        authorizer.authorize(&request, &write, &permit, || 1000),
+        Err(AuthorizationError::Denied)
+    );
+    // Keep the write and permissive policy, but remove a required claim.
+    claims.as_object_mut().unwrap().remove("iat");
+    let unusable = Scripted {
+        introspection: response(&claims),
+        ..Scripted::new()
+    };
+    assert_eq!(
+        Authorizer::new(&trusted, &identity, &unusable, rs(), &nonces, &audience).authorize(
+            &request,
+            &write,
+            &permit,
+            || 1000
+        ),
+        Err(AuthorizationError::Unavailable)
+    );
+    // Profile rejection must keep its classification even when rights are absent.
+    let unavailable = |_: &TokenInfo<'_>| Err(AuthorizationError::Unavailable);
+    assert_eq!(
+        authorizer.authorize(&request, &write, &unavailable, || 1000),
+        Err(AuthorizationError::Unavailable)
+    );
+    // Vary one condition at a time against the same active read response.
+    let wrong = AudiencePolicy::Exact("archive".into());
+    assert_eq!(
+        Authorizer::new(&trusted, &identity, &transport, rs(), &nonces, &wrong).authorize(
+            &request,
+            &read,
             &permit,
             || 1000
         ),
         Err(AuthorizationError::Denied)
     );
-    assert!(nonces.0.borrow().is_empty());
-    // Profile rejection must keep its classification even when rights are absent.
-    let unavailable = |_: &TokenInfo<'_>| Err(AuthorizationError::Unavailable);
     assert_eq!(
-        authorizer.authorize(
-            &request(),
-            &[AccessItem::Reference("files:write".into())],
-            &unavailable,
-            || 1000
-        ),
-        Err(AuthorizationError::Unavailable)
+        authorizer.authorize(&signed(rs()), &read, &permit, || 1000),
+        Err(AuthorizationError::Denied)
     );
+    for now in [999, 1100] {
+        assert_eq!(
+            authorizer.authorize(&request, &read, &permit, || now),
+            Err(AuthorizationError::Denied),
+            "token time {now}"
+        );
+    }
+    let refuse = |_: &TokenInfo<'_>| Err(AuthorizationError::Denied);
+    assert_eq!(
+        authorizer.authorize(&request, &read, &refuse, || 1000),
+        Err(AuthorizationError::Denied)
+    );
+    assert!(nonces.0.borrow().is_empty());
+    let accepted = authorizer
+        .authorize(&request, &read, &permit, || 1000)
+        .unwrap();
+    assert_eq!(accepted.content(), content);
+    assert_eq!(nonces.0.borrow().len(), 1);
 }
 
 #[test]
@@ -699,6 +771,33 @@ fn three_clock_reads_enforce_expiration_monotonicity_and_not_before_without_skew
 
 #[test]
 fn network_status_mime_json_and_body_limits_are_redacted_unavailability() {
+    // A valid inactive body is a decision only when the AS returns success.
+    let mut inactive = Scripted {
+        introspection: response(&json!({"active":false})),
+        ..Scripted::new()
+    };
+    let nonces = Replay::default();
+    let signed = request();
+    for (status, expected) in [
+        (200, AuthorizationError::Denied),
+        (503, AuthorizationError::Unavailable),
+    ] {
+        inactive.introspection.status = status;
+        assert_eq!(
+            authorize(
+                &inactive,
+                &nonces,
+                &signed,
+                &AudiencePolicy::IntrospectionContext,
+                &permit,
+                || 1000,
+            ),
+            Err(expected),
+            "inactive response with status {status}"
+        );
+    }
+    assert_eq!(inactive.calls.borrow().len(), 4);
+    assert!(nonces.0.borrow().is_empty());
     for stage in 0..2 {
         for mode in 0..7 {
             let mut transport = Scripted::new();
