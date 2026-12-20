@@ -1,19 +1,19 @@
 key	strength	criterion	baseline	current	owner	disposition	observation
 rfc9635:section-2.1-1:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-2.1.1-2.4.1:bcp14-2@client	obligation	acceptance	partial	partial	sdk	evidence	Serialize a one-item array and a longer array. Every item must carry a label.
+rfc9635:section-2.1.1-2.4.1:bcp14-2@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-2.1.1-4.2.1:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Read the resource after rotation. The RS must verify the proof from the current signer for that label.
 rfc9635:section-2.1.1-4.2.1:bcp14-1@client	obligation	control	partial	partial	sdk	evidence	Repeat that resource read with the same token and previous signer. The RS must refuse it.
 rfc9635:section-2.1.1-5:bcp14-2@AS	obligation	control	partial	full	-	closed	-
-rfc9635:section-2.1.2-1:bcp14-3@client	obligation	control	partial	partial	sdk	evidence	Construct two distinct rights with one label. Check that the client detects the label conflict before sending them.
+rfc9635:section-2.1.2-1:bcp14-3@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-2.3-1:bcp14-1@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-2.3-4.2.1:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-2.3-12:bcp14-1@client	obligation	acceptance	partial	partial	sdk	evidence	Prepare a grant with an inline symmetric key. Expect SymmetricByValue and zero outbound requests.
+rfc9635:section-2.3-12:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-2.3.1-3:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-3-2.4.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-3.6-3.2.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-8-5:bcp14-3@AS	obligation	acceptance	partial	partial	sdk	evidence	Submit type strings differing in case, spaces or composition. The AS must preserve the differences.
-rfc9635:section-8-5:bcp14-3@AS	obligation	control	partial	partial	sdk	evidence	Change only Unicode composition. The second spelling must not grant access to the first spelling’s rights.
-rfc9635:section-8.1-5:bcp14-1@client	option	acceptance	partial	partial	sdk	evidence	Send both forms through one client session. Match the reference and the structured right to the issued access.
+rfc9635:section-8-5:bcp14-3@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-8-5:bcp14-3@AS	obligation	control	partial	full	-	closed	-
+rfc9635:section-8.1-5:bcp14-1@client	option	acceptance	partial	full	-	closed	-
 rfc9635:section-2.5.2-2.4.1:bcp14-1@client	option	acceptance	missing	full	-	closed	-
 rfc9635:section-2.5.2-2.4.1:bcp14-6@AS	option	acceptance	partial	partial	application	evidence	Match the key and callback of a pending external client to one registration. Both must belong to that same entry.
 rfc9635:section-2.5.2-2.6.1:bcp14-2@client	obligation	control	partial	partial	sdk	evidence	Omit the nonce during decoding, then vary its content before sending. None of the invalid forms may reach the AS.
@@ -105,16 +105,16 @@ rfc9635:section-5.3-11:bcp14-1@AS	option	control	partial	partial	sdk	evidence	Pa
 rfc9635:section-5.3-11:bcp14-2@AS	option	control	partial	partial	sdk	evidence	Close the grant and try another change. The AS must reject the later modification.
 rfc9635:section-5.4-3:bcp14-1@AS	recommendation	acceptance	partial	partial	sdk	evidence	Require a 204 for deletion and refusal of both original tokens at the RS in the same journey.
 rfc9635:section-5.4-3:bcp14-2@AS	recommendation	control	partial	partial	sdk	evidence	Inspect two tokens issued together before revocation. Each must have management information.
-rfc9635:section-3.2-3:bcp14-1@AS	obligation	control	partial	partial	sdk	evidence	Request multiple tokens. Neither a pending offer nor a terminal user_denied response may issue any resource token.
-rfc9635:section-3.2.1-2.2.1:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Round-trip generated token values through the AS encoder and TokenValue. Punctuation and trailing padding must survive byte for byte.
-rfc9635:section-3.2.1-2.4.1:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Compare the requested labels with each response slot for one and many entries. Every spelling must match.
-rfc9635:section-3.2.1-2.4.1:bcp14-2@AS	option	acceptance	partial	partial	sdk	evidence	Inspect raw JSON after an unlabelled single request. Require omission of label and reject an explicit null.
-rfc9635:section-3.2.1-2.8.1:bcp14-3@AS	obligation	acceptance	partial	partial	sdk	evidence	Observe the prepared resource token before publication. Its access field must be a validated array.
+rfc9635:section-3.2-3:bcp14-1@AS	obligation	control	partial	full	-	closed	-
+rfc9635:section-3.2.1-2.2.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-3.2.1-2.4.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-3.2.1-2.4.1:bcp14-2@AS	option	acceptance	partial	full	-	closed	-
+rfc9635:section-3.2.1-2.8.1:bcp14-3@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-3.2.1-2.10.1:bcp14-3@AS	option	acceptance	partial	full	-	closed	-
 rfc9635:section-3.2.1-4.4.1:bcp14-3@AS	obligation	control	partial	partial	sdk	evidence	Compare a DELETE with invalid proof and a signed retry. Only the valid call may consume the management credential.
 rfc9635:section-3.2.1-4.4.1:bcp14-8@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-3.2.1-4.4.1:bcp14-8@client	obligation	control	partial	partial	sdk	evidence	Exchange the two live credentials in the session. Both operations must fail with the wrong credential.
-rfc9635:section-3.2.1-7:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Prepare an explicitly flagged token. Verify that every emitted name occurs once before publishing it.
+rfc9635:section-3.2.1-7:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.1-6:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Look up the old token and call the old management route after the same commit. Both must fail.
 rfc9635:section-6.1-7:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Compare the replacement token with the management credentials before and after the change. All three values must be distinct.
 rfc9635:section-6.1-7:bcp14-2@AS	obligation	acceptance	partial	partial	sdk	evidence	Inspect the POST response on the wire. Require status 200 and a rotated access_token containing manage.uri.

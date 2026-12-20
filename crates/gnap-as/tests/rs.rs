@@ -6,7 +6,7 @@ use gnap_as::{
     MemoryStorage, NonceStore, Nonces, Policy, ResolvedResourceServer, ResourceServerResolver,
     Revision, RsId, Storage, StoreError, TokenRecord,
 };
-use gnap_client::sign_request;
+use gnap_client::{HttpTransport, Session, sign_request};
 use gnap_crypto::{
     httpsig::{Component, Message, SignatureInput, Tag, sign},
     proof::{Signer, Verifier},
@@ -1065,6 +1065,26 @@ fn mixed_access() -> Value {
     }])
 }
 
+struct MixedGrant<'a> {
+    server: &'a Server,
+    exchange: Cell<Option<(Value, Value)>>,
+}
+
+impl HttpTransport for MixedGrant<'_> {
+    type Error = String;
+
+    fn send(&self, request: HttpRequest) -> Result<HttpResponse, String> {
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.url, GRANT);
+        let body = serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+        let response = self.server.handle(&request, 1_000);
+        assert_eq!(response.status, 200);
+        let grant = serde_json::from_slice(&response.body).unwrap();
+        assert!(self.exchange.replace(Some((body, grant))).is_none());
+        Ok(response)
+    }
+}
+
 struct MixedRights {
     reports: KeyObject,
     calls: Cell<usize>,
@@ -1114,8 +1134,32 @@ impl IntrospectionPolicy for MixedRights {
 #[test]
 fn mixed_rights_preserve_exact_types_and_references_and_reject_expansion() {
     let server = server();
-    let grant = issue_with_access(&server, &mixed_access());
+    let spellings = json!([
+        {"type":"Café-Files"}, {"type":"café-Files"}, {"type":" Café-Files"},
+        {"type":"Café-Files "}, {"type":"Cafe\u{301}-Files"}
+    ]);
+    let typed = issue_with_access(&server, &spellings);
+    assert_eq!(typed["access_token"]["access"], spellings);
+    let transport = MixedGrant {
+        server: &server,
+        exchange: Cell::new(None),
+    };
+    let mut session = Session::new(&transport, client(), GRANT);
+    let request = serde_json::from_value(json!({
+        "client":{"key":public(client())}, "access_token":{"access":mixed_access()}
+    }))
+    .unwrap();
+    session.start(&request, 1_000).unwrap();
+    let (posted, grant) = transport.exchange.take().unwrap();
+    assert_eq!(posted["access_token"]["access"], mixed_access());
     assert_eq!(grant["access_token"]["access"], mixed_access());
+    let held = session.usable_tokens(1_000).unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].value.as_str(), grant["access_token"]["value"]);
+    assert_eq!(
+        serde_json::to_value(&held[0].access).unwrap(),
+        mixed_access()
+    );
     let reports = gnap_crypto::Ed25519Signer::generate("reports").unwrap();
     let policy = MixedRights {
         reports: serde_json::from_value(json!({
@@ -1161,8 +1205,16 @@ fn mixed_rights_preserve_exact_types_and_references_and_reject_expansion() {
         let mut changed = mixed_access();
         *changed.pointer_mut(path).unwrap() = json!(replacement);
         assert_ne!(changed, mixed_access());
-        let proposed = serde_json::from_value(changed.clone()).unwrap();
+        let proposed: Vec<AccessItem> = serde_json::from_value(changed.clone()).unwrap();
         assert_eq!(serde_json::to_value(&proposed).unwrap(), changed);
+        let granted = held[0].access.as_ref().unwrap();
+        assert_eq!(
+            proposed
+                .iter()
+                .filter(|item| !granted.contains(item))
+                .count(),
+            1
+        );
         policy.disclosure.set(Some(proposed));
         inactive(inspect("files", resource_server(), &mixed_access()));
         // Also check the same change in an echoed request.

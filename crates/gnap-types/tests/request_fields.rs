@@ -82,6 +82,27 @@ fn token_requests_keep_their_own_rights_flags_and_labels() {
     let decoded: AccessTokenRequest = from_value(pair.clone()).unwrap();
     assert_eq!(decoded.tokens[0].label.as_deref(), Some("a"));
     assert_eq!(decoded.tokens[1].label.as_deref(), Some("b"));
+    for count in [1, 2] {
+        let mut array = decoded.clone();
+        array.tokens.truncate(count);
+        let encoded = to_value(&array).unwrap();
+        assert_eq!(
+            encoded.as_array().unwrap(),
+            &pair.as_array().unwrap()[..count]
+        );
+        for (index, item) in encoded.as_array().unwrap().iter().enumerate() {
+            assert_eq!(item["label"], ["a", "b"][index]);
+            let mut missing = array.clone();
+            missing.tokens[index].label = None;
+            let error = to_value(missing).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("access_token[{index}]: `label` is required")),
+                "{error}"
+            );
+        }
+    }
     assert_eq!(to_value(decoded).unwrap(), pair);
 }
 
