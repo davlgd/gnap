@@ -1,0 +1,9 @@
+PASS httpsig ed25519 grant request rotation revocation
+PASS httpsig ecdsa-p256-sha256 grant request rotation revocation
+PASS jws RS256 grant token omissions
+PASS jws ES256 grant token omissions
+PASS jws EdDSA grant token omissions
+PASS jwsd RS256 grant token omissions
+PASS jwsd ES256 grant token omissions
+PASS jwsd EdDSA grant token omissions
+PASS jws RSA PS256 refused

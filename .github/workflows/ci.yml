@@ -263,6 +263,13 @@ jobs:
           cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers
           cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers |
             python3 -B tools/check_resource_servers.py
+      - name: Compare signed requests and protected headers with the local Node reader
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          cargo run --quiet --locked --manifest-path apps/delegation-demo/Cargo.toml --example proof_compare |
+            diff -u tools/interop/proof-compare/expected.txt -
       - name: Exercise local controls for independent comparisons
         # Five Cargo and five Node runs at 570 seconds each, plus ten minutes for setup and cleanup.
         timeout-minutes: 105

@@ -121,7 +121,7 @@ rfc9635:section-6.1-7:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.1-8:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-6.1.1-3:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.1.1-3:bcp14-1@client	obligation	control	partial	full	-	closed	-
-rfc9635:section-6.1.1-4:bcp14-2@client	obligation	acceptance	partial	partial	reviewer	comparison	Calculate the proposed body digest independently. Match it to the digest covered by the previous signature.
+rfc9635:section-6.1.1-4:bcp14-2@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.1.1-4:bcp14-3@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.1.1-7:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-6.2-1:bcp14-1@AS	recommendation	control	partial	full	-	closed	-
@@ -148,12 +148,12 @@ rfc9635:section-7.3-12:bcp14-2@client	obligation	acceptance	partial	full	-	close
 rfc9635:section-7.3-12:bcp14-2@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3-14:bcp14-1@client	obligation	control	missing	full	-	closed	-
 rfc9635:section-7.3.1-3.2.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
-rfc9635:section-7.3.1-3.4.1:bcp14-1@signer	obligation	acceptance	partial	partial	reviewer	comparison	Read explicit declarations outside the signer. Each must select sha-256 even on a bodyless request.
+rfc9635:section-7.3.1-3.4.1:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.1-6:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.1-6:bcp14-2@signer	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.1-6:bcp14-2@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.1-8:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-7.3.1-11.2.1:bcp14-1@signer	obligation	acceptance	partial	partial	reviewer	comparison	Calculate SHA-256 separately over the submitted bytes. The high-level signer’s Content-Digest must match.
+rfc9635:section-7.3.1-11.2.1:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.1-14:bcp14-1@signer	option	control	partial	full	-	closed	-
 rfc9635:section-7.3.1-15:bcp14-3@signer	obligation	control	missing	full	-	closed	-
 rfc9635:section-7.3.1-15:bcp14-5@signer	recommendation	acceptance	partial	full	-	closed	-
@@ -167,14 +167,14 @@ rfc9635:section-7.3.3-5.8.1:bcp14-1@signer	obligation	control	partial	full	-	clo
 rfc9635:section-7.3.3-5.10.1:bcp14-2@signer	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.3-5.12.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.3-18:bcp14-1@verifier	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-7.3.3-18:bcp14-4@verifier	obligation	acceptance	partial	partial	reviewer	comparison	Inspect an initial detached grant outside the SDK. Match all five required fields and the applicable identifier and token hash.
-rfc9635:section-7.3.3-18:bcp14-4@verifier	obligation	control	partial	partial	reviewer	comparison	Check each required member against an intact detached grant. Missing conditional fields must fail when their conditions apply.
+rfc9635:section-7.3.3-18:bcp14-4@verifier	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.3-18:bcp14-4@verifier	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.3-18:bcp14-5@verifier	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.3-18:bcp14-6@verifier	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.4-5.2.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
-rfc9635:section-7.3.4-5.2.1:bcp14-2@signer	obligation	acceptance	partial	partial	reviewer	comparison	Inspect the initial attached grant independently. Its protected kid must agree with the JWK and resolver name.
-rfc9635:section-7.3.4-5.4.1:bcp14-1@signer	obligation	acceptance	partial	partial	reviewer	comparison	Import the initial attached grant’s public JWK independently. Key type, curve where applicable and JOSE algorithm must agree.
-rfc9635:section-7.3.4-5.4.1:bcp14-1@signer	obligation	control	partial	partial	reviewer	comparison	Compare an attached RSA grant against RS256 and PS256 declarations. Only RS256 belongs to this profile.
+rfc9635:section-7.3.4-5.2.1:bcp14-2@signer	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.4-5.4.1:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.4-5.4.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.4-5.4.1:bcp14-3@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.4-5.4.1:bcp14-4@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.4-5.6.1:bcp14-1@signer	obligation	control	partial	full	-	closed	-
@@ -188,8 +188,8 @@ rfc9635:section-7.3.4-8:bcp14-1@verifier	obligation	control	partial	full	-	close
 rfc9635:section-7.3.4-16:bcp14-1@verifier	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.4-16:bcp14-2@verifier	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.4-16:bcp14-2@verifier	obligation	control	partial	full	-	closed	-
-rfc9635:section-7.3.4-16:bcp14-3@verifier	obligation	acceptance	partial	partial	reviewer	comparison	Read the first segment of an attached grant independently. Match the five mandatory fields, kid for a JWK and ath for a token.
-rfc9635:section-7.3.4-16:bcp14-3@verifier	obligation	control	partial	partial	reviewer	comparison	Check complete attached proofs with and without tokens. Each required omission must fail only where that field applies.
+rfc9635:section-7.3.4-16:bcp14-3@verifier	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-7.3.4-16:bcp14-3@verifier	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.4-16:bcp14-4@verifier	obligation	control	partial	full	-	closed	-
 rfc9635:section-9-3.4.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-9.1-2:bcp14-2@RS	option	acceptance	partial	full	-	closed	-
