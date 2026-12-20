@@ -1,6 +1,6 @@
 [package]
 name = "gnap-client"
-version = "0.15.0"
+version = "0.16.0"
 description = "The GNAP client instance role (RFC 9635), over a pluggable HTTP transport"
 keywords = ["gnap", "rfc9635", "oauth", "authorization", "client"]
 categories = ["authentication", "web-programming::http-client"]

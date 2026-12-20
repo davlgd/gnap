@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.0
+
+The public SDK API is unchanged from 0.15.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.15.0 with one lockfile.
+
+The [rotation tests](crates/gnap-conformance/tests/rotation.rs) follow a key change through the next resource request. The [request tests](crates/gnap-as/tests/jose.rs) check how the authorization server handles attached and detached JOSE messages.
+
+A [local comparison](apps/delegation-demo/examples/proof_compare/main.rs) checks signed requests against a separate Node.js reader. The [review by role](conformance/triage/README.md) records 68 more RFC 9635 criteria. Eight criteria still need evidence from operators.
+
 ## 0.15.0
 
 The public SDK API is unchanged from 0.14.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.14.0 with one lockfile.
