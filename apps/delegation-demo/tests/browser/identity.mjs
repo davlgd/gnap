@@ -46,11 +46,16 @@ const has = (body, name) => body.fields.some(field => field.name === name);
 const button = (page, action) => page.locator('[data-action="' + action + '"]');
 const state = (page, name) => page.locator('#state[data-state="' + name + '"]').waitFor();
 
-async function consent(browser, origin, choice) {
-  stage = 'opening identity page';
+async function localContext(browser, origin) {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   await context.route('**/*', route =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  return context;
+}
+
+async function consent(browser, origin, choice) {
+  stage = 'opening identity page';
+  const context = await localContext(browser, origin);
   const page = await context.newPage();
   const observer = await context.newPage();
   await page.goto(origin);
@@ -74,7 +79,8 @@ async function consent(browser, origin, choice) {
     check(response.status() === 200, 'session status');
     return response.json();
   };
-  const { interaction_uri: offered } = await status();
+  const offer = await status();
+  const { interaction_uri: offered } = offer;
   check(navigation.url() === offered && page.url() === offered
     && navigation.request().isNavigationRequest() && navigation.request().method() === 'GET'
     && navigation.status() === 200, 'GET on the offered interaction');
@@ -101,7 +107,14 @@ async function consent(browser, origin, choice) {
     await page.waitForURL(origin + '/');
     await state(page, 'ready');
   };
-  return { page, observer, callback, status, finish };
+  const expire = async () => {
+    stage = 'expired browser callback';
+    const response = page.waitForResponse(callback.href);
+    await held.continue();
+    const reply = await response;
+    check(reply.status() === 400 && await reply.text() === 'Invalid, expired or replayed interaction callback', stage);
+  };
+  return { page, observer, callback, status, offer, finish, expire };
 }
 
 async function beforeContinuation(session, expected) {
@@ -119,6 +132,17 @@ async function refused(session, url, reason, expected = 'awaiting_callback') {
   const response = await session.observer.goto(url.href);
   check(response.status() === 400 && await response.text() === 'Invalid, expired or replayed interaction callback', reason);
   await beforeContinuation(session, expected);
+  if (expected === 'awaiting_callback') await blocked(session);
+}
+
+async function blocked(session) {
+  const reply = await session.observer.evaluate(async () => {
+    const response = await fetch('/api/continue', { method: 'POST' });
+    return { status: response.status, error: (await response.json()).error };
+  });
+  check(reply.status === 400 && reply.error?.includes('interaction reference from the callback'),
+    'continuation refused without a validated callback');
+  await beforeContinuation(session, 'awaiting_callback');
 }
 
 async function signedContinuation(session, allowed, origin) {
@@ -158,9 +182,79 @@ async function complete(session, allowed, origin) {
     check(status === 400 && body.error === 'user_denied' && view.identity.status === 'unavailable'
       && label.startsWith('No currently verified identity.') && view.tokens.length === 0, 'explicit user_denied');
   }
+  return view;
+}
+
+async function poll(browser, origin) {
+  stage = 'starting a polling grant';
+  const client = await localContext(browser, origin);
+  const page = await client.newPage();
+  await page.goto(origin);
+  await state(page, 'new');
+  const [start] = await Promise.all([
+    page.waitForResponse(origin + '/api/start-code'),
+    button(page, 'start-code').click(),
+  ]);
+  const offer = await start.json();
+  await state(page, 'pending');
+  const code = await page.locator('#user-code').innerText();
+  const address = await page.locator('#code-uri').innerText();
+  check(start.status() === 200 && code && offer.user_code_uri?.code === code
+    && offer.user_code_uri.uri === address && address === origin + '/code', 'polling offer on the first screen');
+
+  stage = 'approving a polling grant';
+  const owner = await localContext(browser, origin);
+  const entry = await owner.newPage();
+  await entry.goto(address);
+  await entry.locator('#code').fill(code);
+  await entry.locator('#lookup button').click();
+  await entry.locator('#consent').waitFor();
+  await entry.locator('[data-choice="allow"]').click();
+  await entry.locator('#result').waitFor();
+  await owner.close();
+
+  stage = 'collecting a polling grant';
+  await page.locator('[data-action="continue"]:enabled').waitFor({ state: 'attached' });
+  const [delivery] = await Promise.all([
+    page.waitForResponse(origin + '/api/continue'),
+    button(page, 'continue').click(),
+  ]);
+  await state(page, 'approved');
+  const view = await delivery.json();
+  check(delivery.status() === 200 && view.state === 'approved' && view.token_present
+    && !view.identity_requested && view.identity === null, 'poll issued access alone');
+  await client.close();
+  return { offer, view };
+}
+
+// Describe only the start, finish, proof and subject seen on this grant.
+function features(offer, view) {
+  const [start, finish] = view.trace.attempts;
+  check(view.trace.attempts.length === 2 && start.request.route === 'grant' && finish.request.route === 'continue'
+    && finish.outcome.status === 200 && has(finish.outcome.body, 'access_token'), 'two calls to issue access');
+  const used = [];
+  if (offer.interaction_uri) used.push('redirect');
+  if (offer.user_code) used.push('user_code');
+  if (offer.user_code_uri) used.push('user_code_uri');
+  if (offer.push_finish) used.push('push');
+  if (has(finish.request.body, 'interact_ref')) used.push('reference');
+  if (finish.request.body.kind === 'empty') used.push('poll');
+  if (view.trace.attempts.every(a => a.request.method === 'POST' && a.request.proof === 'httpsig')) {
+    used.push('httpsig', view.proof.alg);
+  }
+  if (has(start.request.body, 'subject')) used.push('subject');
+  if (has(finish.outcome.body, 'subject')) used.push(view.identity?.status ?? 'unverified');
+  return used.join(',');
 }
 
 async function run(browser, origin) {
+  // The driver advances just this first client's clock to the finish deadline.
+  const expired = await consent(browser, origin, 'approve');
+  await expired.expire();
+  await beforeContinuation(expired, 'awaiting_callback');
+  await blocked(expired);
+  await expired.page.context().close();
+
   const allow = await consent(browser, origin, 'approve');
   const deny = await consent(browser, origin, 'deny');
   await beforeContinuation(allow, 'awaiting_callback');
@@ -176,8 +270,11 @@ async function run(browser, origin) {
     await session.finish();
     await refused(session, session.callback, 'replayed callback', 'ready');
   }
-  await complete(allow, true, origin);
+  const redirected = await complete(allow, true, origin);
   await complete(deny, false, origin);
+  const polling = await poll(browser, origin);
+  check(features(allow.offer, redirected) === 'redirect,reference,httpsig,PS256,subject,verified', 'redirect grant features');
+  check(features(polling.offer, polling.view) === 'user_code_uri,poll,httpsig,PS256', 'polling grant features');
 }
 
 const deadline = setTimeout(() => { console.error('Timeout during ' + stage); process.exit(1); }, deadlineMs);

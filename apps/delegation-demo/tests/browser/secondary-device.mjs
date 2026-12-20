@@ -188,6 +188,20 @@ export async function secondaryDevice(browser, origin, helpers) {
   const sky = await finish(second, true);
   check(second.entry === offered && second.entry !== sky.view.identity.as_endpoint,
     'offered code entry differs from the verified grant endpoint');
+  step('opening the grant endpoint next to the code form');
+  const endpoint = sky.view.identity.as_endpoint;
+  const visitor = await browser.newContext({ serviceWorkers: 'block' });
+  await visitor.route('**/*', route => {
+    if ([endpoint, origin + '/favicon.ico'].includes(route.request().url())) return route.continue();
+    unexpected = true;
+    return route.abort();
+  });
+  const grant = await visitor.newPage();
+  const reply = await grant.goto(endpoint);
+  check(reply.url() === endpoint && reply.request().method() === 'GET' && reply.status() === 405
+    && await grant.locator('form, #code').count() === 0 && await right.locator('#lookup #code').isVisible(),
+    'code entry only at the offered address');
+  await visitor.close();
   // Check association after both approvals so two successes alone cannot pass.
   for (const [result, name] of [[river, 'River'], [sky, 'Sky']]) {
     const identity = result.view.identity;
@@ -227,10 +241,35 @@ export async function secondaryDevice(browser, origin, helpers) {
   await exhausted(first);
   await exhausted(second);
 
+  const issued = new Set([expired.code, first.code, second.code]);
   for (const action of [plain, withUri]) {
     const client = await start(action);
     const owner = await screen(client.entry);
-    await lookup(owner, client.code, true);
+    // Choose a canonical eight-digit spelling absent from every grant so
+    // far. Use the same form and the next ticket for the positive control.
+    issued.add(client.code);
+    let number = 0;
+    while (issued.has(String(number).padStart(8, '0'))) number++;
+    const unknown = String(number).padStart(8, '0');
+    const ticket = await owner.locator('body').getAttribute('data-ticket');
+    const [attempt, refusal] = await Promise.all([
+      owner.waitForRequest(origin + '/code/lookup'),
+      lookup(owner, unknown, false),
+    ]);
+    check(ticket && attempt.postDataJSON().ticket === ticket && refusal.remaining === 4
+      && refusal.ticket && refusal.ticket !== ticket && await owner.locator('#rights li').count() === 0,
+      'unknown code on a fresh form for ' + action);
+    const entered = action === plain ? client.code : client.code.slice(0, 4) + ' - . ' + client.code.slice(4);
+    const [accepted] = await Promise.all([
+      owner.waitForRequest(origin + '/code/lookup'),
+      lookup(owner, entered, true),
+    ]);
+    check(accepted.postDataJSON().ticket === refusal.ticket, 'owner retry uses the current ticket');
+    if (action === withUri) {
+      const sent = accepted.postDataJSON().code;
+      check(owner.url() === offered && sent !== client.code && sent.replace(/[ .-]/g, '') === client.code,
+        'grouped punctuation resolved at the returned URI');
+    }
     await decide(owner, 'deny');
     await finish(client, false);
   }

@@ -262,6 +262,42 @@ def harness(tests):
 
 
 class RunnerTests(unittest.TestCase):
+    def test_code_starts_cannot_replace_the_web_start_in_a_combined_report(self):
+        index = idx.build()
+        version = review.tool_version(idx.ROOT)
+        reports = {}
+        for command in ("c1", "c2"):
+            report = fixture(command)
+            report["version"] = version
+            reports[command] = {"exit": 0, "stdout": json.dumps(report)}
+        execution = {
+            "harnesses": {key: {"exit": 0, "stdout": harness(tests)}
+                          for key, _, _, tests in review.batches(index)},
+            "reports": reports,
+            "rs": {"resource_server_seen_by_policy": "files", "active": True},
+        }
+
+        def combined():
+            return review.evidence(index, {"revision": "synthetic", "sources": {}}, {}, execution)
+
+        profiles_seen = combined()["profiles"]
+        web = profiles_seen["c1"]["roles"]["AS"]["redirect"]["allow"]["features"]["start"]
+        self.assertEqual(web, "c1-allow-as-start")
+        for mode in ("user_code", "user_code_uri"):
+            features = profiles_seen["c2"]["roles"]["AS"][mode]["allow"]["features"]
+            self.assertEqual(features["start"], f"c2-{mode}-allow-as-start")
+
+        # Keep the entire code report and the other 35 Web findings.
+        code = reports["c2"]["stdout"]
+        altered = json.loads(reports["c1"]["stdout"])
+        altered["findings"].remove(finding(altered, web))
+        altered["summary"]["passed"] -= 1
+        reports["c1"]["stdout"] = json.dumps(altered)
+        with self.assertRaises(idx.ledger.LedgerError) as error:
+            combined()
+        self.assertEqual(str(error.exception), "c1: missing findings ['c1-allow-as-start']")
+        self.assertEqual(reports["c2"]["stdout"], code)
+
     def test_cleanup_keeps_the_primary_failure_and_reports_a_standalone_error(self):
         cleanup = tempfile.TemporaryDirectory.cleanup
 

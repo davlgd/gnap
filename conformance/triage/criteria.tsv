@@ -15,7 +15,7 @@ rfc9635:section-8-5:bcp14-3@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-8-5:bcp14-3@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-8.1-5:bcp14-1@client	option	acceptance	partial	full	-	closed	-
 rfc9635:section-2.5.2-2.4.1:bcp14-1@client	option	acceptance	missing	full	-	closed	-
-rfc9635:section-2.5.2-2.4.1:bcp14-6@AS	option	acceptance	partial	partial	application	evidence	Match the key and callback of a pending external client to one registration. Both must belong to that same entry.
+rfc9635:section-2.5.2-2.4.1:bcp14-6@AS	option	acceptance	partial	full	-	closed	-
 rfc9635:section-2.5.2-2.6.1:bcp14-2@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-2.5.2-6:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-2.5.2-6:bcp14-3@client	obligation	acceptance	partial	full	-	closed	-
@@ -25,26 +25,26 @@ rfc9635:section-3.3-5:bcp14-1@AS	obligation	control	missing	full	-	closed	-
 rfc9635:section-3.3.1-3:bcp14-1@AS	option	control	missing	full	-	closed	-
 rfc9635:section-4-8:bcp14-1@AS	option	control	partial	full	-	closed	-
 rfc9635:section-4-15:bcp14-3@AS	recommendation	acceptance	partial	full	-	closed	-
-rfc9635:section-4-15:bcp14-3@AS	recommendation	control	partial	partial	sdk	evidence	Compare the last valid second and expiry for both a redirect handle and a code. Only the earlier attempt may resolve.
+rfc9635:section-4-15:bcp14-3@AS	recommendation	control	partial	full	-	closed	-
 rfc9635:section-4.1.1-2:bcp14-2@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-4.1.1-3:bcp14-5@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-4.1.1-3:bcp14-5@AS	obligation	control	missing	full	-	closed	-
-rfc9635:section-4.2.1-3.4.1:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Parse the redirect. Its interact_ref must match the pending reference and differ from the finish nonce.
-rfc9635:section-4.2.3-1:bcp14-2@client	obligation	acceptance	partial	partial	application	evidence	Drive both callback receivers. Each must validate the hash against its own pending session before advancing.
-rfc9635:section-4.2.3-1:bcp14-2@client	obligation	control	partial	partial	application	evidence	Submit a different digest to both receivers. Neither may send a reference to the AS.
+rfc9635:section-4.2.1-3.4.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-4.2.3-1:bcp14-2@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-4.2.3-1:bcp14-2@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-4.2.3-7:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-4.2.3-7:bcp14-1@client	obligation	control	partial	full	-	closed	-
-rfc9635:section-appendix.c-3:bcp14-2@AS	option	control	partial	partial	application	evidence	Remove a required Web feature while retaining code support. The combined report must still flag the Web omission.
-rfc9635:section-appendix.c-3:bcp14-3@client	obligation	acceptance	partial	partial	application	evidence	Finish a redirect grant and a polling code grant. Record only the features each client used.
-rfc9635:section-appendix.c.1-1:bcp14-1@client	obligation	control	partial	partial	application	evidence	Compare an accepted browser return with wrong-hash, crossed-session and expired returns. Only the accepted return may complete.
+rfc9635:section-appendix.c-3:bcp14-2@AS	option	control	partial	full	-	closed	-
+rfc9635:section-appendix.c-3:bcp14-3@client	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-appendix.c.1-1:bcp14-1@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-2.4.1-1:bcp14-1@client	option	acceptance	partial	full	-	closed	-
 rfc9635:section-2.4.1-5:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-2.5.2.2-4:bcp14-1@client	obligation	acceptance	partial	partial	integrator	deployment	Observe a push client on a device past the wait. Without delivery there must be no receipt, continuation POST or identity.
 rfc9635:section-2.5.2.2-4:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Trace a genuine callback for approval and denial. Delivery must precede the signed continuation in each trace.
 rfc9635:section-3.3.3-1:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-3.3.3-1:bcp14-2@AS	obligation	control	missing	full	-	closed	-
-rfc9635:section-3.3.4-2.2.1:bcp14-2@AS	obligation	acceptance	partial	partial	sdk	evidence	Resolve the canonical and mixed-case spellings of a URI code separately. Both must select the same interaction.
-rfc9635:section-3.3.4-6:bcp14-1@AS	option	control	partial	partial	application	evidence	Open the grant endpoint in the browser alongside the code entry page. Only the latter may offer code entry.
+rfc9635:section-3.3.4-2.2.1:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-3.3.4-6:bcp14-1@AS	option	control	partial	full	-	closed	-
 rfc9635:section-3.4-3.2.1:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-3.4-3.4.1:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-3.4-10:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
@@ -53,24 +53,24 @@ rfc9635:section-3.4-11:bcp14-1@client	obligation	acceptance	partial	full	-	close
 rfc9635:section-3.4-11:bcp14-1@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-3.4-13:bcp14-1@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-4.1.2-2:bcp14-2@AS	obligation	control	missing	full	-	closed	-
-rfc9635:section-4.1.2-2:bcp14-3@AS	recommendation	control	partial	partial	sdk	evidence	Replace one valid symbol with a non-ASCII mark. The incomplete code must not resolve.
-rfc9635:section-4.1.2-3:bcp14-1@AS	recommendation	acceptance	partial	partial	sdk	evidence	Compare generated codes with normalized entries. Canonical output omits O, I and L while entry maps them to their digits.
-rfc9635:section-4.1.2-6:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Follow one standalone code through consent. Match the grant identifier, request and AS nonce to the pending record.
-rfc9635:section-4.1.2-6:bcp14-2@AS	obligation	acceptance	partial	partial	application	evidence	Enter an unknown code with a fresh ticket in the browser. Expect an unavailable message and no consent view.
+rfc9635:section-4.1.2-2:bcp14-3@AS	recommendation	control	partial	full	-	closed	-
+rfc9635:section-4.1.2-3:bcp14-1@AS	recommendation	acceptance	partial	full	-	closed	-
+rfc9635:section-4.1.2-6:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-4.1.2-6:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-4.1.2-6:bcp14-3@AS	recommendation	acceptance	partial	full	-	closed	-
 rfc9635:section-4.1.2-6:bcp14-3@AS	recommendation	control	missing	full	-	closed	-
 rfc9635:section-4.1.2-6:bcp14-4@AS	option	acceptance	partial	full	-	closed	-
 rfc9635:section-4.1.2-6:bcp14-4@AS	option	control	partial	full	-	closed	-
-rfc9635:section-4.1.3-2:bcp14-1@AS	obligation	acceptance	partial	partial	application	evidence	Submit grouped punctuation through the returned URI. The entry page must resolve the issued code after normalization.
-rfc9635:section-4.1.3-2:bcp14-2@AS	obligation	acceptance	partial	partial	sdk	evidence	Compare uppercase and mixed-case lookups at the same URI. Both must return the original grant handle.
-rfc9635:section-4.1.3-2:bcp14-2@AS	obligation	control	partial	partial	sdk	evidence	Retry both spellings after completion. Neither may recover a usable interaction.
-rfc9635:section-4.1.3-2:bcp14-3@AS	recommendation	control	partial	partial	sdk	evidence	Replace only the eighth symbol with a non-ASCII character. The code must no longer identify the grant.
-rfc9635:section-4.1.3-5:bcp14-2@AS	obligation	acceptance	partial	partial	application	evidence	Submit an unknown code with a current ticket at the returned URI. Expect a visible error and no consent rights.
+rfc9635:section-4.1.3-2:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-4.1.3-2:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
+rfc9635:section-4.1.3-2:bcp14-2@AS	obligation	control	partial	full	-	closed	-
+rfc9635:section-4.1.3-2:bcp14-3@AS	recommendation	control	partial	full	-	closed	-
+rfc9635:section-4.1.3-5:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-4.1.3-5:bcp14-3@AS	recommendation	acceptance	partial	full	-	closed	-
 rfc9635:section-4.1.3-5:bcp14-3@AS	recommendation	control	missing	full	-	closed	-
 rfc9635:section-4.1.3-5:bcp14-4@AS	option	acceptance	partial	full	-	closed	-
 rfc9635:section-4.1.3-5:bcp14-4@AS	option	control	missing	full	-	closed	-
-rfc9635:section-4.2.2-3.4.1:bcp14-1@AS	obligation	acceptance	partial	partial	sdk	evidence	Parse the pushed interact_ref and the later continuation POST. Both must match the completed grant’s reference.
+rfc9635:section-4.2.2-3.4.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-4.2.2-6:bcp14-1@client	obligation	acceptance	partial	partial	integrator	deployment	Record delivery, hash validation and signed continuation on one device. The client must respect both receipt and wait time.
 rfc9635:section-4.2.2-6:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Deliver a valid callback before and after the wait in separate runs. Require both receipt and elapsed wait before the continuation POST. Withheld or altered callbacks must never trigger it.
 rfc9635:section-appendix.c.2-1:bcp14-1@client	obligation	acceptance	partial	partial	integrator	deployment	Trace both code modes through display, push validation and signed return. Approval releases both identity forms and denial releases neither.
