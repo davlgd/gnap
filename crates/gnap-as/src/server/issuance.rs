@@ -95,8 +95,9 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
                     "subject release claims that the RO interacted, on a grant that has been through no interaction",
                 );
             }
-            if let Err(error) = released.subject.validate() {
-                return misconfigured(&error.to_string());
+            if released.subject.validate().is_err() {
+                // The model's diagnostic includes the issuer and both subject identifiers.
+                return misconfigured("subject identifiers name different parties");
             }
         }
         let request = &aggregate.record.request;
