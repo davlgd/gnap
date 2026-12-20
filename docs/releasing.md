@@ -43,7 +43,7 @@ Hold the recommendation if required evidence is missing, revisions disagree or a
 
 Before 1.0, decide which Rust APIs, features, compiler floor, wire representations and report fields will carry compatibility guarantees. Decide how changes will be deprecated and which migration paths will be maintained. The declaration index and successful examples alone can't establish those guarantees.
 
-Agree with the maintainer on any required [third-party comparisons](interop.md#third-party-coverage), persistent storage tests and deployment evidence. The current profiles use project-maintained peers and volatile examples. [Optional mechanisms](optional-profiles.md) need their own use cases and acceptance tests. No 1.0 scope is selected here.
+Agree with the maintainer on any required [third-party comparisons](interop.md#third-party-coverage), persistent storage tests and deployment evidence. Keep the [upstream comparisons](upstream-comparisons.md) separate from the local peer checks. [Optional mechanisms](optional-profiles.md) need their own use cases and acceptance tests. No 1.0 scope is selected here.
 
 ## Choose the toolchain
 

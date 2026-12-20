@@ -154,7 +154,7 @@ python3 -B tools/conformance_ledger.py run-tests
 python3 -B tools/conformance_ledger.py discovery-tests
 ```
 
-These tools need Python 3.11 or newer, and no third-party package.
+The checks in this section use Python 3.11 or newer with its standard library.
 
 `check_quotes.py` checks the double-quoted passages of five words or more that sit near an RFC citation in a Rust comment, against the RFC text. It reads the `.rs` files under `crates/*/` and `apps/*/`, in their `src`, `tests`, and `examples` directories, and downloads the RFC texts it misses. It normalizes whitespace, quotation marks, emphasis, and line-break hyphenation, and accepts an explicit `[...]` elision. It verifies these quotations, not paraphrases, section references, or protocol conformance.
 
@@ -368,6 +368,19 @@ python3 -B tools/peer_controls.py > "$controls"
 python3 -B tools/peer_matrix.py > "$matrix"
 python3 -B tools/peer_matrix.py --verify < "$matrix"
 ```
+
+After building the applications, run the [two Rust senders](../tools/check_peer_inputs.py) offline. Expect both lines below. The grant check accepts a 4,096-byte fixture and rejects one more byte. It also checks the endpoint. The file check compares the recipe and all eight local decisions, including retirement.
+
+```bash
+python3 -B tools/check_peer_inputs.py
+```
+
+```text
+Checked the grant fixture, byte limit and endpoint
+Matched the file policy recipe and all eight local decisions
+```
+
+For the [upstream comparisons](upstream-comparisons.md), use a separate Python environment for SUNET and a Go toolchain for the file policy. CI exercises the senders, Go adapter and comparison records. Record the two full comparison runs separately.
 
 Run the [JOSE comparison](jose-interop.md) with the Node.js version in [mise.toml](../mise.toml). Check the exit status and all twelve results for the two directions.
 

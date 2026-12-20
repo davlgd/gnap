@@ -26,6 +26,7 @@ The root [README](../README.md#try-the-applications) links to the hosted instanc
 
 ## Test an integration
 
+- [Upstream comparisons](upstream-comparisons.md) check grants with SUNET and file policy with Biscuit Go
 - [Interoperability matrix](interop.md) lists the comparisons by direction and the gaps that remain
 - [Web-Based Redirection](web-redirection.md) compares the C.1 checks in the CLI, Chromium and both local Node.js exchanges
 - [JOSE comparison](jose-interop.md) checks signatures and key rotation between Rust and Node.js
