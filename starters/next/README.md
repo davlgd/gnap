@@ -37,7 +37,9 @@ The client rejects a callback for the other grant. After `accept_redirect` valid
 
 ## Wait from receipt
 
-[The continuation exercise](src/continuation.rs) scripts the AS replies. Poll immediately. Three seconds later, the AS replies with `too_fast` and a new continuation. Keep the same session on `Step::Recoverable`. It adopts the replacement URI and credential.
+In [this exercise](src/continuation.rs), the first offer sets `wait` to zero. The client polls immediately. Three seconds later the scripted AS replies with `too_fast` and a new continuation.
+
+On `Step::Recoverable`, keep the same session. It adopts the replacement URI and credential.
 
 Use `with_continuation_clock` with a monotonic clock. Four seconds after receipt, the client refuses a poll locally, even though seven seconds have passed since sending. At five seconds the client sends the third request. A separate run loses that reply. A `ClientError::Transport` leaves the outcome unknown. The AS may already have acted, so the example stops without retrying.
 
