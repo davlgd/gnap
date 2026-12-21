@@ -18,38 +18,22 @@
 //!
 //! # Protecting a resource
 //!
-//! This function takes a deployment's transport, RS key and replay memory; it
-//! does not construct an AS or copy a token store. The application performs its
-//! protected operation only after this function returns an [`Authorized`], on
-//! the content it carries: for a `jws` proof, the JWS payload, not the body.
+//! This `httpsig` helper requires a finite lifetime and a prior agreement
+//! with the issuer to provide `sub`. The SDK AS does not supply that field
+//! here. See the [resource guide] for a policy based on rights alone.
 //!
-//! ```
-//! use gnap_client::HttpTransport;
-//! use gnap_crypto::{proof::Signer, verify::NonceMemory};
-//! use gnap_rs::{Authorizer, AuthorizationError, AudiencePolicy, TokenInfo, TrustedAs};
-//! use gnap_types::{access::AccessItem, http::HttpRequest, rs::ResourceServer};
+//! [resource guide]: https://github.com/davlgd/gnap/blob/main/docs/resource-server-sdk.md#write-the-access-policy
 //!
-//! fn authorize_read<T: HttpTransport>(
-//!     request: &HttpRequest,
-//!     transport: &T,
-//!     rs_signer: &dyn Signer,
-//!     replay: &dyn NonceMemory,
-//!     now: impl Fn() -> u64,
-//! ) -> Result<Vec<u8>, AuthorizationError> {
-//!     let trusted = TrustedAs::new(
-//!         "https://as.example/gnap", "https://as.example/introspect",
-//!     ).map_err(|_| AuthorizationError::Unavailable)?;
-//!     let identity = ResourceServer::ByReference("registered-files-rs".into());
-//!     let required = [AccessItem::Reference("files:read".into())];
-//!     let policy = |token: &TokenInfo<'_>| {
-//!         if token.subject == Some("approved-owner") { Ok(()) }
-//!         else { Err(AuthorizationError::Denied) }
-//!     };
-//!     Authorizer::new(&trusted, &identity, transport, rs_signer, replay,
-//!         &AudiencePolicy::IntrospectionContext)
-//!         .authorize(request, &required, &policy, now)
-//!         .map(gnap_rs::Authorized::into_content)
-//! }
+//! [`Authorizer::authorize`] returns [`Authorized`]. This helper extracts
+//! the authenticated request bytes. A GET without a body gives an empty
+//! vector. Load the document only after the helper succeeds.
+//!
+//! In a library project, run `cargo add gnap-rs gnap-client gnap-crypto gnap-types`.
+//! Put this function in `src/lib.rs` and run `cargo check`. Call it from
+//! your read route with your transport, signer, replay memory and clock.
+//!
+//! ```rust
+#![doc = include_str!("intro.rs")]
 //! ```
 
 mod token;

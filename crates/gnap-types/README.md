@@ -2,20 +2,24 @@
 
 Rust types for GNAP requests, responses, access descriptions, tokens and resource-server messages. Use them to parse and serialize protocol messages while retaining extension fields and unregistered values.
 
-Add it with `cargo add gnap-types`. Its [API documentation](https://docs.rs/gnap-types) is on docs.rs.
+Its [API documentation](https://docs.rs/gnap-types) is on docs.rs.
 
 ## Decode a grant request
+
+In a binary project, run `cargo add gnap-types serde_json`. Copy this to `src/main.rs` and run `cargo run`.
 
 ```rust
 use gnap_types::GrantRequest;
 
-let request: GrantRequest = serde_json::from_str(
-    r#"{"client":"my-client","access_token":{"access":["read-notes"]}}"#
-).unwrap();
-assert!(request.access_token.is_some());
+fn main() {
+    let request: GrantRequest = serde_json::from_str(
+        r#"{"client":"my-client","access_token":{"access":["read-notes"]}}"#
+    ).unwrap();
+    assert!(request.access_token.is_some());
+}
 ```
 
-The example also uses `serde_json`. Dedicated deserializers handle GNAP's object/reference and single/multiple forms. Diagnostics identify malformed fields and relevant protocol rules.
+The parser handles objects, references, single values and lists. Errors identify the field and the rule.
 
 Message shape isn't authorization. Signature verification, grant-state rules and application-specific rights checks belong to other layers.
 

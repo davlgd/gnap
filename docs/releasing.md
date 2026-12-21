@@ -24,7 +24,7 @@ Run `mise run lint:commits` while the release commit is ahead of `origin/main` a
 
 Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
-For 0.10 through 0.18, use the [proposed compatibility policy](compatibility.md). Repeat the checks on each integrated revision and report any change in scope. Record the results and exact commit on the release review issue in the corresponding [milestone](https://github.com/davlgd/gnap/milestones).
+For 0.10 through 0.19, use the [proposed compatibility policy](compatibility.md). Repeat the checks on each integrated revision and report any change in scope. Record the results and exact commit on the release review issue in the corresponding [milestone](https://github.com/davlgd/gnap/milestones).
 
 ### Evidence for the 0.9.0 decision
 
@@ -211,7 +211,9 @@ Recompute this order when the dependencies change, and check that each dependenc
 
 Once all twelve crates are published, verify their versions, package contents and docs.rs builds. With the maintainer's approval, tag the exact commit used for all uploads and confirm who will push the tag. Publish the release notes for that tag.
 
-After publication and tagging, add the release to `PUBLISHED` in version order in the [consumer runner](../tools/check_consumers.py). Keep earlier patch versions in the list. For a new patch, keep the same minor version in both installation examples and pass the full patch version and commit to the publication check. Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
+After publication and tagging, add the release to `PUBLISHED` in version order in the [consumer runner](../tools/check_consumers.py). Keep earlier patch versions in the list. For a new patch, keep the same minor version in all six installation forms. Pass the full patch version and commit to the publication check.
+
+Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
 
 Run these checks with the published version and its full release commit. For example, to check 0.18.0 from the checkout that lists it last:
 
@@ -222,4 +224,6 @@ python3 -B tools/check_contracts.py --published 0.18.0
 python3 -B tools/check_upgrade.py
 ```
 
-The [publication check](../tools/check_published.py) compares the twelve archives with Cargo’s crates.io checksums and checks their recorded source revision and path. It reads each versioned docs.rs page and compiles both installation examples in separate projects. Use Cargo 1.95.0’s standard crates.io cache without source replacements. The runner checks the exact sparse or Git index directory name for that Cargo version. This comparison checks the published metadata and files. It cannot authenticate the author or reproduce a build.
+The [publication check](../tools/check_published.py) compares the twelve archives with Cargo’s crates.io checksums, checks their recorded source revision and path, and reads each versioned docs.rs page. It validates the direct and facade manifests for all three roles. It compiles two sets of client imports in separate projects. Only the direct import check includes `serde_json`.
+
+Use Cargo 1.95.0’s standard crates.io cache without source replacements. The runner checks the exact sparse or Git index directory name for that Cargo version. This comparison checks the published metadata and files. It cannot authenticate the author or reproduce a build.

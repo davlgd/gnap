@@ -2,23 +2,29 @@
 
 The GNAP grant-state machine: transitions, guards and response constraints without HTTP, cryptography or storage I/O.
 
-Add it with `cargo add gnap-core`. Its [API documentation](https://docs.rs/gnap-core) is on docs.rs.
+Its [API documentation](https://docs.rs/gnap-core) is on docs.rs.
 
 ## Apply a transition
+
+In a binary project, run `cargo add gnap-core`. Copy this to `src/main.rs` and run `cargo run`.
 
 ```rust
 use gnap_core::{Event, Grant, State};
 
-let mut grant = Grant::new();
-assert_eq!(grant.state(), State::Processing);
-grant.apply(Event::AsRequiresInteraction, 0).unwrap();
-assert_eq!(grant.state(), State::Pending);
-assert!(!grant.allowed().access_token);
+fn main() {
+    let mut grant = Grant::new();
+    assert_eq!(grant.state(), State::Processing);
+    grant.apply(Event::AsRequiresInteraction, 0).unwrap();
+    assert_eq!(grant.state(), State::Pending);
+    assert!(!grant.allowed().access_token);
+}
 ```
 
 Pass timestamps explicitly so the caller controls time in both applications and tests. Use `check_response` to check the response constraints associated with a grant state. The authorization server combines these rules with policy, proofs, and storage.
 
 ## Verify the model
+
+Run the tests from the repository root or the unpacked `gnap-core` package.
 
 ```bash
 cargo test -p gnap-core --locked

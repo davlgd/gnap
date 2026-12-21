@@ -1,4 +1,4 @@
-"""Rehearse both installation snippets and check the latest release on crates.io and docs.rs."""
+"""Rehearse the client installations and check the latest release on crates.io and docs.rs."""
 
 import argparse
 import hashlib
@@ -15,19 +15,42 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.check_consumers import PUBLISHED, REGISTRY, ROOT, SDK, check, project, resolved, validate
 
 
-def snippets(guide, version):
-    """Check both forms before giving their actual dependency lines to Cargo."""
-    direct = re.findall(r"^```toml\n\[dependencies\]\n(.*?)^```$", guide, re.S | re.M)
-    facade = re.findall(r"`(gnap = [^`\n]+)`", guide)
-    if len(direct) != 1 or len(facade) != 1:
-        raise ValueError("Expected one direct and one facade installation example")
+# Guide heading, direct SDK package names and equivalent facade features.
+ROLES = {
+    "client": ("Build a client", {"gnap-client", "gnap-crypto", "gnap-types"}, ["client"]),
+    "server": ("Build an authorization server", {"gnap-as", "gnap-crypto", "gnap-types", "gnap-registry"}, ["server"]),
+    "rs": ("Build a resource server", {"gnap-rs", "gnap-client", "gnap-crypto", "gnap-types"}, ["client", "rs"]),
+}
+
+
+def installations(guide, version):
+    """Match manifests by task, independently of their order on the page."""
     minor = version.rsplit(".", 1)[0]
-    if tomllib.loads(direct[0]) != {"gnap-client": minor, "gnap-crypto": minor,
-                                    "gnap-types": minor, "serde_json": "1"}:
-        raise ValueError(f"Expected direct crates.io dependencies for {minor}")
-    if tomllib.loads(facade[0]) != {"gnap": {"version": minor, "features": ["client"]}}:
-        raise ValueError(f"Expected the crates.io client facade for {minor}")
-    return direct[0], facade[0]
+    direct = re.compile(r"^```toml\n\[dependencies\]\n(.*?)^```$", re.S | re.M)
+    facade = re.compile(r"`(gnap = [^`\n]+)`")
+    result = {}
+    for task, (title, crates, features) in ROLES.items():
+        sections = re.findall(rf"^### {re.escape(title)}\n(.*?)(?=^#|\Z)", guide, re.S | re.M)
+        if len(sections) != 1 or len(direct.findall(sections[0])) != 1 or len(facade.findall(sections[0])) != 1:
+            raise ValueError(f"{title}: expected one direct and one facade installation example")
+        manifest = direct.search(sections[0])[1]
+        feature = facade.search(sections[0])[1]
+        expected = dict.fromkeys(crates, minor)
+        if task == "client":
+            expected["serde_json"] = "1"
+        if tomllib.loads(manifest) != expected:
+            raise ValueError(f"{title}: expected direct crates.io dependencies for {minor}")
+        if tomllib.loads(feature) != {"gnap": {"version": minor, "features": features}}:
+            raise ValueError(f"{title}: expected the crates.io facade for {minor}")
+        result[task] = manifest, feature
+    if len(direct.findall(guide)) != len(ROLES) or len(facade.findall(guide)) != len(ROLES):
+        raise ValueError("Unexpected installation example outside the three role sections")
+    return result
+
+
+def snippets(guide, version):
+    """Keep the original two published client checks in addition to the role inventory."""
+    return installations(guide, version)["client"]
 
 
 def verify_package(package, checksum, revision, *, staged=None):

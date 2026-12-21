@@ -42,7 +42,7 @@ The report contains 72 checks. Each ID names the start, decision, role and check
 
 ## Check a server from the command line
 
-`gnap-conformance` runs selected checks against an authorization server you name, and prints a report. Install it from crates.io:
+`gnap-conformance` runs selected checks against an authorization server you name, and prints a report. Install it from crates.io. Then use the installed command with an endpoint you have permission to check. The URLs below are placeholders.
 
 ```bash
 cargo install gnap-conformance
@@ -106,6 +106,8 @@ Call `gnap_conformance::cli::c1(started)` with a Unix timestamp in seconds for t
 `analyze` checks one captured message offline, and fetches nothing. The `discovery` and `probe` modules check a captured discovery document and a captured answer to a malformed grant request. The `scenario` module runs the lifecycle scenario over any `HttpTransport`, and `net` provides the command line's bounded transport. The [diagnostic workbench](https://github.com/davlgd/gnap/blob/main/apps/conformance-web/README.md) is a web page over these checks, and the API documentation is on [docs.rs](https://docs.rs/gnap-conformance).
 
 ## Verify
+
+Run the tests from the repository root or the unpacked `gnap-conformance` package.
 
 ```bash
 cargo test -p gnap-conformance --locked

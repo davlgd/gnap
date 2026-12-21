@@ -23,13 +23,18 @@
 //! The `full` feature enables them all. Depending on a `gnap-*` crate directly
 //! gives the same items: the modules here are the crates themselves.
 //!
-//! ```
+//! In a new binary project, run `cargo add gnap serde_json`.
+//! Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.
+//!
+//! ```rust
 //! use gnap::types::GrantRequest;
 //!
-//! let request: GrantRequest =
-//!     serde_json::from_str(r#"{"access_token":{"access":["read"]},"client":"my-client"}"#)?;
-//! assert!(request.access_token.is_some());
-//! # Ok::<(), serde_json::Error>(())
+//! fn main() -> Result<(), serde_json::Error> {
+//!     let request: GrantRequest =
+//!         serde_json::from_str(r#"{"access_token":{"access":["read"]},"client":"my-client"}"#)?;
+//!     assert!(request.access_token.is_some());
+//!     Ok(())
+//! }
 //! ```
 //!
 //! These are experimental, unaudited libraries: passing their tests isn't GNAP

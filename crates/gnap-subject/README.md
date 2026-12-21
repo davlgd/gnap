@@ -16,6 +16,8 @@ The profile requires integer `iat`, `exp`, and `auth_time` claims, an explicit s
 
 An assertion isn't an access token, and its claims mean only what the issuer's identity and release policy establish. The [identity guide](https://github.com/davlgd/gnap/blob/main/docs/subject-assertions.md) explains the trust configuration, the client conventions, the release policy, and every limit.
 
+Run the tests from the repository root or the unpacked `gnap-subject` package.
+
 ```bash
 cargo test -p gnap-subject --locked
 ```

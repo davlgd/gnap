@@ -13,17 +13,22 @@
 //! GNAP is designed to be extended: Appendix D of RFC 9635 expects new values
 //! to be registered over time. Rejecting an unknown value at parse time would
 //! make this library obsolete on every new registration. The value is kept
-//! verbatim instead, and the caller decides what to do with it:
+//! verbatim instead, and the caller decides what to do with it.
 //!
-//! ```
+//! In a new binary project, run `cargo add gnap-registry`.
+//! Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.
+//!
+//! ```rust
 //! use gnap_registry::KeyProofingMethod;
 //!
-//! let known = KeyProofingMethod::from("httpsig");
-//! assert!(known.is_registered());
+//! fn main() {
+//!     let known = KeyProofingMethod::from("httpsig");
+//!     assert!(known.is_registered());
 //!
-//! let future = KeyProofingMethod::from("quantum-sig");
-//! assert!(!future.is_registered());
-//! assert_eq!(future.as_str(), "quantum-sig");
+//!     let future = KeyProofingMethod::from("quantum-sig");
+//!     assert!(!future.is_registered());
+//!     assert_eq!(future.as_str(), "quantum-sig");
+//! }
 //! ```
 //!
 //! [9635]: https://www.rfc-editor.org/rfc/rfc9635

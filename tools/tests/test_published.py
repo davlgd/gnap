@@ -31,6 +31,31 @@ class Installation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one direct"):
             published.snippets(guide + guide, current)
 
+    def test_role_examples_are_unique_and_bound_to_their_task(self):
+        guide = (published.ROOT / "docs/getting-started.md").read_text(encoding="utf-8")
+        current = consumers.PUBLISHED[-1]
+        roles = published.installations(guide, current)
+        self.assertEqual(set(roles), {"client", "server", "rs"})
+        for task, (direct, facade) in roles.items():
+            title = published.ROLES[task][0]
+            blocks = (("direct", "```toml\n[dependencies]\n" + direct + "```"),
+                      ("facade", "`" + facade + "`"))
+            for kind, block in blocks:
+                self.assertEqual(guide.count(block), 1)
+                for replacement in ("", block + "\n\n" + block):
+                    with self.subTest(task=task, kind=kind, copies=bool(replacement)), \
+                            self.assertRaisesRegex(ValueError, title + ": expected one direct and one facade"):
+                        published.installations(guide.replace(block, replacement), current)
+                with self.subTest(task=task, kind=kind, change="outside"), \
+                        self.assertRaisesRegex(ValueError, "outside the three role sections"):
+                    published.installations(guide + "\n## Other\n\n" + block + "\n", current)
+                stale = block.replace(current.rsplit(".", 1)[0], "0.1")
+                with self.subTest(task=task, kind=kind, change="stale"), \
+                        self.assertRaisesRegex(ValueError, title + ": expected .*crates.io"):
+                    published.installations(guide.replace(block, stale), current)
+        with self.assertRaisesRegex(ValueError, "resource server: expected the crates.io facade"):
+            published.installations(guide.replace('["client", "rs"]', '["rs"]'), current)
+
     def test_only_the_latest_release_and_a_full_lowercase_revision_can_start(self):
         with (patch.object(published, "PUBLISHED", ("0.9.0", "0.9.1")),
               patch.object(Path, "read_text", side_effect=AssertionError("unexpected guide read"))):
@@ -79,8 +104,9 @@ class Installation(unittest.TestCase):
                 lock += (f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
                          f'source = "{consumers.REGISTRY}"\nchecksum = "{digit * 64}"\n')
             (root / "release/Cargo.lock").write_text(lock)
-            guide = '[dependencies]\ngnap-client = "0.9"\ngnap-crypto = "0.9"\ngnap-types = "0.9"\nserde_json = "1"'
-            guide = '```toml\n' + guide + '\n```\n`gnap = { version = "0.9", features = ["client"] }`'
+            guide = (published.ROOT / "docs/getting-started.md").read_text(encoding="utf-8")
+            major_minor = consumers.PUBLISHED[-1].rsplit(".", 1)[0]
+            guide = guide.replace(f'"{major_minor}"', '"0.9"')
             (root / "docs").mkdir()
             (root / "docs/getting-started.md").write_text(guide)
             with (patch.object(published, "PUBLISHED", ("0.9.0", "0.9.1")),
