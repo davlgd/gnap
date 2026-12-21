@@ -5,22 +5,13 @@ from tools.operator_records import decode, encode
 
 SCHEMA = "gnap-operator-delivery/1"
 CASES = ("normal", "before", "after", "outage", "recovered")
-ACCEPT = ("issued", "accept")
-RETRY = ("pending", "retry")
-HOLD = ("unknown", "hold")
-STEPS = {
-    "normal": (ACCEPT,),
-    "before": (RETRY, ACCEPT),
-    "after": (("issued", "stop"),),
-    "outage": (RETRY, ACCEPT),
-    "recovered": (HOLD, RETRY, ACCEPT),
-}
+RETRY_CASES = ("before", "outage", "recovered")
 REASONS = frozenset("""
     missing-record unanswered invalid-record unknown-case wrong-attribution wrong-case
     missing-client missing-store missing-outcome unknown-outcome invalid-client invalid-store
     invalid-time invalid-order invalid-interruption invalid-commit invalid-outcome duplicate-issuance
     wrong-request wrong-response wrong-receipt retry-count silent-repeat retry-without-outcome
-    retry-after-commit wrong-decision delivery-reconciled
+    retry-after-commit wrong-decision writes-unavailable delivery-reconciled
 """.split())
 
 
@@ -53,7 +44,7 @@ def synthetic(ctx):
             store["outcomes"].append([at, "unknown", None, None])
             client["decisions"].append([at + 10, "hold"])
             at += 20
-        if case in ("before", "outage", "recovered"):
+        if case in RETRY_CASES:
             store["outcomes"].append([at, "pending", 1, 0])
             client["decisions"].append([at + 10, "retry"])
             client["retries"] = 1
@@ -92,15 +83,10 @@ def _ordered(*times):
     _require(all(a < b for a, b in zip(times, times[1:])), "invalid-order")
 
 
-def _sequence(observed, expected, hold):
-    # A final hold may interrupt the trace. An unanswered store read can
-    # also leave a shorter prefix, never a contradiction earlier in it.
-    _require(len(observed) <= len(expected), "wrong-decision")
-    if observed and observed[-1] == hold:
-        _require(observed[:-1] == expected[:len(observed) - 1], "wrong-decision")
-        return True
-    _require(observed == expected[:len(observed)], "wrong-decision")
-    return False
+def _retry_path(case, waited):
+    # A restart with an inconclusive first check belongs to recovered.
+    # An outage allows either an immediate retry or intervening holds.
+    _require(case == "outage" or waited == (case == "recovered"), "wrong-decision")
 
 
 def _client(case, client, end_ms):
@@ -113,7 +99,7 @@ def _client(case, client, end_ms):
         _ordered(sent, reply)
         _require(request == ("fresh-proof-same-continuation" if i else "signed-continuation"), "wrong-request")
         if i:
-            _require(case not in ("normal", "after"), "retry-after-commit")
+            _require(case in RETRY_CASES, "retry-after-commit")
             _require(response in ("http-200", "lost", "empty-503"), "wrong-response")
         else:
             expected = {"normal": "http-200", "outage": "empty-503"}.get(case, "lost")
@@ -123,11 +109,17 @@ def _client(case, client, end_ms):
     decisions = client["decisions"]
     actions = [action for _, action in decisions]
     _require(actions.count("retry") == retries, "silent-repeat")
-    expected = [action for _, action in STEPS[case]]
-    held = _sequence(actions, expected, "hold")
-    _require(held or len(actions) == len(expected), "wrong-decision")
-    if retries and not held:
-        _require(posts[1][3] == "http-200", "wrong-response")
+    _require(actions, "wrong-decision")
+    held = actions[-1] == "hold"
+    expected = ["retry"] * retries
+    if not held:
+        _require(retries or case not in RETRY_CASES, "wrong-decision")
+        expected.append("stop" if case == "after" else "accept")
+    _require([action for action in actions if action != "hold"] == expected, "wrong-decision")
+    if retries:
+        _retry_path(case, actions[0] == "hold")
+        if not held:
+            _require(posts[1][3] == "http-200", "wrong-response")
     receipt = "unchecked" if held else "matched"
     _require(client["receipt"] == (receipt if count else "none"), "wrong-receipt")
 
@@ -152,44 +144,58 @@ def _state(row):
     return state
 
 
-def _store(case, store, end_ms, posts):
-    _require(isinstance(store, dict) and store.keys() == {
-        "posts", "interruption", "commit_ms", "outcomes"}, "invalid-store")
-    arrivals, reads = store["posts"], store["outcomes"]
-    _require(isinstance(arrivals, list) and _rows(reads, 4), "invalid-store")
-    _require(1 <= len(arrivals) <= 1 + STEPS[case].count(RETRY), "silent-repeat")
-    if posts is not None:
-        _require(len(arrivals) == len(posts), "silent-repeat")
-        for post, arrival in zip(posts, arrivals):
-            _ordered(post[0], arrival, post[1])
-    _ordered(*arrivals, end_ms)
-    _ordered(*(row[0] for row in reads), end_ms)
+def _outcomes(case, arrivals, reads):
+    """Partition ordered reads at the second arrival even if the client record is absent."""
     states = [_state(row) for row in reads]
     if reads:
         _require(states[0] == "pending", "invalid-outcome")
         _ordered(reads[0][0], arrivals[0])
     if len(reads) > 1:
         _ordered(arrivals[0], reads[1][0])
+    if len(arrivals) == 2:
+        _require(len(reads) > 1, "retry-without-outcome")
+        _ordered(reads[1][0], arrivals[1])
+        split = next((i for i, row in enumerate(reads) if row[0] >= arrivals[1]), len(reads))
+        if split < len(reads):
+            _ordered(arrivals[1], reads[split][0])
+        _require("issued" not in states[1:split], "retry-after-commit")
+        _require(states[split - 1] == "pending", "retry-without-outcome")
+    elif case in RETRY_CASES:
+        _require("issued" not in states, "silent-repeat")
+        split = len(reads)
+    else:
+        split = 1
+
+    before, after = states[1:split], states[split:]
+    if before and before[-1] == "pending":
+        _retry_path(case, len(before) > 1)
+    if case != "outage":
+        _require("pending" not in before[:-1], "wrong-decision")
+    _require("pending" not in after and "issued" not in after[:-1], "wrong-decision")
+    return reads[1:split], reads[split:]
+
+
+def _store(case, store, end_ms, posts):
+    _require(isinstance(store, dict) and store.keys() == {
+        "posts", "interruption", "commit_ms", "outcomes"}, "invalid-store")
+    arrivals, reads = store["posts"], store["outcomes"]
+    _require(isinstance(arrivals, list) and _rows(reads, 4), "invalid-store")
+    _require(1 <= len(arrivals) <= (2 if case in RETRY_CASES else 1), "silent-repeat")
+    if posts is not None:
+        _require(len(arrivals) == len(posts), "silent-repeat")
+        for post, arrival in zip(posts, arrivals):
+            _ordered(post[0], arrival, post[1])
+    _ordered(*arrivals, end_ms)
+    _ordered(*(row[0] for row in reads), end_ms)
+    before, after = _outcomes(case, arrivals, reads)
     repeated = len(arrivals) == 2
-    if repeated:
-        # Even without a client record, a second arrival requires a known
-        # pending state observed between the two attempts.
-        pending = STEPS[case].index(RETRY) + 1
-        _require(pending < len(states) and states[pending] != "unknown", "retry-without-outcome")
-        _require(states[pending] != "issued", "retry-after-commit")
-        _ordered(reads[pending][0], arrivals[1])
-        if len(reads) > pending + 1:
-            _ordered(arrivals[1], reads[pending + 1][0])
-    elif RETRY in STEPS[case]:
-        _require("issued" not in states and len(states) <= len(STEPS[case]), "silent-repeat")
-    expected = [state for state, _ in STEPS[case]]
-    unknown = _sequence(states[1:], expected, "unknown")
 
     event = store["interruption"]
     if case == "normal":
         _require(event is None, "invalid-interruption")
     elif event is None:
-        _require(unknown and not repeated, "invalid-interruption")
+        _require(len(reads) > 1 and all(row[1] == "unknown" for row in reads[1:]) and not repeated,
+                 "invalid-interruption")
     else:
         kind = "outage" if case == "outage" else "restart"
         _require(isinstance(event, list) and len(event) == 3 and event[0] == kind, "invalid-interruption")
@@ -198,23 +204,27 @@ def _store(case, store, end_ms, posts):
         if len(reads) > 1:
             _ordered(stopped, reads[1][0])
         if case == "outage" and reopened is None:
-            _require(unknown and not repeated, "invalid-interruption")
+            _require(not repeated, "invalid-interruption")
         else:
             _ordered(stopped, reopened, end_ms)
             if repeated:
                 _ordered(reopened, arrivals[1])
             if case != "outage" and len(reads) > 1:
                 _ordered(reopened, reads[1][0])
+            if case == "outage":
+                for read in before[:-1]:
+                    if read[1] == "pending":
+                        _require(read[0] < reopened, "wrong-decision")
 
     commit = store["commit_ms"]
     if commit is None:
-        _require("issued" not in states, "invalid-commit")
+        _require(all(row[1] != "issued" for row in reads), "invalid-commit")
     else:
         _require(repeated or case in ("normal", "after"), "invalid-commit")
         cutoff = event[1] if case == "after" and event else end_ms
         _require(_number(commit) and arrivals[-1] < commit < cutoff, "invalid-commit")
-        if len(states) == len(expected) + 1:
-            _require(commit < reads[-1][0], "invalid-commit")
+        if after:
+            _require(commit < after[0][0], "invalid-commit")
 
 
 def _reconcile(client, store):
@@ -226,6 +236,8 @@ def _reconcile(client, store):
         _ordered(stopped, posts[0][1])
         if reopened is not None:
             _ordered(posts[0][1], reopened)
+            if event[0] == "restart":
+                _ordered(reopened, decisions[0][0])
             for decided, action in decisions:
                 if action == "retry":
                     _ordered(reopened, decided)
@@ -236,13 +248,25 @@ def _reconcile(client, store):
         _ordered(reads[0][0], posts[0][0])
     _require(len(reads) <= len(decisions) + 1, "wrong-decision")
     last = posts[0][1]
-    for read, (decided, action) in zip(reads[1:], decisions):
+    for i, (decided, action) in enumerate(decisions, 1):
+        if i >= len(reads):
+            _require(action != "retry", "retry-without-outcome")
+            continue
+        read = reads[i]
         _ordered(last, read[0], decided)
-        _require((read[1] == "unknown") == (action == "hold"), "wrong-decision")
+        if action == "hold" and read[1] == "pending":
+            _require(event and event[0] == "outage" and (event[2] is None or decided < event[2]),
+                     "wrong-decision")
+        elif action == "retry":
+            _require(read[1] == "pending", "retry-without-outcome")
+        else:
+            _require(read[1] == ("unknown" if action == "hold" else "issued"), "wrong-decision")
         last = posts[1][1] if action == "retry" else decided
     if len(reads) < len(decisions) + 1:
         return "incomplete", "missing-outcome"
     if decisions[-1][1] == "hold":
+        if reads[-1][1] == "pending":
+            return "incomplete", "writes-unavailable"
         return "incomplete", "unknown-outcome"
     return "consistent", "delivery-reconciled"
 

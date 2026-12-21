@@ -21,8 +21,8 @@ class Delivery(unittest.TestCase):
         raw = self.raw.copy()
         raw[case] = encode(value) if isinstance(value, dict) else value
         result = delivery.assess(CTX, raw)
-        self.assertIn(reason, delivery.REASONS)
         self.assertEqual(result.pop(case), (status, reason))
+        self.assertIn(reason, delivery.REASONS)
         self.assertEqual(result, {other: OK for other in self.raw if other != case})
 
     def change(self, case, path, value, reason, status="failed"):
@@ -143,6 +143,14 @@ class Delivery(unittest.TestCase):
                     self.check("normal", record, reason)
 
     def test_a_missing_final_read_never_hides_known_cross_observer_times(self):
+        record = decode(self.raw["after"])
+        record["store"]["outcomes"].pop()
+        self.check("after", record, "missing-outcome", "incomplete")
+        for reopened in (50, 51):
+            with self.subTest(reopened=reopened):
+                record["store"]["interruption"][2] = reopened
+                self.check("after", record, "invalid-order")
+
         record = decode(self.raw["outage"])
         record["store"]["outcomes"].pop()
         self.check("outage", record, "missing-outcome", "incomplete")
@@ -208,6 +216,52 @@ class Delivery(unittest.TestCase):
         self.change("recovered", ["store", "outcomes", 1], [40, "pending", 1, 0], "wrong-decision")
         self.check("recovered", decode(self.raw["before"]) | {"case": "recovered"}, "wrong-decision")
 
+    def test_repeated_uncertainty_can_end_in_a_known_recovery(self):
+        record = decode(self.raw["recovered"])
+        record["client"]["decisions"].insert(1, [57, "hold"])
+        record["store"]["outcomes"].insert(2, [55, "unknown", None, None])
+        self.check("recovered", record, "delivery-reconciled", "consistent")
+        self.check("before", record | {"case": "before"}, "wrong-decision")
+        self.check("before", record | {"case": "before", "store": None}, "wrong-decision")
+        record["store"]["outcomes"][3] = [60, "unknown", None, None]
+        self.check("recovered", record, "retry-without-outcome")
+        record["client"] = None
+        self.check("recovered", record, "retry-without-outcome")
+
+    def test_a_receipt_can_take_several_checks_to_match(self):
+        record = decode(self.raw["normal"])
+        client, store = record["client"], record["store"]
+        client["decisions"][:0] = [[34, "hold"], [38, "hold"]]
+        store["outcomes"][1:1] = [[31, "unknown", None, None], [36, "unknown", None, None]]
+        self.check("normal", record, "delivery-reconciled", "consistent")
+        store["commit_ms"] = None
+        self.check("normal", record, "invalid-commit")
+        client["decisions"].pop()
+        client["receipt"] = "unchecked"
+        store["outcomes"].pop()
+        self.check("normal", record, "unknown-outcome", "incomplete")
+
+    def test_partial_store_reads_still_distinguish_the_two_restart_cases(self):
+        record = decode(self.raw["recovered"])
+        store = record["store"]
+        record["client"] = None
+        store.update(posts=store["posts"][:1], outcomes=store["outcomes"][:-1], commit_ms=None)
+        self.check("recovered", record, "missing-client", "incomplete")
+        self.check("before", record | {"case": "before"}, "wrong-decision")
+        store["outcomes"][1] = [40, "pending", 1, 0]
+        self.check("recovered", record, "wrong-decision")
+        store["outcomes"].pop(1)
+        self.check("before", record | {"case": "before"}, "missing-client", "incomplete")
+        self.check("recovered", record, "wrong-decision")
+
+    def test_a_later_hold_cannot_replace_the_final_decision(self):
+        record = decode(self.raw["outage"])
+        record["client"]["decisions"].append([120, "hold"])
+        record["store"]["outcomes"].append([110, "unknown", None, None])
+        self.check("outage", record, "wrong-decision")
+        record["client"] = None
+        self.check("outage", record, "wrong-decision")
+
     def test_each_time_must_follow_its_cause_on_the_shared_clock(self):
         for path, value in ((["store", "outcomes", 0, 0], 10), (["store", "posts", 0], 10),
                             (["store", "interruption", 1], 15), (["store", "interruption", 1], 30),
@@ -255,6 +309,74 @@ class Delivery(unittest.TestCase):
             self.check("outage", record, "invalid-order")
         self.change("outage", ["store", "interruption", 2], None, "invalid-interruption")
 
+    def test_a_known_pending_grant_can_still_be_waiting_for_writes(self):
+        record = decode(self.raw["outage"])
+        client, store = record["client"], record["store"]
+        client.update(posts=client["posts"][:1], retries=0, received=0, receipt="none", decisions=[[50, "hold"]])
+        store.update(posts=store["posts"][:1], commit_ms=None, outcomes=store["outcomes"][:2])
+        for restored in (None, 60):
+            with self.subTest(restored=restored):
+                store["interruption"][2] = restored
+                self.check("outage", record, "writes-unavailable", "incomplete")
+                self.check("outage", record | {"client": None}, "missing-client", "incomplete")
+        for restored in (45, 50):
+            with self.subTest(restored=restored):
+                store["interruption"][2] = restored
+                self.check("outage", record, "wrong-decision")
+        store["interruption"][2] = None
+        store["outcomes"].pop()
+        self.check("outage", record, "missing-outcome", "incomplete")
+
+    def test_an_outage_can_recover_after_unknown_and_pending_holds(self):
+        record = decode(self.raw["outage"])
+        client, store = record["client"], record["store"]
+        client["decisions"].insert(0, [37, "hold"])
+        store["outcomes"].insert(1, [35, "unknown", None, None])
+        self.check("outage", record, "delivery-reconciled", "consistent")
+        client["decisions"][:1] = [[32, "hold"], [35, "hold"], [38, "hold"]]
+        store["outcomes"][1:2] = [[31, "unknown", None, None], [34, "pending", 1, 0], [37, "pending", 1, 0]]
+        self.check("outage", record, "delivery-reconciled", "consistent")
+        self.check("outage", record | {"client": None}, "missing-client", "incomplete")
+        store["outcomes"][3][0] = 35
+        self.check("outage", record, "invalid-order")
+        store["outcomes"][3][0] = 37
+        store["outcomes"].pop()
+        self.check("outage", record, "missing-outcome", "incomplete")
+        store["interruption"][2] = 50
+        self.check("outage", record, "invalid-order")
+        store["interruption"][2] = None
+        self.check("outage", record, "invalid-interruption")
+
+    def test_a_retry_cannot_use_the_pending_read_that_led_to_a_hold(self):
+        record = decode(self.raw["outage"])
+        client, store = record["client"], record["store"]
+        client["decisions"].insert(0, [37, "hold"])
+        store["outcomes"].insert(1, [35, "pending", 1, 0])
+        self.check("outage", record, "delivery-reconciled", "consistent")
+        store["outcomes"][2] = [40, "unknown", None, None]
+        self.check("outage", record, "retry-without-outcome")
+        self.check("outage", record | {"client": None}, "retry-without-outcome")
+        store["outcomes"][2:] = []
+        self.check("outage", record, "retry-without-outcome")
+        store["outcomes"].append([40, "pending", 1, 0])
+        self.check("outage", record, "missing-outcome", "incomplete")
+        store["interruption"][2] = 36
+        self.check("outage", record, "wrong-decision")
+        record["client"] = None
+        self.check("outage", record, "missing-client", "incomplete")
+        store["interruption"][2] = 35
+        self.check("outage", record, "wrong-decision")
+
+    def test_a_store_alone_must_report_the_outage_behind_a_pending_hold(self):
+        record = decode(self.raw["outage"])
+        store = record["store"]
+        record["client"] = None
+        store.update(posts=[15], commit_ms=None, interruption=["outage", 25, None])
+        store["outcomes"][-1] = [90, "unknown", None, None]
+        self.check("outage", record, "missing-client", "incomplete")
+        store["interruption"] = None
+        self.check("outage", record, "invalid-interruption")
+
     def test_client_and_observer_must_both_account_for_every_attempt(self):
         self.change("after", ["store", "posts"], [15, 16], "silent-repeat")
         self.change("after", ["store", "posts"], [15, 60], "silent-repeat")
@@ -281,6 +403,7 @@ class Delivery(unittest.TestCase):
 
     def test_issuance_and_receipt_are_independent(self):
         for case in self.raw:
+            self.change(case, ["store", "commit_ms"], None, "invalid-commit")
             self.change(case, ["store", "outcomes", -1, 3], 2, "duplicate-issuance")
             self.change(case, ["store", "outcomes", -1, 3], 0, "invalid-outcome")
             self.change(case, ["store", "outcomes", 0], [0, "issued", 2, 1], "invalid-outcome")
