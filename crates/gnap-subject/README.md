@@ -2,6 +2,8 @@
 
 Issue and verify the PS256-signed `id_token` assertions that a GNAP subject response carries ([RFC 9635 §3.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.4)). The crate reuses the RSA-PSS implementation of `gnap-crypto`, and isn't an OpenID Provider.
 
+[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+
 Add it with `cargo add gnap-subject`. Its [API documentation](https://docs.rs/gnap-subject) is on docs.rs.
 
 ## Verify a subject response

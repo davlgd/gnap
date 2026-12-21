@@ -2,6 +2,8 @@
 
 The 23 IANA registries defined for GNAP by RFC 9635 and RFC 9767, generated from vendored official CSV files. Value registries provide enums; field-name registries provide slices of field names.
 
+[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+
 Its [API documentation](https://docs.rs/gnap-registry) is on docs.rs.
 
 ## Use a registry value

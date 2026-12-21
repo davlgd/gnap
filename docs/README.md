@@ -1,6 +1,8 @@
 # Documentation
 
-Start with [Getting started](getting-started.md) to run a grant, then integrate a client, an authorization server, or a resource server. The [architecture guide](architecture.md) explains where protocol handling ends and the responsibilities of your application begin.
+[Read a protected note](../starters/read/README.md#run-your-first-read) in a new Cargo project with the client, authorization server and resource server. Then try [owner consent and token selection](../starters/next/README.md) or [the same read over local HTTPS](../starters/https/README.md).
+
+[Choose a crate by task](../README.md#use-the-libraries) and [add its dependencies](getting-started.md#add-the-libraries-to-your-application). Use the [architecture guide](architecture.md) to see which checks the SDK performs and which decisions your application makes.
 
 ## Applications
 

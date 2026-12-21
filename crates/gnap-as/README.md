@@ -2,6 +2,8 @@
 
 The GNAP authorization-server role without a prescribed HTTP framework. It negotiates grants, drives interaction and continuation, issues and manages tokens, and provides opt-in resource-server APIs.
 
+[Grant access to a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+
 Add it with `cargo add gnap-as`. Its [API documentation](https://docs.rs/gnap-as) is on docs.rs.
 
 ## Assemble a server

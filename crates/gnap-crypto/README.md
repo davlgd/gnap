@@ -2,6 +2,8 @@
 
 HTTP Message Signature proofs, JOSE proofs, content digests and interaction hashes for GNAP. Use this crate to sign requests and verify the cryptographic binding between a request, its key, its content and any presented token.
 
+[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+
 Add it with `cargo add gnap-crypto`. Its [API documentation](https://docs.rs/gnap-crypto) is on docs.rs.
 
 The key adapters cover RSA-PSS with SHA-256 (PS256), RSASSA-PKCS1-v1_5 with SHA-256 (RS256), ECDSA on P-256 (ES256), and Ed25519 (EdDSA). Each can generate a key, import PEM material, and export a public JWK, and `PublicKey::from_jwk` builds the verifier that a public JWK's `kty`, `crv`, and `alg` call for. Key possession doesn't establish identity or authorization.

@@ -2,6 +2,8 @@
 
 The GNAP client role over an application-supplied HTTP transport. A `Session` builds and signs grant requests, checks responses and interaction callbacks, continues a grant, and manages its issued tokens.
 
+[Request access and sign a read](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+
 Add it with `cargo add gnap-client`. Its [API documentation](https://docs.rs/gnap-client) is on docs.rs.
 
 ## Integrate a client

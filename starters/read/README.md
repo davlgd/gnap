@@ -61,4 +61,8 @@ Choose the subject variant only when your issuer agrees to disclose that claim. 
 
 Files maps `Denied` to 403 and `Unavailable` to 503. Neither error identifies a cause. An inactive answer can also mean the AS couldn't decide. Use status, field presence and call counts for local diagnosis. Keep credentials, subject identifiers and raw messages out of errors.
 
-For the next step, follow [owner approval](../../docs/getting-started.md#run-a-grant), explore [browser redirection](../../docs/web-redirection.md) or [run separate processes over HTTPS](../../docs/resource-server-sdk.md#run-three-local-processes).
+## Where to go next
+
+Try [consent and token selection](../next/README.md) or [repeat the read over local HTTPS](../https/README.md) to see what happens when introspection fails.
+
+To go further, explore [browser redirection](../../docs/web-redirection.md) or [run the servers in separate processes](../../docs/resource-server-sdk.md#run-three-local-processes).

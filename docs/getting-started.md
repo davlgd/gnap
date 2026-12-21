@@ -1,6 +1,8 @@
 # Getting started
 
-The SDK requires Rust 1.95 or newer. [Add the libraries](#add-the-libraries-to-your-application) in your own Cargo project. Use a checkout for the narrated examples and upgrade checks below. The HTTP applications have their own toolchain requirements.
+[Run your first read](../starters/read/README.md#run-your-first-read) with Rust 1.95 or later in a new Cargo project. Obtain a grant, read a note, try a write and check the note stays unchanged. The example uses the three SDK roles from crates.io and generates its keys locally.
+
+[Choose a crate by task](../README.md#use-the-libraries) or [add the libraries for your role](#add-the-libraries-to-your-application). Use a checkout for the narrated examples and upgrade checks below. The HTTP applications have their own toolchain requirements.
 
 ## Run a grant
 
@@ -102,7 +104,7 @@ Implement `HttpTransport::send`, provide a signer, and create a `Session` for th
 
 Handle approval, pending interaction and recoverable errors carrying a continuation. Validate a callback through the session before you continue the grant. Pass consistent timestamps and configure a finish timeout. After a transport failure, establish whether the server committed the operation before deciding whether to retry.
 
-For an HTTP client, start from the [delegation lab](../apps/delegation-demo/README.md), whose adapter supplies TLS, canonical origins, request bounds, and browser sessions.
+Try [consent and token selection](../starters/next/README.md) to see how to continue a grant and select a live token by label. The [local HTTPS example](../starters/https/README.md) adds a transport and bounded workers. The [delegation lab](../apps/delegation-demo/README.md) also handles browser sessions.
 
 ### Build an authorization server
 
