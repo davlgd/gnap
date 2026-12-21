@@ -61,7 +61,7 @@ def example(crate, text, label):
     if crate == HELPER:
         if "pub fn authorize_read<" not in source:
             raise ValueError(f"{label}: missing resource helper")
-    elif "fn main()" not in source or "assert" not in source:
+    elif "fn main()" not in source or not re.search(r"^\s*assert(?:_eq|_ne)?!\(", source, re.M):
         raise ValueError(f"{label}: expected an executable assertion")
     return source
 
@@ -170,8 +170,8 @@ def starter(name, root=ROOT):
     if {p.name for p in (path / "src").iterdir()} != files:
         raise ValueError(f"{name}: check source inventory")
     setup, rest = text.split("\ncargo run --quiet\n", 1)
-    if name == "read" and "\ncargo test --locked\n" not in rest:
-        raise ValueError("read: missing test command")
+    if name in ("read", "https") and "\ncargo test --locked\n" not in rest:
+        raise ValueError(f"{name}: missing test command")
     for link in ["Cargo.toml", *("src/" + f for f in sorted(files))]:
         instructions = rest.partition("\ncargo test --locked\n")[0] if link == "src/tests.rs" else setup
         if f"]({link})" not in instructions:

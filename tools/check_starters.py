@@ -147,6 +147,14 @@ class Builder:
     def run(self, path, *args):
         return subprocess.check_output([*self.cargo, *args], cwd=path, text=True, env=self.env, timeout=600)
 
+    def program(self, path, expected):
+        # Keep both output channels private, even on a failed application assertion.
+        result = subprocess.run([*self.cargo, "run", "--quiet", "--locked"], cwd=path, text=True,
+                                capture_output=True, timeout=600, env=self.env)
+        if result.returncode or result.stderr:
+            raise ValueError(f"{path.name}: expected a successful run with empty stderr")
+        transcript(path.name, result.stdout, expected)
+
     def project(self, name, manifest, *, library=False):
         path = self.work / name
         crate = tomllib.loads(manifest)["package"]["name"]
@@ -165,7 +173,7 @@ class Builder:
             path = self.project(label, manifest)
             (path / "src/main.rs").write_text(f'fn main() {{ println!("{label}"); }}\n', encoding="utf-8")
             self.run(path, "generate-lockfile")
-            transcript(label, self.run(path, "run", "--quiet", "--locked"), label + "\n")
+            self.program(path, label + "\n")
         print("Two projects with the same package name ran distinct binaries", flush=True)
 
     def start(self, recipe):
@@ -185,7 +193,7 @@ class Builder:
             self.run(path, "check", "--locked", "--lib")
             action = "checked function"
         else:
-            transcript(recipe.name, self.run(path, "run", "--quiet", "--locked"), recipe.output)
+            self.program(path, recipe.output)
             action = "ran program"
         if recipe.name in STARTERS:
             if recipe.name == "read":

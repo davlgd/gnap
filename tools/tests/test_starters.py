@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -66,12 +67,14 @@ class Recipes(unittest.TestCase):
         self.rejected(doc, "```rust", "```rust,ignore\n```\n```rust", "Rust block.*found 2")
         self.rejected(doc, "cargo add gnap-types serde_json", "cargo add gnap-types", "serde_json")
         self.rejected(doc, "```rust", "```rust\n# fn main() {}", "hidden line")
+        self.rejected(doc, "assert!(", "// assert!(", "executable assertion")
         self.rejected("crates/gnap-rs/src/lib.rs", 'include_str!("intro.rs")', '""', "same source")
         self.rejected("starters/read/README.md", "cargo run --quiet", "cargo check", "run commands")
         self.rejected("starters/read/README.md", "cargo test --locked", "cargo build", "missing test")
         self.rejected("starters/read/README.md", check.PUBLISHED[-1], "0.0.0", "published version")
         self.rejected("starters/next/README.md", "](src/labels.rs)", "](src/main.rs)", "labels.rs")
         self.rejected("starters/https/README.md", "```text", "```bash", "transcript")
+        self.rejected("starters/https/README.md", "cargo test --locked", "cargo build", "missing test")
 
     def test_missing_journey_or_file(self):
         (self.root / "starters/https/src/worker.rs").rename(self.root / "worker.rs")
@@ -156,6 +159,15 @@ class Recipes(unittest.TestCase):
                 self.assertEqual(Path(output).parent, self.root)
                 self.assertNotIn(output, targets)
                 targets.add(output)
+
+    def test_application_diagnostics_stay_out_of_the_report(self):
+        builder = check.Builder(self.root, "1.95.0")
+        for status, err in ((0, "private fixture"), (101, "")):
+            result = subprocess.CompletedProcess([], status, READ, err)
+            with patch.object(subprocess, "run", return_value=result) as run:
+                with self.assertRaisesRegex(ValueError, "^read: expected a successful run with empty stderr$"):
+                    builder.program(self.root / "read", READ)
+                self.assertTrue(run.call_args.kwargs["capture_output"])
 
 
 if __name__ == "__main__":
