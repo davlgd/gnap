@@ -2,7 +2,9 @@
 
 A lost continuation response can hide an issued token. Use these tests to compare what the client received with what the authorization server (AS) committed. You can also check how long a verifier remembers a proof nonce across restarts.
 
-On Unix, install Python 3.11 or later, Rust 1.95.0 through rustup and a C compiler for bundled SQLite. Allow HTTP on loopback for the second test. Run all three commands from the repository root.
+On Unix, install Python 3.11 or later, Rust 1.95.0 through rustup and a C compiler for bundled SQLite. Python's own `sqlite3` module needs SQLite 3.37.0 or later to read the [strict tables](https://www.sqlite.org/stricttables.html) in the reservation test.
+
+Run all three commands from the repository root. Allow HTTP on loopback for the second test.
 
 ```bash
 python3 -B tools/check_durable.py
