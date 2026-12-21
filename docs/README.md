@@ -30,7 +30,8 @@ The root [README](../README.md#try-the-applications) links to the hosted instanc
 
 - [Measure a first integration](first-integration.md) and compare the results with the 0.18.0 review
 - [Choose an adapter](architecture.md#choose-what-to-copy) for HTTPS calls or durable nonce reservations
-- [Upstream comparisons](upstream-comparisons.md) check grants with SUNET and file policy with Biscuit Go
+- [Direction inventory](direction-inventory.md) records how far each call reached with TwigBush, SUNET and Biscuit Go
+- [Grant and policy comparisons](upstream-comparisons.md) prepare SUNET and Biscuit Go
 - [Interoperability matrix](interop.md) lists the comparisons by direction and the gaps that remain
 - [Web-Based Redirection](web-redirection.md) compares the C.1 checks in the CLI, Chromium and both local Node.js exchanges
 - [JOSE comparison](jose-interop.md) checks signatures and key rotation between Rust and Node.js

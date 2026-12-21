@@ -18,7 +18,9 @@ PROJECT_ROLES = {pair for suite in peers.SUITES.values() for pair in suite.roles
 PROJECT_ROLES.update((p.sender, p.implementation) for p in PROFILES.values())
 PROJECT_NAMES = {PureWindowsPath(name).name.casefold() for _, name in PROJECT_ROLES}
 PROJECT_NAMES.update({"identity_peer", "resource_servers", "jose_peer", "policy_peer",
-                      "grant_peer", "proof_compare", "sunet.py"})
+                      "grant_peer", "proof_compare", "sunet.py", "discovery_peer",
+                      "gnap-discovery-router", "bytes_peer", "bytes", "biscuit",
+                      "interaction_peer", "interaction.py"})
 HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 REPOSITORY = re.compile(rf"{HOST_LABEL}(?:\.{HOST_LABEL})*/[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9._-]*")
 STATUSES = ("missing", "unavailable", "unsupported", "mismatched", "observed")

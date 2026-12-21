@@ -10,7 +10,7 @@ The **RFC condition** column says when GNAP requires a capability. *C1/C2 requir
 
 The **project decision** column says what this project aims to support, which isn't the same as what GNAP requires. The **state** is *implemented and tested*, *partial*, *model only* when the data types exist without a working implementation, or *missing*. Only a test or a recorded execution supports a claim that a behavior works.
 
-The project maintains both sides of the exchanges below. Separate Node.js peers exercise the [Rust client](verification.md#local-web-redirection-peer) and the [Rust AS](web-redirection.md#check-the-rust-as-with-a-nodejs-client). The separate [upstream comparisons](upstream-comparisons.md) cover one signed grant and seven file policy decisions. The [evidence ledger](../conformance/README.md) keeps the RFC's normative text block by block, and maps reviewed observations to those blocks.
+The project maintains both sides of the local exchanges. Separate Node.js peers exercise the [Rust client](verification.md#local-web-redirection-peer) and the [Rust AS](web-redirection.md#check-the-rust-as-with-a-nodejs-client). The [upstream comparisons](direction-inventory.md) cover discovery, grant and interaction models, a proof, finish values, file tokens and policy. The [evidence ledger](../conformance/README.md) keeps the RFC's normative text block by block, and maps reviewed observations to those blocks.
 
 Use the [interoperability matrix](interop.md) to replay each direction and check the evidence against its revision. The matrix lists the missing comparisons separately.
 
@@ -94,7 +94,7 @@ cargo test --locked --manifest-path apps/biscuit-files/Cargo.toml --test process
 
 A different key with the same label and an expired restriction each give 403. Revoking the parent retires both forms. The [outage test](../apps/biscuit-files/tests/processes.rs) observes 503 on an eligible read when the AS stops. The file service checks every eligible operation with the AS through its application-specific `/resource-check` route.
 
-The issuer and audience checks vary one local verifier setting at a time with the same signed read and a simulated live decision. Both roles here use this SDK. The [Go comparison](upstream-comparisons.md#file-policy) checks the portable policy separately. Local attenuation preserves the holder and authority. It uses neither opaque-token introspection nor downstream issuance.
+The issuer and audience checks vary one local verifier setting at a time with the same signed read and a simulated live decision. Both roles here use this SDK. Go checks the portable policy with [its own tokens](upstream-comparisons.md#file-policy) and with [Rust tokens](biscuit-comparison.md). Local attenuation preserves the holder and authority. It uses neither opaque-token introspection nor downstream issuance.
 
 ## Proofs, keys, and interaction
 

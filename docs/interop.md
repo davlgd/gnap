@@ -36,9 +36,9 @@ Removing a direction invalidates the matrix even if its reverse passed. A succes
 
 ## Third-party coverage
 
-Use the [upstream comparison guide](upstream-comparisons.md) to check a signed grant against SUNET Auth Server and seven file policy decisions against Eclipse Biscuit Go. The project supplies the inputs and adapters. Each receiver uses code maintained outside this repository.
+Run the [direction inventory](direction-inventory.md) to compare the SDK with TwigBush, SUNET Auth Server and Eclipse Biscuit Go. The project supplies the inputs, controls and adapters. Each receiver uses code maintained outside this repository.
 
-The SUNET comparison stops at the grant model and the HTTP proof. It leaves C.1 and C.2 open. Rust Files still needs a separate AS for registration, introspection and derivation. JOSE rotation and the full Biscuit exchange with live status also need independent comparisons.
+The [router](router-comparison.md) answers AS discovery. The Rust resource authorizer gets a 404 and stops before introspection. The [interaction models](interaction-comparison.md) leave C.1 and C.2 decisions open. The [file receiver](biscuit-comparison.md) checks Rust tokens and policy. JOSE rotation and the full file exchange with live status still need independent comparisons.
 
 Run the [comparison controls](peer-controls.md) for a Rust C.2 client, Rust Files, JOSE rotation and Biscuit policy. Each profile has a fixed recipe and a separate list of observations.
 

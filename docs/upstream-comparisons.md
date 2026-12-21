@@ -7,6 +7,8 @@ Use these two local comparisons to check the same synthetic inputs with software
 | Rust client to SUNET | [Auth Server](https://github.com/SUNET/sunet-auth-server/tree/f5ced9adde1de68af06b08f454bc61e2173c1875), [BSD-2-Clause](https://github.com/SUNET/sunet-auth-server/blob/f5ced9adde1de68af06b08f454bc61e2173c1875/LICENSE) | Grant request model and HTTP signature |
 | Rust client to Go file policy | [Eclipse Biscuit Go v2.2.2](https://github.com/eclipse-biscuit/biscuit-go/tree/8c959b915620ec55e672fdf90bd769c874e70257), [Apache-2.0](https://github.com/eclipse-biscuit/biscuit-go/blob/8c959b915620ec55e672fdf90bd769c874e70257/LICENSE) | Seven decisions on rights and restrictions |
 
+For discovery, interaction requests, finish values and the original Rust token bytes, follow the [direction inventory](direction-inventory.md). It uses the two comparisons here alongside four additional profiles.
+
 ## Prepare the tools
 
 Start at the root of a clean Git checkout. Use the [application tools](verification.md#applications), Go 1.23 or later and uv with Python 3.13 for SUNET. Keep your regular Python for the driver. Preparation downloads the pinned sources, wheels and dependencies. Review them before running local code.

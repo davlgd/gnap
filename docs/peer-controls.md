@@ -126,6 +126,6 @@ Sign all eight GETs separately with PS256 at the listed seconds. The driver veri
 
 ## Open comparisons
 
-The [Biscuit Go comparison](upstream-comparisons.md#file-policy) covers the seven portable policy decisions. Its adapter issues a separate local token. The full file profile still needs an independent implementation of proof and retirement.
+The [Biscuit Go comparison](upstream-comparisons.md#file-policy) covers seven portable policy decisions on tokens issued by Go. A [second comparison](biscuit-comparison.md) checks Rust token bytes. The full file profile still needs an independent implementation of proof and retirement.
 
-The [SUNET comparison](upstream-comparisons.md#grant-model-and-proof) stops before the identity decision. Files still needs a separate AS for the observation and control routes. This project maintains the Node.js JOSE verifier. Keep each gap visible and hold any release that requires a missing result.
+SUNET checks the [grant and proof](upstream-comparisons.md#grant-model-and-proof) and the [interaction models](interaction-comparison.md). The [router comparison](router-comparison.md) stops at discovery. This project maintains the Node.js JOSE verifier. Review the [remaining exchanges](direction-inventory.md#read-the-results-by-operation) and hold any release that requires a missing result.

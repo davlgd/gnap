@@ -108,7 +108,8 @@ class ComparisonTests(unittest.TestCase):
 
     def test_project_paths_in_foreign_peer_names(self):
         for name in (r"tools\interop\c1_peer.mjs", "tools/interop/C1_PEER.MJS",
-                     r"C:\src/identity\Client.MJS. ", " tools/interop/rs/files.mjs "):
+                     r"C:\src/identity\Client.MJS. ", " tools/interop/rs/files.mjs ",
+                     "./cmd/bytes", "tools/interop/upstream/biscuit", r"cmd\ByTes", r"upstream\BiScUiT"):
             with self.subTest(name=name):
                 self.plan["run"]["roles"]["as"]["implementation"] = name
                 self.pin_plan()
@@ -117,7 +118,8 @@ class ComparisonTests(unittest.TestCase):
 
     def test_project_control_executables_cannot_identify_an_independent_peer(self):
         for executable in ("identity_peer", "resource_servers", "jose_peer", "policy_peer",
-                           "grant_peer", "proof_compare", "sunet.py"):
+                           "grant_peer", "proof_compare", "sunet.py", "discovery_peer",
+                           "gnap-discovery-router", "bytes_peer", "interaction_peer", "interaction.py"):
             for name in (executable, f"examples/{executable.upper()}"):
                 with self.subTest(name=name):
                     self.plan["run"]["roles"]["as"]["implementation"] = name
