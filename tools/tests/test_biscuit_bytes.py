@@ -47,6 +47,8 @@ class BiscuitBytes(unittest.TestCase):
 
     def test_only_the_original_values_reach_the_receiver(self):
         spec = adapter.PROFILES[PROFILE]
+        self.assertEqual(spec["bindings"]["token_source"], "gnap-biscuit Issuer::mint and VerifiedToken::attenuate")
+        self.assertEqual(spec["bindings"]["local_control"], "gnap-client signs local reads")
         source = message()
 
         def run(argv, env, cwd, data):
@@ -96,7 +98,12 @@ class BiscuitBytes(unittest.TestCase):
         largest = deepcopy(source)
         largest["tokens"]["restricted"] = encoded(b"x" * (16 * 1024))
         self.assertEqual(json.loads(adapter.forward(packed(largest)))["tokens"], largest["tokens"])
-        for text in ("", "not-base64", "+w==", encoded(b"x" * (16 * 1024 + 1)), source["tokens"]["parent"]):
+        for text in ("+w==", "/w=="):
+            with patch.object(base64, "b64decode", side_effect=AssertionError("non-URL alphabet reached decoder")):
+                with self.assertRaisesRegex(peers.EvidenceError, "invalid Biscuit input encoding"):
+                    adapter.decoded_size(text)
+        for text in ("", "not-base64", "+w==", "/w==", "eB==",
+                     encoded(b"x" * (16 * 1024 + 1)), source["tokens"]["parent"]):
             altered = deepcopy(source)
             altered["tokens"]["restricted"] = text
             with self.assertRaises(peers.EvidenceError):
@@ -120,6 +127,13 @@ class BiscuitBytes(unittest.TestCase):
         swapped = adapter.observations(packed({**data, "restricted-photo": "time", "at-cutoff": "resource"}))
         for name in ("restricted-photo", "at-cutoff"):
             self.assertNotEqual(swapped[name], POLICY[name])
+        for verdict in ("before-issue", "expired"):
+            self.assertIn(verdict, upstream.policy_decisions(packed({"original-photo": verdict}))["original-photo"])
+            with self.subTest(verdict=verdict), self.assertRaisesRegex(peers.EvidenceError, "unknown byte policy"):
+                adapter.observations(packed({**data, "original-photo": verdict}))
+        for verdict in ("allow", "no-match", "denied", "resource", "time"):
+            result = adapter.observations(packed({**data, "original-photo": verdict}))
+            self.assertEqual(result["original-photo"], upstream.policy_label("original-photo", verdict))
         for raw in (packed(data) + b" " * 4096, packed({**data, "possession": "verified"}),
                     packed({**data, "original-photo": "unknown"}), packed({**data, "parent-verify": "decoded"}),
                     b'{"parent-decode":"decoded","parent-decode":"refused"}'):

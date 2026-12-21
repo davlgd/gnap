@@ -9,6 +9,7 @@ import tomllib
 
 from tools import compare_upstream as upstream, independent_peers as independent
 from tools import peer_controls as controls, peer_evidence as peers
+from tools.direction_profiles import BYTE_DECISIONS
 from tools.independent_peers import require
 from tools.peer_profiles import BISCUIT, POLICY
 
@@ -58,6 +59,8 @@ PROFILES = {
                      "service": "in-memory Biscuit decoding, verification and file policy",
                      "go_directory": f"{upstream.DIRECTORY}/biscuit", "go_modules": " | ".join(MODULES),
                      "issuer_library": "biscuit-auth 7.0.0", "issuer_checksum": AUTH_CHECKSUM,
+                     "token_source": "gnap-biscuit Issuer::mint and VerifiedToken::attenuate",
+                     "local_control": "gnap-client signs local reads",
                      "transport": "private Unix pipes"},
         "pending": PENDING,
     }
@@ -95,6 +98,7 @@ def runtime(profile, *, root, python):
 
 def decoded_size(text):
     require(isinstance(text, str) and text, "missing Biscuit input")
+    require(re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", text), "invalid Biscuit input encoding")
     try:
         raw = base64.b64decode(text, altchars=b"-_", validate=True)
     except ValueError:
@@ -138,7 +142,8 @@ def observations(raw):
             require(result.keys().isdisjoint(later), "unexpected result after a missing or refused stage")
             break
     policy = {k: v for k, v in result.items() if k in POLICY}
-    visible.update(upstream.policy_decisions(json.dumps(policy).encode()))
+    require(all(verdict in BYTE_DECISIONS for verdict in policy.values()), "unknown byte policy decision")
+    visible.update({key: upstream.policy_label(key, verdict) for key, verdict in policy.items()})
     visible.update(dict.fromkeys(PENDING, "not evaluated"))
     return visible
 

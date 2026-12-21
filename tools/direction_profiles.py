@@ -25,6 +25,7 @@ CLIENT = "gnap-client-discovery/1"
 FILES = "gnap-rs-discovery/1"
 INTERACTION = "gnap-interaction-model/1"
 TOKEN = "gnap-biscuit-bytes/1"
+BYTE_DECISIONS = ("allow", "no-match", "denied", "resource", "time")
 
 ROUTER = original.participant("github.com/twigbush/twigbush", "BuildASRouter",
                               "ddbf6323ed1663527bbc413406b7d6ba495a9108")
@@ -113,7 +114,7 @@ def diagnostic(profile, case, value):
                 first == "rfc9635" and value == f"rfc9635 {second} finish differed from published value")
     if profile == TOKEN:
         if case in POLICY:
-            return value in {original.policy_label(case, verdict) for verdict in original.POLICY_DECISIONS}
+            return value in {original.policy_label(case, verdict) for verdict in BYTE_DECISIONS}
         return value == case.rsplit("-", 1)[0] + " refused"
     return False
 
@@ -127,10 +128,15 @@ def check_direction(profile, plan):
             and run["roles"][sender]["implementation"] == direction.implementation
             and run["roles"][receiver] == direction.external, "unexpected comparison direction or receiver")
     require(plan["expected"] == direction.expected, "different comparison cases or criteria")
+    if profile == TOKEN:
+        env = run["environment"]
+        require(env.get("token_source") == "gnap-biscuit Issuer::mint and VerifiedToken::attenuate"
+                and env.get("local_control") == "gnap-client signs local reads",
+                "unexpected token source or local control")
 
 
 def check_dependencies(profile, outcomes):
-    """The verifier and policy cannot run on bytes the receiver could not read."""
+    """Keep mismatches as evidence of a step, without inventing its prerequisites."""
     def observed(key):
         return outcomes[key]["status"] == "observed"
 
@@ -146,12 +152,15 @@ def check_dependencies(profile, outcomes):
     for key, row in outcomes.items():
         if row["status"] == "unsupported" and key not in DIRECTIONS[profile].pending:
             require(profile == TOKEN and key in conditional, "unexpected unsupported comparison")
+    if profile == CLIENT:
+        require(evaluated("options-query") or not (evaluated("extension-control") or evaluated("endpoint-control")),
+                "client control without query response")
     if profile == FILES:
-        require(not observed("reference-introspection") or observed("reference-discovery"),
+        require(not evaluated("reference-introspection") or observed("reference-discovery"),
                 "reference introspection without discovery")
-        require(not observed("reference-authorization") or observed("reference-introspection"),
+        require(not evaluated("reference-authorization") or evaluated("reference-introspection"),
                 "reference authorization without introspection")
-        require(not observed("authorization") or observed("discovery"), "unattributed discovery stop")
+        require(not evaluated("authorization") or evaluated("discovery"), "unattributed discovery stop")
     if profile != TOKEN:
         return
     for kind, policies in POLICIES.items():

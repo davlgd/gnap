@@ -108,7 +108,8 @@ class ComparisonTests(unittest.TestCase):
 
     def test_project_paths_in_foreign_peer_names(self):
         for name in (r"tools\interop\c1_peer.mjs", "tools/interop/C1_PEER.MJS",
-                     r"C:\src/identity\Client.MJS. ", " tools/interop/rs/files.mjs "):
+                     r"C:\src/identity\Client.MJS. ", " tools/interop/rs/files.mjs ",
+                     "./cmd/bytes", "tools/interop/upstream/biscuit", r"cmd\ByTes", r"upstream\BiScUiT"):
             with self.subTest(name=name):
                 self.plan["run"]["roles"]["as"]["implementation"] = name
                 self.pin_plan()

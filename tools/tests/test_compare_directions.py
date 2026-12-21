@@ -15,6 +15,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import compare_directions as driver, direction_profiles as scope
 from tools import compare_upstream as original, peer_evidence as peers, peer_matrix as local
+from tools import twigbush
+from tools.tests.test_twigbush import encoded, receipt
 
 REVISION = "a" * 40
 TOOLS = {"rust": "rustc", "cargo": "cargo", "node": "node", "python": "python",
@@ -24,11 +26,15 @@ VERSIONS = {"receiver_runtime": "synthetic 1.0"}
 
 def spec(profile):
     direction = scope.DIRECTIONS[profile]
+    bindings = {"upstream_license": "test", "service": "in process"}
+    if profile == scope.TOKEN:
+        bindings.update(token_source="gnap-biscuit Issuer::mint and VerifiedToken::attenuate",
+                        local_control="gnap-client signs local reads")
     return {"sender": direction.sender, "receiver": direction.receiver,
             "implementation": direction.implementation, "external": deepcopy(direction.external),
             "fixture": {"input": "test"}, "expected": direction.expected.copy(),
             "commands": [["writer"], ["reader"]],
-            "bindings": {"upstream_license": "test", "service": "in process"},
+            "bindings": bindings,
             "pending": {case: "no upstream operation" for case in direction.pending}}
 
 
@@ -126,7 +132,7 @@ class Plans(unittest.TestCase):
         )
         for profile, case, label in samples:
             with self.subTest(case=case, label=label):
-                observations = actual(profile) if profile == scope.TOKEN else {}
+                observations = actual(profile)
                 args = inputs(profile, {**observations, case: label})
                 self.assertEqual(self.verify(args)[1]["mismatched"], 1)
                 self.assertEqual(args[-1]["outcomes"][case]["actual"], label)
@@ -136,8 +142,80 @@ class Plans(unittest.TestCase):
                 extra[-1]["outcomes"][case]["actual"] = label + " private value"
                 with self.assertRaisesRegex(peers.EvidenceError, "contradictory"):
                     self.verify(extra)
-        swapped = inputs(scope.CLIENT, {"extension-control": "SDK parse"})
+        swapped = inputs(scope.CLIENT, {**actual(scope.CLIENT), "extension-control": "SDK parse"})
         self.assertEqual(swapped[-1]["outcomes"]["extension-control"]["actual"], "other decision")
+
+    def test_discovery_outcomes_keep_separate_http_and_sdk_results(self):
+        decision = {
+            "authorization": "Unavailable", "reference": "Authorized",
+            "calls": [{"method": "GET", "url": twigbush.DISCOVERY, "status": 200, "active": None},
+                      {"method": "POST", "url": twigbush.INTROSPECT, "status": 200, "active": True}],
+        }
+        for status in (405, 500):
+            label = f"GET /.well-known/gnap-as-rs returned {status}"
+            trace = [receipt("GET", twigbush.DISCOVERY, status, "text/plain")]
+            routes = twigbush.checked_trace(encoded(trace), trace, [("GET", twigbush.DISCOVERY)])
+            args = inputs(scope.FILES, twigbush.resource(routes, decision))
+            self.assertEqual(self.verify(args)[1], {"observed": 4, "mismatched": 1, "unsupported": 3})
+            rows = args[-1]["outcomes"]
+            self.assertEqual(rows["discovery"]["actual"], label)
+            self.assertEqual(rows["authorization"]["actual"], "Unavailable after one GET and zero POSTs")
+        for verdict in ("authorized", "denied"):
+            args = inputs(scope.FILES, {"reference-discovery": "reference GET returned 200",
+                                        "reference-introspection": "reference POST returned 200 inactive",
+                                        "reference-authorization": "same signed read " + verdict})
+            self.assertEqual(self.verify(args)[1]["mismatched"], 1 + (verdict == "denied"))
+        args = inputs(scope.CLIENT, {**actual(scope.CLIENT), "options-query": "SDK parse",
+                                    "extension-control": "extension changed or refused",
+                                    "endpoint-control": "different endpoint result"})
+        self.assertEqual(self.verify(args)[1], {"observed": 1, "mismatched": 3})
+
+    def test_discovery_outcomes_require_the_requests_that_produced_them(self):
+        for profile, key, required, mismatch, reason in (
+                (scope.FILES, "authorization", "discovery",
+                 "Denied after one GET and zero POSTs", "unattributed discovery stop"),
+                (scope.FILES, "reference-introspection", "reference-discovery",
+                 "reference POST returned 200 inactive", "introspection without discovery"),
+                (scope.FILES, "reference-authorization", "reference-introspection",
+                 "same signed read denied", "authorization without introspection"),
+                (scope.CLIENT, "endpoint-control", "options-query",
+                 "different endpoint result", "control without query response"),
+                (scope.CLIENT, "extension-control", "options-query",
+                 "extension changed or refused", "control without query response")):
+            for label in (actual(profile)[key], mismatch):
+                with self.subTest(case=key, label=label):
+                    values = {**actual(profile), key: label}
+                    if profile == scope.CLIENT:
+                        del values["extension-control" if key == "endpoint-control" else "endpoint-control"]
+                    args = inputs(profile, values)
+                    args[-1]["outcomes"][required].update(status="missing", actual=None, difference="no result")
+                    with self.assertRaisesRegex(peers.EvidenceError, reason):
+                        self.verify(args)
+                    del values[required]
+                    with self.assertRaisesRegex(peers.EvidenceError, reason):
+                        inputs(profile, values)
+                    if required == "reference-discovery":
+                        with self.assertRaisesRegex(peers.EvidenceError, reason):
+                            inputs(profile, {**values, required: "reference GET returned 404"})
+
+    def test_token_source_and_local_signer_are_part_of_the_reviewed_plan(self):
+        for key in ("token_source", "local_control"):
+            item = spec(scope.TOKEN)
+            item["bindings"][key] = "other"
+            with self.subTest(key=key), self.assertRaisesRegex(peers.EvidenceError, "token source or local control"):
+                driver.build(scope.TOKEN, REVISION, item, VERSIONS, TOOLS)
+
+    def test_byte_receiver_cannot_report_native_only_reasons(self):
+        for reason in ("before-issue", "expired"):
+            label = f"original notes policy deny by {reason}"
+            self.assertEqual(original.policy_label("original-notes", reason), label)
+            args = inputs(scope.TOKEN, {**actual(scope.TOKEN), "original-notes": label})
+            row = args[-1]["outcomes"]["original-notes"]
+            self.assertEqual(row["actual"], "other decision")
+            self.assertEqual(self.verify(args)[1]["mismatched"], 1)
+            row["actual"] = label
+            with self.assertRaisesRegex(peers.EvidenceError, "contradictory"):
+                self.verify(args)
 
     def test_only_the_rfc_examples_have_published_finish_values(self):
         for sample in ("rfc9635", "synthetic"):
