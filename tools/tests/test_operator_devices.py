@@ -421,6 +421,7 @@ class DeviceRecords(unittest.TestCase):
     def test_possible_parsing_times_even_without_events(self):
         for case, wait, end, feasible, impossible in (
                 (EARLY, 5, None, 4999, 5000), (EARLY, None, 5999, 4999, 5000),
+                (EARLY, None, 5000, 4999, 5000),
                 (EARLY, None, None, device.MAX_WAIT_SECONDS * 1000 - 1, device.MAX_WAIT_SECONDS * 1000),
                 (LATE, 5, None, 5001, 5000), (LATE, None, None, 1001, 1000),
                 (LATE, 5, 6000, 5999, 6000), (ALTERED, 5, 6000, 5999, 6000)):
