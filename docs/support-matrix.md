@@ -22,7 +22,7 @@ Use the [facade](../crates/gnap/README.md) or the corresponding component crate 
 
 | Boundary | What to rely on |
 | --- | --- |
-| Registry values | Keep unknown strings with `Unregistered`. Under the [0.10 to 0.20 proposal](compatibility.md), adding variants to exhaustive enums is a breaking change. Check stored names and exhaustive matches on upgrade. |
+| Registry values | Keep unknown strings with `Unregistered`. Under the [0.10 to 0.21 proposal](compatibility.md), adding variants to exhaustive enums is a breaking change. Check stored names and exhaustive matches on upgrade. |
 | Errors | Match typed variants and GNAP codes. Keep a fallback for `#[non_exhaustive]` errors such as `ClientError`. Diagnostic wording and debug output can change. |
 | Error representations | A code with a description uses an object. A code alone serializes as a string, even when read from an object. `GnapError` drops unknown members. |
 | Optional fields | Check the field's own contract. A grant request accepts a null `subject` as absent and omits it on output. An explicit null `existing_access_token` is invalid. |
@@ -33,7 +33,7 @@ Run `python3 -B tools/check_contracts.py` for the [downstream examples](architec
 
 ### Upgrade a registry enum
 
-All nine generated enums support exhaustive matches. Adding `#[non_exhaustive]` would break them by requiring a wildcard. Adding a variant also breaks existing matches. The [proposal for 0.10 through 0.20](compatibility.md#decide-how-to-ship-a-change) reserves that change for a breaking release.
+All nine generated enums support exhaustive matches. Adding `#[non_exhaustive]` would break them by requiring a wildcard. Adding a variant also breaks existing matches. The [proposal for 0.10 through 0.21](compatibility.md#decide-how-to-ship-a-change) reserves that change for a breaking release.
 
 Install Rust 1.95.0 with rustfmt through rustup. Run `rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py`. The [consumer](../compatibility/registry.rs) matches each enum. In a temporary copy, the generator adds `example-future` to the access token flags. Rust then reports a missing match arm for `AccessTokenFlag::ExampleFuture`. The stored JSON string still round-trips, but its value no longer matches `Unregistered(_)`.
 
