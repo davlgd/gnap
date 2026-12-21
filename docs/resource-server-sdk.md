@@ -4,6 +4,8 @@
 
 Two other components look similar and do something else. `gnap-as::ResourceServerApi` serves the endpoints that a resource server calls on the authorization server. `gnap-biscuit::VerifiedToken::authorize` validates the Biscuit profile locally, without introspection.
 
+[Run your first read](../starters/read/README.md#run-your-first-read) to see a signed GET succeed, a PUT fail and the note stay unchanged. Then [try local HTTPS](../starters/https/README.md) with separate listeners and a bounded worker for each role.
+
 ## What your application supplies
 
 - `TrustedAs`: the exact grant and introspection endpoints your deployment approves
@@ -22,11 +24,17 @@ The transport is blocking, like the client's. From an async server, call it in a
 
 Pass the original method, absolute target URI, headers, and body to `Authorizer::authorize`, with the required access entries, your `AccessPolicy`, and a clock in Unix seconds. Reconstructing a different URL behind a proxy, or decoding and re-encoding the body, can invalidate the request's signature: build the external URI only from proxy information your deployment approves. Perform the protected operation only when `authorize` returns an `Authorized`, and on the content it carries: the body for `httpsig` and `jwsd`, and the JWS payload for `jws`, whose body is the compact JWS.
 
-For each request, the authorizer fetches the discovery document, then sends an introspection request signed with the resource server's key. It checks the issuer and the endpoints, the response, the required rights, the public key binding, the client's proof and its replay protection, and the token's time window. It caches neither discovery nor a positive result, so each request makes two exchanges with the authorization server: a choice of this profile, not a requirement of the RFC.
+A successful authorization needs two exchanges with the AS. The authorizer fetches discovery metadata, then sends the signed introspection request. An invalid request can stop before discovery. Failed discovery prevents introspection.
+
+The authorizer checks the issuer and endpoints, the response, the required rights, the public key binding, the client's proof and its replay protection, and the token's time window. This profile caches neither discovery nor a positive result.
 
 The SDK compares the required access entries with the authorization server's answer by exact inclusion. Interpreting an access entry for your resource remains your application's job: no normalization, no label-derived audience, no implicit expansion.
 
 ## Write the access policy
+
+In the [first read](../starters/read/src/main.rs), `Files::serve` maps GET to `files:read` and PUT to `files:write`. The local `check_right` policy accepts only the single right for that operation. The issuer provides a 60-second lifetime. The application loads the note after authorization, even though a bodyless GET yields empty authenticated request bytes.
+
+The [optional `httpsig` helper](../crates/gnap-rs/src/intro.rs) also requires a specific subject. Use it only with an issuer that agrees to supply `sub`. The SDK authorization server omits that field here. [Compare the policy choices](../starters/read/README.md#check-the-policy-choices) to see whether a refusal occurs before or during local policy evaluation.
 
 `AccessPolicy::validate` receives a typed `TokenInfo`: rights, issuance and expiry times, an optional `nbf`, the audience, the subject, and the client-instance identifier. It never sees a key, a token value, or the raw response. It can add limits, such as on rights or duration, and return `Denied` or `Unavailable`, but it can't override the checks of the SDK.
 
@@ -43,7 +51,7 @@ The authorization server and the resource server agree on audience identifiers, 
 
 `Denied` covers a malformed presentation, an inactive introspection, missing rights, a wrong audience, an invalid time or proof, a replay, and a policy refusal. `Unavailable` covers transport errors, unusable responses, an incompatible profile, and an undecided policy. Neither carries an upstream body, credential, or transport message. You choose the HTTP status, as the delegation lab does with 401 and 503.
 
-An inactive result can mean that the authorization server couldn't determine the token's validity, not that the token is invalid.
+An inactive answer can mean the authorization server couldn't determine validity. For local diagnosis, record the transport status, expected field presence and whether your policy ran. Keep credentials, subjects and raw responses out of diagnostics.
 
 ## Profile limits
 

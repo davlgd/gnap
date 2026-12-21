@@ -2,6 +2,8 @@
 
 The GNAP grant-state machine: transitions, guards and response constraints without HTTP, cryptography or storage I/O.
 
+[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+
 Its [API documentation](https://docs.rs/gnap-core) is on docs.rs.
 
 ## Apply a transition

@@ -73,7 +73,7 @@ def offline(home, stage):
                 CARGO_BUILD_BUILD_DIR=str(home / "build"))
 
 
-def candidate_packages(path, stage, packages, revision):
+def candidate_packages(path, stage, packages, revision, *, consumer="downstream"):
     """Check all twelve archives and require every dependency to resolve inside vendor."""
     inventory = json.loads((stage / "inventory.json").read_bytes())
     checksums = {row["name"]: row["sha256"] for row in inventory}
@@ -85,7 +85,7 @@ def candidate_packages(path, stage, packages, revision):
         verify_package(package, checksums[name], revision, staged=stage / "build/package")
     for p in packages:
         source = Path(p["manifest_path"]).resolve().parent
-        if p["name"] == "downstream" and source == path:
+        if p["name"] == consumer and source == path and p.get("source") is None:
             continue
         if p["source"] != REGISTRY or source != stage / "vendor" / f"{p['name']}-{p['version']}":
             raise ValueError(f"{p['name']}: expected the prepared directory source")

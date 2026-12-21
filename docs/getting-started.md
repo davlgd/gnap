@@ -1,6 +1,8 @@
 # Getting started
 
-The SDK requires Rust 1.95 or newer. [Add the libraries](#add-the-libraries-to-your-application) in your own Cargo project. Use a checkout for the narrated examples and upgrade checks below. The HTTP applications have their own toolchain requirements.
+[Run your first read](../starters/read/README.md#run-your-first-read) with Rust 1.95 or later in a new Cargo project. Obtain a grant, read a note, try a write and check the note stays unchanged. The example uses the three SDK roles from crates.io and generates its keys locally.
+
+[Choose a crate by task](../README.md#use-the-libraries) or [add the libraries for your role](#add-the-libraries-to-your-application). Use a checkout for the narrated examples and upgrade checks below. The HTTP applications have their own toolchain requirements.
 
 ## Run a grant
 
@@ -102,7 +104,7 @@ Implement `HttpTransport::send`, provide a signer, and create a `Session` for th
 
 Handle approval, pending interaction and recoverable errors carrying a continuation. Validate a callback through the session before you continue the grant. Pass consistent timestamps and configure a finish timeout. After a transport failure, establish whether the server committed the operation before deciding whether to retry.
 
-For an HTTP client, start from the [delegation lab](../apps/delegation-demo/README.md), whose adapter supplies TLS, canonical origins, request bounds, and browser sessions.
+Try [consent and token selection](../starters/next/README.md) to see how to continue a grant and select a live token by label. The [local HTTPS example](../starters/https/README.md) adds a transport and bounded workers. The [delegation lab](../apps/delegation-demo/README.md) also handles browser sessions.
 
 ### Build an authorization server
 
@@ -122,9 +124,13 @@ Supply the policy, key resolver, storage, nonce generator and endpoint URIs to `
 
 Your policy authenticates the resource owner, decides the approved rights, and chooses the lifetimes: proving a client's key doesn't authorize its request. The default encoder issues opaque reference tokens, and a trusted [`TokenEncoder`](../crates/gnap-as/src/encoding.rs) can issue another format, as Biscuit files does with a matching verifier.
 
+To serve `gnap-rs`, choose a finite lifetime in `Policy::token_lifetime`. Its default leaves the expiry out of the introspection response. [Compare the policy choices](../starters/read/README.md#check-the-policy-choices) and check the [RS profile limits](resource-server-sdk.md#profile-limits) with the resource server operator.
+
 ### Build a resource server
 
-Copy the [read helper](../crates/gnap-rs/src/intro.rs) into `src/lib.rs` in a library project. Run `cargo check`. The helper needs a caller, a transport and an issuer that provides the agreed subject and expiration.
+Start with [a policy based on rights](resource-server-sdk.md#write-the-access-policy). The [policy checks](../starters/read/README.md#check-the-policy-choices) show when an active response still fails the [RS profile checks](resource-server-sdk.md#profile-limits).
+
+For a variant that also requires an agreed subject, copy the [read helper](../crates/gnap-rs/src/intro.rs) into `src/lib.rs` in a library project. Run `cargo check`. The helper needs a caller, a transport and an issuer that provides `sub` and a finite expiry.
 
 ```toml
 [dependencies]

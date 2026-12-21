@@ -151,6 +151,21 @@ cargo install --locked --offline --debug --root "$prefix" --path .
 
 Run the staged checker against `"$prefix/bin/gnap-conformance"` from outside the clone. Record its exit status and C.1 capture separately from the historical example check. Restore normal Cargo settings before running the [dependency checks](verification.md#dependencies) in all four workspaces and the [dry run](#rehearse-the-release).
 
+### Test the starters before publication
+
+First [run the introductory examples](verification.md#run-the-introductory-examples) against the published SDK. Keep those results. When the [migration runner](../tools/check_migration.py) has a private candidate, repeat the same cases against the staged packages.
+
+Use the [migration rehearsal](getting-started.md#rehearse-a-private-candidate) to prepare the archive inventory, directory source and full revision. Work on a separate copy of the stage. Include the third-party dependencies of the [HTTPS starter](../starters/https/Cargo.toml) in the directory source. You can use Cargo's `vendor --locked --versioned-dirs` in a fresh copy of the published starter after generating its lockfile. Copy only missing third-party versions. Match the directory checksums to that lockfile. Keep the staged SDK packages intact.
+
+Set `stage` to the prepared directory outside the checkout and `revision` to the commit in all twelve archives.
+
+```bash
+python3 -B tools/check_starters.py --stage "$stage" --revision "$revision" --toolchain 1.95.0
+python3 -B tools/check_starters.py --stage "$stage" --revision "$revision" --toolchain 1.98.0
+```
+
+Only the SDK requirements in temporary manifests change. Each candidate run uses a fresh offline Cargo home. Compare the project names, actions and test counts with the published run. In separate copies, omit a starter and change one archive. Require the inventory and checksum checks to stop the respective runs before accepting the rehearsal.
+
 ## Review before an upload
 
 - Check the crate names and the registry owner just before the release

@@ -8,6 +8,8 @@
 /spikes/
 /legacy/
 /apps/*/target
+/starters/*/Cargo.lock
+/starters/*/target/
 /.clevercloud
 /.clever.json
 **/*.rs.bk

@@ -2,6 +2,8 @@
 
 This crate issues real Biscuit tokens, lets their holders attenuate them locally, and verifies GNAP HTTP Message Signatures before authorizing file requests. It implements the application profile `gnap-biscuit-file-v1`, not the whole Biscuit language.
 
+[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+
 Add it with `cargo add gnap-biscuit`. Its [API documentation](https://docs.rs/gnap-biscuit) is on docs.rs.
 
 Run the file example and tests from the repository root or the unpacked `gnap-biscuit` package.

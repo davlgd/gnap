@@ -2,7 +2,7 @@
 
 Rust libraries, example applications, and diagnostic tools for the [Grant Negotiation and Authorization Protocol (GNAP)](https://www.rfc-editor.org/rfc/rfc9635) and its [resource-server connections](https://www.rfc-editor.org/rfc/rfc9767). Build a client that requests access, an authorization server that negotiates it, and a resource server that checks both the permission and the key presenting it.
 
-GNAP is its own delegated-authorization protocol, not an OAuth-compatible API. To see how its design compares with modern OAuth extensions, read [GNAP and modern OAuth](docs/gnap-and-modern-oauth.md).
+[Read a protected note](starters/read/README.md#run-your-first-read) in a new Cargo project. Try a write, check the unchanged note and see the next read fail after revocation. Run all three roles in memory with Rust 1.95 or later, without a checkout or account.
 
 > [!WARNING]
 > **Experimental, unaudited libraries.** The crates are pre-1.0 and haven't had an independent security review. A minor version can change the public API and raise the minimum supported Rust version.
@@ -11,7 +11,7 @@ GNAP is its own delegated-authorization protocol, not an OAuth-compatible API. T
 
 The libraries sign and verify requests with HTTP Message Signatures, the `httpsig` proof method, with PS256, ES256, or Ed25519 keys, and with the `jws` and `jwsd` proof methods, with RS256, ES256, or EdDSA keys. Both GNAP conformance profiles require `httpsig` with PS256. The libraries issue opaque reference tokens, which a resource server checks through authenticated introspection, and an attenuable Biscuit token profile for file access.
 
-The [support matrix](docs/support-matrix.md) gives the state, limits, and tests of each capability, and what the libraries leave out.
+The [support matrix](docs/support-matrix.md) gives the limits and tests of each capability. GNAP defines its own delegated authorization API. Read [GNAP and modern OAuth](docs/gnap-and-modern-oauth.md) to compare it with OAuth extensions.
 
 ## Try the applications
 
@@ -23,9 +23,9 @@ The [support matrix](docs/support-matrix.md) gives the state, limits, and tests 
 
 The hosted applications use synthetic data and volatile state: don't submit personal data or production credentials. An active network test needs the permission of the endpoint owner and a target the operator approved.
 
-## Run your first grant
+## Follow a grant in a checkout
 
-Clone the repository and run the narrated example, which plays a client and an authorization server in one process:
+Run the narrated example from a checkout to follow owner approval and token management.
 
 ```bash
 git clone https://github.com/davlgd/gnap.git
@@ -56,7 +56,9 @@ Choose the crate for your protocol role. The client and the authorization server
 | [`gnap-conformance`](crates/gnap-conformance) | Check messages and servers, as a library and the `gnap-conformance` command          |
 | [`gnap`](crates/gnap)                         | Reach the libraries through one dependency, with a feature per role, none by default |
 
-The crates are published on crates.io, and their API documentation on docs.rs. Start with the [integration guide](docs/getting-started.md#add-the-libraries-to-your-application) and the [architecture](docs/architecture.md). To read the API documentation locally, run:
+For [component and facade imports](docs/getting-started.md#add-the-libraries-to-your-application), choose a role. See the [architecture](docs/architecture.md) for the responsibilities of each library. The [optional profiles](docs/optional-profiles.md) explain when to consider additional proof methods or token formats.
+
+Find the crates on crates.io and their API documentation on docs.rs. To build the documentation locally, run this command from the repository root.
 
 ```bash
 cargo doc --workspace --no-deps --open --locked

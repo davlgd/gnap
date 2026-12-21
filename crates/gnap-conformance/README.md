@@ -2,6 +2,8 @@
 
 Selected checks of GNAP ([RFC 9635](https://www.rfc-editor.org/rfc/rfc9635)) and GNAP resource-server ([RFC 9767](https://www.rfc-editor.org/rfc/rfc9767)) messages and servers, as a library and a command line. Each check names the clause it relies on; passing the selected checks isn't conformance, and no report is a certification.
 
+[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+
 Install the command with `cargo install gnap-conformance`, or add the library with `cargo add gnap-conformance`.
 
 ## Exercise Web redirection locally
