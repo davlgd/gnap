@@ -36,9 +36,9 @@ Removing a direction invalidates the matrix even if its reverse passed. A succes
 
 ## Third-party coverage
 
-We considered [SUNET Auth Server](https://github.com/SUNET/sunet-auth-server/blob/f5ced9adde1de68af06b08f454bc61e2173c1875/README.md) as a separate AS. Its documented flow issues JWT access tokens. Our C.1 and C.2 peers request identity alone with pinned assertions. We have no agreed fixture for this combination or authorized endpoint for a live exchange. We reviewed the documentation only.
+Use the [upstream comparison guide](upstream-comparisons.md) to check a signed grant against SUNET Auth Server and seven file policy decisions against Eclipse Biscuit Go. The project supplies the inputs and adapters. Each receiver uses code maintained outside this repository.
 
-The Rust client needs a separate C.2 AS. Rust Files needs an independent AS for registration, introspection and derivation. No third-party verifier has checked our Biscuit file policy or JOSE rotation fixtures. These gaps limit any claim of interoperability beyond the project.
+The SUNET comparison stops at the grant model and the HTTP proof. It leaves C.1 and C.2 open. Rust Files still needs a separate AS for registration, introspection and derivation. JOSE rotation and the full Biscuit exchange with live status also need independent comparisons.
 
 Run the [comparison controls](peer-controls.md) for a Rust C.2 client, Rust Files, JOSE rotation and Biscuit policy. Each profile has a fixed recipe and a separate list of observations.
 

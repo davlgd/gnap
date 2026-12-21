@@ -270,6 +270,28 @@ jobs:
           set -o pipefail
           cargo run --quiet --locked --manifest-path apps/delegation-demo/Cargo.toml --example proof_compare |
             diff -u tools/interop/proof-compare/expected.txt -
+      - name: Check both Rust senders for upstream comparisons
+        run: python3 -B tools/check_peer_inputs.py
+      - name: Check the independent Biscuit policy adapter
+        timeout-minutes: 5
+        working-directory: tools/interop/upstream/biscuit
+        env:
+          GOWORK: "off"
+          GOTOOLCHAIN: local
+        run: |
+          go version
+          changed=$(gofmt -l main.go main_test.go command_test.go)
+          test -z "$changed"
+          go mod download
+          go mod verify
+          go vet -mod=readonly ./...
+          report="$RUNNER_TEMP/go-policy.log"
+          go test -count=1 -v -mod=readonly ./... > "$report" || { cat "$report"; exit 1; }
+          cat "$report"
+          for test in TestPolicyCommand TestAuthorityLifetime TestMissingRight TestOnlyNamedRefusalsCount; do
+            grep -q "^--- PASS: $test " "$report"
+          done
+          git diff --exit-code -- go.mod go.sum
       - name: Exercise local controls for independent comparisons
         # Five Cargo and five Node runs at 570 seconds each, plus ten minutes for setup and cleanup.
         timeout-minutes: 105

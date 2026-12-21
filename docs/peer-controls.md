@@ -126,6 +126,6 @@ Sign all eight GETs separately with PS256 at the listed seconds. The driver veri
 
 ## Open comparisons
 
-The [candidate AS](interop.md#third-party-coverage) lacks an agreed identity fixture. We also lack a separate AS adapter for the Files observation and control routes. The Node.js verifier belongs to this project. A generic JOSE library needs the GNAP binding and rotation rules. Both Biscuit implementations in our current tests share the same SDK policy.
+The [Biscuit Go comparison](upstream-comparisons.md#file-policy) covers the seven portable policy decisions. Its adapter issues a separate local token. The full file profile still needs an independent implementation of proof and retirement.
 
-No independent observations are available for these profiles. Keep each gap visible and hold any release that requires the missing result. A project control cannot establish agreement or disagreement with another maintainer's software.
+The [SUNET comparison](upstream-comparisons.md#grant-model-and-proof) stops before the identity decision. Files still needs a separate AS for the observation and control routes. This project maintains the Node.js JOSE verifier. Keep each gap visible and hold any release that requires a missing result.

@@ -51,7 +51,7 @@ The [0.9 audit](https://github.com/davlgd/gnap/issues/208) carries forward the [
 | Client and AS | Local C.1 and C.2 decisions, browser approval and denial, project peers | A separate AS for the Rust client, including C.2 |
 | Resource server | Local Files and Metadata processes and the Node.js Files comparison | Rust Files against a separate AS for each claimed operation |
 | JOSE | Both local signer and verifier directions | Independent verification of the rotation profile |
-| Biscuit | Local file decisions, restriction and retirement | Independent evaluation of the same file policy |
+| Biscuit | Local file decisions, restriction and retirement | [Independent file policy](upstream-comparisons.md#file-policy) plus proof and live retirement |
 | Deployment | Document the integration contracts and limits of each example | Operator evidence for identity, persistence, recovery and transport |
 
 Hold the release if required evidence is missing or contradicts a supported behavior. Keep each unavailable [external comparison](interop.md#third-party-coverage) open. It limits the corresponding interoperability claim. If the maintainer makes that comparison mandatory, its absence also holds the release.

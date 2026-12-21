@@ -10,7 +10,9 @@ use std::collections::{BTreeMap, HashSet};
 
 const NOW: u64 = 1_700_000_000;
 const CUTOFF: u64 = NOW + 120;
+const EXPIRES: u64 = NOW + 300;
 const ROOT: u32 = 1;
+const METHOD: &str = "GET";
 const KEY_BITS: usize = 2048;
 const NOTES: &str = "https://files.example/notes";
 const PHOTO: &str = "https://files.example/photo";
@@ -32,15 +34,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let roots = BTreeMap::from([(ROOT, root.public())]);
     let client = Ps256Signer::generate(KEY_BITS, "reader")?;
     let issuer = Issuer::new(root, ROOT, context.issuer.into(), context.audience.into())?;
-    let original = issuer.mint(
-        &[
-            FileRight::new(NOTES.into(), FileAction::Read)?,
-            FileRight::new(PHOTO.into(), FileAction::Read)?,
-        ],
-        &client.public_jwk()?,
-        NOW,
-        NOW + 300,
-    )?;
+    let rights = [
+        FileRight::new(NOTES.into(), FileAction::Read)?,
+        FileRight::new(PHOTO.into(), FileAction::Read)?,
+    ];
+    if std::env::args().nth(1).as_deref() == Some("--recipe") {
+        print_recipe(&context, &rights);
+    }
+    let original = issuer.mint(&rights, &client.public_jwk()?, NOW, EXPIRES)?;
     let parent = VerifiedToken::from_token(&original, &roots)?;
     let restricted = parent.attenuate(Some(NOTES), Some(CUTOFF))?;
     let notes_only = parent.attenuate(Some(NOTES), None)?;
@@ -65,7 +66,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             retired.insert(parent_id.clone());
         }
         let presented = VerifiedToken::from_token(token, &roots)?;
-        let http = sign_request(HttpRequest::new("GET", resource), &client, Some(token), now)?;
+        let http = sign_request(
+            HttpRequest::new(METHOD, resource),
+            &client,
+            Some(token),
+            now,
+        )?;
         let request = SignedRequest {
             method: &http.method,
             target_uri: &http.url,
@@ -128,4 +134,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("PASS {now} {name} {decision}");
     }
     Ok(())
+}
+
+// Emit the inputs of this run so the comparison driver can check the
+// reviewed fixture before passing it to a second policy engine.
+fn print_recipe(context: &RequestContext<'_>, rights: &[FileRight]) {
+    let facts: Vec<_> = rights
+        .iter()
+        .map(|r| [r.resource(), r.action().as_str()])
+        .collect();
+    let recipe = serde_json::json!({
+        "profile": "gnap-biscuit-policy/1",
+        "recipe": {
+            "audience": context.audience, "issuer": context.issuer,
+            "clock_skew": context.max_clock_skew, "root_key_id": ROOT,
+            "now": NOW, "issued": NOW, "expires": EXPIRES,
+            "method": METHOD, "proof": "httpsig PS256", "rights": facts,
+            "restrict": {"resource": NOTES, "before": CUTOFF},
+            "notes_only": {"resource": NOTES}, "check_at": [CUTOFF - 1, CUTOFF],
+        }
+    });
+    println!("{recipe}");
 }
