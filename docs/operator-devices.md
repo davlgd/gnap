@@ -63,7 +63,9 @@ Set `start_ms` to zero and `end_ms` to the last event time. In this synthetic ea
 
 Enter the same wait and events in the matching trace run. Set `record_sha256` to the lowercase SHA-256 digest of the final record bytes, including whitespace. Then follow the operator review to bind the files and assess the directory. An edited record can still have a valid timeline while its digest differs.
 
-Use `null` for an unknown wait or time and `[]` for an unobserved event list. The reviewer checks the times available in either account. For example, a trace showing arrival at 3,000 milliseconds contradicts a record showing JSON parsing at 1 millisecond, even if the record lacks events.
+Leave `wait_seconds`, `interval.start_ms`, `interval.end_ms` or `checks.json_parsed_ms` at `null` when the form includes that field and the value is unknown. Use `[]` if you lack the event list. Each recorded event needs a nonnegative integer time in milliseconds.
+
+The reviewer checks the times available in either account. For example, a trace showing arrival at 3,000 milliseconds contradicts a record showing JSON parsing at 1 millisecond, even if the record lacks events.
 
 A partial timeline must still allow a positive wait in whole seconds. A consistent trace cannot fill in a missing answer. If the trace fails, the other records need a valid trace before they can pass. The [tests](../tools/tests/test_operator_devices.py) compare changed bytes, different valid sequences and shortened control intervals.
 

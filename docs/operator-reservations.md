@@ -61,7 +61,7 @@ Run `contention` for single proofs. Run `linked-contention` and `linked-interrup
 
 Number workers from 1 through `workers`. Confirm that all processes started reserving before the first one finished. Record each writer once as `[ordinal, decision, rows added]`. Check that one won and the others added nothing.
 
-The example shows one entry in `linked-contention.json`. Competing pairs share a replacement nonce and have different previous nonces. Check for partial writes while the first transaction is open and count committed rows after both writers finish.
+The example shows one entry in `linked-contention.json`. Competing pairs share a replacement nonce and have different previous nonces. Check for partial writes while the first transaction is open and count committed rows after all writers finish.
 
 ```json
 {
@@ -81,6 +81,8 @@ In `linked-interruption`, record `interrupted` as `after-first-write` for a tria
 
 ## Keep the deployment decision with the owner
 
-The [reader](../tools/operator_reservations.py) flags a missing worker or profile as `incomplete`. A partial pair, contradictory result or incorrect boundary is `failed`. Leave an unknown observation null. Compare the [controls](../tools/tests/test_operator_reservations.py) with the original private observations before accepting any result.
+Leave the whole `observation` field at `null` if the case is unknown. If you have observations for only some profiles, omit the missing profiles from the map. A profile entry with a null value is invalid.
+
+The [reader](../tools/operator_reservations.py) flags a missing worker or profile as `incomplete`. A partial pair, contradictory result or incorrect boundary is `failed`. Compare the [controls](../tools/tests/test_operator_reservations.py) with the original private observations before accepting any result.
 
 Have the owner check the declared topology, process independence, actual overlap, clocks and cleanup policy. Review failover, backup restoration and power loss separately. For a replicated store, inspect each replica and the state after promotion.
