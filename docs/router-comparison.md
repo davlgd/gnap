@@ -54,4 +54,6 @@ In `gnap-rs-discovery/1`, the [resource authorizer](../crates/gnap-rs/src/lib.rs
 
 The local control uses the same signed read, token, keys and authorizer settings. A Rust AS issues the token for `files:read` during setup. It answers the GET with 200 and the signed introspection POST with 200 and `active: true`. The authorizer accepts the read. Only the unsigned discovery GET reaches Go.
 
+Read the HTTP status and the SDK decision separately. If the router returns 405, the report marks the GET as `mismatched` and still records the SDK decision. Every decision needs a recorded request. In the local control, a POST also needs a successful discovery GET.
+
 The next exchange needs RS discovery metadata with the configured grant and introspection URLs. It also needs a registered identity and a live token at the receiver. Introspection remains unevaluated with TwigBush. Registration and derivation belong to the application. The [Files scenarios](resource-server-sdk.md#run-three-local-processes) start with registration and need their own peer runs.

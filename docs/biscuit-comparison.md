@@ -20,7 +20,9 @@ The [adapter](../tools/biscuit_bytes.py) checks the Rust lockfile, both Go depen
 
 ## Compare the original values
 
-The [Rust client](../apps/biscuit-files/examples/bytes_peer.rs) uses `biscuit-auth` 7.0.0 through `gnap-biscuit`. It checks seven signed requests locally. The adapter sends only the recipe, public verification key and three original tokens through a private pipe.
+The [Rust example](../apps/biscuit-files/examples/bytes_peer.rs) uses `gnap-biscuit` with `biscuit-auth` 7.0.0 to issue the parent and restrict both children. The plan names this library in `token_source`. The `local_control` field identifies `gnap-client`, which signs seven local reads.
+
+The adapter sends only the recipe, public verification key and three original tokens through a private pipe. The Go receiver never sees the signed HTTP requests.
 
 Keep tokens and keys in memory. Save only the plan, public recipe and report. The adapter limits each decoded token to 16 KiB, the exchange to 72 KiB per frame and the Go report to 4 KiB.
 
