@@ -33,11 +33,13 @@ GET /notes -> 403 (inactive)
 
 Start at `main`. The client and Files, the RS, each generate an Ed25519 key. This example uses `httpsig` for both roles. The AS resolves the client's inline public key and checks its signature. The synthetic `Permit(READ)` policy grants any such client exactly one read right for 60 seconds. A separate request for a write grant with the same key gets `request_denied` from the AS.
 
-The client signs each resource request with its private key and presents the read token. Files pins the AS endpoints. It fetches the discovery document and sends an introspection request signed with its own preregistered key. The AS answers for this RS and the exact requested right. Files uses `IntrospectionContext` for the audience. It rejects an explicit `aud`. The AS and Files keep separate replay records in memory.
+The client signs each request and presents the read token. Files pins the AS endpoints, fetches the discovery document and signs introspection with its own preregistered key.
+
+The AS answers for this RS and the exact requested right. Files uses `IntrospectionContext` for the audience. It rejects an explicit `aud`. The AS and Files keep separate replay records in memory.
 
 Files reads the note only after `Authorizer::authorize` succeeds. The resulting `Authorized` holds the authenticated request bytes. For a bodyless GET, `Files::authorize` extracts an empty vector. The route returns the stored note. A PUT needs `files:write`, so introspection for that operation returns inactive. Files refuses the write and the next GET still reads `original`.
 
-The AS confirms revocation with HTTP 204. The example keeps the retired value only to sign one more GET. The clock stays inside the original lifetime. Files gets a fresh inactive answer and refuses the read. All keys, tokens and stored content disappear when the process exits.
+The AS confirms revocation with HTTP 204. One last GET uses the retired token within its original lifetime. Files sees an inactive response and refuses the read. Keys, tokens and stored content disappear on exit.
 
 ## Check the policy choices
 

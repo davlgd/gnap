@@ -4,7 +4,7 @@ After your first signed read, try a grant that needs the owner's consent. You al
 
 ## Run the example
 
-With Rust 1.95 or later, start in a directory outside an existing workspace. The manifest selects the published `gnap` client and server at 0.18.0.
+Use Rust 1.95 or later outside any workspace. The manifest selects the published `gnap` client and server at 0.18.0.
 
 ```bash
 cargo new --bin gnap-starter-next
@@ -37,7 +37,7 @@ The client rejects a callback for the other grant. After `accept_redirect` valid
 
 ## Wait from receipt
 
-[The continuation exercise](src/continuation.rs) scripts the AS replies. The first offer allows immediate polling. The next reply arrives three seconds later with `too_fast` and a new continuation. Handle `Step::Recoverable` by keeping the same session. It adopts both the replacement URI and its credential.
+[The continuation exercise](src/continuation.rs) scripts the AS replies. Poll immediately. Three seconds later, the AS replies with `too_fast` and a new continuation. Keep the same session on `Step::Recoverable`. It adopts the replacement URI and credential.
 
 Use `with_continuation_clock` with a monotonic clock. Four seconds after receipt, the client refuses a poll locally, even though seven seconds have passed since sending. At five seconds the client sends the third request. A separate run loses that reply. A `ClientError::Transport` leaves the outcome unknown. The AS may already have acted, so the example stops without retrying.
 
@@ -45,6 +45,6 @@ Use `with_continuation_clock` with a monotonic clock. Four seconds after receipt
 
 [The token exercise](src/labels.rs) scripts replies in reverse order with different lifetimes. The SDK AS issues a batch in request order with a common lifetime. The client looks up `files` among `usable_tokens(now)` and passes the same label to `signer_for`. It signs and locally verifies the GET. The scripted receiver checks the destination and credential.
 
-After expiry the session still holds two tokens, so `signer_for(None)` is ambiguous. With a partial approval, it could select the sole remaining `reports` token. Neither case permits a files request. Read [the client session rules](../../docs/multiple-access-tokens.md#client-session-rules) for the distinction between labels, rights and audiences.
+After expiry the session holds two tokens, so `signer_for(None)` is ambiguous. A partial approval can leave only the `reports` token. Neither case permits a files request. See [the client session rules](../../docs/multiple-access-tokens.md#client-session-rules) for details on labels, rights and audiences.
 
 One extra scripted reply binds `reports` to an explicit key reference. The client needs an application adapter to resolve that reference. Only `files` can use this session's signer. This check catches a client that selects the right token but asks for its sibling's signer. The SDK AS uses the requesting key for the whole batch.

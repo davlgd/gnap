@@ -153,7 +153,7 @@ Run the [three SQLite tests](durable-consumers.md) against the SDK in your check
 
 The [starter check](../tools/check_starters.py) reads the [installation guide](getting-started.md#add-the-libraries-to-your-application), crate introductions, READMEs and standalone projects. CI checks the inventory and builds three projects at the compiler floor. It compiles both RS imports and runs the [first read](../starters/read/README.md#run-your-first-read) with just the two files you copy. Then it adds the tests and [calls the guide function](../compatibility/read_helper.rs) with and without a synthetic subject.
 
-For the full check, install both Rust toolchains and the [local HTTPS prerequisites](../starters/https/README.md#run-the-example). Use Cargo's standard crates.io sources. The runner resolves third-party dependencies afresh. It uses the SDK versions in the published instructions and checks each SDK archive and its recorded revision.
+Install both Rust toolchains and the [local HTTPS prerequisites](../starters/https/README.md#run-the-example). Use Cargo's standard crates.io sources. The full check resolves third-party dependencies afresh and verifies the published SDK archives and their recorded revisions.
 
 ```bash
 python3 -B tools/check_starters.py --toolchain 1.95.0

@@ -38,7 +38,9 @@ Start in [main.rs](src/main.rs). The client uses `Session::start` to obtain 60 s
 
 Follow the handlers in [roles.rs](src/roles.rs). The AS uses `AuthorizationServer::handle` and exposes its resource server API. The RS calls `Authorizer::authorize` with `files:read` for GET and `files:write` for PUT. Each call discovers the configured AS and signs a fresh introspection request. For this registered RS, the AS discloses only the exact granted right.
 
-The write needs a different right. The AS reports the token inactive for that operation, the RS returns 403 and a new read checks the original bytes. When the test interrupts introspection, the RS returns 503. The next read succeeds after recovery. After `Session::revoke_token`, the test signs another read with the retired value. Fresh introspection reports it inactive within the original time window.
+For a write, the AS reports the read token inactive. The RS returns 403 and a new read checks the original bytes. Interrupting introspection makes the RS return 503. The next read succeeds after recovery.
+
+After `Session::revoke_token`, the test signs another read with the retired value. Fresh introspection reports it inactive within the original time window.
 
 For a separate grant, the AS confirms the issued token in its store and closes the connection before sending a response. The client sees a transport error. Only the test can see the one committed grant and count the single POST. Treat a lost reply as an uncertain outcome.
 
@@ -48,7 +50,7 @@ For a separate grant, the AS confirms the issued token in its store and closes t
 
 The listeners handle one connection at a time and stop when the exercise ends. Requests and responses have an 8 KiB body limit. After certificate setup, one 30-second deadline covers the journey, including nested discovery, introspection and body reads. The client allows two seconds to establish a connection.
 
-[worker.rs](src/worker.rs) gives each role one slot. The blocking job holds its permit until it finishes. Cancel the waiting task and another call still finds the worker busy. The test releases the job and checks that a new call succeeds. A deadline can stop the caller waiting while blocking work continues.
+[worker.rs](src/worker.rs) gives each role one slot. The blocking job holds its permit until it finishes. Cancelling the wait leaves the worker busy. The test releases the job and checks that a new call succeeds. Blocking work can outlive the caller’s deadline.
 
 Run the four tests to check the journey, cancellation, HTTPS controls and a pending request that reaches its deadline.
 
