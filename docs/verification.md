@@ -130,6 +130,8 @@ Install Rust 1.95.0 with the rustfmt component through rustup. The [upgrade rehe
 ```bash
 cargo +1.95.0 build --workspace --locked
 python3 -B tools/public_api.py
+python3 -B tools/check_contract_decisions.py
+python3 -B tools/check_profile_decisions.py
 rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py
 python3 -B tools/check_upgrade.py
 rustfmt +1.95.0 --edition 2024 --check compatibility/migration.rs

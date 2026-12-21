@@ -194,6 +194,14 @@ python3 -B tools/check_migration.py --output "$logs/published"
 
 The [runner](../tools/check_migration.py) first tries a copy with only the facade upgraded. The assignment must fail with Rust error E0308. Each successful step reads every earlier generation and retains the manifests, lockfiles, JSON and available checkpoints. A failed run may leave partial evidence. Check the exit status and save the log with the output.
 
+From 0.18, each writer saves an application record in `export.json`. Its `export/1` envelope holds the writer version, a request with an extension, the refusal code and a terminal grant checkpoint. Each reader evaluates the typed decision again and checks that the restored grant refuses a start that succeeds on a fresh grant.
+
+Every later reader tries ten changes to each earlier export in private copies. A missing file, a changed destination or a different checkpoint must trigger the expected diagnostic. The original must still pass.
+
+The [CLI checks](cli-compatibility.md#rehearse-the-transition) separately exercise both reports. They check that the reader accepts compatible additions and rejects incompatible changes to the report format.
+
+The envelope belongs to this application. It excludes live keys, token storage, database indexes, concurrent writes and recovery across a process interruption. Test those paths with your own storage. The [separate SQLite exercises](durable-consumers.md) show how to compare committed results.
+
 ### Rehearse a private candidate
 
 The [migration runner](../tools/check_migration.py) checks published versions through 0.22.0. Only a private run with `--stage` adds 0.23.0. The [inventory tests](../tools/tests/test_migration_lock.py) keep that candidate separate from the published sequence.
@@ -201,6 +209,8 @@ The [migration runner](../tools/check_migration.py) checks published versions th
 Repeat the two edits against the [prepared directory source](releasing.md#test-the-unpacked-crates). Use a stage outside the checkout with `build/package/*.crate`, `vendor/` and an `inventory.json` array listing each of the twelve SDK archives by package `name` and hexadecimal `sha256`. Set `revision` to the full commit embedded in the archives.
 
 These SDK steps require no third-party dependency changes. Cargo can silently select older patches when the staged workspace lacks the consumer’s locked versions. The runner reports every added or removed package version, source and checksum outside the SDK and stops on any difference. Keep the failed log and review the differences.
+
+In another copy, the runner adds the verified `gnap-types` and `gnap-registry` packages from the last published step. It advances only the facade. Expect a single E0308 at the `GrantRequest` assignment. It then aligns the direct dependency and checks the same program in the same offline Cargo environment. This diagnostic leaves your original stage and the application history untouched.
 
 Keep all fourteen lockfiles from the same published run. The candidate run starts from its 0.9.0 lockfile with `--locked` and verifies that the file stays byte-identical through that first step. Use the same seed with both toolchains.
 

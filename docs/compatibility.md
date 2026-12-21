@@ -4,6 +4,8 @@ This proposed compatibility policy covers the releases from [0.10](https://githu
 
 ## What a compatible upgrade preserves
 
+Before upgrading to 0.23, review the [decisions for each crate](contract-decisions.md), the [report reader](cli-compatibility.md) and the [nine profile choices](profile-decisions.md). Check that each reader you intend to deploy can read the data your application has already saved.
+
 Within a 0.x minor, expect patch updates to preserve the following contracts. The proposal extends that rule across the 1.x series. Review the [public declarations](releasing.md#compare-the-sdk) and [downstream examples](architecture.md#external-adapters) together. The examples exercise a sample of the public interface.
 
 | Crate | Contract to preserve | What the application chooses |
