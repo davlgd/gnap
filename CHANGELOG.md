@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.0
+
+The public SDK API is unchanged from 0.20.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.20.0 with one lockfile.
+
+The [comparison inventory](docs/direction-inventory.md) records how far each local exchange reached in another implementation. You can compare [discovery with TwigBush](docs/router-comparison.md) and [interaction requests and finish values with SUNET](docs/interaction-comparison.md).
+
+[Eclipse Biscuit Go reads tokens issued in Rust](docs/biscuit-comparison.md), including two restricted children of the same parent. The six comparisons report unsupported operations separately. A complete grant and deployment behavior remain open.
+
 ## 0.20.0
 
 The public SDK API is unchanged from 0.19.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.19.0 with one lockfile.
