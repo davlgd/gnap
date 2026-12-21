@@ -259,6 +259,28 @@ class Plans(unittest.TestCase):
             with self.assertRaisesRegex(peers.EvidenceError, "unexpected unsupported"):
                 inputs(scope.CLIENT, {**values, "options-query": evaluated["options-query"]})
 
+    def test_a_control_must_change_the_original_query_as_planned(self):
+        routes = [receipt("OPTIONS", url, 200) for url in (twigbush.GRANT, twigbush.QUERY)]
+        plain, query = [twigbush.advertised(url) for url in (twigbush.GRANT, twigbush.QUERY)]
+        extra = {"fixture_extension": 17}
+        result = {"plain": {"wire": plain, "sdk": {"accepted": plain, "extensions": {}}},
+                  "extension": {"accepted": {**query, **extra}, "extensions": extra},
+                  "different": "endpoint mismatch"}
+        wrong = "query endpoint missing or different"
+        present = "query already contains fixture_extension"
+        for wire, key, label in (({**query, **extra}, "extension-control", present),
+                                 ({**query, "fixture_extension": None}, "extension-control", present),
+                                 (plain, "endpoint-control", wrong),
+                                 ({**query, "grant_request_endpoint": "other"}, "endpoint-control", wrong),
+                                 ({}, "endpoint-control", wrong)):
+            with self.subTest(wire=wire):
+                result["query"] = {"wire": wire, "sdk": "parse"}
+                args = inputs(scope.CLIENT, twigbush.client(routes, result))
+                self.assertEqual(self.verify(args)[1]["mismatched"], 2)
+                self.assertEqual(args[-1]["outcomes"][key]["actual"], label)
+                with self.assertRaisesRegex(peers.EvidenceError, "control contradicts query"):
+                    inputs(scope.CLIENT, {**actual(scope.CLIENT), key: label})
+
     def test_discovery_outcomes_require_the_requests_that_produced_them(self):
         for profile, key, required, mismatch, reason in (
                 (scope.FILES, "authorization", "discovery",

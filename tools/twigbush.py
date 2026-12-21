@@ -217,19 +217,24 @@ def client(receipts, result):
     fields(result, ("plain", "query", "extension", "different"), "client results")
     observed = {"options": document(receipts[0], result["plain"]),
                 "options-query": document(receipts[1], result["query"])}
-    if not isinstance(result["query"]["wire"], dict):
+    wire = result["query"]["wire"]
+    if not isinstance(wire, dict):
         require(result["extension"] is None and result["different"] is None, "control without query object")
         return {**observed, "extension-control": "not evaluated", "endpoint-control": "not evaluated"}
     require(result["extension"] is not None and result["different"] is not None, "missing client control")
     extra = {"fixture_extension": 17}
     control = {"accepted": {**advertised(QUERY), **extra}, "extensions": extra}
     preserved = json.dumps(result["extension"], sort_keys=True) == json.dumps(control, sort_keys=True)
-    return {
-        **observed,
-        "extension-control": "synthetic extension preserved" if preserved else "extension changed or refused",
-        "endpoint-control": "synthetic endpoint mismatch refused" if result["different"] == "endpoint mismatch"
-        else "different endpoint result",
-    }
+    if "fixture_extension" in wire:
+        observed["extension-control"] = "query already contains fixture_extension"
+    else:
+        observed["extension-control"] = "synthetic extension preserved" if preserved else "extension changed or refused"
+    if wire.get("grant_request_endpoint") != QUERY:
+        observed["endpoint-control"] = "query endpoint missing or different"
+    else:
+        refused = result["different"] == "endpoint mismatch"
+        observed["endpoint-control"] = "synthetic endpoint mismatch refused" if refused else "different endpoint result"
+    return observed
 
 
 def resource(receipts, result):

@@ -88,9 +88,9 @@ def diagnostic(profile, case, value):
     """Keep only fixed case labels. A receiver cannot insert its own text into a report."""
     if profile == CLIENT:
         if case == "extension-control":
-            return value == "extension changed or refused"
+            return value in ("extension changed or refused", "query already contains fixture_extension")
         if case == "endpoint-control":
-            return value == "different endpoint result"
+            return value in ("different endpoint result", "query endpoint missing or different")
         if client_response(case, value):
             return True
         path = "/grants" if case == "options" else "/grants?test=1"
@@ -169,6 +169,10 @@ def check_dependencies(profile, outcomes):
         else:
             received = evaluated("options-query") and query != "SDK transport"
             require(received or not any(evaluated(key) for key in controls), "client control without query response")
+            if observed("options-query"):
+                require(outcomes["extension-control"]["actual"] != "query already contains fixture_extension"
+                        and outcomes["endpoint-control"]["actual"] != "query endpoint missing or different",
+                        "client control contradicts query")
     if profile == TOKEN:
         skipped.update(key for kind, cases in POLICIES.items() for key in (f"{kind}-verify", *cases))
     for key, row in outcomes.items():
