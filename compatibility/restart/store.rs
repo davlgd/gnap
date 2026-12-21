@@ -177,8 +177,8 @@ fn unavailable(_: rusqlite::Error) -> StoreError {
     StoreError::Unavailable
 }
 
-// The SQLite busy callback takes a function pointer, so each competing thread
-// keeps its own channel. Dropping the sender also reports a premature return.
+// Each writer reports lock contention and revision checks on its own channel.
+// If the thread exits early, dropping its sender wakes the waiting test.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Step {
     Checking,
