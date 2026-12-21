@@ -12,6 +12,10 @@ CI runs these first, and starts the costly jobs only once they pass. They use th
 cargo fmt --all --check
 rustfmt --edition 2024 --check compatibility/registry.rs compatibility/wire.rs
 rustfmt --edition 2024 --check compatibility/recovery.rs compatibility/calls.rs
+rustfmt --edition 2024 --check compatibility/read_helper.rs crates/gnap-{as,client,rs}/src/intro.rs
+for starter in read next https; do
+  cargo fmt --manifest-path "starters/$starter/Cargo.toml" --check
+done
 for app in delegation-demo conformance-web biscuit-files; do
   cargo fmt --manifest-path "apps/$app/Cargo.toml" --check
 done
@@ -19,7 +23,7 @@ mise run lint:docs
 mise run lint:commits
 ```
 
-`cargo fmt --all` doesn't reach the three applications, which are separate workspaces. `lint:docs` runs markdownlint on tracked Markdown files, then lychee, offline, on their internal links and anchors: links to this repository on github.com resolve against your working tree. It checks neither external URLs nor prose quality. `lint:commits` checks your branch's commits against [`commitlint.config.mjs`](../commitlint.config.mjs).
+`cargo fmt --all` skips the standalone starters and applications. `lint:docs` runs markdownlint on tracked Markdown files, then lychee offline. Links to this repository on GitHub resolve against your working tree. Check external URLs and prose separately. `lint:commits` checks your branch's commits against [`commitlint.config.mjs`](../commitlint.config.mjs).
 
 ## Rust lint, tests, and documentation
 
@@ -131,6 +135,7 @@ python3 -B tools/check_upgrade.py
 rustfmt +1.95.0 --edition 2024 --check compatibility/migration.rs
 python3 -B tools/check_migration.py --output "$(mktemp -d)/published"
 python3 -B tools/check_consumers.py
+python3 -B tools/check_starters.py --ci
 python3 -B tools/check_contracts.py
 rustfmt +1.95.0 --edition 2024 --check compatibility/restart/main.rs
 python3 -B tools/check_restart.py
@@ -143,6 +148,21 @@ The [registry rehearsal](support-matrix.md#upgrade-a-registry-enum) checks how a
 The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk), [external adapter tests](architecture.md#external-adapters), [store recovery tests](architecture.md#store-recovery) and [SQLite restart test](architecture.md#reopen-a-sqlite-store) resolve third-party dependencies afresh. Each consumer uses its own lockfile with the local SDK or the exact published SDK versions under test. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
 
 Run the [three SQLite tests](durable-consumers.md) against the SDK in your checkout. Compare the four continuation traces and check the results for competing decisions, grant recovery and nonce retention.
+
+### Run the introductory examples
+
+The [starter check](../tools/check_starters.py) reads the [installation guide](getting-started.md#add-the-libraries-to-your-application), crate introductions, READMEs and standalone projects. CI checks the inventory and builds three projects at the compiler floor. It compiles both RS imports and runs the [first read](../starters/read/README.md#run-your-first-read) with just the two files you copy. Then it adds the tests and [calls the guide function](../compatibility/read_helper.rs) with and without a synthetic subject.
+
+For the full check, install both Rust toolchains and the [local HTTPS prerequisites](../starters/https/README.md#run-the-example). Use Cargo's standard crates.io sources. The runner resolves third-party dependencies afresh. It uses the SDK versions in the published instructions and checks each SDK archive and its recorded revision.
+
+```bash
+python3 -B tools/check_starters.py --toolchain 1.95.0
+python3 -B tools/check_starters.py --toolchain 1.98.0
+```
+
+Expect 19 projects per toolchain. Three check the RS function as a library. Thirteen run assertions from the examples. The three starters compare their output with the guides and run 11, 3 and 4 tests respectively. Two additional projects share a Cargo package name and must print different results. A build cache must never substitute the first executable for the second.
+
+Record the SDK version, command, status and output for each run. Keep [private rehearsals](releasing.md#test-the-starters-before-publication) separate. Automated checks measure reproducibility. Use the [first integration protocol](first-integration.md) to record time spent following the instructions.
 
 ## Claims about the RFCs
 
