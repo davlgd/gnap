@@ -4,6 +4,8 @@
 
 Two other components look similar and do something else. `gnap-as::ResourceServerApi` serves the endpoints that a resource server calls on the authorization server. `gnap-biscuit::VerifiedToken::authorize` validates the Biscuit profile locally, without introspection.
 
+[Run your first read](../starters/read/README.md#run-your-first-read) to see a signed GET succeed, a PUT fail and the note stay unchanged. Then [try local HTTPS](../starters/https/README.md) with separate listeners and a bounded worker for each role.
+
 ## What your application supplies
 
 - `TrustedAs`: the exact grant and introspection endpoints your deployment approves
@@ -28,6 +30,10 @@ The SDK compares the required access entries with the authorization server's ans
 
 ## Write the access policy
 
+In the [first read](../starters/read/src/main.rs), `Files::serve` maps GET to `files:read` and PUT to `files:write`. The local `check_right` policy accepts only the single right for that operation. The issuer provides a 60-second lifetime. The application loads the note after authorization, even though a bodyless GET yields empty authenticated request bytes.
+
+The [optional `httpsig` helper](../crates/gnap-rs/src/intro.rs) also requires a specific subject. Use it only with an issuer that agrees to supply `sub`. The SDK authorization server omits that field here. [Compare the policy choices](../starters/read/README.md#check-the-policy-choices) to see whether a refusal occurs before or during local policy evaluation.
+
 `AccessPolicy::validate` receives a typed `TokenInfo`: rights, issuance and expiry times, an optional `nbf`, the audience, the subject, and the client-instance identifier. It never sees a key, a token value, or the raw response. It can add limits, such as on rights or duration, and return `Denied` or `Unavailable`, but it can't override the checks of the SDK.
 
 The policy runs before the proof is verified and reserved against replay, so that a request refused by policy can be retried. A caller without a valid proof can therefore trigger the bounded introspection and policy work, but never a successful authorization. The policy mustn't perform the protected operation itself: being called doesn't prove that the caller is authenticated. Profile checks run before the exact rights comparison, which keeps unusable information from the server apart from insufficient permissions.
@@ -43,7 +49,7 @@ The authorization server and the resource server agree on audience identifiers, 
 
 `Denied` covers a malformed presentation, an inactive introspection, missing rights, a wrong audience, an invalid time or proof, a replay, and a policy refusal. `Unavailable` covers transport errors, unusable responses, an incompatible profile, and an undecided policy. Neither carries an upstream body, credential, or transport message. You choose the HTTP status, as the delegation lab does with 401 and 503.
 
-An inactive result can mean that the authorization server couldn't determine the token's validity, not that the token is invalid.
+An inactive answer can mean the authorization server couldn't determine validity. For local diagnosis, record the transport status, expected field presence and whether your policy ran. Keep credentials, subjects and raw responses out of diagnostics.
 
 ## Profile limits
 

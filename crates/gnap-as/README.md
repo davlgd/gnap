@@ -14,6 +14,8 @@ The API documentation shows a compiled constructor and the storage contract. The
 
 Policy supplies the decisions GNAP leaves to a deployment: owner authentication, consent, approved rights, lifetimes and trust. The included in-memory storage doesn't supply persistence or a production identity system.
 
+When your resource server uses `gnap-rs`, return a finite lifetime from `Policy::token_lifetime`. The [policy checks](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#check-the-policy-choices) show how omitting it affects a read. Review the [RS profile limits](https://github.com/davlgd/gnap/blob/main/docs/resource-server-sdk.md#profile-limits) before choosing which claims to disclose.
+
 ## Run a grant
 
 From a source checkout, or an unpacked package:

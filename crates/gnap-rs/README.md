@@ -13,13 +13,13 @@ Add it with `cargo add gnap-rs`. Its [API documentation](https://docs.rs/gnap-rs
 3. Choose an `AudiencePolicy`, and write an `AccessPolicy` for the rights your resource needs
 4. Call `Authorizer::authorize` with the original request, and perform the operation only on the `Authorized` content it returns
 
-The resource server's signer authenticates the introspection request, while the client's key comes from the authorization server's answer: a valid request signature alone doesn't establish the token's rights or audience. Each request makes a discovery and an introspection exchange, with no positive result cached. The [API helper](https://docs.rs/gnap-rs/#protecting-a-resource) returns authenticated request bytes. For a GET without a body, the application still has to load the document after authorization.
+The resource server's signer authenticates the introspection request, while the client's key comes from the authorization server's answer: a valid request signature alone doesn't establish the token's rights or audience. A successful request makes a discovery and an introspection exchange. The library caches no positive result. The [API helper](https://docs.rs/gnap-rs/#protecting-a-resource) returns authenticated request bytes. For a GET without a body, the application still has to load the document after authorization.
 
 ## Responsibilities and limits
 
 Your transport authenticates HTTPS, keeps the signed bytes intact, refuses redirects and unapproved destinations, and bounds buffering and time. Your replay memory reserves nonces atomically, and must be shared or durable when you run replicas or need restart recovery.
 
-The profile accepts `httpsig` signatures with public PS256, ES256, or Ed25519 keys, and, after `with_jose_proofs`, `jws` and `jwsd` proofs with public RS256, ES256, or Ed25519 keys, and introspection responses with integer `iat` and `exp` claims. It doesn't support bearer tokens, Biscuit introspection, registration, or derivation. The [resource-server guide](https://github.com/davlgd/gnap/blob/main/docs/resource-server-sdk.md) explains the access policy, the audience policies, the failure cases, and every limit of the profile.
+The [policy checks](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#check-the-policy-choices) compare a read right with a policy that also requires a subject. Use the latter only if your issuer agrees to provide `sub`. See the [profile limits](https://github.com/davlgd/gnap/blob/main/docs/resource-server-sdk.md#profile-limits) for required dates, supported keys and optional JOSE proofs.
 
 ## Verification
 

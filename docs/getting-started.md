@@ -124,9 +124,13 @@ Supply the policy, key resolver, storage, nonce generator and endpoint URIs to `
 
 Your policy authenticates the resource owner, decides the approved rights, and chooses the lifetimes: proving a client's key doesn't authorize its request. The default encoder issues opaque reference tokens, and a trusted [`TokenEncoder`](../crates/gnap-as/src/encoding.rs) can issue another format, as Biscuit files does with a matching verifier.
 
+To serve `gnap-rs`, choose a finite lifetime in `Policy::token_lifetime`. Its default leaves the expiry out of the introspection response. [Compare the policy choices](../starters/read/README.md#check-the-policy-choices) and check the [RS profile limits](resource-server-sdk.md#profile-limits) with the resource server operator.
+
 ### Build a resource server
 
-Copy the [read helper](../crates/gnap-rs/src/intro.rs) into `src/lib.rs` in a library project. Run `cargo check`. The helper needs a caller, a transport and an issuer that provides the agreed subject and expiration.
+Start with [a policy based on rights](resource-server-sdk.md#write-the-access-policy). The [policy checks](../starters/read/README.md#check-the-policy-choices) show when an active response still fails the [RS profile checks](resource-server-sdk.md#profile-limits).
+
+For a variant that also requires an agreed subject, copy the [read helper](../crates/gnap-rs/src/intro.rs) into `src/lib.rs` in a library project. Run `cargo check`. The helper needs a caller, a transport and an issuer that provides `sub` and a finite expiry.
 
 ```toml
 [dependencies]
