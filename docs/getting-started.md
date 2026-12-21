@@ -160,7 +160,7 @@ The [runner](../tools/check_migration.py) first tries a copy with only the facad
 
 ### Rehearse a private candidate
 
-The published sequence ends at 0.18.0. The runner rejects `--stage` while `CANDIDATE` is unset. When you select another version, set that constant to the new version and run the [inventory tests](../tools/tests/test_migration_lock.py).
+The [migration runner](../tools/check_migration.py) checks published versions through 0.18.0. Only a private run with `--stage` adds 0.19.0. The [inventory tests](../tools/tests/test_migration_lock.py) keep that candidate separate from the published sequence.
 
 Repeat the two edits against the [prepared directory source](releasing.md#test-the-unpacked-crates). Use a stage outside the checkout with `build/package/*.crate`, `vendor/` and an `inventory.json` array listing each of the twelve SDK archives by package `name` and hexadecimal `sha256`. Set `revision` to the full commit embedded in the archives.
 
