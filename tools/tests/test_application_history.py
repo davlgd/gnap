@@ -1,5 +1,7 @@
 """Exercise the application envelope and require diagnostics from the right reader."""
 
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -42,6 +44,69 @@ class ApplicationHistory(unittest.TestCase):
             file.write_bytes(json.dumps(self.document | {"checkpoint": value}).encode())
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "expected checkpoint bytes"):
                 migration.export_record(self.folder, self.old)
+
+    def test_each_reader_checks_every_prior_export(self):
+        versions = ["0.17.0", self.old, self.new, "0.20.0"]
+        documents = {}
+        for index, version in enumerate(versions):
+            folder = self.folder / version
+            folder.mkdir()
+            if not index:
+                continue
+            request = self.document["request"]
+            request = request | {"export": request["export"] | {"writer": version}}
+            documents[version] = self.document | {"writer": version, "request": request}
+            (folder / "export.json").write_bytes(json.dumps(documents[version]).encode())
+            (folder / "checkpoint").write_bytes(bytes([index, 42]))
+
+        binary = self.folder / "downstream"
+        original = {v: migration.snapshot(self.folder / v) for v in versions}
+        observed = {}
+
+        def observe(executable, root, pair, *, refusal=None):
+            self.assertEqual(executable, binary)
+            old, reader = pair
+            self.assertEqual(reader, current)
+            self.assertNotEqual(root.resolve(), self.folder)
+            self.assertEqual(migration.snapshot(self.folder / old), original[old])
+            self.assertEqual(migration.snapshot(root / reader), original[reader])
+            file = root / old / "export.json"
+            sample = file.read_bytes() if file.exists() else None
+            observed.setdefault((old, reader), []).append((sample, refusal))
+
+        with patch.object(migration, "replay", side_effect=observe), redirect_stdout(io.StringIO()):
+            for index, current in enumerate(versions):
+                migration.check_exports(binary, self.folder, versions[:index + 1])
+
+        pairs = [(self.old, self.new), (self.old, "0.20.0"), (self.new, "0.20.0")]
+        self.assertCountEqual(observed, pairs)
+        for writer, reader in pairs:
+            with self.subTest(writer=writer, reader=reader):
+                record = documents[writer]
+                request = record["request"]
+                changed = request | {"export": request["export"] | {"destination": "local"}}
+                pending = list((self.folder / writer / "checkpoint").read_bytes())
+
+                # Compare the inputs as bytes because False and 0 compare equal in Python.
+                def sample(**change):
+                    return json.dumps(record | change).encode()
+
+                first, *controls, last = observed[writer, reader]
+                self.assertEqual(first, (sample(), None))
+                self.assertEqual(last, first)
+                self.assertCountEqual(controls, [
+                    (sample(request=changed), "changed request"),
+                    (sample(request="unknown"), "invalid request"),
+                    (sample(writer=reader), "wrong schema or writer"),
+                    (sample(schema="export/2"), "wrong schema or writer"),
+                    (sample(refusal="user_denied"), "changed decision"),
+                    (sample(checkpoint=[False]), "invalid checkpoint"),
+                    (sample(checkpoint=[0]), "invalid checkpoint"),
+                    (sample(checkpoint=pending), "unexpected recovery"),
+                    (sample()[:-1], "invalid record"),
+                    (None, "missing record"),
+                ])
+        self.assertEqual({v: migration.snapshot(self.folder / v) for v in versions}, original)
 
     def test_success_and_failure_require_exact_process_results(self):
         binary = self.folder / "downstream"
