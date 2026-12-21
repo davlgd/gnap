@@ -11,7 +11,7 @@ REASONS = frozenset("""
     missing-client missing-store missing-outcome unknown-outcome invalid-client invalid-store
     invalid-time invalid-order invalid-interruption invalid-commit invalid-outcome duplicate-issuance
     wrong-request wrong-response wrong-receipt retry-count silent-repeat retry-without-outcome
-    retry-after-commit wrong-decision writes-unavailable delivery-reconciled
+    retry-after-commit wrong-decision writes-unavailable missing-receipt delivery-reconciled
 """.split())
 
 
@@ -114,12 +114,12 @@ def _client(case, client, end_ms):
     expected = ["retry"] * retries
     if not held:
         _require(retries or case not in RETRY_CASES, "wrong-decision")
-        expected.append("stop" if case == "after" else "accept")
+        if retries and actions[-1] == "accept":
+            _require(count, "wrong-response")
+        expected.append("accept" if count else "stop")
     _require([action for action in actions if action != "hold"] == expected, "wrong-decision")
     if retries:
         _retry_path(case, actions[0] == "hold")
-        if not held:
-            _require(posts[1][3] == "http-200", "wrong-response")
     receipt = "unchecked" if held else "matched"
     _require(client["receipt"] == (receipt if count else "none"), "wrong-receipt")
 
@@ -268,6 +268,8 @@ def _reconcile(client, store):
         if reads[-1][1] == "pending":
             return "incomplete", "writes-unavailable"
         return "incomplete", "unknown-outcome"
+    if client["retries"] and decisions[-1][1] == "stop":
+        return "incomplete", "missing-receipt"
     return "consistent", "delivery-reconciled"
 
 

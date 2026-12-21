@@ -192,6 +192,40 @@ class Delivery(unittest.TestCase):
         record["store"]["outcomes"][-1][0] = 45
         self.check("normal", record, "wrong-decision")
 
+    def test_a_confirmed_retry_without_a_receipt_stops_short_of_delivery(self):
+        for case in ("before", "outage", "recovered"):
+            for response in ("lost", "empty-503"):
+                with self.subTest(case=case, response=response):
+                    record = decode(self.raw[case])
+                    client, store = record["client"], record["store"]
+                    client["posts"][1][3] = response
+                    client.update(receipt="none", received=0)
+                    client["decisions"][-1][1] = "stop"
+                    self.check(case, record, "missing-receipt", "incomplete")
+                    client["receipt"] = "matched"
+                    self.check(case, record, "wrong-receipt")
+                    client["receipt"] = "none"
+                    store["outcomes"][-1][3] = 2
+                    self.check(case, record, "duplicate-issuance")
+                    store["outcomes"][-1][3] = 1
+                    committed = store["commit_ms"]
+                    store["commit_ms"] = None
+                    self.check(case, record, "invalid-commit")
+                    store["commit_ms"] = committed
+                    issued = store["outcomes"].pop()
+                    self.check(case, record, "missing-outcome", "incomplete")
+                    store["outcomes"].append([issued[0] - 6, "unknown", None, None])
+                    self.check(case, record, "wrong-decision")
+                    client["decisions"][-1][1] = "hold"
+                    self.check(case, record, "unknown-outcome", "incomplete")
+                    client["decisions"].append([issued[0] + 30, "stop"])
+                    store["outcomes"].append([issued[0] + 20, *issued[1:]])
+                    self.check(case, record, "missing-receipt", "incomplete")
+
+    def test_a_retry_with_a_receipt_cannot_end_with_stop(self):
+        for case in ("before", "outage", "recovered"):
+            self.change(case, ["client", "decisions", -1, 1], "stop", "wrong-decision")
+
     def test_a_lost_retry_is_not_permission_for_another_attempt(self):
         record = decode(self.raw["before"])
         record["client"]["posts"][1][3] = "lost"
