@@ -33,7 +33,7 @@ GET /notes -> 403 (inactive)
 
 Start at `main`. The client and Files, the RS, each generate an Ed25519 key. This example uses `httpsig` for both roles. The AS resolves the client's inline public key and checks its signature. The synthetic `Permit(READ)` policy grants any such client exactly one read right for 60 seconds. A separate request for a write grant with the same key gets `request_denied` from the AS.
 
-The client signs each GET and PUT and presents the read token. Files pins the AS endpoints, fetches the discovery document and signs introspection with its own preregistered key.
+The client signs each GET and PUT and presents the read token. Files pins the AS endpoints. It fetches discovery metadata, then sends an introspection request signed with its preregistered key.
 
 The AS answers for this RS and the exact requested right. Files uses `IntrospectionContext` for the audience. It rejects an explicit `aud`. The AS and Files keep separate replay records in memory.
 

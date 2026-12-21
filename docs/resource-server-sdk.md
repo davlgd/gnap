@@ -24,7 +24,7 @@ The transport is blocking, like the client's. From an async server, call it in a
 
 Pass the original method, absolute target URI, headers, and body to `Authorizer::authorize`, with the required access entries, your `AccessPolicy`, and a clock in Unix seconds. Reconstructing a different URL behind a proxy, or decoding and re-encoding the body, can invalidate the request's signature: build the external URI only from proxy information your deployment approves. Perform the protected operation only when `authorize` returns an `Authorized`, and on the content it carries: the body for `httpsig` and `jwsd`, and the JWS payload for `jws`, whose body is the compact JWS.
 
-A successful authorization needs two exchanges with the AS. The authorizer fetches discovery metadata, then signs an introspection request with the RS key. An invalid request can stop before discovery. Failed discovery prevents introspection.
+A successful authorization needs two exchanges with the AS. The authorizer fetches discovery metadata, then sends the signed introspection request. An invalid request can stop before discovery. Failed discovery prevents introspection.
 
 The authorizer checks the issuer and endpoints, the response, the required rights, the public key binding, the client's proof and its replay protection, and the token's time window. This profile caches neither discovery nor a positive result.
 

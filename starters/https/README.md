@@ -36,7 +36,7 @@ Cancelled caller -> busy until its job ends, then available
 
 Start in [main.rs](src/main.rs). The client uses `Session::start` to obtain 60 seconds of `files:read` access. It calls `sign_request` for every presentation. The AS accepts any proven inline client key for this synthetic document. It registers a separate public key for the RS.
 
-Follow the handlers in [roles.rs](src/roles.rs). The AS uses `AuthorizationServer::handle` and exposes its resource server API. The RS calls `Authorizer::authorize` with `files:read` for GET and `files:write` for PUT. Each call discovers the configured AS and signs a fresh introspection request. For this registered RS, the AS discloses only the exact granted right.
+Follow the handlers in [roles.rs](src/roles.rs). The AS uses `AuthorizationServer::handle` and exposes its resource server API. The RS calls `Authorizer::authorize` with `files:read` for GET and `files:write` for PUT. Each call here fetches discovery metadata and sends a fresh signed introspection request. For this registered RS, the AS discloses only the exact granted right.
 
 For a write, the AS reports the read token inactive. The RS returns 403 and a new read checks the original bytes. Interrupting introspection makes the RS return 503. The next read succeeds after recovery.
 
