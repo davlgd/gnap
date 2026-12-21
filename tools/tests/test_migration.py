@@ -17,6 +17,7 @@ from tools import check_migration as migration
 
 class StagedPackage(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(migration, "CANDIDATE", "0.99.0"))
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.stage = root / "stage"
         self.app = root / "application"
