@@ -69,12 +69,25 @@ class Recipes(unittest.TestCase):
         self.rejected(doc, "```rust", "```rust\n# fn main() {}", "hidden line")
         self.rejected(doc, "assert!(", "// assert!(", "executable assertion")
         self.rejected("crates/gnap-rs/src/lib.rs", 'include_str!("intro.rs")', '""', "same source")
-        self.rejected("starters/read/README.md", "cargo run --quiet", "cargo check", "run commands")
-        self.rejected("starters/read/README.md", "cargo test --locked", "cargo build", "missing test")
+        self.rejected("starters/read/README.md", "cargo run --quiet", "cargo check", "ordered setup")
+        self.rejected("starters/read/README.md", "cargo test --locked", "cargo build", "ordered setup")
         self.rejected("starters/read/README.md", check.PUBLISHED[-1], "0.0.0", "published version")
         self.rejected("starters/next/README.md", "](src/labels.rs)", "](src/main.rs)", "labels.rs")
         self.rejected("starters/https/README.md", "```text", "```bash", "transcript")
-        self.rejected("starters/https/README.md", "cargo test --locked", "cargo build", "missing test")
+        self.rejected("starters/https/README.md", "cargo test --locked", "cargo build", "ordered setup")
+
+    def test_follow_the_documented_copy_and_command_order(self):
+        helper = "crates/gnap-rs/src/lib.rs"
+        for old, new in (("library project", "binary project"), ("`src/lib.rs`", "`src/main.rs`"),
+                         ("`cargo check`", "`cargo run`")):
+            self.rejected(helper, old, new, "project, destination and command")
+        self.rejected("crates/gnap-registry/README.md", "`cargo run`", "`cargo check`", "destination")
+        read = "starters/read/README.md"
+        new, cd = "cargo new --bin first-read", "cd first-read"
+        self.rejected(read, f"{new}\n{cd}", f"{cd}\n{new}", "ordered setup")
+        self.rejected(read, "cargo test --locked", "cargo test --locked\ncargo test --locked", "ordered setup")
+        self.rejected("starters/next/README.md", "[consent.rs](src/consent.rs), [continuation.rs](src/continuation.rs)",
+                      "[consent.rs](src/continuation.rs), [continuation.rs](src/consent.rs)", "consent.rs")
 
     def test_missing_journey_or_file(self):
         (self.root / "starters/https/src/worker.rs").rename(self.root / "worker.rs")
@@ -87,7 +100,10 @@ class Recipes(unittest.TestCase):
     def test_role_links_and_facade_instructions(self):
         page = "docs/getting-started.md"
         self.rejected(page, "Keep `serde_json`.", "Remove `serde_json`.", "facade instructions")
-        self.rejected(page, "`gnap::server`", "`gnap::as`", "missing facade prefix")
+        self.rejected(page, "`gnap::server`", "`gnap::as`", "facade prefix")
+        self.rejected(page, "prefixes `gnap_client`", "prefixes `gnap_my_client`", "facade prefix")
+        self.rejected(page, "`gnap::client`, `gnap::crypto` and `gnap::types`.",
+                      "`gnap::crypto`, `gnap::client` and `gnap::types`.", "facade prefix")
         path = self.root / page
         text = path.read_text(encoding="utf-8")
         a = "../crates/gnap-client/src/intro.rs"

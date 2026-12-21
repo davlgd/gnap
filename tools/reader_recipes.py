@@ -54,6 +54,13 @@ def example(crate, text, label):
     command = one(re.findall(r"`cargo add ([^`\n]+)`", text), label + " installation")
     if command != INTRO[crate]:
         raise ValueError(f"{label}: expected cargo add {INTRO[crate]}")
+    intro = text.partition("```rust")[0]
+    project = "library" if crate == HELPER else "binary"
+    target, action = ("lib", "check") if crate == HELPER else ("main", "run")
+    steps = re.findall(r"`(cargo (?:add [^`\n]+|run|check)|src/[^`\n]+\.rs)`", intro)
+    if (re.findall(r"\b(binary|library) project\b", intro) != [project]
+            or steps != [f"cargo add {command}", f"src/{target}.rs", f"cargo {action}"]):
+        raise ValueError(f"{label}: check project, destination and command")
     one(re.findall(r"^```rust\b", text, re.M), label + " Rust block")
     source = one(re.findall(r"^```rust\n(.*?)^```$", text, re.S | re.M), label + " Rust block")
     if re.search(r"^\s*# ", source, re.M):
@@ -90,12 +97,18 @@ def guide_dependencies(guide, role, crate, declarations):
     if f"`src/{file}.rs`" not in section or f"`cargo {command}`" not in section:
         raise ValueError(f"{title}: check destination and command")
     direct, imports = declarations
-    for name in ROLES[role][1]:
-        target = "server" if name == "gnap-as" else name.removeprefix("gnap-")
-        if f"`gnap::{target}`" not in section:
-            raise ValueError(f"{title}: missing facade prefix for {name}")
+    # The client page pairs the old and new prefixes in order. The other
+    # guides give just the new names, except for the AS crate rename.
+    prefixes = {
+        "client": ["gnap_client", "gnap_crypto", "gnap_types", "gnap::client", "gnap::crypto", "gnap::types"],
+        "server": ["gnap_as", "gnap::server", "gnap::crypto", "gnap::types", "gnap::registry"],
+        "rs": ["gnap::rs", "gnap::client", "gnap::crypto", "gnap::types"],
+    }
+    instructions = section.partition(f"`{imports}`")[2].partition("\n\n")[0]
+    if re.findall(r"`(gnap(?:::|_)\w+)`", instructions) != prefixes[role]:
+        raise ValueError(f"{title}: missing or misordered facade prefix")
     if role == "client":
-        if "Keep `serde_json`." not in section:
+        if "Keep `serde_json`." not in instructions:
             raise ValueError(f"{title}: missing facade instructions for serde_json")
         line = one(re.findall(r"^serde_json = .+$", direct, re.M), "serde_json")
         imports += "\n" + line
@@ -143,6 +156,22 @@ def intros(root=ROOT):
                     yield Recipe(name, package(name, manifest), {file: content})
 
 
+def copy_steps(name, text, files):
+    """Keep instructions in execution order and match each filename to its link."""
+    commands = list(re.finditer(r"^```bash\n(.*?)^```$", text, re.S | re.M))
+    expected = [f"cargo new --bin {NEW[name]}\ncd {NEW[name].split()[-1]}\n", "cargo run --quiet\n"]
+    if name in ("read", "https"):
+        expected.append("cargo test --locked\n")
+    if [block[1] for block in commands] != expected:
+        raise ValueError(f"{name}: check the ordered setup, run and test commands")
+    setup = text[commands[0].end():commands[1].start()]
+    for link in ["Cargo.toml", *("src/" + f for f in sorted(files))]:
+        instructions = text[commands[1].end():commands[2].start()] if link == "src/tests.rs" else setup
+        labels = re.findall(rf"\[([^\]\n]+)\]\({re.escape(link)}\)", instructions)
+        if len(labels) != 1 or labels[0].strip("`") not in (link, link.split("/")[-1]):
+            raise ValueError(f"{name}: missing instructions for {link}")
+
+
 def starter(name, root=ROOT):
     path = root / "starters" / name
     manifest = (path / "Cargo.toml").read_text(encoding="utf-8")
@@ -159,23 +188,13 @@ def starter(name, root=ROOT):
                                        or set(value) - {"version", "features", "default-features"}):
             raise ValueError(f"{name}: expected a registry dependency for {dep}")
     text = (path / "README.md").read_text(encoding="utf-8")
-    if (re.findall(r"^cargo new .+$", text, re.M) != ["cargo new --bin " + NEW[name]]
-            or re.findall(r"^cd .+$", text, re.M) != ["cd " + NEW[name].split()[-1]]
-            or re.findall(r"^cargo run.*$", text, re.M) != ["cargo run --quiet"]):
-        raise ValueError(f"{name}: check the new project and run commands")
     if name in ("next", "read") and re.findall(r"\b0\.\d+\.\d+\b", text) != [PUBLISHED[-1]]:
         raise ValueError(f"{name}: expected the published version in the guide")
     output = one(re.findall(r"^```text\n(.+?)^```$", text, re.S | re.M), name + " transcript")
     files = {f"{module}.rs" for module in STARTERS[name]}
     if {p.name for p in (path / "src").iterdir()} != files:
         raise ValueError(f"{name}: check source inventory")
-    setup, rest = text.split("\ncargo run --quiet\n", 1)
-    if name in ("read", "https") and "\ncargo test --locked\n" not in rest:
-        raise ValueError(f"{name}: missing test command")
-    for link in ["Cargo.toml", *("src/" + f for f in sorted(files))]:
-        instructions = rest.partition("\ncargo test --locked\n")[0] if link == "src/tests.rs" else setup
-        if f"]({link})" not in instructions:
-            raise ValueError(f"{name}: missing instructions for {link}")
+    copy_steps(name, text, files)
     sources = {f: (path / "src" / f).read_text(encoding="utf-8") for f in sorted(files)}
     return Recipe(name, manifest, sources, output)
 
