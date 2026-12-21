@@ -17,6 +17,23 @@ The [delegation lab](../apps/delegation-demo/README.md) runs its roles in one pr
 
 ## External adapters
 
+### Choose what to copy
+
+The [first read](../starters/read/README.md#run-your-first-read) needs neither a network runtime nor a database. Add an adapter when you need to send signed requests over HTTPS or to remember proof nonces across restarts. These examples share source files. Copy the file with its dependencies and keep your own application policy.
+
+| Need | First use | Second use | What you supply |
+| --- | --- | --- | --- |
+| [HTTPS calls](../starters/https/README.md#reuse-the-outgoing-client) | Client and RS in the starter | [Separate processes](resource-server-sdk.md#run-three-local-processes) in the delegation lab | A loopback port, pinned certificate, deadline and worker capacity |
+| [SQLite reservations](durable-consumers.md#reuse-the-transaction) | [Concurrent verifiers](../compatibility/reservations/store.rs) | [HTTP routes](durable-consumers.md#reopen-the-store-on-two-routes) in the starter and delegation tests | A private file per domain, a clock, a capacity and a recovery policy |
+
+Clone a [transport](../starters/https/src/transport.rs) for calls that share a deadline. Use the same handle for discovery and introspection. Create a new handle for the next operation. The application still owns the listener, key selection and trust decisions. Use a bounded worker for blocking calls from an async task.
+
+The [SQLite transaction](../compatibility/reservations/sqlite.rs) handles one reservation or a linked pair. Keep grant state and indexes in a [separate transaction](#store-recovery). Check which proof window you need before adopting the example's retention period.
+
+Source copies let you change these choices without adding dependencies to the SDK. You must track fixes in each copy. An SDK feature would let Cargo distribute those fixes, but would also commit the library to a runtime or database interface. Reconsider that trade-off when another application needs the same policy.
+
+### Check a downstream consumer
+
 Run `python3 -B tools/check_contracts.py` with Rust 1.95.0 installed through rustup. The [runner](../tools/check_contracts.py) builds a fresh downstream project with [wire cases](../compatibility/wire.rs), [generic calls](../compatibility/calls.rs) and selected integration tests. It copies public RFC fixtures and uses the SDK through normal dependencies. The tests have no access to private modules.
 
 The runner prints the SHA-256 digest of the temporary project's lockfile. Both local and published consumers resolve third-party dependencies afresh. A new upstream release can change the result. Cargo uses `--locked` to keep that resolution fixed across the eight test binaries. Compare the digests before comparing runs.
