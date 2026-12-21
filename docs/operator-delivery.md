@@ -61,6 +61,10 @@ Pair each store check after the baseline with one later entry in `decisions` as 
 
 Count retries in `retries` and token receipts in `received`. Set `receipt` to `matched` after a successful private comparison, `unchecked` while you wait for confirmation or `none` without a receipt.
 
+If the retry reply is lost or returns an empty 503, check the store again. If it confirms issuance, record `stop`, zero receipts and `none`. The review stays `incomplete` with `missing-receipt`. Never send a third POST.
+
+Use a separate synthetic grant to demonstrate a retry with a matching receipt. Only the `after` case expects issuance without a receipt.
+
 ### Check the authoritative store
 
 Record each arrival at the AS in `store.posts`. In `interruption`, use `null` for an uninterrupted run or `["restart", writer stopped, store reopened]` for a stopped writer. Record the stop before the client detects the loss. Reopen the same store in a fresh process after that loss and before checking the outcome.
