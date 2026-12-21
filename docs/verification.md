@@ -425,7 +425,7 @@ Checked the grant fixture, byte limit and endpoint
 Matched the file policy recipe and all eight local decisions
 ```
 
-For the [upstream comparisons](upstream-comparisons.md), use a separate Python environment for SUNET and a Go toolchain for the file policy. CI exercises the senders, Go adapter and comparison records. Record the two full comparison runs separately.
+For the [six upstream comparisons](direction-inventory.md), prepare two separate Python environments for SUNET and a shared Go module cache. CI checks the original senders, the Go file adapter and comparison records. Keep each complete offline run separate from CI. Inspect the cases and their attribution, including unsupported operations.
 
 Run the [JOSE comparison](jose-interop.md) with the Node.js version in [mise.toml](../mise.toml). Check the exit status and all twelve results for the two directions.
 
