@@ -82,6 +82,8 @@ The [other lab tests](../apps/delegation-demo/src/secondary_device/tests.rs) dri
 
 Those tests are local HTTP evidence. The [6 September validation](validation-2026-09-06.md) separately records two hosted HTTPS flows using independent cookie stores. Neither establishes automated rendering in two browser engines, a physical second device, a real owner authentication, or interoperability with an independent vendor.
 
+To check push on a receiving device, follow the [physical device procedure](device-review.md). For both code modes and decisions, trace when the client validates the callback and sends its continuation request. Check that missing and altered callbacks block continuation even after the wait.
+
 ## Combine codes, push and identity
 
 On HTTPS, choose **Known address** for `user_code` or **Address from server** for `user_code_uri`. Open the displayed address in another browser profile and enter the code. Review the rights, then choose River or Sky to share that fictional identity, or deny the request. The entry page never navigates to the client.

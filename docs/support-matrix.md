@@ -229,6 +229,8 @@ Both routes return HTTP 403 without a challenge for a denied write carrying an `
 | Self-service tests of any server                                 | Project tooling and deployment security                                             | Deferred until quotas and egress safeguards exist | **Missing**: adding an endpoint to a public form must not create an unrestricted scanner.                                                                                                                                         |
 | Durable storage, real owner authentication, and restart recovery | Deployment responsibilities                                                         | Required before any production claim              | **Missing** as supplied services. The [SQLite recovery test](architecture.md#reopen-a-sqlite-store) uses synthetic state. The HTTP applications remain volatile.                                                                  |
 
+The [SQLite tests](durable-consumers.md) exercise recovery and nonce retention locally. Eight [deployment criteria](../conformance/triage/criteria.tsv) remain partial. Integrators need evidence for lost responses and atomic nonce reservations, plus [physical device traces](device-review.md) for the other six criteria.
+
 ## What this page doesn't establish
 
 These rows don't establish complete support for an RFC section, for either interoperability profile of Appendix C, or for production use. The [releasing guide](releasing.md) covers what a crate release needs, which is separate from expanding protocol support.

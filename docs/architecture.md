@@ -132,6 +132,8 @@ Read `commit_ns` as one successful issuance commit, including the fresh poll in 
 
 The test interrupts the process immediately before commit or after commit before acknowledgement. It doesn't simulate interruption inside SQLite's commit, host power loss, disk failure, backup restoration or replication. You still own key protection, retention limits, operator access and recovery on the target hardware.
 
+For the SDK in your checkout, run the [three SQLite tests](durable-consumers.md). They reuse the grant adapter, exercise continuation over loopback HTTP and check nonce retention in a separate store.
+
 ## Trust and identity
 
 A valid client key and signature prove possession, not the client's identity or entitlement. The AS resolver and policy decide what to trust and approve. The authentication of the resource owner and the consent interface belong to the application; the public examples use only synthetic identities on purpose.

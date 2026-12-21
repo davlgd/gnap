@@ -39,8 +39,8 @@ rfc9635:section-appendix.c-3:bcp14-3@client	obligation	acceptance	partial	full	-
 rfc9635:section-appendix.c.1-1:bcp14-1@client	obligation	control	partial	full	-	closed	-
 rfc9635:section-2.4.1-1:bcp14-1@client	option	acceptance	partial	full	-	closed	-
 rfc9635:section-2.4.1-5:bcp14-1@AS	obligation	control	partial	full	-	closed	-
-rfc9635:section-2.5.2.2-4:bcp14-1@client	obligation	acceptance	partial	partial	integrator	deployment	Observe a push client on a device past the wait. Without delivery there must be no receipt, continuation POST or identity.
-rfc9635:section-2.5.2.2-4:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Trace a genuine callback for approval and denial. Delivery must precede the signed continuation in each trace.
+rfc9635:section-2.5.2.2-4:bcp14-1@client	obligation	acceptance	partial	partial	integrator	deployment	Follow docs/device-review.md on a physical client. Withhold push after each decision. Check past the wait for any receipt, continuation POST or identity. All three must stay absent.
+rfc9635:section-2.5.2.2-4:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Follow docs/device-review.md for approval and denial on a physical client. Verify that genuine callback delivery and receipt precede each signed continuation POST.
 rfc9635:section-3.3.3-1:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-3.3.3-1:bcp14-2@AS	obligation	control	missing	full	-	closed	-
 rfc9635:section-3.3.4-2.2.1:bcp14-2@AS	obligation	acceptance	partial	full	-	closed	-
@@ -71,10 +71,10 @@ rfc9635:section-4.1.3-5:bcp14-3@AS	recommendation	control	missing	full	-	closed	
 rfc9635:section-4.1.3-5:bcp14-4@AS	option	acceptance	partial	full	-	closed	-
 rfc9635:section-4.1.3-5:bcp14-4@AS	option	control	missing	full	-	closed	-
 rfc9635:section-4.2.2-3.4.1:bcp14-1@AS	obligation	acceptance	partial	full	-	closed	-
-rfc9635:section-4.2.2-6:bcp14-1@client	obligation	acceptance	partial	partial	integrator	deployment	Record delivery, hash validation and signed continuation on one device. The client must respect both receipt and wait time.
-rfc9635:section-4.2.2-6:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Deliver a valid callback before and after the wait in separate runs. Require both receipt and elapsed wait before the continuation POST. Withheld or altered callbacks must never trigger it.
-rfc9635:section-appendix.c.2-1:bcp14-1@client	obligation	acceptance	partial	partial	integrator	deployment	Trace both code modes through display, push validation and signed return. Approval releases both identity forms and denial releases neither.
-rfc9635:section-appendix.c.2-1:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Withhold push after the wait on the receiving device. Confirm that no receipt appears in either code mode.
+rfc9635:section-4.2.2-6:bcp14-1@client	obligation	acceptance	partial	partial	integrator	deployment	Use docs/device-review.md on one physical client. Trace delivery, JSON parsing, hash validation against the pending grant and receipt. Require a signed continuation with the accepted reference after receipt and no earlier than the wait deadline.
+rfc9635:section-4.2.2-6:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Follow docs/device-review.md on a physical client. Deliver genuine callbacks before and after the wait in separate runs. Require both receipt and elapsed wait before the continuation POST. Withheld or altered callbacks must never trigger it.
+rfc9635:section-appendix.c.2-1:bcp14-1@client	obligation	acceptance	partial	partial	integrator	deployment	Follow docs/device-review.md on a physical client for user_code and user_code_uri. Check the displayed code and address, push validation and signed return. Require an opaque identifier and a verified ID Token on approval. Denial releases neither.
+rfc9635:section-appendix.c.2-1:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Follow docs/device-review.md on the receiving device for both code modes. Withhold push after approval and denial. Confirm no receipt past both the wait and the last control event.
 rfc9635:section-3.1-2.4.1:bcp14-2@AS	recommendation	control	missing	full	-	closed	-
 rfc9635:section-3.1-2.6.1:bcp14-2@AS	obligation	control	missing	full	-	closed	-
 rfc9635:section-3.1-2.6.1:bcp14-3@AS	obligation	control	missing	full	-	closed	-
@@ -87,7 +87,7 @@ rfc9635:section-5-14:bcp14-4@AS	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-5-16:bcp14-3@AS	recommendation	control	missing	full	-	closed	-
 rfc9635:section-5-17:bcp14-1@client	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-5-17:bcp14-1@client	obligation	control	partial	full	-	closed	-
-rfc9635:section-5.1-3:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Trace reconciliation after a lost response. Establish the committed outcome before deciding whether to retry.
+rfc9635:section-5.1-3:bcp14-1@client	obligation	control	partial	partial	integrator	deployment	Trace a lost continuation reply in your deployment. Establish the committed outcome before deciding whether to retry. Compare interruptions before and after commit and verify that issuance never occurs twice.
 rfc9635:section-5.1-3:bcp14-2@AS	obligation	control	partial	full	-	closed	-
 rfc9635:section-5.1-4:bcp14-1@AS	option	acceptance	partial	full	-	closed	-
 rfc9635:section-5.2-3:bcp14-1@AS	option	acceptance	partial	full	-	closed	-
@@ -157,7 +157,7 @@ rfc9635:section-7.3.1-11.2.1:bcp14-1@signer	obligation	acceptance	partial	full	-
 rfc9635:section-7.3.1-14:bcp14-1@signer	option	control	partial	full	-	closed	-
 rfc9635:section-7.3.1-15:bcp14-3@signer	obligation	control	missing	full	-	closed	-
 rfc9635:section-7.3.1-15:bcp14-5@signer	recommendation	acceptance	partial	full	-	closed	-
-rfc9635:section-7.3.1-15:bcp14-6@verifier	obligation	acceptance	partial	partial	integrator	deployment	Record atomic reservations across the full configured window. The store must accept one use of each nonce and refuse repeats.
+rfc9635:section-7.3.1-15:bcp14-6@verifier	obligation	acceptance	partial	partial	integrator	deployment	Check atomic reservations across concurrent writers and restarts in your deployment. Accept each fresh nonce once and refuse repeats throughout the configured window. Check cleanup after expiry and all-or-none reservation for linked proofs when supported.
 rfc9635:section-7.3.1-16:bcp14-1@signer	obligation	acceptance	partial	full	-	closed	-
 rfc9635:section-7.3.1-16:bcp14-1@signer	obligation	control	partial	full	-	closed	-
 rfc9635:section-7.3.1-16:bcp14-2@signer	obligation	acceptance	partial	full	-	closed	-
