@@ -31,6 +31,21 @@ class Installation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one direct"):
             published.snippets(guide + guide, current)
 
+    def test_role_examples_are_unique_and_bound_to_their_task(self):
+        guide = (published.ROOT / "docs/getting-started.md").read_text(encoding="utf-8")
+        current = consumers.PUBLISHED[-1]
+        roles = published.installations(guide, current)
+        self.assertEqual(set(roles), {"client", "server", "rs"})
+        for task, (direct, facade) in roles.items():
+            for value in (direct, facade):
+                for replacement in ("", value + value, value.replace(current.rsplit(".", 1)[0], "0.1")):
+                    with self.subTest(task=task, value=value, change=replacement), self.assertRaises(ValueError):
+                        published.installations(guide.replace(value, replacement, 1), current)
+        with self.assertRaisesRegex(ValueError, "resource server: expected the crates.io facade"):
+            published.installations(guide.replace('["client", "rs"]', '["rs"]'), current)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            published.installations(guide + "\n```toml\n[dependencies]\nextra = 1\n```\n", current)
+
     def test_only_the_latest_release_and_a_full_lowercase_revision_can_start(self):
         with (patch.object(published, "PUBLISHED", ("0.9.0", "0.9.1")),
               patch.object(Path, "read_text", side_effect=AssertionError("unexpected guide read"))):
@@ -79,8 +94,9 @@ class Installation(unittest.TestCase):
                 lock += (f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
                          f'source = "{consumers.REGISTRY}"\nchecksum = "{digit * 64}"\n')
             (root / "release/Cargo.lock").write_text(lock)
-            guide = '[dependencies]\ngnap-client = "0.9"\ngnap-crypto = "0.9"\ngnap-types = "0.9"\nserde_json = "1"'
-            guide = '```toml\n' + guide + '\n```\n`gnap = { version = "0.9", features = ["client"] }`'
+            guide = (published.ROOT / "docs/getting-started.md").read_text(encoding="utf-8")
+            major_minor = consumers.PUBLISHED[-1].rsplit(".", 1)[0]
+            guide = guide.replace(f'"{major_minor}"', '"0.9"')
             (root / "docs").mkdir()
             (root / "docs/getting-started.md").write_text(guide)
             with (patch.object(published, "PUBLISHED", ("0.9.0", "0.9.1")),

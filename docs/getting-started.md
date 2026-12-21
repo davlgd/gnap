@@ -1,10 +1,10 @@
 # Getting started
 
-This guide runs a first grant, then shows how to build each protocol role with the libraries. Run the commands from the repository root. The libraries need Rust 1.95 or newer; the HTTP applications are separate Cargo workspaces, whose guides state their own toolchains.
+The SDK requires Rust 1.95 or newer. [Add the libraries](#add-the-libraries-to-your-application) in your own Cargo project. Use a checkout for the narrated examples and upgrade checks below. The HTTP applications have their own toolchain requirements.
 
 ## Run a grant
 
-Clone the repository, then run the `flow` example. It follows a grant through the request, the owner's approval, the callback check, the continuation, the rotation of the token value, and its revocation. The client and the authorization server are the real implementations; the transport, the policy, and the resource owner are simulated, and no resource server is called.
+Run `flow` from the repository root. It follows a request through owner approval, callback validation, continuation, token rotation and revocation. It uses the SDK client and authorization server with a simulated transport, policy and owner. This example ends before any resource request.
 
 ```console
 $ cargo run -p gnap-as --example flow
@@ -55,6 +55,8 @@ Read [the example's source](../crates/gnap-as/examples/flow.rs) from top to bott
 
 ## Try smaller examples
 
+Run these examples from the repository root. They belong to the crates that define them. Adding the crates as dependencies to your own project doesn't install their examples.
+
 ```bash
 cargo run -p gnap-as --example jwk_client --locked
 cargo run -p gnap-crypto --example sign --locked
@@ -78,7 +80,11 @@ This request is refused on purpose: several requested tokens need labels. The sh
 
 ## Add the libraries to your application
 
-The crates are published on [crates.io](https://crates.io/crates/gnap-client), and their API documentation on [docs.rs](https://docs.rs/gnap-client). A client needs these entries in its `Cargo.toml`:
+In your project, choose either the component crates or the `gnap` facade for each task. Keep all SDK dependencies on the same release. The snippets below use [crates.io](https://crates.io/crates/gnap) and show what the opening examples on [docs.rs](https://docs.rs/gnap) import.
+
+### Build a client
+
+For the [client example](../crates/gnap-client/src/lib.rs), add these dependencies to `Cargo.toml`. Copy the example into `src/main.rs` and run `cargo run`. The client signs a request and checks the fixed reply.
 
 ```toml
 [dependencies]
@@ -88,23 +94,45 @@ gnap-types = "0.18"
 serde_json = "1"
 ```
 
-The `gnap` crate gathers the same crates behind a feature per role: `gnap = { version = "0.18", features = ["client"] }` gives `gnap::client`, `gnap::crypto`, and `gnap::types`.
-
-### Build a client
+For the facade, replace the three SDK lines with `gnap = { version = "0.18", features = ["client"] }`. Keep `serde_json`. Replace the import prefixes `gnap_client`, `gnap_crypto` and `gnap_types` with `gnap::client`, `gnap::crypto` and `gnap::types`.
 
 Implement `HttpTransport::send`, provide a signer, and create a `Session` for the grant endpoint of the authorization server. The [client API documentation](../crates/gnap-client/src/lib.rs) has a compiled example, and the [`jwk_client` example](../crates/gnap-as/examples/jwk_client.rs) connects it to a real authorization server without a network.
 
-Handle the step that the session returns: approval, interaction, or continuation. Validate an interaction callback through the session before you continue the grant, and never forward an unvalidated interaction reference. Pass consistent timestamps, and configure a finish timeout. After a transport failure, don't assume that the server rolled back the operation, and don't retry a mutation blindly.
+Handle approval, pending interaction and recoverable errors carrying a continuation. Validate a callback through the session before you continue the grant. Pass consistent timestamps and configure a finish timeout. After a transport failure, establish whether the server committed the operation before deciding whether to retry.
 
 For an HTTP client, start from the [delegation lab](../apps/delegation-demo/README.md), whose adapter supplies TLS, canonical origins, request bounds, and browser sessions.
 
 ### Build an authorization server
+
+The [constructor example](../crates/gnap-as/src/lib.rs) uses a resolver that recognizes no clients. Copy the example into `src/main.rs` and run `cargo run`. It checks for `invalid_client` and the cache directive.
+
+```toml
+[dependencies]
+gnap-as = "0.18"
+gnap-crypto = "0.18"
+gnap-types = "0.18"
+gnap-registry = "0.18"
+```
+
+For the facade use `gnap = { version = "0.18", features = ["server"] }`. Change `gnap_as` to `gnap::server`, including imports. Use `gnap::crypto`, `gnap::types` and `gnap::registry` for the other components.
 
 Assemble an `AuthorizationServer` with your policy, key resolution, storage, nonce generation, and endpoint URIs. Route each request to its handler without changing the signed method, URI, headers, or body. The [server API documentation](../crates/gnap-as/src/lib.rs) shows the constructor and the transactional storage contract.
 
 Your policy authenticates the resource owner, decides the approved rights, and chooses the lifetimes: proving a client's key doesn't authorize its request. The default encoder issues opaque reference tokens, and a trusted [`TokenEncoder`](../crates/gnap-as/src/encoding.rs) can issue another format, as Biscuit files does with a matching verifier.
 
 ### Build a resource server
+
+Copy the [read helper](../crates/gnap-rs/src/lib.rs) into `src/lib.rs` in a library project. Run `cargo check`. The helper needs a caller, a transport and an issuer that provides the agreed subject and expiration.
+
+```toml
+[dependencies]
+gnap-rs = "0.18"
+gnap-client = "0.18"
+gnap-crypto = "0.18"
+gnap-types = "0.18"
+```
+
+For the facade use `gnap = { version = "0.18", features = ["client", "rs"] }`. Use `gnap::rs`, `gnap::client`, `gnap::crypto` and `gnap::types` throughout. The helper imports `gnap::client::HttpTransport`, so enabling only `rs` won't compile it.
 
 Choose the path that matches your agreement with the authorization server:
 
