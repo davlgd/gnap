@@ -21,7 +21,7 @@ DEPENDENCIES = "".join(f"{name} = {{ {dependency(name, None)} }}\n"
                        for name in (*restart.DIRECT, "gnap-registry")) + """
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "=0.37.0", features = ["bundled"] }
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled", "fallible_uint"] }
 """
 
 

@@ -224,7 +224,7 @@ impl Store {
         }
     }
 
-    pub fn watch(&self, events: Sender<Step>, resume: Receiver<()>) {
+    pub fn watch(&mut self, events: Sender<Step>, resume: Receiver<()>) {
         WATCH.with(|watch| watch.set((events, resume)).unwrap());
         self.db
             .busy_handler(Some(|attempt| attempt == 0 && observe(Step::Busy)))

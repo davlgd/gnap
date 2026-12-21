@@ -18,7 +18,7 @@ DIRECT = ("gnap-as", "gnap-client", "gnap-core", "gnap-crypto", "gnap-types")
 DEPENDENCIES = "".join(f"{name} = {{ {dependency(name, VERSION)} }}\n" for name in DIRECT) + """
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint"] }
 """
 PACKAGES = {*DIRECT, "gnap-registry", "gnap-subject"}
 TIMEOUT = 30
