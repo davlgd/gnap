@@ -6,7 +6,7 @@ Its [API documentation](https://docs.rs/gnap-core) is on docs.rs.
 
 ## Apply a transition
 
-In a new binary project, run `cargo add gnap-core`. Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.
+In a binary project, run `cargo add gnap-core`. Copy this to `src/main.rs` and run `cargo run`.
 
 ```rust
 use gnap_core::{Event, Grant, State};

@@ -4,7 +4,7 @@ The SDK requires Rust 1.95 or newer. [Add the libraries](#add-the-libraries-to-y
 
 ## Run a grant
 
-Run `flow` from the repository root. It follows a request through owner approval, callback validation, continuation, token rotation and revocation. It uses the SDK client and authorization server with a simulated transport, policy and owner. This example ends before any resource request.
+Run `flow` from the repository root. It follows a request through owner approval, callback validation, continuation, token rotation and revocation. It simulates transport, policy and owner decisions. Only the SDK client and authorization server participate. The example ends before the client calls a resource server.
 
 ```console
 $ cargo run -p gnap-as --example flow
@@ -82,7 +82,7 @@ This request is refused on purpose: several requested tokens need labels. The sh
 
 Choose a role below. Start in a new Cargo project and replace the entire empty `[dependencies]` section of `Cargo.toml` with the block for that role. Keep all SDK dependencies on the same [crates.io](https://crates.io/crates/gnap) release.
 
-Each linked file contains the complete example. Use the component crates as written, or follow the import changes below the block to use the `gnap` facade.
+Copy each file as written for direct imports. For `gnap`, follow the changes below each block.
 
 ### Build a client
 
@@ -118,7 +118,7 @@ gnap-registry = "0.18"
 
 For the facade use `gnap = { version = "0.18", features = ["server"] }`. Change `gnap_as` to `gnap::server`, including imports. Use `gnap::crypto`, `gnap::types` and `gnap::registry` for the other components.
 
-Assemble an `AuthorizationServer` with your policy, key resolution, storage, nonce generation, and endpoint URIs. Route each request to its handler without changing the signed method, URI, headers, or body. The [server API documentation](https://docs.rs/gnap-as) describes the transactional storage contract.
+Supply the policy, key resolver, storage, nonce generator and endpoint URIs to `AuthorizationServer`. Route requests without changing the signed method, URI, headers or body. Read the [storage contract](https://docs.rs/gnap-as) before replacing the in-memory store.
 
 Your policy authenticates the resource owner, decides the approved rights, and chooses the lifetimes: proving a client's key doesn't authorize its request. The default encoder issues opaque reference tokens, and a trusted [`TokenEncoder`](../crates/gnap-as/src/encoding.rs) can issue another format, as Biscuit files does with a matching verifier.
 

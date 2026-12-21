@@ -6,7 +6,7 @@ Its [API documentation](https://docs.rs/gnap-types) is on docs.rs.
 
 ## Decode a grant request
 
-In a new binary project, run `cargo add gnap-types serde_json`. Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.
+In a binary project, run `cargo add gnap-types serde_json`. Copy this to `src/main.rs` and run `cargo run`.
 
 ```rust
 use gnap_types::GrantRequest;
@@ -19,7 +19,7 @@ fn main() {
 }
 ```
 
-Dedicated deserializers handle GNAP's object/reference and single/multiple forms. Diagnostics identify malformed fields and relevant protocol rules.
+The parser handles objects, references, single values and lists. Errors identify the field and the rule.
 
 Message shape isn't authorization. Signature verification, grant-state rules and application-specific rights checks belong to other layers.
 

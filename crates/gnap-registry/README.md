@@ -6,7 +6,7 @@ Its [API documentation](https://docs.rs/gnap-registry) is on docs.rs.
 
 ## Use a registry value
 
-In a new binary project, run `cargo add gnap-registry`. Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.
+In a binary project, run `cargo add gnap-registry`. Copy this to `src/main.rs` and run `cargo run`.
 
 ```rust
 use gnap_registry::KeyProofingMethod;
