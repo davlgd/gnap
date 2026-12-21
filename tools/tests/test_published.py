@@ -37,14 +37,24 @@ class Installation(unittest.TestCase):
         roles = published.installations(guide, current)
         self.assertEqual(set(roles), {"client", "server", "rs"})
         for task, (direct, facade) in roles.items():
-            for value in (direct, facade):
-                for replacement in ("", value + value, value.replace(current.rsplit(".", 1)[0], "0.1")):
-                    with self.subTest(task=task, value=value, change=replacement), self.assertRaises(ValueError):
-                        published.installations(guide.replace(value, replacement, 1), current)
+            title = published.ROLES[task][0]
+            blocks = (("direct", "```toml\n[dependencies]\n" + direct + "```"),
+                      ("facade", "`" + facade + "`"))
+            for kind, block in blocks:
+                self.assertEqual(guide.count(block), 1)
+                for replacement in ("", block + "\n\n" + block):
+                    with self.subTest(task=task, kind=kind, copies=bool(replacement)), \
+                            self.assertRaisesRegex(ValueError, title + ": expected one direct and one facade"):
+                        published.installations(guide.replace(block, replacement), current)
+                with self.subTest(task=task, kind=kind, change="outside"), \
+                        self.assertRaisesRegex(ValueError, "outside the three role sections"):
+                    published.installations(guide + "\n## Other\n\n" + block + "\n", current)
+                stale = block.replace(current.rsplit(".", 1)[0], "0.1")
+                with self.subTest(task=task, kind=kind, change="stale"), \
+                        self.assertRaisesRegex(ValueError, title + ": expected .*crates.io"):
+                    published.installations(guide.replace(block, stale), current)
         with self.assertRaisesRegex(ValueError, "resource server: expected the crates.io facade"):
             published.installations(guide.replace('["client", "rs"]', '["rs"]'), current)
-        with self.assertRaisesRegex(ValueError, "outside"):
-            published.installations(guide + "\n```toml\n[dependencies]\nextra = 1\n```\n", current)
 
     def test_only_the_latest_release_and_a_full_lowercase_revision_can_start(self):
         with (patch.object(published, "PUBLISHED", ("0.9.0", "0.9.1")),
