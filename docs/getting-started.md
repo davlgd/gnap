@@ -92,13 +92,13 @@ Copy the [client example](../crates/gnap-client/src/intro.rs) into `src/main.rs`
 
 ```toml
 [dependencies]
-gnap-client = "0.20"
-gnap-crypto = "0.20"
-gnap-types = "0.20"
+gnap-client = "0.21"
+gnap-crypto = "0.21"
+gnap-types = "0.21"
 serde_json = "1"
 ```
 
-For the facade, replace the three SDK lines with `gnap = { version = "0.20", features = ["client"] }`. Keep `serde_json`. Replace the import prefixes `gnap_client`, `gnap_crypto` and `gnap_types` with `gnap::client`, `gnap::crypto` and `gnap::types`.
+For the facade, replace the three SDK lines with `gnap = { version = "0.21", features = ["client"] }`. Keep `serde_json`. Replace the import prefixes `gnap_client`, `gnap_crypto` and `gnap_types` with `gnap::client`, `gnap::crypto` and `gnap::types`.
 
 Implement `HttpTransport::send`, provide a signer, and create a `Session` for the grant endpoint of the authorization server. The [`jwk_client` example](../crates/gnap-as/examples/jwk_client.rs) connects it to a real authorization server without a network.
 
@@ -112,13 +112,13 @@ The [constructor example](../crates/gnap-as/src/intro.rs) uses a resolver that r
 
 ```toml
 [dependencies]
-gnap-as = "0.20"
-gnap-crypto = "0.20"
-gnap-types = "0.20"
-gnap-registry = "0.20"
+gnap-as = "0.21"
+gnap-crypto = "0.21"
+gnap-types = "0.21"
+gnap-registry = "0.21"
 ```
 
-For the facade use `gnap = { version = "0.20", features = ["server"] }`. Change `gnap_as` to `gnap::server`, including imports. Use `gnap::crypto`, `gnap::types` and `gnap::registry` for the other components.
+For the facade use `gnap = { version = "0.21", features = ["server"] }`. Change `gnap_as` to `gnap::server`, including imports. Use `gnap::crypto`, `gnap::types` and `gnap::registry` for the other components.
 
 Supply the policy, key resolver, storage, nonce generator and endpoint URIs to `AuthorizationServer`. Route requests without changing the signed method, URI, headers or body. Read the [storage contract](https://docs.rs/gnap-as) before replacing the in-memory store.
 
@@ -134,13 +134,13 @@ For a variant that also requires an agreed subject, copy the [read helper](../cr
 
 ```toml
 [dependencies]
-gnap-rs = "0.20"
-gnap-client = "0.20"
-gnap-crypto = "0.20"
-gnap-types = "0.20"
+gnap-rs = "0.21"
+gnap-client = "0.21"
+gnap-crypto = "0.21"
+gnap-types = "0.21"
 ```
 
-For the facade use `gnap = { version = "0.20", features = ["client", "rs"] }`. Use `gnap::rs`, `gnap::client`, `gnap::crypto` and `gnap::types` throughout. The helper imports `gnap::client::HttpTransport`, so enabling only `rs` won't compile it.
+For the facade use `gnap = { version = "0.21", features = ["client", "rs"] }`. Use `gnap::rs`, `gnap::client`, `gnap::crypto` and `gnap::types` throughout. The helper imports `gnap::client::HttpTransport`, so enabling only `rs` won't compile it.
 
 Choose the path that matches your agreement with the authorization server:
 
@@ -173,7 +173,7 @@ python3 -B tools/check_upgrade.py
 cargo +1.95.0 run --locked -p gnap-conformance -- c1 --json
 ```
 
-The [runner](../tools/check_upgrade.py) checks 19 consumers across 0.3.0 through 0.20.0 and the workspace. It checks that omitting the trait breaks both Serde calls on newer versions. A separate project mixes the 0.8.0 facade with `gnap-types` 0.3.0 and must fail at the assignment. Each project resolves third-party dependencies afresh. Its own lockfile pins the direct and transitive SDK packages under test.
+The [runner](../tools/check_upgrade.py) checks 20 consumers across 0.3.0 through 0.21.0 and the workspace. It checks that omitting the trait breaks both Serde calls on newer versions. A separate project mixes the 0.8.0 facade with `gnap-types` 0.3.0 and must fail at the assignment. Each project resolves third-party dependencies afresh. Its own lockfile pins the direct and transitive SDK packages under test.
 
 Inspect `c1-deny-as-decision` and `c1-deny-client-decision` in the local CLI report. Both should pass. The server returns `user_denied` and the client retains neither access nor a continuation. This synthetic exercise uses volatile state. Test your own storage and recovery procedures separately.
 
@@ -185,7 +185,7 @@ Edit both exact requirements to 0.10.0 in the same manifest. Keep the existing l
 
 Enable `checkpoint` from 0.10.0 onward. The example stores a pending grant, restores it and checks the five-second wait. A checkpoint omits the surrounding storage records. See [store recovery](architecture.md#store-recovery) for the application responsibilities. There is no 0.9.0 checkpoint reader. Keep backups and plan how to preserve newer decisions before any downgrade.
 
-Repeat both edits for each release from 0.11.0 through 0.20.0. The command below checks all twelve versions with Rust 1.95.0. Save its results outside the checkout.
+Repeat both edits for each release from 0.11.0 through 0.21.0. The command below checks all thirteen versions with Rust 1.95.0. Save its results outside the checkout.
 
 ```bash
 logs=$(mktemp -d)
@@ -196,20 +196,20 @@ The [runner](../tools/check_migration.py) first tries a copy with only the facad
 
 ### Rehearse a private candidate
 
-The [migration runner](../tools/check_migration.py) checks published versions through 0.20.0. Only a private run with `--stage` adds 0.21.0. The [inventory tests](../tools/tests/test_migration_lock.py) keep that candidate separate from the published sequence.
+The [migration runner](../tools/check_migration.py) checks published versions through 0.21.0. Only a private run with `--stage` adds 0.22.0. The [inventory tests](../tools/tests/test_migration_lock.py) keep that candidate separate from the published sequence.
 
 Repeat the two edits against the [prepared directory source](releasing.md#test-the-unpacked-crates). Use a stage outside the checkout with `build/package/*.crate`, `vendor/` and an `inventory.json` array listing each of the twelve SDK archives by package `name` and hexadecimal `sha256`. Set `revision` to the full commit embedded in the archives.
 
 These SDK steps require no third-party dependency changes. Cargo can silently select older patches when the staged workspace lacks the consumer’s locked versions. The runner reports every added or removed package version, source and checksum outside the SDK and stops on any difference. Keep the failed log and review the differences.
 
-Keep all twelve lockfiles from the same published run. The candidate run starts from its 0.9.0 lockfile with `--locked` and verifies that the file stays byte-identical through that first step. Use the same seed with both toolchains.
+Keep all thirteen lockfiles from the same published run. The candidate run starts from its 0.9.0 lockfile with `--locked` and verifies that the file stays byte-identical through that first step. Use the same seed with both toolchains.
 
 Prepare a private copy of the stage for the migration. Set `stage` to that copy. Add any missing third-party packages from the published consumer’s lockfile without replacing existing files. Run these commands from the repository root after the published run above.
 
 ```bash
 consumer=$(mktemp -d)
 mkdir "$consumer/src"
-cp "$logs/published/0.20.0/Cargo.toml" "$logs/published/0.20.0/Cargo.lock" "$consumer/"
+cp "$logs/published/0.21.0/Cargo.toml" "$logs/published/0.21.0/Cargo.lock" "$consumer/"
 cp compatibility/migration.rs "$consumer/src/main.rs"
 cargo +1.95.0 vendor --offline --locked --versioned-dirs \
   --manifest-path "$consumer/Cargo.toml" "$consumer/vendor"
@@ -224,7 +224,7 @@ python3 -B tools/check_migration.py --stage "$stage" --revision "$revision" \
   --seed-lock "$logs/published/0.9.0/Cargo.lock" --output "$logs/candidate"
 ```
 
-Repeat with `--toolchain 1.98.0` and a new output directory. Both runs replay the twelve published steps and build the candidate offline with a fresh Cargo home and target directory. The consumer must resolve all ten SDK dependencies from the prepared source. These observations cover the synthetic application and its saved forms. Test your own adapters and data before switching.
+Repeat with `--toolchain 1.98.0` and a new output directory. Both runs replay the thirteen published steps and build the candidate offline with a fresh Cargo home and target directory. The consumer must resolve all ten SDK dependencies from the prepared source. These observations cover the synthetic application and its saved forms. Test your own adapters and data before switching.
 
 ## Run an HTTP application
 

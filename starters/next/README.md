@@ -4,7 +4,7 @@ After your first signed read, try a grant that needs the owner's consent. You al
 
 ## Run the example
 
-Use Rust 1.95 or later outside any workspace. The manifest selects the published `gnap` client and server at 0.20.0.
+Use Rust 1.95 or later outside any workspace. The manifest selects the published `gnap` client and server at 0.21.0.
 
 ```bash
 cargo new --bin gnap-starter-next
