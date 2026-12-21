@@ -16,7 +16,7 @@ from tools.check_consumers import CRATES_IO_INDEXES, PUBLISHED, REGISTRY, ROOT, 
 from tools.check_published import verify_package
 from tools.reader_recipes import STARTERS, inventory, package
 
-# Only the read starter needs the additional caller of the guide's RS function.
+CALLER = "tests::guide_helper_requires_an_agreed_subject"
 TESTS = {
     "read": {"tests::" + name for name in (
         "both_constructors_send_the_expected_signed_read",
@@ -29,7 +29,6 @@ TESTS = {
         "subject_policy_denies_the_actual_as_response",
         "synthetic_subject_fixture_allows_the_same_policy",
         "the_route_conceals_an_unusable_as_response",
-        "guide_helper_requires_an_agreed_subject",
     )},
     "next": {
         "tests::owner_decisions_and_callbacks_follow_their_grants",
@@ -125,9 +124,10 @@ def transcript(name, output, expected):
         raise ValueError(f"{name}: unexpected transcript")
 
 
-def exercises(name, output):
+def exercises(name, output, *, caller=False):
     passed = re.findall(r"^test (\S+) \.\.\. ok$", output, re.M)
-    if (sorted(passed) != sorted(TESTS[name]) or not passed
+    expected = [CALLER] if caller else sorted(TESTS[name])
+    if (sorted(passed) != expected or not passed
             or f"test result: ok. {len(passed)} passed; 0 failed; 0 ignored;" not in output):
         raise ValueError(f"{name}: incomplete exercise")
     return len(passed)
@@ -189,6 +189,10 @@ class Builder:
             action = "ran program"
         if recipe.name in STARTERS:
             if recipe.name == "read":
+                (path / "src/tests.rs").write_text(recipe.sources["tests.rs"], encoding="utf-8")
+            tests = self.run(path, "test", "--locked", "--", "--color", "never")
+            passed = exercises(recipe.name, tests)
+            if recipe.name == "read":
                 # First execution above used just Cargo.toml and main.rs. Exercise the
                 # actual guide function in this separate test, through the SDK AS.
                 control = (ROOT / "compatibility/read_helper.rs").read_text(encoding="utf-8")
@@ -196,8 +200,9 @@ class Builder:
                     recipe.sources["tests.rs"] + "\nmod guide {\n" + helper + "\n}\n" + control,
                     encoding="utf-8",
                 )
-            tests = self.run(path, "test", "--locked", "--", "--color", "never")
-            action += f" and {exercises(recipe.name, tests)} tests"
+                caller = self.run(path, "test", "--locked", "--", CALLER, "--exact", "--color", "never")
+                passed += exercises(recipe.name, caller, caller=True)
+            action += f" and {passed} tests"
         print(f"{recipe.name}: {count} SDK packages, {action}", flush=True)
 
 

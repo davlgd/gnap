@@ -80,6 +80,28 @@ def package(name, dependencies):
             f'[dependencies]\n{dependencies}\n')
 
 
+def guide_dependencies(guide, role, crate, declarations):
+    """Follow the source link and substitutions in this role's section only."""
+    title = ROLES[role][0]
+    section = one(re.findall(rf"^### {re.escape(title)}\n(.*?)(?=^#|\Z)", guide, re.S | re.M), title)
+    if re.findall(r"\]\(([^)]*/src/intro\.rs)\)", section) != [f"../crates/{crate}/src/intro.rs"]:
+        raise ValueError(f"{title}: wrong source link")
+    file, command = ("lib", "check") if role == "rs" else ("main", "run")
+    if f"`src/{file}.rs`" not in section or f"`cargo {command}`" not in section:
+        raise ValueError(f"{title}: check destination and command")
+    direct, imports = declarations
+    for name in ROLES[role][1]:
+        target = "server" if name == "gnap-as" else name.removeprefix("gnap-")
+        if f"`gnap::{target}`" not in section:
+            raise ValueError(f"{title}: missing facade prefix for {name}")
+    if role == "client":
+        if "Keep `serde_json`." not in section:
+            raise ValueError(f"{title}: missing facade instructions for serde_json")
+        line = one(re.findall(r"^serde_json = .+$", direct, re.M), "serde_json")
+        imports += "\n" + line
+    return direct, imports
+
+
 def intros(root=ROOT):
     version = PUBLISHED[-1]
     guide = (root / "docs/getting-started.md").read_text(encoding="utf-8")
@@ -115,9 +137,7 @@ def intros(root=ROOT):
                     continue
                 if code != fragment.read_text(encoding="utf-8"):
                     raise ValueError(f"{crate}: visible code differs from the linked file")
-                direct, imports = roles[role]
-                if "serde_json" in tomllib.loads(direct):
-                    imports += '\nserde_json = "1"'
+                direct, imports = guide_dependencies(guide, role, crate, roles[role])
                 for mode, manifest, content in (("direct", direct, code), ("facade", imports, facade(code))):
                     name = f"guide-{role}-{mode}"
                     yield Recipe(name, package(name, manifest), {file: content})
@@ -131,6 +151,7 @@ def starter(name, root=ROOT):
     if (set(data) != {"workspace", "package", "dependencies"} or data["workspace"]
             or data["package"] != {"name": f"gnap-starter-{name}", "version": "0.1.0",
                                    "publish": False, "edition": "2024", "rust-version": "1.95"}
+            or set(data["dependencies"]) & SDK != {"gnap"}
             or data["dependencies"].get("gnap") != {"version": "=" + PUBLISHED[-1], "features": features}):
         raise ValueError(f"{name}: expected the published facade and exact role features")
     for dep, value in data["dependencies"].items():

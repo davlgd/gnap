@@ -81,9 +81,22 @@ class Recipes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "starter inventory"):
             recipes.inventory(self.root)
 
+    def test_role_links_and_facade_instructions(self):
+        page = "docs/getting-started.md"
+        self.rejected(page, "Keep `serde_json`.", "Remove `serde_json`.", "facade instructions")
+        self.rejected(page, "`gnap::server`", "`gnap::as`", "missing facade prefix")
+        path = self.root / page
+        text = path.read_text(encoding="utf-8")
+        a = "../crates/gnap-client/src/intro.rs"
+        b = "../crates/gnap-as/src/intro.rs"
+        path.write_text(text.replace(a, "PLACEHOLDER").replace(b, a).replace("PLACEHOLDER", b), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "wrong source link"):
+            recipes.inventory(self.root)
+
     def test_role_features_and_registry_only(self):
         manifest = "starters/read/Cargo.toml"
         self.rejected(manifest, '"server", "rs"', '"server"', "role features")
+        self.rejected(manifest, '[dependencies]', '[dependencies]\ngnap-client = "1"', "published facade")
         self.rejected(manifest, 'version = "=' + check.PUBLISHED[-1] + '"', 'path = "../gnap"', "published facade")
         self.rejected(manifest, 'serde_json = "1"', 'serde_json = { path = "../json" }', "registry dependency")
 
@@ -111,7 +124,12 @@ class Recipes(unittest.TestCase):
 
     def test_exercises_and_the_actual_helper_are_required(self):
         self.assertEqual(set(check.TESTS), set(recipes.STARTERS))
-        self.assertIn("tests::guide_helper_requires_an_agreed_subject", check.TESTS["read"])
+        self.assertEqual(len(check.TESTS["read"]), 10)
+        helper = "test tests::guide_helper_requires_an_agreed_subject ... ok\n"
+        one = "test result: ok. 1 passed; 0 failed; 0 ignored;"
+        self.assertEqual(check.exercises("read", helper + one, caller=True), 1)
+        with self.assertRaisesRegex(ValueError, "incomplete exercise"):
+            check.exercises("read", helper + one)
         for name, tests in check.TESTS.items():
             lines = [f"test {test} ... ok\n" for test in sorted(tests)]
             passed = f"test result: ok. {len(tests)} passed; 0 failed; 0 ignored;"
