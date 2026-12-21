@@ -165,10 +165,26 @@ class Plans(unittest.TestCase):
                                         "reference-introspection": "reference POST returned 200 inactive",
                                         "reference-authorization": "same signed read " + verdict})
             self.assertEqual(self.verify(args)[1]["mismatched"], 1 + (verdict == "denied"))
-        args = inputs(scope.CLIENT, {**actual(scope.CLIENT), "options-query": "SDK parse",
-                                    "extension-control": "extension changed or refused",
-                                    "endpoint-control": "different endpoint result"})
-        self.assertEqual(self.verify(args)[1], {"observed": 1, "mismatched": 3})
+        for error in ("SDK parse", "SDK protocol"):
+            args = inputs(scope.CLIENT, {**actual(scope.CLIENT), "options-query": error,
+                                        "extension-control": "extension changed or refused",
+                                        "endpoint-control": "different endpoint result"})
+            self.assertEqual(self.verify(args)[1], {"observed": 1, "mismatched": 3})
+
+    def test_a_transport_error_supplies_no_query_response(self):
+        error = {"options-query": "SDK transport"}
+        self.assertEqual(self.verify(inputs(scope.CLIENT, error))[1], {"mismatched": 1, "missing": 3})
+        for key, mismatch in (("extension-control", "extension changed or refused"),
+                              ("endpoint-control", "different endpoint result")):
+            for value in (actual(scope.CLIENT)[key], mismatch):
+                with self.subTest(case=key, value=value):
+                    pair = inputs(scope.CLIENT, {"options-query": actual(scope.CLIENT)["options-query"], key: value})
+                    pair[-1]["outcomes"]["options-query"].update(
+                        status="mismatched", actual="SDK transport", difference="different decision")
+                    with self.assertRaisesRegex(peers.EvidenceError, "control without query response"):
+                        self.verify(pair)
+                    with self.assertRaisesRegex(peers.EvidenceError, "control without query response"):
+                        inputs(scope.CLIENT, {**error, key: value})
 
     def test_discovery_outcomes_require_the_requests_that_produced_them(self):
         for profile, key, required, mismatch, reason in (

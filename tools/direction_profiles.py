@@ -153,7 +153,8 @@ def check_dependencies(profile, outcomes):
         if row["status"] == "unsupported" and key not in DIRECTIONS[profile].pending:
             require(profile == TOKEN and key in conditional, "unexpected unsupported comparison")
     if profile == CLIENT:
-        require(evaluated("options-query") or not (evaluated("extension-control") or evaluated("endpoint-control")),
+        received = evaluated("options-query") and outcomes["options-query"]["actual"] != "SDK transport"
+        require(received or not (evaluated("extension-control") or evaluated("endpoint-control")),
                 "client control without query response")
     if profile == FILES:
         require(not evaluated("reference-introspection") or observed("reference-discovery"),
