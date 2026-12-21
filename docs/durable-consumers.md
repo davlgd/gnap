@@ -121,4 +121,6 @@ Only HTTP signature nonces use SQLite in these routes. The applications keep gra
 
 ## Check your deployment separately
 
+Collect the [five continuation cases](operator-delivery.md#compare-the-five-cases) and [verifier observations](operator-reservations.md) for the [offline review](operator-review.md). Compare them with the local exercises. Keep the local results and the operator’s records separate.
+
 Trace your own client's decision after a lost response. Establish the [committed outcome](operational-controls.md#authorization-server-and-storage) before you retry. Check atomic nonce reservations across your full time window and all verifiers sharing state. Test power loss, backup restoration and replication on your infrastructure. The [ordinary HTTP applications](support-matrix.md#diagnostics-and-deployment) use volatile stores. Check [push delivery to a physical device](device-review.md) separately.

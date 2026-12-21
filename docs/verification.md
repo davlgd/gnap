@@ -221,6 +221,8 @@ Compare the [report](../conformance/qualification/README.md) with a fresh SDK re
 
 Use the [device review](device-review.md) for push delivery on a physical client. Keep the deployed revision and configuration with the private observations.
 
+Run `python3 -B tools/check_operator_review.py` on committed sources to rehearse the [operator review](operator-review.md). Expect eight partial criteria and 31 synthetic records. The separate integration assessment must still hold all 47 obligations.
+
 ## Operational checks
 
 Review [who sees each value](operational-controls.md) for your profile. The Python suite checks the control headings, owners, retention, data, procedures and follow-up fields. It compares assigned sections with both pinned RFCs. A missing check fails even when the next control has one. Read the procedures yourself to judge their adequacy.

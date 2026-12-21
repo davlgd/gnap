@@ -60,7 +60,11 @@ def revision():
 def timeline(run):
     wait = run["wait_seconds"]
     require(type(wait) is int and 0 < wait <= MAX_WAIT_SECONDS, "expected a positive continuation wait")
-    deadline = wait * 1000
+    check_events(run, wait * 1000)
+
+
+def check_events(run, deadline):
+    """Check all supplied events. Only an incomplete operator form may lack the deadline."""
     events = run["events"]
     require(isinstance(events, list), "expected an event list")
     times = {}
@@ -81,7 +85,7 @@ def timeline(run):
             steps.extend(("push", "hash_rejected"))
         steps.append("no_receipt_post_or_identity")
         require(list(times) == steps, "expected no receipt, POST or identity")
-        require(previous > deadline, "missing observation past the wait")
+        require(deadline is None or previous > deadline, "missing observation past the wait")
         require(previous > times[steps[-2]], "missing observation after the control")
         return
 
@@ -94,11 +98,11 @@ def timeline(run):
         require(list(times) == steps + ["user_denied", "no_identity"],
                 "expected denial without identity after signed continuation")
     if delivery == "early":
-        require(times["received"] < deadline, "expected receipt before the wait ends")
+        require(deadline is None or times["received"] < deadline, "expected receipt before the wait ends")
     else:
-        require(times["push"] > deadline, "expected delivery after the wait ends")
+        require(deadline is None or times["push"] > deadline, "expected delivery after the wait ends")
     require(times["signed_post"] > times["received"], "receipt must precede the signed POST")
-    require(times["signed_post"] >= deadline, "signed POST before the wait ends")
+    require(deadline is None or times["signed_post"] >= deadline, "signed POST before the wait ends")
 
 
 def review(document, source, head, configuration):
