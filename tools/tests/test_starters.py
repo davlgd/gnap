@@ -1,0 +1,144 @@
+"""Verify the reader's inventory, exercise counts and independent Cargo outputs."""
+
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools import check_starters as check
+from tools import reader_recipes as recipes
+
+READ = """AS approved files:read for 60 seconds
+AS denied files:write for the same key
+GET /notes -> 200 (original)
+PUT /notes -> 403
+GET /notes -> 200 (original)
+AS revoked the token
+GET /notes -> 403 (inactive)
+"""
+
+
+class Recipes(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        for pattern in ("crates/*/README.md", "crates/*/src/lib.rs", "crates/*/src/intro.rs",
+                        "docs/getting-started.md", "starters/*/Cargo.toml", "starters/*/README.md",
+                        "starters/*/src/*.rs"):
+            for path in recipes.ROOT.glob(pattern):
+                dest = self.root / path.relative_to(recipes.ROOT)
+                dest.parent.mkdir(exist_ok=True, parents=True)
+                shutil.copyfile(path, dest)
+
+    def rejected(self, name, old, new, diagnostic):
+        path = self.root / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        try:
+            path.write_text(text.replace(old, new, 1), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, diagnostic):
+                recipes.inventory(self.root)
+        finally:
+            path.write_text(text, encoding="utf-8")
+
+    def test_inventory(self):
+        found = recipes.inventory(self.root)
+        self.assertEqual(len(found), 19)
+        self.assertEqual(len({r.name for r in found}), 19)
+        self.assertEqual({r.name for r in found if r.library},
+                         {"rustdoc-gnap-rs", "guide-rs-direct", "guide-rs-facade"})
+        self.assertEqual({r.name for r in found if r.output}, {"read", "next", "https"})
+        self.assertEqual(next(r.output for r in found if r.name == "read"), READ)
+        for recipe in found:
+            if recipe.library:
+                self.assertIn("pub fn authorize_read<", recipe.sources["lib.rs"])
+            elif not recipe.output:
+                self.assertIn("fn main()", recipe.sources["main.rs"])
+
+    def test_missing_duplicate_and_incomplete_instructions(self):
+        doc = "crates/gnap-types/README.md"
+        self.rejected(doc, "```rust", "```text", "Rust block.*found 0")
+        self.rejected(doc, "```rust", "```rust,ignore\n```\n```rust", "Rust block.*found 2")
+        self.rejected(doc, "cargo add gnap-types serde_json", "cargo add gnap-types", "serde_json")
+        self.rejected(doc, "```rust", "```rust\n# fn main() {}", "hidden line")
+        self.rejected("crates/gnap-rs/src/lib.rs", 'include_str!("intro.rs")', '""', "same source")
+        self.rejected("starters/read/README.md", "cargo run --quiet", "cargo check", "run commands")
+        self.rejected("starters/read/README.md", "cargo test --locked", "cargo build", "missing test")
+        self.rejected("starters/read/README.md", check.PUBLISHED[-1], "0.0.0", "published version")
+        self.rejected("starters/next/README.md", "](src/labels.rs)", "](src/main.rs)", "labels.rs")
+        self.rejected("starters/https/README.md", "```text", "```bash", "transcript")
+
+    def test_missing_journey_or_file(self):
+        (self.root / "starters/https/src/worker.rs").rename(self.root / "worker.rs")
+        with self.assertRaisesRegex(ValueError, "https: check source inventory"):
+            recipes.inventory(self.root)
+        (self.root / "starters/https").rename(self.root / "https")
+        with self.assertRaisesRegex(ValueError, "starter inventory"):
+            recipes.inventory(self.root)
+
+    def test_role_features_and_registry_only(self):
+        manifest = "starters/read/Cargo.toml"
+        self.rejected(manifest, '"server", "rs"', '"server"', "role features")
+        self.rejected(manifest, 'version = "=' + check.PUBLISHED[-1] + '"', 'path = "../gnap"', "published facade")
+        self.rejected(manifest, 'serde_json = "1"', 'serde_json = { path = "../json" }', "registry dependency")
+
+    def test_candidate_only_changes_sdk_requirements(self):
+        for recipe in recipes.inventory(self.root):
+            self.assertEqual(check.manifest_for(recipe.manifest, None), recipe.manifest)
+            before = tomllib.loads(recipe.manifest)
+            after = tomllib.loads(check.manifest_for(recipe.manifest, "0.0.1"))
+            for name, dependency in before["dependencies"].items():
+                if name in check.SDK:
+                    if isinstance(dependency, dict):
+                        dependency["version"] = "=0.0.1"
+                    else:
+                        before["dependencies"][name] = "=0.0.1"
+            self.assertEqual(before, after)
+        with self.assertRaisesRegex(ValueError, "current release"):
+            check.manifest_for(recipes.package("stale", 'gnap = "=0.0.0"'), "0.0.1")
+
+    def test_first_read_requires_more_than_a_flow_or_import(self):
+        check.transcript("read", READ, READ)
+        for value in ("", "grant approved\n", READ.replace("403", "200", 1), READ.replace("original", "changed"),
+                      READ.rsplit("GET", 1)[0], READ + "private test value"):
+            with self.assertRaisesRegex(ValueError, "^read: unexpected transcript$"):
+                check.transcript("read", value, READ)
+
+    def test_exercises_and_the_actual_helper_are_required(self):
+        self.assertEqual(set(check.TESTS), set(recipes.STARTERS))
+        self.assertIn("tests::guide_helper_requires_an_agreed_subject", check.TESTS["read"])
+        for name, tests in check.TESTS.items():
+            lines = [f"test {test} ... ok\n" for test in sorted(tests)]
+            passed = f"test result: ok. {len(tests)} passed; 0 failed; 0 ignored;"
+            self.assertEqual(check.exercises(name, "".join(lines) + passed), len(tests))
+            for bad in ("", "".join(lines[1:]) + passed, "".join(lines) + passed.replace("0 ignored", "1 ignored"),
+                        "".join(lines[:-1] + lines[:1]) + passed):
+                with self.assertRaisesRegex(ValueError, "incomplete exercise"):
+                    check.exercises(name, bad)
+
+    def test_repeat_name_isolates_both_output_directories(self):
+        manifest = recipes.package("repeated", "")
+        with patch.dict("os.environ", CARGO_TARGET_DIR="outer", CARGO_BUILD_BUILD_DIR="shared"):
+            builder = check.Builder(self.root, "1.95.0")
+
+        def new(path, *args):
+            args[-1].mkdir()
+
+        targets = set()
+        with patch.object(builder, "run", side_effect=new):
+            for name in ("one", "two", "three"):
+                builder.project(name, manifest)
+                output = builder.env["CARGO_TARGET_DIR"]
+                self.assertEqual(builder.env["CARGO_BUILD_BUILD_DIR"], output)
+                self.assertEqual(Path(output).parent, self.root)
+                self.assertNotIn(output, targets)
+                targets.add(output)
+
+
+if __name__ == "__main__":
+    unittest.main()
