@@ -14,7 +14,7 @@ Les RFC sont formatees en colonnes : une citation est donc comparee apres
 normalisation des espaces et des retours a la ligne, des deux cotes.
 
 Les fichiers Rust sont selectionnes recursivement sous
-crates/*/{src,tests,examples} et apps/*/{src,tests,examples}. Les sorties Cargo
+les racines src, tests et examples de crates/*, apps/* et starters/*. Les sorties Cargo
 usuelles sont hors de ces racines et ne sont pas parcourues. Une sortie
 personnalisee dans une racine source n'est pas reconnue automatiquement.
 Les liens symboliques ne sont pas suivis ; seuls les fichiers .rs sont
@@ -50,7 +50,7 @@ RFC_NEAR = re.compile(r"RFC (9635|9767|9421|9530|9651|3986|7517|9493)|§")
 def rust_sources(root):
     """Parcourt les sources, tests et exemples Rust de façon récursive et déterministe.
 
-    Les paquets sont les enfants directs de crates/ et apps/. Les sources hors
+    Les paquets sont les enfants directs de crates/, apps/ et starters/. Les sources hors
     de leurs arbres src/, tests/ et examples/ (comme build.rs) sont hors périmètre.
     Aucun lien symbolique, de fichier ou de dossier, n'est suivi, même en interne.
     Un nom de dossier dans ces arbres ne suffit pas à désigner du code généré ou tiers.
@@ -58,7 +58,7 @@ def rust_sources(root):
     def walk_error(error):
         raise error  # Un arbre source illisible ne doit pas passer silencieusement.
 
-    for category in ("crates", "apps"):
+    for category in ("crates", "apps", "starters"):
         collection = root / category
         if not collection.is_dir() or collection.is_symlink():
             continue
@@ -220,7 +220,7 @@ def main():
                           f"{'/'.join(sorted(where))}")
                 print(f"    « {needle[:110]}{'…' if len(needle) > 110 else ''} »")
 
-    print(f"\n{len(paths)} fichiers Rust selectionnes (crates et apps, racines src/tests/examples, sans liens symboliques)")
+    print(f"\n{len(paths)} fichiers Rust selectionnes (crates, apps et starters, racines src/tests/examples, sans liens symboliques)")
     print(f"{checked} citations verifiees, {bad} a corriger "
           f"({bad - misattributed} introuvable(s), {misattributed} mal attribuee(s))")
     return 1 if bad else 0
