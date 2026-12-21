@@ -48,7 +48,9 @@ For a mismatch, inspect `actual` in the comparison report. It identifies the fir
 
 Two synthetic Rust controls change a copy of the second response. The SDK keeps an added extension and refuses the endpoint after the query is removed. Neither control contacts Go. If the second response has no JSON object to copy, both controls remain `unsupported`.
 
-A transport failure supplies no response to copy. If the SDK receives an object but refuses it, the controls can still run. The announcements leave proof verification, consent, issuance and rotation untested.
+If the SDK receives an object but refuses it, the controls can still run. Check the original fields before interpreting their results. The extension must be new and the original endpoint must include the expected query. A different starting point counts as a mismatch.
+
+A transport failure supplies no response to copy. Even a successful announcement leaves proof verification, consent, issuance and rotation untested.
 
 ## Resource discovery
 
