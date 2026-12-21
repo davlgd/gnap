@@ -195,7 +195,9 @@ python3 -B tools/conformance_ledger.py discovery-tests
 
 The checks in this section use Python 3.11 or newer with its standard library.
 
-`check_quotes.py` compares double-quoted passages of five words or more near an RFC citation in a Rust comment with the RFC text. It reads `.rs` files in the `src`, `tests` and `examples` directories under `crates/*/`, `apps/*/` and `starters/*/`. It downloads missing RFC texts.
+`check_quotes.py` compares double-quoted prose near RFC references in Rust line comments with the RFC text. It checks passages of at least five words and 20 characters. It downloads missing RFC texts.
+
+The checker reads `.rs` files in `src`, `tests` and `examples` under `crates/*/`, `apps/*/` and `starters/*/`. It skips symbolic links and ignores quotation marks in inline code.
 
 The checker normalizes whitespace, quotation marks, emphasis and line-break hyphenation. It accepts an explicit `[...]` elision. Paraphrases, section references and protocol conformance need separate review.
 

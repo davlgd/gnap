@@ -19,14 +19,14 @@ The [delegation lab](../apps/delegation-demo/README.md) runs its roles in one pr
 
 ### Choose what to copy
 
-The [first read](../starters/read/README.md#run-your-first-read) needs neither a network runtime nor a database. Add an adapter when you need to send signed requests over HTTPS or to remember proof nonces across restarts. These examples share source files. Copy the file with its dependencies and keep your own application policy.
+The [first read](../starters/read/README.md#run-your-first-read) runs in memory. To send signed HTTPS requests or remember proof nonces across restarts, copy the relevant source file and its dependencies. Your application sets the policy.
 
 | Need | First use | Second use | What you supply |
 | --- | --- | --- | --- |
 | [HTTPS calls](../starters/https/README.md#reuse-the-outgoing-client) | Client and RS in the starter | [Separate processes](resource-server-sdk.md#run-three-local-processes) in the delegation lab | A loopback port, pinned certificate, deadline and worker capacity |
 | [SQLite reservations](durable-consumers.md#reuse-the-transaction) | [Concurrent verifiers](../compatibility/reservations/store.rs) | [HTTP routes](durable-consumers.md#reopen-the-store-on-two-routes) in the starter and delegation tests | A private file per domain, a clock, a capacity and a recovery policy |
 
-Clone a [transport](../starters/https/src/transport.rs) for calls that share a deadline. Use the same handle for discovery and introspection. Create a new handle for the next operation. The application still owns the listener, key selection and trust decisions. Use a bounded worker for blocking calls from an async task.
+Clone the [transport](../starters/https/src/transport.rs) to share a deadline across discovery and introspection. Start each operation with a fresh handle. Your app chooses the listener, keys and trust policy. In async code, use a bounded worker.
 
 The [SQLite transaction](../compatibility/reservations/sqlite.rs) handles one reservation or a linked pair. Keep grant state and indexes in a [separate transaction](#store-recovery). Check which proof window you need before adopting the example's retention period.
 
