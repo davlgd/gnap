@@ -27,6 +27,17 @@ impl HttpTransport for Script {
         self.calls.set(self.calls.get() + 1);
         match (request.method.as_str(), request.url.as_str()) {
             ("POST", GRANT) => {
+                let body = request.body.as_deref().ok_or("missing grant body")?;
+                let grant: serde_json::Value =
+                    serde_json::from_slice(body).map_err(|_| "invalid grant body")?;
+                assert!(
+                    grant["access_token"]
+                        == json!([
+                            {"label": "files", "access": ["files:read"]},
+                            {"label": "reports", "access": ["reports:read"]}
+                        ]),
+                    "expected files then reports with their requested rights"
+                );
                 let mut tokens = vec![json!({
                     "label": "reports", "value": "fixture-reports",
                     "access": ["reports:read"], "expires_in": 2
