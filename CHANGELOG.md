@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.0
+
+The public SDK API is unchanged from 0.19.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.19.0 with one lockfile.
+
+The HTTPS starter and the delegation lab now share an [outgoing client](starters/https/README.md#reuse-the-outgoing-client) for fixed loopback endpoints. Discovery and introspection share one deadline. The example bounds pending work and shows why a lost reply can leave the outcome of a grant request unknown.
+
+You can [copy the SQLite reservation code](docs/durable-consumers.md#reuse-the-transaction) and [reopen the store on two routes](docs/durable-consumers.md#reopen-the-store-on-two-routes). The exercises use rusqlite 0.44 and check contention, interruption and recovery. Both adapters stay outside the SDK. The first read still runs in memory.
+
 ## 0.19.0
 
 The public SDK API is unchanged from 0.18.0. The [installation guide](docs/getting-started.md#add-the-libraries-to-your-application) now lists the direct dependencies and facade features for each role. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.18.0 with one lockfile.
