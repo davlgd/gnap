@@ -130,6 +130,8 @@ Install Rust 1.95.0 with the rustfmt component through rustup. The [upgrade rehe
 ```bash
 cargo +1.95.0 build --workspace --locked
 python3 -B tools/public_api.py
+python3 -B tools/check_contract_decisions.py
+python3 -B tools/check_profile_decisions.py
 rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py
 python3 -B tools/check_upgrade.py
 rustfmt +1.95.0 --edition 2024 --check compatibility/migration.rs
@@ -222,6 +224,8 @@ Compare the [report](../conformance/qualification/README.md) with a fresh SDK re
 Use the [device review](device-review.md) for push delivery on a physical client. Keep the deployed revision and configuration with the private observations.
 
 Run `python3 -B tools/check_operator_review.py` on committed sources to rehearse the [operator review](operator-review.md). Expect eight partial criteria and 31 synthetic records. The separate integration assessment must still hold all 47 obligations.
+
+For `Unexpected stderr from operator_review inventory`, run `python3 -B tools/operator_review.py inventory` in a private terminal. Git can warn on success. Keep local paths private, address the warning and repeat the rehearsal.
 
 ## Operational checks
 

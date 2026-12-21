@@ -28,22 +28,7 @@ class StagedPackage(unittest.TestCase):
         self.inventory = []
         self.packages = []
         for name in sorted(migration.SDK):
-            source = self.source(name)
-            source.mkdir()
-            vcs = {"git": {"sha1": self.revision}, "path_in_vcs": f"crates/{name}"}
-            archive = self.stage / "build/package" / f"{source.name}.crate"
-            files = {}
-            with tarfile.open(archive, "w:gz") as bundle:
-                for path, data in ((".cargo_vcs_info.json", json.dumps(vcs).encode()),
-                                   ("Cargo.toml", b"[package]")):
-                    info = tarfile.TarInfo(f"{source.name}/{path}")
-                    info.size = len(data)
-                    bundle.addfile(info, io.BytesIO(data))
-                    (source / path).write_bytes(data)
-                    files[path] = hashlib.sha256(data).hexdigest()
-            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-            marker = {"package": digest, "files": files}
-            (source / ".cargo-checksum.json").write_text(json.dumps(marker), encoding="utf-8")
+            source, digest = self.package(name, migration.CANDIDATE, self.revision)
             self.inventory.append({"name": name, "sha256": digest})
             if name in migration.REQUIRED:
                 self.packages.append({"name": name, "version": migration.CANDIDATE,
@@ -53,6 +38,25 @@ class StagedPackage(unittest.TestCase):
         self.assertNotIn("gnap-rs", {p["name"] for p in self.packages})
         self.write_inventory(self.inventory)
         self.assertEqual(self.check(), {row["name"]: row["sha256"] for row in self.inventory})
+
+    def package(self, name, version, revision):
+        source = self.stage / "vendor" / f"{name}-{version}"
+        source.mkdir()
+        vcs = {"git": {"sha1": revision}, "path_in_vcs": f"crates/{name}"}
+        archive = self.stage / "build/package" / f"{source.name}.crate"
+        files = {}
+        with tarfile.open(archive, "w:gz") as bundle:
+            for path, data in ((".cargo_vcs_info.json", json.dumps(vcs).encode()),
+                               ("Cargo.toml", b"[package]")):
+                info = tarfile.TarInfo(f"{source.name}/{path}")
+                info.size = len(data)
+                bundle.addfile(info, io.BytesIO(data))
+                (source / path).write_bytes(data)
+                files[path] = hashlib.sha256(data).hexdigest()
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        marker = {"package": digest, "files": files}
+        (source / ".cargo-checksum.json").write_text(json.dumps(marker), encoding="utf-8")
+        return source, digest
 
     def source(self, name):
         return self.stage / "vendor" / f"{name}-{migration.CANDIDATE}"
@@ -163,3 +167,42 @@ class StagedPackage(unittest.TestCase):
         ):
             with self.subTest(source=source), self.assertRaisesRegex(ValueError, ": unexpected SDK graph$"):
                 self.inspect(packages, checksums)
+
+    @patch.object(migration, "RELEASES", {"0.98.0": "b" * 40})
+    def test_partial_upgrade_verifies_both_versions_of_each_direct_type_package(self):
+        # Give each previous archive a distinct commit, path and checksum.
+        versions = [("0.99.0", row["name"], row["sha256"]) for row in self.inventory
+                    if row["name"] in migration.REQUIRED]
+        old = {}
+        packages = list(self.packages)
+        for name in ("gnap-registry", "gnap-types"):
+            source, digest = self.package(name, "0.98.0", "b" * 40)
+            old[name] = digest
+            versions.insert(0, ("0.98.0", name, digest))
+            packages.append({"name": name, "version": "0.98.0", "source": migration.REGISTRY,
+                             "manifest_path": str(source / "Cargo.toml")})
+
+        def verify(rows=versions, graph=packages, previous=old):
+            entries = (f'[[package]]\nname="{name}"\nversion="{version}"\n'
+                       f'source="{migration.REGISTRY}"\nchecksum="{digest}"\n'
+                       for version, name, digest in rows)
+            (self.app / "Cargo.lock").write_text("".join(entries), encoding="utf-8")
+            with patch.object(migration, "metadata", return_value=graph):
+                return migration.inspect(self.app, "0.99.0", self.revision, self.stage, {}, earlier=previous)
+
+        self.assertEqual(verify(), self.source("gnap-conformance"))
+        with self.assertRaisesRegex(ValueError, "two previous packages"):
+            verify(previous={"gnap-types": old["gnap-types"]})
+        with self.assertRaisesRegex(ValueError, "unexpected SDK graph"):
+            verify(graph=packages[:-1])
+        with self.assertRaisesRegex(ValueError, "unexpected SDK graph"):
+            verify(rows=versions[1:])
+        with self.assertRaisesRegex(ValueError, "gnap-types: lockfile differs from previous archive"):
+            verify(rows=[("0.98.0", "gnap-types", old["gnap-registry"]), *versions[1:]])
+        with patch.object(migration, "RELEASES", {"0.98.0": "c" * 40}), self.assertRaisesRegex(
+                ValueError, "gnap-registry-0.98.0: unexpected source revision"):
+            verify()
+        archive = self.stage / "build/package/gnap-types-0.98.0.crate"
+        archive.write_bytes(archive.read_bytes() + b"x")
+        with self.assertRaisesRegex(ValueError, "gnap-types-0.98.0: archive checksum mismatch"):
+            verify()

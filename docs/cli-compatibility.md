@@ -1,0 +1,52 @@
+# Upgrade a reader of GNAP CLI reports
+
+Save the exit code, stdout and stderr separately when you run the [installed CLI](verification.md#installed-cli-and-automation). With `--json`, parse stdout as one report. Treat help, text layout and stderr as information for people. An interactive run can print instructions on stderr.
+
+## Read the machine fields
+
+Choose the reader by `schema`. Check the producer, command and requested scenario before you accept a result. The [public report](../crates/gnap-conformance/src/cli.rs) uses `gnap-conformance/1` for `c1`, `c2`, `discover`, `probe` and `lifecycle`.
+
+| Field | What to check |
+| --- | --- |
+| `schema`, `tool`, `version` | Require the supported schema, `gnap-conformance` and the version that wrote the report. |
+| `command`, `target`, `scope` | Match the operation, the endpoint or `local-sdk-in-memory`, and the limits of the checks. |
+| `started` | Read Unix seconds as an unsigned 64-bit integer. Check a fresh timestamp against the invocation. |
+| `profile` | Only `lifecycle` supplies this plan. Match `proof`, `alg`, `access`, `resource`, `rotate_key` and `wait`. |
+| `findings` | Require each `id` once in this array. Read `id`, `outcome`, `reference` and `detail` as strings. |
+| `summary` | Recount each outcome. Require all five nonnegative integer counts, including zeros. |
+
+Read `profile.access` as the number of rights and `wait` as seconds. The `proof` and `alg` strings name the requested method and algorithm. The `resource` and `rotate_key` flags describe requests even when a step never runs.
+
+A check that meets its expectation reports `passed`. A deviation reports `failed`. An undecided check reports `inconclusive`. A missing prerequisite can lead to `skipped`. A check outside the scenario reports `not_applicable`. For unreached steps, `c1` and `c2` use `inconclusive`, while `lifecycle` uses `skipped`.
+
+Any `failed` finding gives exit 1. Otherwise, an inconclusive finding or zero passes gives 2. Other reports give 0. [Usage and output errors](../crates/gnap-conformance/README.md#read-the-report) can also give 2 without a usable report. Require a result for the operation you need even when the command exits successfully.
+
+## Match the local observations
+
+The [downstream reader](../compatibility/migration.rs) requires successful local `c1` and `c2` reports. It ignores finding order. For example, `c1-deny-client-decision` passes when the client recognizes `user_denied` and keeps neither access nor a continuation.
+
+Web redirection uses `c1`. Secondary Device uses `c2-user_code` or `c2-user_code_uri`. Each ID joins the case, decision, role and check with hyphens. Each case covers `allow` and `deny` for both `as` and `client`.
+
+The [eight capability checks](../tools/normative_profiles.py) end in `start`, `finish`, `sha256`, `httpsig`, `jwk`, `ps256`, `opaque` and `id-token`. The `decision` check cites RFC 9635 section 3.2.1 for approval or 3.6 for denial. Expect 36 C.1 findings and 72 C.2 findings.
+
+The reader checks the scope, references and a digest of the sorted ID-to-detail map. Exchanging IDs between distinct details changes this digest even if the references match. The [compatibility proposal](compatibility.md) preserves meaning. This fixture also flags changes in wording.
+
+## Overlap producer and reader releases
+
+Let readers ignore extra fields at the report, summary and finding levels. Keep checking every required field and its type. Review new findings before accepting them. The local reader rejects `profile` because it identifies a lifecycle plan.
+
+Use a new schema to remove, rename or retype a required field, rename an ID, or change an observation's meaning. Preserve documented options and exit behavior through the compatible series. Record the replacement and migration window in the changelog.
+
+Ship readers for both schemas first. Keep the old format as the default until a [breaking release](compatibility.md#decide-how-to-ship-a-change). Migrate producers once all consumers can read the new format. Retain the old reader while you need archived reports. The current CLI emits only schema version 1.
+
+## Rehearse the transition
+
+Follow the [upgrade rehearsal](getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0. The [producer check](../tools/check_cli.py) requires the exact reviewed fields and empty stderr on successful local runs. The [migration runner](../tools/check_migration.py) keeps the original reports for each later reader.
+
+The [producer check](../tools/normative_profiles.py) rejects repeated JSON keys before the runner saves a report. The Rust reader assumes this check passed. It detects repeated finding IDs across observations. Its JSON parser keeps only the last value of a repeated key within one object. Check key uniqueness before importing a report from another source.
+
+The runner tries private copies with the compiled reader. Extra fields and reordered findings must pass. An unsupported schema, missing field, duplicate observation or changed ID, outcome or count must trigger the expected refusal. The original pair must pass again. The [control tests](../tools/tests/test_cli_reader.py) check inputs, both streams and exit codes. The refusal text belongs to this rehearsal.
+
+The [0.8.0 example](../compatibility/c1-0.8.0.json) wraps both streams and the exit code. Its separate check preserves the original stdout bytes. The CLI itself prints only the inner report with `--json`.
+
+Use dedicated readers for [workbench reports](../apps/conformance-web/README.md), application state and private [device records](device-review.md) such as `gnap-device/1` traces. A local C.2 result can't establish delivery to a physical device.

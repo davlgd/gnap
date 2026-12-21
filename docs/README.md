@@ -30,6 +30,9 @@ The root [README](../README.md#try-the-applications) links to the hosted instanc
 
 - [Measure a first integration](first-integration.md) and compare the results with the 0.18.0 review
 - [Choose an adapter](architecture.md#choose-what-to-copy) for HTTPS calls or durable nonce reservations
+- [Review a change](contract-decisions.md) against callers of all twelve crates
+- [Upgrade a CLI reader](cli-compatibility.md) while producers and reports span releases
+- [Review the profile choices](profile-decisions.md) before extending a support claim
 - [Direction inventory](direction-inventory.md) records how far each call reached with TwigBush, SUNET and Biscuit Go
 - [Grant and policy comparisons](upstream-comparisons.md) prepare SUNET and Biscuit Go
 - [Interoperability matrix](interop.md) lists the comparisons by direction and the gaps that remain

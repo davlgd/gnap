@@ -1,0 +1,109 @@
+# Review the nine GNAP profile choices
+
+Use this guide to decide whether your clients and servers can work with the [documented divergences](../conformance/integration/divergences.tsv). The proposals below keep the current behavior for 0.23.0. They change no RFC requirement, SDK contract or deployment setting. The maintainer decides which guarantees, if any, to adopt for 1.0.
+
+Each entry names the responsible authorization server (AS) or resource server (RS), configuration and RFC occurrence. Follow its role link to the original decision. The [scope review](../conformance/integration/scope.md) keeps these nine assignments separate from the 468 selected pairs, 76 integration contracts, 51 exclusions and 16 design duties.
+
+## HTTP exceptions in development
+
+All four occurrences require HTTPS. Keep HTTP confined to local fixtures that explicitly enable loopback discovery. The AS advertises capabilities to two audiences. Changing one URL can therefore affect both client and RS configuration. The [lab checks](../tools/smoke_ecosystem.py) compare both documents and their development headers.
+
+### Grant endpoint in OPTIONS
+
+[AS · Development only](../conformance/review/148.tsv) · `rfc9635:section-9-3.2.1:bcp14-2`
+
+Keep the [AS option](../crates/gnap-as/src/server.rs) for developers who start the lab without a certificate. The [OPTIONS test](../crates/gnap-as/tests/interop.rs) checks the loopback marker, strict rejection and refusal of remote HTTP. To remove the exception, give the lab a trusted HTTPS listener and update the exact grant URL in each client.
+
+### Grant endpoint in RS metadata
+
+[AS · Development only](../conformance/review/148.tsv) · `rfc9767:section-3.1-3.2.1:bcp14-3`
+
+Keep [local discovery](../crates/gnap-types/src/rs.rs) for RS developers sharing the [grant URL](../crates/gnap-as/tests/rs.rs) with clients. The [URL tests](../crates/gnap-types/tests/rs.rs) derive `/.well-known/gnap-as-rs` from the grant origin and reject remote HTTP. On migration, update RS trust and both discovery documents together.
+
+### Introspection endpoint
+
+[AS · Development only](../conformance/review/148.tsv) · `rfc9767:section-3.1-3.4.1:bcp14-2`
+
+Keep the [loopback option](../crates/gnap-as/src/rs.rs) for local RS fixtures. The [API test](../crates/gnap-as/tests/rs.rs) keeps the local grant URL and rejects a remote HTTP introspection URL. To use HTTPS, update RS certificate trust and the target of signed introspection requests.
+
+### Resource registration endpoint
+
+[AS · Development only](../conformance/review/148.tsv) · `rfc9767:section-3.1-3.8.1:bcp14-2`
+
+Keep [registration](../crates/gnap-as/src/rs.rs) opt-in for developers who register resource sets. The [registration test](../crates/gnap-as/tests/resource_registration.rs) checks advertised HTTPS and disabled routes. The [shared validator](../crates/gnap-types/src/rs.rs) applies the local option here too. The test lacks a remote HTTP control with that option enabled. Migrating requires updating the advertised URL and the registering RS together, then checking that the grant still resolves its reference.
+
+## Departures from recommendations
+
+### Account update time
+
+[AS · Identity lab](../conformance/review/144.tsv) · `rfc9635:section-3.4-3.6.1:bcp14-2`
+
+Keep omitting `updated_at` in the [fictional identity response](../apps/delegation-demo/src/identity.rs). Clients deciding when to refresh a profile have no account history here. The [identity tests](../apps/delegation-demo/src/identity/tests.rs) check released identifiers and assertions. They leave the update time untested. To adopt the recommendation, obtain the account’s last change time. Validate the [RFC 3339 string](../crates/gnap-types/src/user.rs) and preserve it across grants while the account stays unchanged.
+
+### Public key after rotation
+
+[AS · Rotation with a replacement key](../conformance/review/146.tsv) · `rfc9635:section-3.2.1-2.12.1:bcp14-3`
+
+Keep returning the [replacement public key](../crates/gnap-as/src/server/key_rotation.rs) by value. The [client](../crates/gnap-client/src/session/tokens.rs) compares it with the key it presented. The [second rotation](../crates/gnap-as/tests/key_rotation.rs) checks the exact new object. It leaves reference lookup untested. Adopting references requires a shared catalogue, client resolution and a transition for existing callers. Allow clients to read both forms before changing the AS response.
+
+### Revocation after expiry or removal
+
+[AS · Management DELETE](../conformance/review/146.tsv) · `rfc9635:section-6.2-6:bcp14-2`
+
+Keep requiring a [management binding](../crates/gnap-as/src/server/management.rs). Clients retrying after a lost reply cannot assume [repeatable success](support-matrix.md#token-formats). The [in-memory test](../crates/gnap-as/tests/interop.rs) gets 204 after expiry with the binding intact, then 400 `invalid_client` after removal. A [separate test](../crates/gnap-as/tests/multiple_tokens.rs) crosses sibling credentials. To recognize retired handles, storage owners need a retention and cleanup policy and clients need an agreed retry outcome.
+
+### Denied writes to Files
+
+[RS · Files signed write](../conformance/review/148.tsv) · `rfc9635:section-9.1-1:bcp14-1`
+
+Keep 403 without a read challenge for a denied PUT carrying `Authorization` on the [Files route](../apps/delegation-demo/examples/resource_servers/resource.rs). Writers can receive the [same denial](support-matrix.md#starting-at-a-protected-resource) for insufficient rights and an invalid token. The [in-process example](../crates/gnap-conformance/tests/rs_first.rs) contrasts a revoked write with a revoked read and an unsigned write, both challenged with 401. Changing this requires a distinct invalid-token decision, a useful write challenge and updated client retry rules.
+
+### Proof hint in introspection
+
+[RS · JOSE presentation](../conformance/review/148.tsv) · `rfc9767:section-3.3-7.4.1:bcp14-2`
+
+Keep omitting the [RS proof hint](../crates/gnap-rs/src/lib.rs) for JOSE. The unverified header cannot establish the method. An AS that requires the hint cannot rely on receiving it. The [JOSE tests](../crates/gnap-rs/tests/jose.rs) check omission for `jws` and `jwsd`. The [HTTP signature test](../crates/gnap-rs/tests/authorize.rs) expects `httpsig`. Adding the hint requires an agreed method source and paired AS and RS tests that preserve verification against the returned binding.
+
+## Check the coverage
+
+Run the [offline check](../tools/check_profile_decisions.py) at the repository root with Python 3.11 or later.
+
+```bash
+python3 -B tools/check_profile_decisions.py
+```
+
+```text
+9 profile decisions match the scope review (4 HTTP exceptions, 5 recommendations)
+```
+
+The check compares the role, configuration, classification and source links with the scope review. It reads the indexed tests without running them. Review the proposed changes and migration work with affected users.
+
+Only rotation and revocation have [reviewed acceptance criteria](../conformance/qualification/README.md) among these nine assignments. Rotation lacks a reviewed control and revocation has a partial one. The other seven have neither criterion reviewed. A related test alone leaves those assessments unchanged.
+
+## Decide what would justify a wider claim
+
+Before adopting the [compatibility proposal](compatibility.md), agree which Rust APIs, compiler versions, features, stored forms and CLI schemas to preserve. Require callers, upgrade evidence and a deprecation window. Keep the [0.x release review](releasing.md#review-the-release) separate.
+
+Compare the [seven local directions](interop.md#what-each-direction-checks) with the [six upstream comparisons](direction-inventory.md#read-the-results-by-operation). TwigBush answers client discovery but returns 404 for RS discovery. SUNET covers request models, a grant proof and finish hashes. Biscuit Go checks policy and token bytes. This project supplies adapters and inputs. Review both revisions and peer ownership for each direction.
+
+| Direction | Evidence needed to extend the claim |
+| --- | --- |
+| Rust client to another AS | Check discovery, grant, owner decision and continuation for C.1 and C.2. |
+| Another client to the Rust AS | Complete the redirect and both code modes with approval and denial. |
+| Rust AS to another push receiver | Match the push to a pending session and collect each outcome. |
+| Rust Files to another AS | Check discovery, active and inactive introspection, outages, registration and derivation. Use and retire the child at Metadata. |
+| Rust signer to another JOSE verifier | Check rotation and refusal of a single proof on the same request. |
+| Another JOSE signer to the Rust verifier | Repeat the rotation and refusal with an independent signer. |
+| Rust client to another Biscuit service | Extend byte and policy checks to a signed request, live status and parent retirement. |
+
+Keep the [eight operator criteria](operator-review.md#collect-operator-observations) open until an integrator supplies attributable observations for the same revision and configuration. Six concern physical device delivery, receipt and display. Two concern a lost continuation reply and an atomic reservation across workers. Assess the [deployment procedures](../conformance/integration/README.md#collect-evidence) separately. A synthetic rehearsal provides no deployment observations.
+
+Revisit [optional mechanisms](optional-profiles.md#decisions-by-consumer) when a named consumer meets the stated trust conditions and can demonstrate the exchange and refusal cases. The [first integration target](first-integration.md#repeat-the-trial) of under 15 minutes still lacks an unaided human measurement. Time a new reader through the refused write and the second successful read.
+
+## Scope an independent review
+
+This review supplies no independent security assessment and authorizes no testing. Before commissioning one, the maintainer must agree on the exact revision, enabled profiles, scope and permitted environment. Choose reviewers independent of the implementation and its approval. Record their affiliations, responsibilities and conflicts.
+
+Ask for a private report identifying what the reviewers examined, their methods, evidence, controls, exclusions and unresolved questions. Record the disposition of each finding and independent confirmation of any correction on the revised source. The maintainer decides whether that evidence supports a change in scope.
+
+Use the [private reporting procedure](../CONTRIBUTING.md#propose-a-change). If you lack a private channel, ask the maintainer how to reach them without describing the concern. Keep reports, evidence, reviews and corrections private until the maintainer authorizes disclosure.

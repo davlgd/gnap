@@ -1,6 +1,6 @@
 """Check the external contract runner's selection and failure reporting."""
 
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -10,15 +10,23 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import check_contracts as contracts
+from tools import check_consumers as imports
 from tools.conformance_ledger import LedgerError
+
+ORIGINAL = ("owned_messages_and_typed_errors",)
+EXTENDED = ORIGINAL + (
+    "roles::client_distinguishes_local_error_from_server_refusal",
+    "roles::stale_grant_write_preserves_the_committed_extension",
+    "roles::resource_distinguishes_outage_denial_and_authorized_content",
+)
 
 
 class ContractRun(unittest.TestCase):
     def test_external_inventory_by_role(self):
-        self.assertEqual(contracts.CONSUMERS, {
-            "wire": contracts.WIRE,
-            "calls": ("owned_messages_and_typed_errors",),
-        })
+        for version in ("0.7.0", "0.10.0", "0.17.0", "0.17.12"):
+            self.assertEqual(contracts.consumers(version), {"wire": contracts.WIRE, "calls": ORIGINAL})
+        for version in (None, "0.18.0", "0.18.1", "0.22.0", "1.0.0"):
+            self.assertEqual(contracts.consumers(version), {"wire": contracts.WIRE, "calls": EXTENDED})
         self.assertCountEqual(contracts.WIRE, [
             "direct_and_facade_share_identity_and_extension_data",
             "detailed_start_has_an_independent_wire_oracle",
@@ -41,6 +49,49 @@ class ContractRun(unittest.TestCase):
             "id_token": ("gnap-subject", ("issuance_verification_and_redacted_identity_agree",)),
             "file_profile": ("gnap-biscuit", ("mint_attenuate_sign_authorize_then_revoke_parent",)),
         })
+
+    def test_selected_cargo_covers_resolution_and_each_binary(self):
+        for version, toolchain, expected in ((None, None, EXTENDED), ("0.17.0", "1.98.0", ORIGINAL),
+                                             ("0.18.0", "1.98.0", EXTENDED)):
+            args = ["--published", version] if version else []
+            if toolchain:
+                args.extend(["--toolchain", toolchain])
+            seen = []
+
+            def prepare(path, selected):
+                self.assertEqual(selected, version)
+                seen.append(("prepare", imports.CARGO[1]))
+
+            def run(path, target, cases, show_failures):
+                self.assertFalse(show_failures)
+                seen.append((target, contracts.CARGO[1], cases))
+
+            saved = imports.CARGO.copy()
+            with patch.object(contracts, "prepare", prepare), patch.object(contracts, "run", run):
+                contracts.main(args)
+            self.assertEqual(imports.CARGO, saved)
+            cargo = "+" + (toolchain or "1.95.0")
+            self.assertEqual(seen, [("prepare", cargo), ("wire", cargo, contracts.WIRE), ("calls", cargo, expected),
+                                    *((target, cargo, cases) for target, (_, cases) in contracts.ADAPTERS.items())])
+
+    def test_role_calls_are_opt_in_and_counted_by_exact_name(self):
+        for cases in (ORIGINAL, EXTENDED):
+            names = "\n".join(f"test {name} ... ok" for name in cases)
+            count = len(cases)
+            output = (f"running {count} test{'s' if count > 1 else ''}\n{names}\n\n"
+                      f"test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; "
+                      "finished in 0.01s\n")
+            result = CompletedProcess([], 0, stdout=output)
+            with patch.object(contracts.subprocess, "run", return_value=result) as invoke, redirect_stdout(StringIO()):
+                contracts.run(Path("."), "calls", cases)
+                features = ["--features", "role-calls"] if cases == EXTENDED else []
+                self.assertEqual(invoke.call_args.args[0], [
+                    *contracts.CARGO, "test", "--locked", *features, "--test", "calls",
+                    "--", "--test-threads=1", "--exact", *cases,
+                ])
+                result.stdout = output.replace(cases[-1], "unrelated")
+                with self.assertRaisesRegex(LedgerError, "calls.*Wrong or missing SDK tests"):
+                    contracts.run(Path("."), "calls", cases)
 
     def test_selects_all_wire_cases_and_rejects_an_empty_result(self):
         names = contracts.WIRE
