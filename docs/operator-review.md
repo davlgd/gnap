@@ -1,6 +1,8 @@
 # Review eight deployment criteria offline
 
-The [operator reviewer](../tools/operator_review.py) compares a set of redacted observations with one committed revision and one configuration. It runs locally with Git and Python 3.11 or later. It never contacts a deployment. Start at the root of a clean checkout.
+The [operator reviewer](../tools/operator_review.py) compares a set of redacted observations with one committed revision and one configuration. It runs locally with Git and Python 3.11 or later. It never contacts a deployment.
+
+Start at the root of a clean checkout with full Git history. The inventory looks up the source commits of earlier receipts.
 
 Use the [criterion tracker](../conformance/triage/criteria.tsv) to follow the eight partial criteria. The inventory identifies each by its role key and either `acceptance` or `control`. A single requirement can have both. The integrator owns each decision.
 

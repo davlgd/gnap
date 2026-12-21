@@ -49,7 +49,9 @@ Record what you observed even if it differs from the expected results below. Use
 | `expired` | At *2S + 1*, record `at`, `same_proof` as true, `store_calls` as 0 and the unchanged `stored` count. Use `expired` for a single proof's `decision` and `rejected` for the pair's generic refusal. |
 | `cleanup` | In `removed`, list `[second, count]` at *W* and *W + 1*. Expect zero, then the full original count. Set `kept_newer` to the number of newer test rows left. |
 
-Also fill `retention.fresh_same_nonce` with `[W, "replay"]` for a current proof using the same nonce or pair. This tests the full retention window even when it outlasts the original proof. Add one later reservation at *W* and check that cleanup preserves it.
+Also fill `retention.fresh_same_nonce` with `[W, "replay"]` for a current proof using the same nonce or pair. This tests the full retention window even when it outlasts the original proof.
+
+At *W*, reserve one additional single proof with a different nonce, even when testing a pair. Check that cleanup preserves this one new row. Record `kept_newer` as 1.
 
 At *W + 1*, record `cleanup.fresh_same_nonce` as `[second, "reserved", count]` for a new proof reusing the released values. Repeat it immediately and record `repeat` as `[second, "replay", count]`. Check expiry before cleanup when both fall in the same second.
 
