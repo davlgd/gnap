@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.0
+
+The public SDK API is unchanged from 0.17.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.17.0 with one lockfile.
+
+The [SQLite examples](docs/durable-consumers.md) follow a grant across process restarts and check how competing writes affect a decision. A loopback HTTP client checks the stored outcome when a response is lost. A separate consumer checks reservations across processes.
+
+The [device guide](docs/device-review.md) explains how to check a push trace against a deployment and its configuration. All eight [operator criteria](conformance/triage/README.md) remain partial. Local runs cannot show how a deployed service delivers a callback or retains state.
+
 ## 0.17.0
 
 The public SDK API is unchanged from 0.16.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.16.0 with one lockfile.
