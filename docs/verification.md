@@ -177,6 +177,8 @@ Check the Cargo and rustc versions and the published SDK version. Two projects c
 
 Check the two lockfile digests for the reservation projects. Five storage scenarios and five pairs of competing processes exercise the transaction. A new copy of the HTTPS starter reads a note. The delegation lab reads a folder with the workspace SDK. Compare each HTTP status with [both verifier decisions](durable-consumers.md#reopen-the-store-on-two-routes).
 
+Run the [resource server tests and transcript check](#applications) separately on Rust 1.95.0 and 1.98.0. Select each toolchain for both Cargo commands that use `--example resource_servers`. Record the Cargo and rustc versions for each run. Expect twelve tests and the same fifteen lines of output on both toolchains.
+
 CI runs the copied note test with `--ci`. The workspace checks cover the process scenarios and the delegation lab separately. Each store lives in a temporary directory. Review deployment retention and recovery with the people who operate the database.
 
 ## Claims about the RFCs
