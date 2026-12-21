@@ -16,6 +16,7 @@ const FILE_TOKEN: &str = "fixture-files";
 
 struct Script {
     include_files: bool,
+    reports_key: Option<&'static str>,
     calls: Cell<u32>,
 }
 
@@ -30,6 +31,9 @@ impl HttpTransport for Script {
                     "label": "reports", "value": "fixture-reports",
                     "access": ["reports:read"], "expires_in": 2
                 })];
+                if let Some(reference) = self.reports_key {
+                    tokens[0]["key"] = json!(reference);
+                }
                 if self.include_files {
                     tokens.push(json!({
                         "label": FILES, "value": FILE_TOKEN, "access": [READ], "expires_in": 1
@@ -71,7 +75,7 @@ fn read_files(
     );
     let signed = sign_request_with_key(
         HttpRequest::new("GET", FILE),
-        session.signer_for(Some(FILES))?,
+        session.signer_for(token.label.as_deref())?,
         key,
         Some(&token.value),
         now,
@@ -95,9 +99,14 @@ pub fn run(key: &Ed25519Signer) -> Result<()> {
         .as_value()
         .and_then(|client| client.key.as_value())
         .ok_or("expected an inline public key")?;
-    for include_files in [true, false] {
+    for (include_files, reports_key) in [
+        (true, None),
+        (false, None),
+        (true, Some("separate-reports-key")),
+    ] {
         let script = Script {
             include_files,
+            reports_key,
             calls: Cell::new(0),
         };
         let mut session = Session::new(&script, key, GRANT);
@@ -114,6 +123,21 @@ pub fn run(key: &Ed25519Signer) -> Result<()> {
                 .map(|t| t.label.as_deref())
                 .eq(expected.iter().copied().map(Some))
         );
+        // Distinguish the signers in a separate run. An explicit key reference
+        // needs a resolver, so this session can present only the files token.
+        if reports_key.is_some() {
+            assert!(matches!(
+                session.signer_for(Some("reports")),
+                Err(ClientError::Usage(_))
+            ));
+            assert!(session.signer_for(Some(FILES)).is_ok());
+            assert!(
+                matches!(read_files(&session, &script, public, NOW), Ok(true)),
+                "the files credential needs its own signer"
+            );
+            assert_eq!(script.calls.get(), 2);
+            continue;
+        }
         assert_eq!(read_files(&session, &script, public, NOW)?, include_files);
         assert_eq!(script.calls.get(), 1 + u32::from(include_files));
 
