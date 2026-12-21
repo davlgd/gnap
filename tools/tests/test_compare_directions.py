@@ -121,8 +121,9 @@ class Plans(unittest.TestCase):
     def test_only_the_expected_receiver_diagnostics_survive_round_trip(self):
         samples = (
             (scope.CLIENT, "options", "SDK ignored key_rotation_supported"),
-            (scope.CLIENT, "options-query", "SDK endpoint mismatch"),
-            (scope.CLIENT, "options", "SDK parse"),
+            (scope.CLIENT, "options-query",
+             "OPTIONS /grants?test=1 returned 200 application/json (object) with SDK endpoint mismatch"),
+            (scope.CLIENT, "options", "OPTIONS /grants returned 200 application/json (object) with SDK parse"),
             (scope.CLIENT, "extension-control", "extension changed or refused"),
             (scope.CLIENT, "endpoint-control", "different endpoint result"),
             (scope.FILES, "discovery", "GET /.well-known/gnap-as-rs returned 405"),
@@ -165,8 +166,9 @@ class Plans(unittest.TestCase):
                                         "reference-introspection": "reference POST returned 200 inactive",
                                         "reference-authorization": "same signed read " + verdict})
             self.assertEqual(self.verify(args)[1]["mismatched"], 1 + (verdict == "denied"))
-        for error in ("SDK parse", "SDK protocol"):
-            args = inputs(scope.CLIENT, {**actual(scope.CLIENT), "options-query": error,
+        for error in ("parse", "protocol"):
+            label = f"OPTIONS /grants?test=1 returned 200 application/json (object) with SDK {error}"
+            args = inputs(scope.CLIENT, {**actual(scope.CLIENT), "options-query": label,
                                         "extension-control": "extension changed or refused",
                                         "endpoint-control": "different endpoint result"})
             self.assertEqual(self.verify(args)[1], {"observed": 1, "mismatched": 3})
@@ -185,6 +187,77 @@ class Plans(unittest.TestCase):
                         self.verify(pair)
                     with self.assertRaisesRegex(peers.EvidenceError, "control without query response"):
                         inputs(scope.CLIENT, {**error, key: value})
+
+    def test_client_refusal_retains_the_status_and_media_category_without_free_text(self):
+        requests = [("OPTIONS", twigbush.GRANT), ("OPTIONS", twigbush.QUERY)]
+        for status, media, kind in ((201, ["application/json"], "application/json"),
+                                    (404, ["application/json"], "application/json"),
+                                    (200, ["private value"], "other-media"),
+                                    (200, ["application/json", "private value"], "multiple-media"),
+                                    (200, [], "missing-media")):
+            for index, key in enumerate(("options", "options-query")):
+                with self.subTest(status=status, kind=kind, key=key):
+                    trace = [receipt(method, url, 200) for method, url in requests]
+                    trace[index].update(status=status, media=media)
+                    routes = twigbush.checked_trace(encoded(trace), trace, requests)
+                    result = {}
+                    for j, name in enumerate(("plain", "query")):
+                        wire = twigbush.advertised(requests[j][1])
+                        sdk = "protocol" if j == index else {"accepted": wire, "extensions": {}}
+                        result[name] = {"wire": wire, "sdk": sdk}
+                    extra = {"fixture_extension": 17}
+                    result.update(extension={"accepted": {**result["query"]["wire"], **extra}, "extensions": extra},
+                                  different="endpoint mismatch")
+                    if key == "options-query":
+                        result.update(extension="protocol", different="protocol")
+                    args = inputs(scope.CLIENT, twigbush.client(routes, result))
+                    mismatches = 1 if key == "options" else 3
+                    self.assertEqual(self.verify(args)[1], {"mismatched": mismatches, "observed": 4 - mismatches})
+                    path = ("/grants", "/grants?test=1")[index]
+                    label = f"OPTIONS {path} returned {status} {kind} (object) with SDK protocol"
+                    self.assertEqual(args[-1]["outcomes"][key]["actual"], label)
+                    self.assertNotIn("private value", json.dumps(args[-1]))
+                    wrong = "options" if index == 1 else "options-query"
+                    for replacement in (label + " private value", label.replace(kind, "private value"),
+                                        label.replace(str(status), "600"), label.replace("protocol", "unknown")):
+                        self.assertFalse(scope.diagnostic(scope.CLIENT, key, replacement))
+                    self.assertFalse(scope.diagnostic(scope.CLIENT, wrong, label))
+                    self.assertFalse(scope.diagnostic(scope.CLIENT, key, "SDK protocol"))
+
+    def test_unexecuted_controls_differ_from_evaluated_refusals(self):
+        routes = [receipt("OPTIONS", url, 200) for url in (twigbush.GRANT, twigbush.QUERY)]
+        plain = twigbush.advertised(twigbush.GRANT)
+        for error in ("parse", "protocol"):
+            result = {"plain": {"wire": plain, "sdk": {"accepted": plain, "extensions": {}}},
+                      "query": {"wire": None, "sdk": error}, "extension": None, "different": None}
+            values = twigbush.client(routes, result)
+            args = inputs(scope.CLIENT, values)
+            self.assertEqual(self.verify(args)[1], {"observed": 1, "mismatched": 1, "unsupported": 2})
+            query = args[-1]["outcomes"]["options-query"]
+            self.assertEqual(query["actual"],
+                             f"OPTIONS /grants?test=1 returned 200 application/json (non-object) with SDK {error}")
+            with self.assertRaisesRegex(peers.EvidenceError, "unexpected unsupported"):
+                inputs(scope.CLIENT, {**values, "options": "not evaluated"})
+            for key, mismatch in (("extension-control", "extension changed or refused"),
+                                  ("endpoint-control", "different endpoint result")):
+                self.assertEqual(args[-1]["outcomes"][key]["difference"], "prerequisite not observed")
+                for label in (actual(scope.CLIENT)[key], mismatch):
+                    with self.subTest(key=key, label=label):
+                        with self.assertRaisesRegex(peers.EvidenceError, "control without query object"):
+                            inputs(scope.CLIENT, {**values, key: label})
+                        edited = deepcopy(args)
+                        row = edited[-1]["outcomes"][key]
+                        if label == mismatch:
+                            row.update(status="mismatched", actual=label, difference="different decision")
+                        else:
+                            row.update(status="observed", actual=label, difference=None)
+                        with self.assertRaisesRegex(peers.EvidenceError, "control without query object"):
+                            self.verify(edited)
+            result.update(query={"wire": {}, "sdk": error}, extension=error, different=error)
+            evaluated = twigbush.client(routes, result)
+            self.assertEqual(self.verify(inputs(scope.CLIENT, evaluated))[1], {"observed": 1, "mismatched": 3})
+            with self.assertRaisesRegex(peers.EvidenceError, "unexpected unsupported"):
+                inputs(scope.CLIENT, {**values, "options-query": evaluated["options-query"]})
 
     def test_discovery_outcomes_require_the_requests_that_produced_them(self):
         for profile, key, required, mismatch, reason in (

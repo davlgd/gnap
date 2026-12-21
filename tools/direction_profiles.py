@@ -76,6 +76,14 @@ DIRECTIONS = {
 }
 
 
+def client_response(case, value):
+    path = "/grants" if case == "options" else "/grants?test=1"
+    return re.fullmatch(r"OPTIONS " + re.escape(path) + r" returned [1-5][0-9]{2} "
+                        r"(?:application/json|missing-media|multiple-media|other-media) "
+                        r"\((?P<shape>object|non-object)\) with SDK "
+                        r"(?:endpoint mismatch|parse|protocol|other refusal|accepted)", value)
+
+
 def diagnostic(profile, case, value):
     """Keep only fixed case labels. A receiver cannot insert its own text into a report."""
     if profile == CLIENT:
@@ -83,6 +91,8 @@ def diagnostic(profile, case, value):
             return value == "extension changed or refused"
         if case == "endpoint-control":
             return value == "different endpoint result"
+        if client_response(case, value):
+            return True
         path = "/grants" if case == "options" else "/grants?test=1"
         if re.fullmatch(r"OPTIONS " + re.escape(path) + r" returned [1-5][0-9]{2} application/json "
                         r"with seven matching SDK fields", value):
@@ -91,8 +101,7 @@ def diagnostic(profile, case, value):
                   "key_proofs_supported", "sub_id_formats_supported", "assertion_formats_supported",
                   "key_rotation_supported")
         changes = ("missing advertised", "different advertised", "SDK ignored", "SDK changed")
-        return value in {"SDK endpoint mismatch", "SDK parse", "SDK protocol", "SDK transport",
-                         "SDK other refusal", "different discovery media type", "invalid discovery document",
+        return value in {"SDK transport", "invalid discovery document",
                          "unexpected discovery extensions"} | {f"{change} {name}" for change in changes for name in fields}
     if profile == FILES:
         patterns = {
@@ -148,14 +157,22 @@ def check_dependencies(profile, outcomes):
                 or not (evaluated("httpsig") or evaluated("unsigned")),
                 "proof without accepted grant model")
         return
-    conditional = {key for kind, cases in POLICIES.items() for key in (f"{kind}-verify", *cases)}
-    for key, row in outcomes.items():
-        if row["status"] == "unsupported" and key not in DIRECTIONS[profile].pending:
-            require(profile == TOKEN and key in conditional, "unexpected unsupported comparison")
+    skipped = set(DIRECTIONS[profile].pending)
     if profile == CLIENT:
-        received = evaluated("options-query") and outcomes["options-query"]["actual"] != "SDK transport"
-        require(received or not (evaluated("extension-control") or evaluated("endpoint-control")),
-                "client control without query response")
+        controls = ("extension-control", "endpoint-control")
+        query = outcomes["options-query"]["actual"]
+        response = client_response("options-query", query or "")
+        if response and response["shape"] == "non-object":
+            require(all(outcomes[key]["status"] == "unsupported" for key in controls),
+                    "client control without query object")
+            skipped.update(controls)
+        else:
+            received = evaluated("options-query") and query != "SDK transport"
+            require(received or not any(evaluated(key) for key in controls), "client control without query response")
+    if profile == TOKEN:
+        skipped.update(key for kind, cases in POLICIES.items() for key in (f"{kind}-verify", *cases))
+    for key, row in outcomes.items():
+        require(row["status"] != "unsupported" or key in skipped, "unexpected unsupported comparison")
     if profile == FILES:
         require(not evaluated("reference-introspection") or observed("reference-discovery"),
                 "reference introspection without discovery")

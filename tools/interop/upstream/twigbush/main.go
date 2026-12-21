@@ -90,7 +90,8 @@ func route(input io.Reader, output io.Writer) bool {
 	if err != nil || len(body) > maxFrame || !utf8.Valid(body) || observed.Method != q.Method || observed.URL != q.URL {
 		return false
 	}
-	result := reply{Status: res.StatusCode, Body: string(body)}
+	// The SDK and its receipt both distinguish an empty list from a missing field.
+	result := reply{Status: res.StatusCode, Headers: [][2]string{}, Body: string(body)}
 	for name, values := range res.Header {
 		for _, value := range values {
 			result.Headers = append(result.Headers, [2]string{name, value})
@@ -101,7 +102,8 @@ func route(input io.Reader, output io.Writer) bool {
 		return false
 	}
 	hash := sha256.Sum256(body)
-	observed.Status, observed.Media = res.StatusCode, res.Header.Values("Content-Type")
+	observed.Status = res.StatusCode
+	observed.Media = append([]string{}, res.Header.Values("Content-Type")...)
 	observed.Digest = "sha-256=:" + base64.StdEncoding.EncodeToString(hash[:]) + ":"
 	logfile, err := os.OpenFile("routes.jsonl", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {

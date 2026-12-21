@@ -171,17 +171,31 @@ def advertised(url):
     }
 
 
+def response_detail(route, wire, decision):
+    """Keep the routed status and shape, without copying headers or the response body."""
+    media = route["media"]
+    if not media:
+        category = "missing-media"
+    elif len(media) > 1:
+        category = "multiple-media"
+    else:
+        category = "application/json" if media == ["application/json"] else "other-media"
+    shape = "object" if isinstance(wire, dict) else "non-object"
+    path = route["url"].removeprefix("https://as.example")
+    return f"OPTIONS {path} returned {route['status']} {category} ({shape}) with SDK {decision}"
+
+
 def document(route, result):
     fields(result, ("wire", "sdk"), "client discovery")
     wire, sdk = result["wire"], result["sdk"]
     if isinstance(sdk, str):
         require(sdk in ("endpoint mismatch", "parse", "protocol", "transport", "other refusal"),
                 "unknown client result")
-        return "SDK " + sdk
+        return "SDK transport" if sdk == "transport" else response_detail(route, wire, sdk)
     fields(sdk, ("accepted", "extensions"), "SDK metadata")
-    if route["media"] != ["application/json"]:
-        return "different discovery media type"
-    if not isinstance(wire, dict) or not isinstance(sdk["accepted"], dict):
+    if route["media"] != ["application/json"] or not isinstance(wire, dict):
+        return response_detail(route, wire, "accepted")
+    if not isinstance(sdk["accepted"], dict):
         return "invalid discovery document"
     expected = advertised(route["url"])
     for name, value in expected.items():
@@ -201,12 +215,17 @@ def document(route, result):
 
 def client(receipts, result):
     fields(result, ("plain", "query", "extension", "different"), "client results")
+    observed = {"options": document(receipts[0], result["plain"]),
+                "options-query": document(receipts[1], result["query"])}
+    if not isinstance(result["query"]["wire"], dict):
+        require(result["extension"] is None and result["different"] is None, "control without query object")
+        return {**observed, "extension-control": "not evaluated", "endpoint-control": "not evaluated"}
+    require(result["extension"] is not None and result["different"] is not None, "missing client control")
     extra = {"fixture_extension": 17}
     control = {"accepted": {**advertised(QUERY), **extra}, "extensions": extra}
     preserved = json.dumps(result["extension"], sort_keys=True) == json.dumps(control, sort_keys=True)
     return {
-        "options": document(receipts[0], result["plain"]),
-        "options-query": document(receipts[1], result["query"]),
+        **observed,
         "extension-control": "synthetic extension preserved" if preserved else "extension changed or refused",
         "endpoint-control": "synthetic endpoint mismatch refused" if result["different"] == "endpoint mismatch"
         else "different endpoint result",

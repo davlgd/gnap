@@ -120,7 +120,24 @@ class Discovery(unittest.TestCase):
                         {**self.result, "extension": self.result["query"]["sdk"]}):
             self.assertNotEqual(peer.client(self.routes, changed), expected)
         self.result["query"]["sdk"] = "parse"
-        self.assertEqual(peer.client(self.routes, self.result)["options-query"], "SDK parse")
+        self.assertEqual(peer.client(self.routes, self.result)["options-query"],
+                         "OPTIONS /grants?test=1 returned 200 application/json (object) with SDK parse")
+
+    def test_only_a_query_object_can_supply_control_inputs(self):
+        for wire in (None, [], "value", False, 0):
+            with self.subTest(wire=wire):
+                result = {**self.result, "query": {"wire": wire, "sdk": "parse"},
+                          "extension": None, "different": None}
+                comparison = peer.client(self.routes, result)
+                self.assertEqual(comparison["options-query"],
+                                 "OPTIONS /grants?test=1 returned 200 application/json (non-object) with SDK parse")
+                for field, key in (("extension", "extension-control"), ("different", "endpoint-control")):
+                    self.assertEqual(comparison[key], "not evaluated")
+                    with self.assertRaisesRegex(EvidenceError, "control without query object"):
+                        peer.client(self.routes, {**result, field: self.result[field]})
+        for field in ("extension", "different"):
+            with self.assertRaisesRegex(EvidenceError, "missing client control"):
+                peer.client(self.routes, {**self.result, field: None})
 
     def test_client_observes_status_and_media_type(self):
         expected = peer.PROFILES[peer.CLIENT]["expected"]
@@ -128,6 +145,12 @@ class Discovery(unittest.TestCase):
                            ("media", ["application/json", "application/json"])]:
             routes = [{**self.routes[0], key: value}, self.routes[1]]
             self.assertNotEqual(peer.client(routes, self.result)["options"], expected["options"])
+        refused = {**self.result, "plain": {"wire": None, "sdk": "protocol"}}
+        routes = [{**self.routes[0], "status": 204, "media": []}, self.routes[1]]
+        observed = peer.client(peer.checked_trace(encoded(routes), routes, self.requests), refused)
+        self.assertEqual(observed["options"], "OPTIONS /grants returned 204 missing-media (non-object) with SDK protocol")
+        self.assertEqual(observed["extension-control"], expected["extension-control"])
+        self.assertEqual(observed["endpoint-control"], expected["endpoint-control"])
 
 
 class ResourceDiscovery(unittest.TestCase):
