@@ -166,21 +166,28 @@ def check_client_controls(outcomes):
         return ()
 
     fields = matching_fields("options-query", query)
-    wrong = (query in ("missing advertised grant_request_endpoint", "different advertised grant_request_endpoint")
-             or response is not None and response["decision"] == "endpoint mismatch")
+    wrong_in_query = (
+        query in ("missing advertised grant_request_endpoint", "different advertised grant_request_endpoint")
+        or response is not None and response["decision"] == "endpoint mismatch"
+    )
+    wrong_in_control = endpoint == "query endpoint missing or different"
+    changed_fields = query.startswith(("missing advertised ", "different advertised "))
     # The adapter compares the endpoint before every other advertised field.
-    checked = fields is not None or query == "unexpected discovery extensions" or query.startswith(
-        ("missing advertised ", "different advertised ", "SDK ignored ", "SDK changed "))
-    if endpoint and (wrong or checked):
-        require((endpoint == "query endpoint missing or different") == wrong, "client control contradicts query")
+    checked = (fields is not None or changed_fields or query == "unexpected discovery extensions"
+               or query.startswith(("SDK ignored ", "SDK changed ")))
+    if endpoint and (wrong_in_query or checked):
+        require(wrong_in_control == wrong_in_query, "client control contradicts query")
     if fields:
         require(extension != "query already contains fixture_extension", "client control contradicts query")
+    # Adding one extension leaves the original endpoint and all other advertised fields untouched.
+    if wrong_in_control or changed_fields:
+        require(outcomes["extension-control"]["status"] != "observed", "client control contradicts query")
 
     # Controls change only the body. A single other media value may still be JSON with parameters.
     route = response or fields
     wrong_status = route is not None and route["status"] != "200"
     wrong_media = response is not None and response["media"] in ("missing-media", "multiple-media")
-    if wrong or wrong_status or wrong_media:
+    if wrong_in_query or wrong_status or wrong_media:
         require(not any(outcomes[key]["status"] == "observed" for key in keys), "client control contradicts query")
     return ()
 

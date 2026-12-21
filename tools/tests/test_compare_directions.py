@@ -268,18 +268,67 @@ class Plans(unittest.TestCase):
                   "different": "endpoint mismatch"}
         wrong = "query endpoint missing or different"
         present = "query already contains fixture_extension"
-        for wire, key, label in (({**query, **extra}, "extension-control", present),
-                                 ({**query, "fixture_extension": None}, "extension-control", present),
-                                 (plain, "endpoint-control", wrong),
-                                 ({**query, "grant_request_endpoint": "other"}, "endpoint-control", wrong),
-                                 ({}, "endpoint-control", wrong)):
+        for value in (17, None):
+            wire = {**query, "fixture_extension": value}
             with self.subTest(wire=wire):
-                result["query"] = {"wire": wire, "sdk": "parse"}
+                sdk = {"accepted": wire, "extensions": {"fixture_extension": value}}
+                result["query"] = {"wire": wire, "sdk": sdk}
                 args = inputs(scope.CLIENT, twigbush.client(routes, result))
                 self.assertEqual(self.verify(args)[1]["mismatched"], 2)
-                self.assertEqual(args[-1]["outcomes"][key]["actual"], label)
+                self.assertEqual(args[-1]["outcomes"]["extension-control"]["actual"], present)
                 with self.assertRaisesRegex(peers.EvidenceError, "control contradicts query"):
-                    inputs(scope.CLIENT, {**actual(scope.CLIENT), key: label})
+                    inputs(scope.CLIENT, {**actual(scope.CLIENT), "extension-control": present})
+        for wire, refusal in ((plain, "endpoint mismatch"), ({**query, "grant_request_endpoint": "other"}, "protocol"),
+                              ({}, "parse")):
+            with self.subTest(wire=wire):
+                result.update(query={"wire": wire, "sdk": refusal}, extension=refusal)
+                args = inputs(scope.CLIENT, twigbush.client(routes, result))
+                self.assertEqual(self.verify(args)[1], {"observed": 1, "mismatched": 3})
+                self.assertEqual(args[-1]["outcomes"]["endpoint-control"]["actual"], wrong)
+        with self.assertRaisesRegex(peers.EvidenceError, "control contradicts query"):
+            inputs(scope.CLIENT, {**actual(scope.CLIENT), "endpoint-control": wrong})
+
+    def check_extension_refusal(self, values, counts):
+        args = inputs(scope.CLIENT, values)
+        self.assertEqual(self.verify(args)[1], counts)
+        success = actual(scope.CLIENT)["extension-control"]
+        with self.subTest(operation="construct"):
+            with self.assertRaisesRegex(peers.EvidenceError, "control contradicts query"):
+                inputs(scope.CLIENT, {**values, "extension-control": success})
+        with self.subTest(operation="verify"):
+            row = args[-1]["outcomes"]["extension-control"]
+            row.update(status="observed", actual=success, difference=None)
+            with self.assertRaisesRegex(peers.EvidenceError, "control contradicts query"):
+                self.verify(args)
+
+    def test_an_added_extension_cannot_supply_or_replace_the_query_endpoint(self):
+        prefix = "OPTIONS /grants?test=1 returned 200 "
+        labels = [f"{prefix}{media} (object) with SDK {decision}"
+                  for media in ("application/json", "other-media")
+                  for decision in ("parse", "protocol", "other refusal")]
+        labels.extend((prefix + "other-media (object) with SDK accepted", "invalid discovery document", driver.OTHER))
+        for label in labels:
+            with self.subTest(query=label):
+                values = {**actual(scope.CLIENT), "options-query": label,
+                          "extension-control": "extension changed or refused",
+                          "endpoint-control": "query endpoint missing or different"}
+                self.check_extension_refusal(values, {"observed": 1, "mismatched": 3})
+
+    def test_an_added_extension_cannot_repair_the_advertised_fields(self):
+        optional = set(twigbush.advertised(twigbush.QUERY)) - {"grant_request_endpoint"}
+        self.assertEqual(len(optional), 6)
+        for name in sorted(optional):
+            for change in ("missing", "different"):
+                with self.subTest(field=name, change=change):
+                    values = {**actual(scope.CLIENT), "options-query": f"{change} advertised {name}",
+                              "extension-control": "extension changed or refused"}
+                    self.check_extension_refusal(values, {"observed": 2, "mismatched": 2})
+                    del values["endpoint-control"]
+                    self.check_extension_refusal(values, {"observed": 1, "mismatched": 2, "missing": 1})
+            for diagnostic in ("SDK ignored ", "SDK changed "):
+                with self.subTest(field=name, diagnostic=diagnostic):
+                    values = {**actual(scope.CLIENT), "options-query": diagnostic + name}
+                    self.assertEqual(self.verify(inputs(scope.CLIENT, values))[1], {"observed": 3, "mismatched": 1})
 
     def test_verify_control_outcomes_against_the_routed_query(self):
         prefix = "OPTIONS /grants?test=1 returned "
