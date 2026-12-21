@@ -1,18 +1,30 @@
 //! Test process used only in the supervisor's private, synthetic directory.
 
 mod proof;
+mod sqlite;
 mod store;
 
 use gnap_as::{MAX_CLOCK_SKEW, NonceStore, RotationNonceStore};
-use store::{CAPACITY, NONCE_BYTES, Store, WINDOW};
+use sqlite::{NONCE_BYTES, WINDOW};
+use store::{CAPACITY, Store};
+
+const _: () = assert!(WINDOW >= 2 * MAX_CLOCK_SKEW);
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     if args == ["init"] {
-        Store::create();
+        Store::create().expect("cannot initialize verifier");
         proof::create();
         println!("skew={MAX_CLOCK_SKEW} window={WINDOW} rows={CAPACITY} bytes={NONCE_BYTES}");
+        return;
+    }
+    if args == ["reinitialize"] {
+        if Store::create().is_ok() {
+            println!("Reinitialized");
+        } else {
+            println!("AlreadyExists");
+        }
         return;
     }
     let [mode @ ("run" | "hold" | "wait"), clock, action @ ..] = args.as_slice() else {
@@ -43,6 +55,7 @@ fn main() {
             println!("{:?}", store.decision(accepted));
         }
         ["cleanup"] => println!("removed={}", store.cleanup(now).unwrap()),
+        ["timeout"] => println!("busy_ms={}", store.busy_timeout().unwrap()),
         _ => panic!("unknown test action"),
     }
 }
