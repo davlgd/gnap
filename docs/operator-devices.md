@@ -67,6 +67,6 @@ Leave `wait_seconds`, `interval.start_ms`, `interval.end_ms` or `checks.json_par
 
 The reviewer checks the times available in either account. For example, a trace showing arrival at 3,000 milliseconds contradicts a record showing JSON parsing at 1 millisecond, even if the record lacks events.
 
-A partial timeline must still allow a positive wait in whole seconds. A consistent trace cannot fill in a missing answer. If the trace fails, the other records need a valid trace before they can pass. The [tests](../tools/tests/test_operator_devices.py) compare changed bytes, different valid sequences and shortened control intervals.
+A partial timeline must allow a positive wait in whole seconds. A record needs a valid trace to pass, but the trace cannot supply missing answers. The [tests](../tools/tests/test_operator_devices.py) cover changed bytes, conflicting timelines and shortened intervals.
 
 The tool checks declarations. The deployment owner must inspect the client, sender and records for gaps. Keep the six criteria partial pending that review. Assess each configured channel in the [integration review](device-review.md#review-the-deployment-separately).
