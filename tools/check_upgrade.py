@@ -35,18 +35,22 @@ def command(path, action, migrated):
     return args
 
 
-def expect_error(path, code, terms, calls):
+def expect_error(path, code, terms, calls, *, env=None, single=False):
     result = subprocess.run(
         [*command(path, "check", False), "--message-format=json"],
-        cwd=path, text=True, capture_output=True,
+        cwd=path, text=True, capture_output=True, env=env,
     )
     missing = set(calls)
+    errors = 0
     for line in result.stdout.splitlines():
         event = json.loads(line)
-        if event["reason"] != "compiler-message" or event["target"]["name"] != "downstream":
+        if event["reason"] != "compiler-message":
             continue
         message = event["message"]
-        if (result.returncode == 101 and message["level"] == "error"
+        if message["level"] != "error":
+            continue
+        errors += 1
+        if (result.returncode == 101 and event["target"]["name"] == "downstream"
                 and (message["code"] or {}).get("code") == code
                 and all(term in message["rendered"] for term in terms)):
             for span in message["spans"]:
@@ -55,6 +59,8 @@ def expect_error(path, code, terms, calls):
                         missing.difference_update(call for call in calls if call in source["text"])
     if missing:
         raise SystemExit(f"{result.stderr}\n{path.name}: expected {code} mentioning {terms} at {sorted(missing)}")
+    if single and errors != 1:
+        raise SystemExit(f"{path.name}: expected one compiler error, got {errors}")
     print(f"{path.name} rejected as expected: {code} at {len(calls)} required sites", flush=True)
 
 

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import check_cli
 from tools.check_consumers import CARGO, ROOT, SDK, REGISTRY, project, resolved, sdk_inventory
 from tools.check_published import verify_package
-from tools.check_upgrade import expect_error
+from tools.check_upgrade import command, expect_error
 
 RELEASES = {
     "0.9.0": "e8ba9dbd6c6047428472801e0159ecf5ddcd9e84",
@@ -36,6 +36,7 @@ RELEASES = {
 }
 CANDIDATE = "0.23.0"
 REQUIRED = SDK - {"gnap-rs", "gnap-biscuit"}
+PREVIOUS_TYPES = {"gnap-types", "gnap-registry"}
 
 
 def edit(path, old, new, *, mixed=False):
@@ -52,12 +53,13 @@ def third_party(path):
             if p["name"] not in SDK and p["name"] != "downstream"}
 
 
-def check_lock(before, after):
+def check_lock(before, after, *, report=True):
     """These SDK steps require no changes to third-party packages."""
     if before != after:
         raise ValueError(f"Third-party lock changed: removed {sorted(before - after)}, "
                          f"added {sorted(after - before)}")
-    print(f"Preserved {len(after)} third-party package versions, sources and checksums", flush=True)
+    if report:
+        print(f"Preserved {len(after)} third-party package versions, sources and checksums", flush=True)
 
 
 def metadata(path, env, *, locked=False):
@@ -96,7 +98,7 @@ def candidate_packages(path, stage, packages, revision, *, consumer="downstream"
     return checksums
 
 
-def inspect(path, version, revision, stage, env):
+def inspect(path, version, revision, stage, env, *, earlier=None):
     # Re-resolve the existing lock after both requirements change.
     packages = metadata(path, env, locked=version == "0.9.0")
     if stage:
@@ -105,22 +107,92 @@ def inspect(path, version, revision, stage, env):
         packages = resolved(path, version, REQUIRED)
     lock = tomllib.loads((path / "Cargo.lock").read_text(encoding="utf-8"))["package"]
     expected = {(name, version, REGISTRY): 1 for name in REQUIRED}
+    if earlier is not None:
+        if not stage or set(earlier) != PREVIOUS_TYPES:
+            raise ValueError("Expected the two previous packages in a private stage")
+        previous = next(reversed(RELEASES))
+        expected.update({(name, previous, REGISTRY): 1 for name in earlier})
     if sdk_inventory(lock) != expected or sdk_inventory(packages) != expected:
         raise ValueError(f"{version}: unexpected SDK graph")
     for package in packages:
         name = package["name"]
         if name not in REQUIRED:
             continue
-        digest = next(p["checksum"] for p in lock if p["name"] == name)
-        if stage:
+        number = package["version"]
+        digest = next(p["checksum"] for p in lock if (p["name"], p["version"]) == (name, number))
+        if number != version:
+            if digest != earlier[name]:
+                raise ValueError(f"{name}: lockfile differs from previous archive")
+            verify_package(package, digest, RELEASES[number], staged=stage / "build/package")
+        elif stage:
             if digest != checksums[name]:
                 raise ValueError(f"{name}: lockfile differs from candidate archive")
         else:
             verify_package(package, digest, revision)
         if name == "gnap-conformance":
             cli = Path(package["manifest_path"]).parent
-    print(f"{version} verified {len(expected)} SDK dependencies at {revision}", flush=True)
+    if earlier is None:
+        print(f"{version} verified {len(expected)} SDK dependencies at {revision}", flush=True)
+    else:
+        print(f"Verified the mixed graph for {previous} and {version}", flush=True)
     return cli
+
+
+def add_previous(path, stage, version):
+    """Copy the two direct-type packages from the verified registry installation."""
+    packages = resolved(path, version, REQUIRED)
+    lock = tomllib.loads((path / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+    checksums = {}
+    for package in packages:
+        name = package["name"]
+        if name not in PREVIOUS_TYPES:
+            continue
+        digest = next(p["checksum"] for p in lock if p["name"] == name)
+        verify_package(package, digest, RELEASES[version])
+        source = Path(package["manifest_path"]).parent
+        archive = source.parents[2] / "cache" / source.parent.name / (source.name + ".crate")
+        shutil.copyfile(archive, stage / "build/package" / archive.name)
+        dest = shutil.copytree(source, stage / "vendor" / source.name, ignore=shutil.ignore_patterns(".cargo-ok"))
+        files = {f.relative_to(dest).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
+                 for f in dest.rglob("*") if f.is_file()}
+        marker = {"package": digest, "files": files}
+        (dest / ".cargo-checksum.json").write_text(json.dumps(marker), encoding="utf-8")
+        verify_package(package | {"manifest_path": dest / "Cargo.toml"}, digest, RELEASES[version],
+                       staged=stage / "build/package")
+        checksums[name] = digest
+    if set(checksums) != PREVIOUS_TYPES:
+        raise ValueError("Missing previous direct-type packages")
+    return checksums
+
+
+def check_transition(work, path, stage, revision):
+    """Rehearse a partial upgrade and its repair outside the one application history."""
+    root = work / "transition"
+    previous = next(reversed(RELEASES))
+    copy = root / "stage"
+    (copy / "build/package").mkdir(parents=True)
+    shutil.copyfile(stage / "inventory.json", copy / "inventory.json")
+    shutil.copytree(stage / "vendor", copy / "vendor", symlinks=True)
+    for name in sorted(SDK):
+        file = f"{name}-{CANDIDATE}.crate"
+        shutil.copyfile(stage / "build/package" / file, copy / "build/package" / file)
+    app = shutil.copytree(path, root / "transition")
+    manifest = (app / "Cargo.toml").read_bytes()
+    before = third_party(app)
+    earlier = add_previous(app, copy, previous)
+    env = offline(root / "home", copy)
+    edit(app, previous, CANDIDATE, mixed=True)
+    inspect(app, CANDIDATE, revision, copy, env, earlier=earlier)
+    check_lock(before, third_party(app), report=False)
+    expect_error(app, "E0308", ("GrantRequest", "gnap_types"), ("let current:",), env=env, single=True)
+
+    # Keep the mixed lock, source, directory registry, toolchain and build cache.
+    (app / "Cargo.toml").write_bytes(manifest)
+    edit(app, previous, CANDIDATE)
+    inspect(app, CANDIDATE, revision, copy, env)
+    check_lock(before, third_party(app), report=False)
+    subprocess.run(command(app, "check", False), cwd=app, env=env, check=True)
+    print(f"Aligned {previous} to {CANDIDATE} in the same offline Cargo environment", flush=True)
 
 
 def build(path, target, env, name, *features):
@@ -142,6 +214,81 @@ def capture(cli, target, env, folder, version, index):
 
 def snapshot(folder):
     return {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(folder.iterdir())}
+
+
+def export_record(folder, version):
+    """Check the application's wire format independently of the Rust reader."""
+    file = folder / "export.json"
+    if tuple(map(int, version.split("."))) < (0, 18, 0):
+        if file.exists():
+            raise ValueError(f"{version}: unexpected export record")
+        return None
+    data = json.loads(file.read_bytes())
+    checkpoint = data.get("checkpoint")
+    if not isinstance(checkpoint, list) or not checkpoint or any(
+            type(b) is not int or not 0 <= b <= 255 for b in checkpoint):
+        raise ValueError(f"{version}: expected checkpoint bytes")
+    request = {"client": "reporter", "access_token": {"access": ["read"]},
+               "export": {"destination": "external", "writer": version}}
+    if data != {"schema": "export/1", "writer": version, "request": request,
+                "refusal": "request_denied", "checkpoint": checkpoint}:
+        raise ValueError(f"{version}: unexpected export record")
+    return data
+
+
+def replay(binary, root, history, *, refusal=None):
+    version = history[-1]
+    result = subprocess.run([binary, *history], cwd=root, capture_output=True, timeout=90)
+    if refusal is None:
+        expected = "".join(f"{version} read {v}\n" for v in history)
+        if result.returncode or result.stdout != expected.encode() or result.stderr:
+            raise ValueError(f"{version}: incomplete history or unexpected diagnostic")
+        return expected
+    # Each control puts the changed historical sample first.
+    if (result.returncode != 1 or result.stdout
+            or result.stderr != f"Application record: {refusal}\n".encode()):
+        raise ValueError(f"{version}: expected {refusal} for {history[0]}")
+
+
+def check_exports(binary, output, history):
+    """Require each later reader to process every saved application record."""
+    current = history[-1]
+    export_record(output / current, current)
+    for old in history[:-1]:
+        data = export_record(output / old, old)
+        if data is None:
+            continue
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            shutil.copytree(output / current, root / current)
+            folder = shutil.copytree(output / old, root / old)
+            before = snapshot(folder)
+            file = folder / "export.json"
+            original = file.read_bytes()
+            replay(binary, root, [old, current])
+            request = data["request"] | {"export": data["request"]["export"] | {"destination": "local"}}
+            changes = (
+                ({"request": request}, "changed request"),
+                ({"request": "unknown"}, "invalid request"),
+                ({"writer": current}, "wrong schema or writer"),
+                ({"schema": "export/2"}, "wrong schema or writer"),
+                ({"refusal": "user_denied"}, "changed decision"),
+                ({"checkpoint": [False]}, "invalid checkpoint"),
+                ({"checkpoint": [0]}, "invalid checkpoint"),
+                ({"checkpoint": list((folder / "checkpoint").read_bytes())}, "unexpected recovery"),
+            )
+            for change, reason in changes:
+                file.write_bytes(json.dumps(data | change).encode())
+                replay(binary, root, [old, current], refusal=reason)
+            file.write_bytes(original[:-1])
+            replay(binary, root, [old, current], refusal="invalid record")
+            file.unlink()
+            replay(binary, root, [old, current], refusal="missing record")
+            file.write_bytes(original)
+            replay(binary, root, [old, current])
+            if snapshot(folder) != before:
+                raise ValueError(f"{current} changed the control for {old}")
+        print(f"{current} verified the {old} export with {len(changes) + 2} refusals", flush=True)
 
 
 def run(work, output, stage=None, revision=None, seed_lock=None):
@@ -167,6 +314,8 @@ def run(work, output, stage=None, revision=None, seed_lock=None):
             expect_error(mixed, "E0308", ("GrantRequest", "gnap_types"), ("let current:",))
         if saved:
             previous = third_party(path)
+            if candidate:
+                check_transition(work, path, candidate, revision)
             edit(path, next(reversed(saved)), version)
         cli = inspect(path, version, revision, candidate, env)
         if saved:
@@ -181,9 +330,12 @@ def run(work, output, stage=None, revision=None, seed_lock=None):
         features = ["--features", "checkpoint"] if saved else []
         binary = build(path, target, env, "downstream", *features)
         history = [*saved, version]
-        actual = subprocess.check_output([binary, *history], cwd=output, text=True, timeout=90)
-        if actual != "".join(f"{version} read {v}\n" for v in history):
-            raise ValueError(f"{version}: incomplete history")
+        actual = replay(binary, output, history)
+        check_exports(binary, output, history)
+        checked = check_cli.check_reader(binary, folder, version)
+        if checked != 84:
+            raise ValueError(f"{version}: unexpected CLI reader inventory of {checked} cases")
+        print(f"{version} verified {checked} CLI reader cases", flush=True)
         for old, files in saved.items():
             if snapshot(output / old) != files:
                 raise ValueError(f"{version} changed data saved by {old}")

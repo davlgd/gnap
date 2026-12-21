@@ -81,6 +81,96 @@ def local(index, command, version, capture):
     profiles.validate(index, command, version, successful_output(capture))
 
 
+def reader_cases(report):
+    """Change one aspect of a producer-checked Appendix C report at a time."""
+    rows = report["findings"]
+    summary = report["summary"]
+
+    def finding(**changes):
+        return dict(report, findings=[dict(rows[0], **changes), *rows[1:]])
+
+    yield "extra report field", dict(report, extra=True), None
+    yield "extra finding field", finding(extra=True), None
+    yield "extra summary field", dict(report, summary=dict(summary, extra=True)), None
+    yield "reordered findings", dict(report, findings=rows[::-1]), None
+
+    yield "schema", dict(report, schema="gnap-conformance/2"), "unsupported schema"
+    for field in ("tool", "version", "command", "target", "scope"):
+        yield field, dict(report, **{field: "different"}), f"wrong {field}"
+    yield "profile", dict(report, profile={}), "unexpected lifecycle profile"
+    missing = report.copy()
+    del missing["started"]
+    yield "missing started", missing, "invalid start time"
+    for value in (True, -1, 0.5, 2**64):
+        yield f"started {value}", dict(report, started=value), "invalid start time"
+    yield "findings type", dict(report, findings={}), "missing findings"
+    yield "missing row", dict(report, findings=rows[1:]), "missing finding"
+    yield "duplicate row", dict(report, findings=[rows[1], *rows[1:]]), "duplicate finding"
+    yield "ID type", finding(id=False), "invalid finding ID"
+    yield "renamed ID", finding(id="renamed"), "unknown finding ID"
+    for outcome in (*OUTCOMES[1:], True):
+        yield f"outcome {outcome}", finding(outcome=outcome), "expected passed"
+    yield "reference", finding(reference="different"), "wrong finding reference"
+    decision = next(row for row in rows if row["id"].endswith("-decision"))
+    appendix = next(row["reference"] for row in rows if row["id"].endswith("-start"))
+    wrong = [dict(row, reference=appendix) if row is decision else row for row in rows]
+    yield "decision reference", dict(report, findings=wrong), "wrong finding reference"
+    yield "detail type", finding(detail=1), "invalid finding detail"
+    yield "different detail", finding(detail="different"), "changed finding meaning"
+
+    # Swapping IDs can preserve both the full inventory and every reference.
+    pairs = [row for row in rows if row["id"].endswith(("-client-start", "-client-finish"))]
+    first, second = sorted(pairs, key=lambda row: row["id"])[:2]
+    exchanged = {first["id"]: second["id"], second["id"]: first["id"]}
+    swapped = [dict(row, id=exchanged.get(row["id"], row["id"])) for row in rows]
+    yield "exchanged IDs", dict(report, findings=swapped), "changed finding meaning"
+
+    for field in OUTCOMES:
+        changed = dict(summary, **{field: summary[field] + 1})
+        yield f"summary {field}", dict(report, summary=changed), "wrong summary"
+    for value in (False, 0.0):
+        yield f"failed {value}", dict(report, summary=dict(summary, failed=value)), "wrong summary"
+    missing = summary.copy()
+    del missing["passed"]
+    yield "missing count", dict(report, summary=missing), "wrong summary"
+
+
+def check_reader(binary, folder, version):
+    """Run the actual migration consumer in isolated copies of both reports."""
+    binary = Path(binary).resolve(strict=True)
+    originals = {name: (folder / f"{name}.json").read_bytes() for name in ("c1", "c2")}
+
+    def replay(label, reports, refusal=None):
+        expected = {"exit": 0, "stdout": f"{version} read {version}\n", "stderr": ""}
+        if refusal:
+            expected = {"exit": 1, "stdout": "", "stderr": f"CLI report: {refusal}\n"}
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work) / version
+            target.mkdir()
+            for name, data in reports.items():
+                (target / f"{name}.json").write_bytes(data)
+            actual = execute(binary, work, version)
+            require(type(actual["exit"]) is int and actual == expected,
+                    f"{version} {label}: expected {refusal or 'successful replay'}")
+            for name, data in reports.items():
+                saved = target / f"{name}.json"
+                require(saved.is_file() and saved.read_bytes() == data,
+                        f"{version} {label}: reader changed a report")
+
+    replay("original", originals)
+    count = 1
+    for name, data in originals.items():
+        replay(f"{name} absent", {k: v for k, v in originals.items() if k != name}, "missing report")
+        replay(f"{name} invalid", dict(originals, **{name: b"{"}), "invalid JSON")
+        count += 2
+        for label, changed, refusal in reader_cases(parse(data)):
+            reports = dict(originals, **{name: json.dumps(changed).encode()})
+            replay(f"{name} {label}", reports, refusal)
+            count += 1
+    replay("original again", originals)
+    return count + 1
+
+
 def execute(binary, cwd, *args):
     try:
         run = subprocess.run([binary, *args], cwd=cwd, capture_output=True, timeout=TIMEOUT)
