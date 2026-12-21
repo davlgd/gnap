@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.0
+
+The public SDK API is unchanged from 0.18.0. The [installation guide](docs/getting-started.md#add-the-libraries-to-your-application) now lists the direct dependencies and facade features for each role. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.18.0 with one lockfile.
+
+[Read a protected note](starters/read/README.md#run-your-first-read) in a new Cargo project. The example uses the three SDK roles, checks the note after a refused write and signs a fresh request after revocation. A separate exercise covers [consent, continuation and token selection](starters/next/README.md).
+
+The optional [HTTPS example](starters/https/README.md) runs on loopback and checks recovery after an interruption. The [reader checks](docs/verification.md#run-the-introductory-examples) compare fresh projects with the instructions. The [first integration protocol](docs/first-integration.md) separates reproducibility from the time a new reader needs.
+
 ## 0.18.0
 
 The public SDK API is unchanged from 0.17.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.17.0 with one lockfile.
