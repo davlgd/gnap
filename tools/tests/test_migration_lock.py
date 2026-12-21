@@ -1,5 +1,7 @@
 """Preserve the downstream lock across SDK steps, including parallel dependency versions."""
 
+from contextlib import redirect_stderr
+import io
 from pathlib import Path
 import subprocess
 import sys
@@ -15,12 +17,38 @@ from tools.check_migration import check_lock, third_party
 
 
 class MigrationLock(unittest.TestCase):
-    def test_published_steps_precede_a_distinct_candidate(self):
+    def test_published_steps_precede_any_configured_candidate(self):
         # A duplicate candidate would replace a published step in run().
         steps = tuple(migration.RELEASES)
         self.assertEqual(steps, PUBLISHED[PUBLISHED.index("0.9.0"):])
-        versions = [tuple(map(int, v.split("."))) for v in (*steps, migration.CANDIDATE)]
+        if migration.CANDIDATE is not None:
+            steps += (migration.CANDIDATE,)
+        versions = [tuple(map(int, v.split("."))) for v in steps]
         self.assertEqual(versions, sorted(set(versions)))
+
+    @patch.object(migration, "CANDIDATE", None)
+    def test_stage_requires_an_explicit_candidate(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            stage, seed, output = root / "stage", root / "seed", root / "out"
+            stage.mkdir()
+            seed.write_bytes(b"seed")
+            args = ["check_migration", "--stage", str(stage), "--revision", "a" * 40,
+                    "--seed-lock", str(seed), "--output", str(output)]
+            errors = io.StringIO()
+            with (patch.object(sys, "argv", args), redirect_stderr(errors),
+                  patch.object(subprocess, "check_output", side_effect=AssertionError("unconfigured CLI started Cargo")),
+                  self.assertRaises(SystemExit) as stop):
+                migration.main()
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("No private candidate is configured", errors.getvalue())
+            self.assertFalse(output.exists())
+            with (patch.object(migration.check_cli.idx, "build", side_effect=AssertionError("unconfigured run began")),
+                  self.assertRaisesRegex(ValueError, "No private candidate is configured")):
+                migration.run(root, output, stage, "a" * 40, seed.read_bytes())
+            self.assertEqual(set(root.iterdir()), {stage, seed})
+            self.assertEqual(list(stage.iterdir()), [])
+            self.assertEqual(seed.read_bytes(), b"seed")
 
     def test_compare_every_non_sdk_release(self):
         with tempfile.TemporaryDirectory() as work:
@@ -48,6 +76,7 @@ class MigrationLock(unittest.TestCase):
                     for changed in old ^ new:
                         self.assertIn(str(changed), str(error.exception))
 
+    @patch.object(migration, "CANDIDATE", "0.99.0")
     def test_candidate_starts_from_exact_seed_without_generating_a_lock(self):
         seed = b'[[package]]\nname="gnap-conformance"\nversion="0.9.0"\n' \
             b'source="registry+https://github.com/rust-lang/crates.io-index"\nchecksum="fixture"\n'
@@ -88,6 +117,7 @@ class MigrationLock(unittest.TestCase):
                     self.assertIn("Pass --stage, the full --revision and --seed-lock together", run.stderr)
                     self.assertFalse((root / "out").exists())
 
+    @patch.object(migration, "CANDIDATE", "0.99.0")
     def test_command_passes_seed_bytes_and_does_not_change_the_original(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work).resolve()

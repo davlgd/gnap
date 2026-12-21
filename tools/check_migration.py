@@ -28,8 +28,9 @@ RELEASES = {
     "0.15.0": "7bd36cf7395ff2103c9181d3d98f0db200e4388c",
     "0.16.0": "548bff3944240b13fbb3bbafff844a8bfdae5ee8",
     "0.17.0": "10d801f4d33b5889deaf13ee1ddf24fa0bda1065",
+    "0.18.0": "bfbba1b5f272b030fdc74d90a1839e67e4833d0a",
 }
-CANDIDATE = "0.18.0"
+CANDIDATE = None
 REQUIRED = SDK - {"gnap-rs", "gnap-biscuit"}
 
 
@@ -140,6 +141,8 @@ def snapshot(folder):
 
 
 def run(work, output, stage=None, revision=None, seed_lock=None):
+    if stage and CANDIDATE is None:
+        raise ValueError("No private candidate is configured")
     index = check_cli.idx.build()
     versions = dict(RELEASES)
     if stage:
@@ -195,6 +198,8 @@ def main():
     candidate = (args.stage is not None, args.revision is not None, args.seed_lock is not None)
     if any(candidate) and (not all(candidate) or not re.fullmatch("[0-9a-f]{40}", args.revision)):
         parser.error("Pass --stage, the full --revision and --seed-lock together")
+    if args.stage is not None and CANDIDATE is None:
+        parser.error("No private candidate is configured")
     output = args.output.resolve()
     stage = args.stage.resolve(strict=True) if args.stage else None
     if output.is_relative_to(ROOT) or (stage and (output.is_relative_to(stage) or stage.is_relative_to(ROOT))):
