@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.0
+
+The public SDK API is unchanged from 0.16.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.16.0 with one lockfile.
+
+You can [compare a synthetic grant and a file policy](docs/upstream-comparisons.md) with two other implementations. The SUNET comparison checks the grant model and request proof. Eclipse Biscuit Go evaluates the file policy from the same recipe.
+
+These comparisons run locally. They leave the server’s grant decision, token exchange between implementations and file retirement outside their scope. The [local matrix](docs/interop.md) still checks all seven directions separately.
+
 ## 0.16.0
 
 The public SDK API is unchanged from 0.15.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.15.0 with one lockfile.
