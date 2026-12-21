@@ -32,8 +32,9 @@ RELEASES = {
     "0.19.0": "c7fd4c50252fa572d7c86dbed0f7682cbfdb5c29",
     "0.20.0": "811fa7efd375fe45b10514104f6fabaeb07f3ff4",
     "0.21.0": "8fd0651fe23ff51d1a425390300b6ceea6d61fb5",
+    "0.22.0": "1dcc4646fa02f426d49c69fb0037e1ffaa332757",
 }
-CANDIDATE = "0.22.0"
+CANDIDATE = "0.23.0"
 REQUIRED = SDK - {"gnap-rs", "gnap-biscuit"}
 
 
