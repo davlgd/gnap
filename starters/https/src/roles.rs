@@ -135,6 +135,16 @@ pub fn authority(
     registered: KeyObject,
     probe: Arc<Probe>,
 ) -> impl Fn(HttpRequest) -> Result<HttpResponse> + use<> {
+    authority_with_nonces(origin, registered, probe, MemoryStorage::new())
+}
+
+/// This store verifies introspection proofs. The AS still holds grants in memory.
+pub fn authority_with_nonces<N: NonceStore>(
+    origin: &str,
+    registered: KeyObject,
+    probe: Arc<Probe>,
+    nonces: N,
+) -> impl Fn(HttpRequest) -> Result<HttpResponse> + use<N> {
     let endpoints = Endpoints {
         grant: format!("{origin}/gnap"),
         continuation: format!("{origin}/continue"),
@@ -147,8 +157,6 @@ pub fn authority(
     let discovery = format!("{origin}/.well-known/gnap-as-rs");
     let introspect = format!("{origin}/introspect");
     let registration = Registration(registered);
-    let nonces = MemoryStorage::new();
-
     move |request| {
         if request.url == discovery || request.url == introspect {
             if request.url == introspect && probe.interrupt.load(Ordering::SeqCst) {
@@ -210,9 +218,20 @@ pub fn resource(
     signer: Ed25519Signer,
     probe: Arc<Probe>,
 ) -> impl Fn(HttpRequest) -> Result<HttpResponse> {
+    resource_with_nonces(url, trusted, upstream, signer, probe, MemoryStorage::new())
+}
+
+/// The RS keeps client proofs in its own reservation domain.
+pub fn resource_with_nonces(
+    url: String,
+    trusted: TrustedAs,
+    upstream: Wire,
+    signer: Ed25519Signer,
+    probe: Arc<Probe>,
+    nonces: impl NonceStore,
+) -> impl Fn(HttpRequest) -> Result<HttpResponse> {
     let identity = ResourceServer::ByReference(FILES.into());
     let document = Mutex::new(b"original".to_vec());
-    let nonces = MemoryStorage::new();
 
     move |request| {
         if request.url != url {
