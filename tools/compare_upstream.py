@@ -67,6 +67,8 @@ def build(profile, revision, environment, data):
         external = participant("github.com/sunet/sunet-auth-server", "auth_server", SUNET_REVISION)
         expected = GRANT_CASES
         commands = [SENDER, RECEIVER]
+        if "wheel_files_sha256" in environment:
+            commands.insert(0, ["python", "-IB", f"{DIRECTORY}/interaction.py", "--runtime"])
         bindings = {"upstream_license": "BSD-2-Clause", "service": "in-memory settings and ASGI request"}
     else:
         require(profile == BISCUIT, "unknown comparison")
@@ -163,7 +165,10 @@ def grant(data, env, root, python, work):
     # Give the adapter a clean environment with no service settings.
     output = child(command, {}, work, json.dumps(wheels).encode() + b"\n" + raw)
     checked_source(root)
-    actual = decisions(output, GRANT_CASES, "SUNET decisions")
+    return grant_decisions(decisions(output, GRANT_CASES, "SUNET decisions"))
+
+
+def grant_decisions(actual):
     skipped = actual.get("grant") == "refused"
     if "grant" not in actual:
         # Proofs are either both evaluated or both skipped, even in a partial report.
@@ -181,18 +186,21 @@ def grant(data, env, root, python, work):
     return actual
 
 
+POLICY_DECISIONS = ("allow", "resource", "time", "before-issue", "expired", "denied", "no-match")
+
+
+def policy_label(case, verdict):
+    label, instant = FILES[case]
+    require(verdict in POLICY_DECISIONS, "unknown Go decision")
+    value = "allow" if verdict == "allow" else "deny"
+    if verdict != "allow" and (case, verdict) not in {("restricted-photo", "resource"), ("at-cutoff", "time")}:
+        value += " by " + verdict
+    return f"{label} policy {value}{instant}"
+
+
 def policy_decisions(raw):
     result = decisions(raw, FILES, "Go policy decisions")
-    actual = {}
-    for case, verdict in result.items():
-        label, instant = FILES[case]
-        require(verdict in ("allow", "resource", "time", "before-issue", "expired", "denied", "no-match"),
-                "unknown Go decision")
-        value = "allow" if verdict == "allow" else "deny"
-        if verdict != "allow" and (case, verdict) not in {("restricted-photo", "resource"), ("at-cutoff", "time")}:
-            value += " by " + verdict
-        actual[case] = f"{label} policy {value}{instant}"
-    return actual
+    return {case: policy_label(case, verdict) for case, verdict in result.items()}
 
 
 def check_policy_sender(data, env):
@@ -215,6 +223,12 @@ def policy(data, env):
 
 def response(plan, pin, actual, failure=None):
     require(actual.keys() <= plan["expected"].keys(), "unexpected comparison case")
+    if plan["run"]["profile"] == GRANT:
+        grant_decisions(actual)
+    else:
+        for case, value in actual.items():
+            require(value in {policy_label(case, verdict) for verdict in POLICY_DECISIONS},
+                    "unknown policy observation")
     records = {}
     for case, expected in plan["expected"].items():
         value = actual.get(case)
@@ -224,7 +238,8 @@ def response(plan, pin, actual, failure=None):
             status, reason = "missing", "no result"
         elif value == "not evaluated":
             status, value = "unsupported", None
-            reason = "receiver declined the grant model" if "grant" in actual else "receiver skipped proof checks"
+            reason = ("receiver declined the grant model" if actual.get("grant") == "refused"
+                      else "receiver skipped proof checks")
         elif expected == value:
             status, reason = "observed", None
         else:

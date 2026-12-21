@@ -117,7 +117,8 @@ class ComparisonTests(unittest.TestCase):
 
     def test_project_control_executables_cannot_identify_an_independent_peer(self):
         for executable in ("identity_peer", "resource_servers", "jose_peer", "policy_peer",
-                           "grant_peer", "proof_compare", "sunet.py"):
+                           "grant_peer", "proof_compare", "sunet.py", "discovery_peer",
+                           "gnap-discovery-router", "bytes_peer", "interaction_peer", "interaction.py"):
             for name in (executable, f"examples/{executable.upper()}"):
                 with self.subTest(name=name):
                     self.plan["run"]["roles"]["as"]["implementation"] = name
