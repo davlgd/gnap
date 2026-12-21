@@ -79,6 +79,8 @@ An unanswered form exits with status 1 and leaves the report empty. The first di
 
 ## Review the deployment separately
 
+Run the [operator review](operator-devices.md) alongside the trace command. It checks the bytes of each retained client record against the reported digest and compares the events with the reported timeline.
+
 Run the [integration review](../conformance/integration/README.md#collect-evidence) with the same revision and configuration. First check the procedure inventory.
 
 ```bash
