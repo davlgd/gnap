@@ -40,7 +40,7 @@ Follow the handlers in [roles.rs](src/roles.rs). The AS uses `AuthorizationServe
 
 For a write, the AS reports the read token inactive. The RS returns 403 and a new read checks the original bytes. Interrupting introspection makes the RS return 503. The next read succeeds after recovery.
 
-After `Session::revoke_token`, the test signs another read with the retired value. Fresh introspection reports it inactive within the original time window.
+After `Session::revoke_token`, a fresh signed read fails before expiry. Introspection reports the token inactive.
 
 For a separate grant, the AS confirms the issued token in its store and closes the connection before sending a response. The client sees a transport error. Only the test can see the one committed grant and count the single POST. Treat a lost reply as an uncertain outcome.
 
