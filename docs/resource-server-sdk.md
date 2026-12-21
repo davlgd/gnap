@@ -113,7 +113,7 @@ cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example re
 
 Both discovery and introspection normally succeed. With a two-second delay on each response, the AS still verifies the signed introspection and prepares the same inactive reply. Files reports 503 on both `/check` and the protected route because the pair exceeds three seconds. The AS and Files listeners in these timing tests run on separate threads in one process.
 
-Each child rejects a configuration for a previous listener. The supervisor checks certificate isolation and waits for its children on shutdown. Losing the control pipe ends a child process immediately, even during a request.
+Each child rejects a configuration for a previous listener. The supervisor checks certificate isolation and waits for its children on shutdown. A child checks its control pipe between commands. When it reads the end of the stream, it exits without waiting for incoming requests to finish.
 
 The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. Interoperability with an independent server remains unverified.
 
