@@ -1,5 +1,5 @@
 //! Opaque registrations are immutable, with one authorized right per owner.
-use super::{Cluster, Endpoint, Result, Role, now, settings, wire::reply};
+use super::{Cluster, Endpoint, Result, Role, now, settings, transport::Wire, wire::reply};
 use gnap_as::NonceStore;
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport, Session, Step, sign_request};
 use gnap_crypto::{Ed25519Signer, Signer};
@@ -155,7 +155,11 @@ pub fn register(a: &Endpoint, role: Role, signer: &Ed25519Signer, path: &str) ->
         "/conflict" if role == Role::Metadata => body["access"] = json!([Role::Files.right()]),
         _ => return reply(404, b""),
     }
-    let profile = match a.rs_profile() {
+    let upstream = match a.operation() {
+        Ok(io) => io,
+        Err(reason) => return super::wire::upstream_failure(reason),
+    };
+    let profile = match upstream.rs_profile() {
         Ok(p) => p,
         Err(reason) => return super::wire::upstream_failure(reason),
     };
@@ -178,7 +182,7 @@ pub fn register(a: &Endpoint, role: Role, signer: &Ed25519Signer, path: &str) ->
             .to_owned();
         if path == "/retry" && observed.is_none() {
             // Only the transport observer sees this committed response.
-            let first = a.send(signed)?;
+            let first = upstream.send(signed)?;
             observed = Some(accepted(&first, a).ok_or("initial registration failed")?);
             first_proof = Some(proof);
             return Err(LOST);
@@ -186,7 +190,7 @@ pub fn register(a: &Endpoint, role: Role, signer: &Ed25519Signer, path: &str) ->
         if first_proof.as_ref() == Some(&proof) {
             return Err("reused proof");
         }
-        a.send(signed)
+        upstream.send(signed)
     });
     let r = match delivery {
         Ok(r) => r,
@@ -232,12 +236,12 @@ pub fn message(key: &Ed25519Signer, reference: &str) -> GrantRequest {
 }
 
 pub struct Grant<'k> {
-    pub session: Session<Endpoint, &'k Ed25519Signer>,
+    pub session: Session<Wire, &'k Ed25519Signer>,
     pub continuation: gnap_types::message::Continue,
 }
 
 impl Cluster {
-    fn interact(&mut self, a: &Endpoint, pending: &Step) -> Result<()> {
+    fn interact(&mut self, a: &Wire, pending: &Step) -> Result<()> {
         let r = pending.response();
         let redirect = r
             .interact
@@ -257,7 +261,7 @@ impl Cluster {
     }
 
     fn unknown_reference(&mut self) -> Result<()> {
-        let a = self.peers.authority.clone();
+        let a = self.peers.authority.operation()?;
         let key = Ed25519Signer::generate("reader").map_err(|_| "client key")?;
         let mut session = Session::new(a.clone(), &key, a.client_profile()?);
         let pending = session
@@ -290,7 +294,7 @@ impl Cluster {
         role: Role,
         challenge: Option<&gnap_client::challenge::ResourceChallenge>,
     ) -> Result<Grant<'k>> {
-        let a = self.peers.authority.clone();
+        let a = self.peers.authority.operation()?;
         let mut session = Session::new(a.clone(), key, a.client_profile()?);
         let request = message(key, reference);
         let pending = match challenge {

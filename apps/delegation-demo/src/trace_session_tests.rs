@@ -104,7 +104,7 @@ pub(super) async fn served_lab(
         transport: Arc::new(introspection::Http {
             origin: origin.clone(),
         }),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         jose_replay: introspection::jose_replay(),
     });
     let (sender, receiver) = mpsc::sync_channel(8);

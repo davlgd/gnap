@@ -37,7 +37,7 @@ async fn actual_http_derivation_separates_roles_bounds_children_and_cascades_par
         transport: Arc::new(introspection::Http {
             origin: origin.clone(),
         }),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         jose_replay: introspection::jose_replay(),
     });
     let router = application_router(app.clone(), CanonicalOrigin::parse(&origin).unwrap());
@@ -418,7 +418,7 @@ fn downstream_read_uses_the_injected_clock_at_parent_expiration() {
     app.resource_client = Arc::new(introspection::ResourceClient {
         origin: app.origin.clone(),
         signer: app.resource_client.signer.clone(),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         transport: transport.clone(),
         jose_replay: introspection::jose_replay(),
     });
@@ -467,7 +467,7 @@ fn failed_downstream_still_deletes_once_and_lost_cleanup_is_not_success() {
         let client = introspection::ResourceClient {
             origin: app.origin.clone(),
             signer: app.resource_client.signer.clone(),
-            nonces: MemoryStorage::default(),
+            nonces: Arc::new(MemoryStorage::default()),
             transport: transport.clone(),
             jose_replay: introspection::jose_replay(),
         };
@@ -521,7 +521,7 @@ fn derived_reply_must_match_the_local_profile_without_reflecting_errors() {
         let client = introspection::ResourceClient {
             origin: app.origin.clone(),
             signer: app.resource_client.signer.clone(),
-            nonces: MemoryStorage::default(),
+            nonces: Arc::new(MemoryStorage::default()),
             transport: Arc::new(Reply(HttpResponse {
                 status: 200,
                 headers: vec![("content-type".into(), "application/json".into())],
@@ -542,7 +542,7 @@ fn derived_reply_must_match_the_local_profile_without_reflecting_errors() {
     let client = introspection::ResourceClient {
         origin: app.origin.clone(),
         signer: app.resource_client.signer.clone(),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         transport: Arc::new(Reply(HttpResponse {
             status: 400,
             headers: vec![("content-type".into(), "text/plain".into())],
@@ -573,7 +573,7 @@ fn child_cleanup_requires_an_empty_204_and_never_accepts_an_arbitrary_destinatio
         let client = introspection::ResourceClient {
             origin: app.origin.clone(),
             signer: app.resource_client.signer.clone(),
-            nonces: MemoryStorage::default(),
+            nonces: Arc::new(MemoryStorage::default()),
             transport: Arc::new(Reply(HttpResponse {
                 status,
                 body: body.as_bytes().to_vec(),

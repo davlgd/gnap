@@ -118,7 +118,7 @@ async fn real_push_approves_denies_and_rejects_invalid_replayed_and_expired_call
         transport: Arc::new(introspection::Http {
             origin: origin.clone(),
         }),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         jose_replay: introspection::jose_replay(),
     });
     let (sender, receiver) = mpsc::sync_channel(8);

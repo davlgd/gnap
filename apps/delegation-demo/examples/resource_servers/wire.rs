@@ -1,26 +1,26 @@
 //! HTTPS on one ephemeral loopback port per role. Handlers run serially.
-use super::{Endpoint, Result, Role};
+pub use super::transport::UNTRUSTED;
+use super::{
+    Endpoint, Result, Role,
+    transport::{BODY, Wire, pairs},
+};
 use axum::body::{Body, to_bytes};
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport};
 use hyper::{Request, Response, body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::TokioIo;
-use std::{io::Read, net::TcpListener, time::Duration};
+use std::{net::TcpListener, time::Duration};
+use tokio::time::Instant;
 use tokio_rustls::TlsAcceptor;
 
-const BODY_LIMIT: usize = 8192;
-const CONNECT: Duration = Duration::from_secs(2);
 // Leave each caller time to report an upstream timeout to its own caller.
 const AUTHORITY_REQUEST: Duration = Duration::from_secs(3);
-// /retry performs discovery and two registration requests.
-const METADATA_REQUEST: Duration = AUTHORITY_REQUEST
-    .saturating_mul(3)
-    .saturating_add(Duration::from_secs(2));
+const METADATA_REQUEST: Duration = Duration::from_secs(11);
 const FILES_REQUEST: Duration = Duration::from_secs(16);
 const CONNECTION: Duration = Duration::from_secs(20);
 
 pub fn upstream_failure(reason: &str) -> HttpResponse {
     match reason {
-        "peer unavailable" | "response read" => reply(503, b""),
+        "peer unavailable" | "response read" | "deadline" => reply(503, b""),
         super::discovery::REFUSED => reply(502, reason.as_bytes()),
         _ => reply(502, b""),
     }
@@ -35,92 +35,30 @@ impl Endpoint {
         format!("{}{path}", self.origin())
     }
 
+    // A peer identity crosses process boundaries. An operation never does.
+    pub fn operation(&self) -> Result<Wire> {
+        let budget = match self.role {
+            Role::As => AUTHORITY_REQUEST,
+            Role::Metadata => METADATA_REQUEST,
+            Role::Files => FILES_REQUEST,
+        };
+        Wire::new(self.port, &self.certificate, Instant::now() + budget)
+    }
+
     pub fn get(&self, path: &str) -> Result<HttpResponse> {
         self.send(HttpRequest::new("GET", self.url(path)))
     }
-}
 
-// Inspect the TLS error itself. A timeout or unrelated connection failure
-// cannot establish the result of the certificate control.
-pub const UNTRUSTED: &str = "certificate refused";
-
-fn transport_error(error: reqwest::Error) -> &'static str {
-    let mut cause: &(dyn std::error::Error + 'static) = &error;
-    loop {
-        if let Some(tokio_rustls::rustls::Error::InvalidCertificate(_)) =
-            cause.downcast_ref::<tokio_rustls::rustls::Error>()
-        {
-            return UNTRUSTED;
-        }
-        let nested = cause
-            .downcast_ref::<std::io::Error>()
-            .and_then(|e| e.get_ref())
-            .map(|e| e as &(dyn std::error::Error + 'static));
-        match nested.or_else(|| cause.source()) {
-            Some(next) => cause = next,
-            None => return "peer unavailable",
-        }
+    // Single exchanges only. The SDK requires a Wire for multi-step operations.
+    pub fn send(&self, request: HttpRequest) -> Result<HttpResponse> {
+        self.operation()?.send(request)
     }
 }
 
-impl HttpTransport for Endpoint {
-    type Error = &'static str;
-
-    fn send(&self, request: HttpRequest) -> Result<HttpResponse> {
-        if !request.url.starts_with(&self.url("/")) {
-            return Err("unconfigured origin");
-        }
-        let cert = reqwest::Certificate::from_der(&self.certificate).map_err(|_| "invalid leaf")?;
-        let client = reqwest::blocking::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .tls_certs_only([cert])
-            .connect_timeout(CONNECT)
-            .timeout(match self.role {
-                Role::As => AUTHORITY_REQUEST,
-                Role::Metadata => METADATA_REQUEST,
-                Role::Files => FILES_REQUEST,
-            })
-            .build()
-            .map_err(|_| "HTTPS client")?;
-        let method =
-            reqwest::Method::from_bytes(request.method.as_bytes()).map_err(|_| "method")?;
-        let mut outgoing = client.request(method, &request.url);
-        for (name, value) in request.headers {
-            outgoing = outgoing.header(name, value);
-        }
-        if let Some(body) = request.body {
-            outgoing = outgoing.body(body);
-        }
-        let response = outgoing.send().map_err(transport_error)?;
-        let status = response.status().as_u16();
-        let headers = fields(response.headers())?;
-        let mut body = Vec::new();
-        response
-            .take(BODY_LIMIT as u64 + 1)
-            .read_to_end(&mut body)
-            .map_err(|_| "response read")?;
-        if body.len() > BODY_LIMIT {
-            return Err("response too large");
-        }
-        Ok(HttpResponse {
-            status,
-            headers,
-            body,
-        })
+impl Wire {
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.origin())
     }
-}
-
-fn fields(headers: &hyper::HeaderMap) -> Result<Vec<(String, String)>> {
-    headers
-        .iter()
-        .map(|(name, value)| {
-            Ok((
-                name.to_string(),
-                value.to_str().map_err(|_| "invalid header")?.to_owned(),
-            ))
-        })
-        .collect()
 }
 
 async fn incoming(req: Request<Incoming>, endpoint: &Endpoint) -> Result<HttpRequest> {
@@ -133,14 +71,16 @@ async fn incoming(req: Request<Incoming>, endpoint: &Endpoint) -> Result<HttpReq
     {
         return Err("invalid target");
     }
-    let bytes = to_bytes(Body::new(stream), BODY_LIMIT)
+    let bytes = to_bytes(Body::new(stream), BODY)
         .await
         .map_err(|_| "request read")?;
     Ok(HttpRequest {
         method: parts.method.to_string(),
         url: endpoint.url(&parts.uri.to_string()),
-        headers: fields(&parts.headers)?,
-        body: (!bytes.is_empty()).then(|| bytes.to_vec()),
+        headers: pairs(&parts.headers)?,
+        // The SDK signs empty content with a digest and omits it for absent content.
+        body: (!bytes.is_empty() || parts.headers.contains_key("content-digest"))
+            .then(|| bytes.to_vec()),
     })
 }
 
@@ -166,33 +106,43 @@ pub fn serve(
         .map_err(|_| "runtime")?;
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::from_std(socket).map_err(|_| "listener")?;
-        let service = service_fn(|request| async {
-            let response = match incoming(request, endpoint).await {
-                Ok(req) if req.method == "GET" && req.url == endpoint.url("/ready") => {
-                    reply(200, endpoint.role.name().as_bytes())
-                }
-                Ok(req) => tokio::task::block_in_place(|| handle(req))?,
-                Err(_) => reply(400, b""),
-            };
-            let mut out = Response::builder().status(response.status);
-            for (name, value) in response.headers {
-                out = out.header(name, value);
-            }
-            out.body(Body::from(response.body))
-                .map_err(|_| "invalid reply")
-        });
         loop {
-            let (socket, _) = listener.accept().await.map_err(|_| "accept")?;
-            // One connection at a time, no pipelining or persistent clients.
-            let _ = tokio::time::timeout(CONNECTION, async {
-                if let Ok(stream) = tls.accept(socket).await {
-                    let _ = http1::Builder::new()
-                        .keep_alive(false)
-                        .serve_connection(TokioIo::new(stream), &service)
-                        .await;
-                }
-            })
-            .await;
+            serve_one(&listener, &tls, endpoint, &handle).await?;
         }
     })
+}
+
+pub(super) async fn serve_one(
+    listener: &tokio::net::TcpListener,
+    tls: &TlsAcceptor,
+    endpoint: &Endpoint,
+    handle: &impl Fn(HttpRequest) -> Result<HttpResponse>,
+) -> Result<()> {
+    let service = service_fn(|request| async {
+        let response = match incoming(request, endpoint).await {
+            Ok(req) if req.method == "GET" && req.url == endpoint.url("/ready") => {
+                reply(200, endpoint.role.name().as_bytes())
+            }
+            Ok(req) => tokio::task::block_in_place(|| handle(req))?,
+            Err(_) => reply(400, b""),
+        };
+        let mut out = Response::builder().status(response.status);
+        for (name, value) in response.headers {
+            out = out.header(name, value);
+        }
+        out.body(Body::from(response.body))
+            .map_err(|_| "invalid reply")
+    });
+    let (socket, _) = listener.accept().await.map_err(|_| "accept")?;
+    // One connection at a time, no pipelining or persistent clients.
+    let _ = tokio::time::timeout(CONNECTION, async {
+        if let Ok(stream) = tls.accept(socket).await {
+            let _ = http1::Builder::new()
+                .keep_alive(false)
+                .serve_connection(TokioIo::new(stream), &service)
+                .await;
+        }
+    })
+    .await;
+    Ok(())
 }

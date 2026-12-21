@@ -6,13 +6,21 @@ mod delegation;
 mod discovery;
 mod journey;
 mod lifecycle;
+#[cfg(test)]
+#[path = "../../../../starters/https/src/messages.rs"]
+mod messages;
 mod peer;
 mod process;
 mod registration;
 mod resource;
 mod store;
+#[path = "../../../../starters/https/src/transport.rs"]
+mod transport;
 mod wire;
 
+use gnap_client as sdk;
+#[cfg(test)]
+use gnap_crypto as crypto;
 use process::Cluster;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;

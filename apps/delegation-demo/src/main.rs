@@ -2178,7 +2178,7 @@ async fn main() {
         client_key: introspection::public_key(&signer),
         decisions: decisions.clone(),
         lab: storage.lab.clone(),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         derivation_nonces: MemoryStorage::default(),
         resources,
     });
@@ -2188,7 +2188,7 @@ async fn main() {
         transport: Arc::new(introspection::Http {
             origin: origin.clone(),
         }),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         jose_replay: introspection::jose_replay(),
     });
     let metadata_client = Arc::new(introspection::ResourceClient {
@@ -2197,7 +2197,7 @@ async fn main() {
         transport: Arc::new(introspection::Http {
             origin: origin.clone(),
         }),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         jose_replay: introspection::jose_replay(),
     });
     let reports_client = Arc::new(introspection::ResourceClient {
@@ -2206,7 +2206,7 @@ async fn main() {
         transport: Arc::new(introspection::Http {
             origin: origin.clone(),
         }),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         jose_replay: introspection::jose_replay(),
     });
     let app = App {
@@ -2890,7 +2890,7 @@ mod tests {
             client_key: introspection::public_key(&signer),
             decisions: decisions.clone(),
             lab: storage.lab.clone(),
-            nonces: MemoryStorage::default(),
+            nonces: Arc::new(MemoryStorage::default()),
             derivation_nonces: MemoryStorage::default(),
             resources,
         });
@@ -2903,7 +2903,7 @@ mod tests {
                 registration: rs_registration.clone(),
                 origin: origin.into(),
             }),
-            nonces: MemoryStorage::default(),
+            nonces: Arc::new(MemoryStorage::default()),
             jose_replay: introspection::jose_replay(),
         });
         let metadata_client = Arc::new(introspection::ResourceClient {
@@ -2912,7 +2912,7 @@ mod tests {
             transport: Arc::new(introspection::Http {
                 origin: origin.into(),
             }),
-            nonces: MemoryStorage::default(),
+            nonces: Arc::new(MemoryStorage::default()),
             jose_replay: introspection::jose_replay(),
         });
         let reports_client = Arc::new(introspection::ResourceClient {
@@ -2921,7 +2921,7 @@ mod tests {
             transport: Arc::new(introspection::Http {
                 origin: origin.into(),
             }),
-            nonces: MemoryStorage::default(),
+            nonces: Arc::new(MemoryStorage::default()),
             jose_replay: introspection::jose_replay(),
         });
         App {

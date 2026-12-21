@@ -2,7 +2,7 @@
 use super::{
     Cluster, Endpoint, Network, Result, Role, now, registration::LIFETIME, settings, wire::reply,
 };
-use gnap_client::{HttpRequest, HttpResponse, HttpTransport, sign_request};
+use gnap_client::{HttpRequest, HttpResponse, sign_request};
 use gnap_crypto::Ed25519Signer;
 use gnap_types::token::TokenValue;
 use serde::{Deserialize, Serialize};

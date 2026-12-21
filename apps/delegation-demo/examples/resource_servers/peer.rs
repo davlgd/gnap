@@ -1,10 +1,11 @@
 //! Private transport for the Node Files peer. Each frame has one allowed
 //! destination. The receiving SDK verifies the peer's signed request.
 use super::{
-    Cluster, Endpoint, Result,
+    Cluster, Result,
     access::Answer,
     journey, now,
     process::{receive, send},
+    transport::Wire,
     wire::reply,
 };
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport};
@@ -21,18 +22,13 @@ struct Message {
     body: Option<String>,
 }
 
-fn relay(peer: &Endpoint, method: &str, path: &str) -> Result<HttpResponse> {
+fn relay(peer: &Wire, method: &str, path: &str) -> Result<HttpResponse> {
     let incoming: Message = receive(stdin())?;
-    peer.send(request_for(incoming, peer, method, path)?)
+    peer.send(request_for(incoming, method, &peer.url(path))?)
 }
 
-fn request_for(
-    incoming: Message,
-    peer: &Endpoint,
-    method: &str,
-    path: &str,
-) -> Result<HttpRequest> {
-    if incoming.method != method || incoming.url != peer.url(path) {
+fn request_for(incoming: Message, method: &str, expected: &str) -> Result<HttpRequest> {
+    if incoming.method != method || incoming.url != expected {
         return Err("peer relay destination mismatch");
     }
     Ok(HttpRequest {
@@ -67,9 +63,10 @@ pub fn run() -> Result<()> {
             "metadata":p.metadata.origin(), "now":now(),
         }),
     )?;
-    respond(relay(&a, "GET", super::discovery::WELL_KNOWN)?)?;
-    respond(relay(&a, "POST", "/resources")?)?;
-    respond(relay(&a, "POST", "/resources")?)?;
+    let registration = a.operation()?;
+    respond(relay(&registration, "GET", super::discovery::WELL_KNOWN)?)?;
+    respond(relay(&registration, "POST", "/resources")?)?;
+    respond(relay(&registration, "POST", "/resources")?)?;
 
     let reader = Ed25519Signer::generate("reader").map_err(|_| "peer client key")?;
     let [reference, wrong, valid]: [String; 3] = receive(stdin())?;
@@ -109,17 +106,17 @@ pub fn run() -> Result<()> {
     ] {
         let before = a.observation()?.0;
         cluster.configure(|s| s.answer = fixture)?;
-        let response = relay(&a, "POST", "/introspect")?;
+        let response = relay(&a.operation()?, "POST", "/introspect")?;
         if a.observation()? != (before + 1, Some(expected)) {
             return Err(diagnostic);
         }
         respond(response)?;
     }
     cluster.configure(|s| s.no_derivation = true)?;
-    respond(relay(&a, "POST", "/gnap")?)?;
+    respond(relay(&a.operation()?, "POST", "/gnap")?)?;
     cluster.configure(|s| s.no_derivation = false)?;
-    respond(relay(&a, "POST", "/gnap")?)?;
-    let child = relay(&a, "POST", "/gnap")?;
+    respond(relay(&a.operation()?, "POST", "/gnap")?)?;
+    let child = relay(&a.operation()?, "POST", "/gnap")?;
     let counters = a.get("/derivations")?;
     if counters.status != 200
         || serde_json::from_slice::<Value>(&counters.body).ok() != Some(json!([2, 0, 1, 1, 0]))
@@ -130,7 +127,7 @@ pub fn run() -> Result<()> {
     // The same live child is presented under two distinct keys.
     for _ in 0..2 {
         let before = a.observation()?.0;
-        let response = relay(&cluster.peers.metadata, "GET", "/metadata/1")?;
+        let response = relay(&cluster.peers.metadata.operation()?, "GET", "/metadata/1")?;
         if a.observation()? != (before + 1, Some(Answer::Active)) {
             return Err("metadata.read: AS observation");
         }
@@ -141,7 +138,7 @@ pub fn run() -> Result<()> {
 
 #[test]
 fn relay_requires_the_exact_destination() {
-    let peer = Endpoint {
+    let peer = super::Endpoint {
         role: super::Role::As,
         port: 8443,
         certificate: Vec::new(),
@@ -154,7 +151,7 @@ fn relay_requires_the_exact_destination() {
             headers: vec![("Content-Type".into(), "application/json".into())],
             body: Some("{}".into()),
         };
-        request_for(message, &peer, "POST", "/resources")
+        request_for(message, "POST", &peer.url("/resources"))
     };
     let target = "https://127.0.0.1:8443/resources";
     let request = frame("POST", target).unwrap();

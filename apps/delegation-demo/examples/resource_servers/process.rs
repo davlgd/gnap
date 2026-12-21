@@ -12,6 +12,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use tokio_rustls::TlsAcceptor;
 
 #[path = "../../tests/support/tls.rs"]
 mod certificates;
@@ -44,7 +45,7 @@ pub(super) fn send(mut pipe: impl Write, data: &impl serde::Serialize) -> Result
         .map_err(|_| "pipe write")
 }
 
-pub fn worker(role: Role) -> Result<()> {
+fn listen(role: Role) -> Result<(TcpListener, TlsAcceptor, Endpoint, Ed25519Signer)> {
     let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| "bind")?;
     let (tls, leaf) = certificates::ephemeral("subjectAltName=IP:127.0.0.1");
     let signer = Ed25519Signer::generate(role.name()).map_err(|_| "signer")?;
@@ -54,6 +55,11 @@ pub fn worker(role: Role) -> Result<()> {
         certificate: leaf.to_vec(),
         jwk: signer.public_jwk().map_err(|_| "public key")?,
     };
+    Ok((socket, tls, own, signer))
+}
+
+pub fn worker(role: Role) -> Result<()> {
+    let (socket, tls, own, signer) = listen(role)?;
     send(std::io::stdout(), &own)?;
     let peers: Network = receive(std::io::stdin())?;
     if peers.endpoint(role) != &own {
@@ -336,3 +342,6 @@ pub fn startup_control(original: &Network) -> Result<()> {
     }
     Err("replacement accepted stale configuration")
 }
+
+#[cfg(test)]
+mod tests;
