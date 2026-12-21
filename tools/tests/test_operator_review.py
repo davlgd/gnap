@@ -11,9 +11,26 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools import operator_bundle as bundle, operator_review as driver
+from tools import check_operator_review as rehearsal, operator_bundle as bundle, operator_review as driver
 from tools.operator_records import decode, encode
 from tools.operator_scope import CASES
+
+
+class Rehearsal(unittest.TestCase):
+    def test_command_distinguishes_exit_status_from_diagnostics(self):
+        for code, stderr, expected, reason in (
+                (1, b"", b"", "exit status"), (0, b"private", b"", "stderr"),
+                (0, b"private", b"expected", "stderr"), (0, b"", b"expected", "stderr")):
+            with self.subTest(code=code, stderr=stderr, expected=expected):
+                proc = SimpleNamespace(returncode=code, stdout=b"{}", stderr=stderr)
+                with patch.object(rehearsal.subprocess, "run", return_value=proc):
+                    with self.assertRaises(SystemExit) as error:
+                        rehearsal.command("operator_review", "inventory", diagnostic=expected)
+                self.assertEqual(str(error.exception), f"Unexpected {reason} from operator_review inventory")
+        for code, stderr in ((0, b""), (1, b"expected")):
+            proc = SimpleNamespace(returncode=code, stdout=b"{}", stderr=stderr)
+            with patch.object(rehearsal.subprocess, "run", return_value=proc):
+                self.assertEqual(rehearsal.command("operator_review", "assess", code=code, diagnostic=stderr), {})
 
 
 class Review(unittest.TestCase):

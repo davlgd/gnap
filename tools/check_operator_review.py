@@ -26,8 +26,9 @@ def require(condition, reason):
 def command(tool, *arguments, code=0, diagnostic=b""):
     proc = subprocess.run([sys.executable, "-B", ROOT / "tools" / (tool + ".py"), *arguments],
                           capture_output=True, cwd=ROOT, check=False)
-    require(proc.returncode == code and (diagnostic in proc.stderr if diagnostic else not proc.stderr),
-            f"Unexpected result from {tool} {arguments[0]}")
+    require(proc.returncode == code, f"Unexpected exit status from {tool} {arguments[0]}")
+    require(diagnostic in proc.stderr if diagnostic else not proc.stderr,
+            f"Unexpected stderr from {tool} {arguments[0]}")
     if proc.stdout:
         return json.loads(proc.stdout)
 
