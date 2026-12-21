@@ -341,6 +341,101 @@ class DeviceRecords(unittest.TestCase):
             self.store(EARLY, record, wait_seconds=None)
             self.check(EARLY, reason)
 
+    def test_compare_record_observations_with_the_only_available_events(self):
+        for case in (EARLY, LATE, WITHHELD, ALTERED):
+            for use_trace in (True, False):
+                with self.subTest(case=case, use_trace=use_trace):
+                    self.raw = review.synthetic(CTX)
+                    record = json.loads(self.raw[case])
+                    events = record["events"]
+                    if use_trace:
+                        record["events"] = []
+                    trace = events if use_trace else []
+                    self.store(case, record, events=trace)
+                    self.check(case, "unanswered" if use_trace else "trace-required", "incomplete")
+                    record["interval"]["end_ms"] -= 1
+                    self.store(case, record, events=trace)
+                    self.check(case, "wrong-interval")
+                    if case != WITHHELD:
+                        record["interval"]["end_ms"] = None
+                        record["checks"]["json_parsed_ms"] = 1
+                        self.store(case, record, events=trace)
+                        self.check(case, "parsing-time")
+
+    def test_combine_the_two_accounts_for_checks_only(self):
+        for case, wait in ((EARLY, 6), (LATE, 6), (WITHHELD, 7), (ALTERED, 7)):
+            for trace_has_wait in (True, False):
+                with self.subTest(case=case, trace_has_wait=trace_has_wait):
+                    self.raw = review.synthetic(CTX)
+                    record = json.loads(self.raw[case])
+                    events = record["events"]
+                    record["events"] = events if trace_has_wait else []
+                    for seconds in (5, wait):
+                        record["wait_seconds"] = None if trace_has_wait else seconds
+                        self.store(case, record, wait_seconds=seconds if trace_has_wait else None,
+                                   events=[] if trace_has_wait else events)
+                        if seconds == 5:
+                            self.check(case, "unanswered", "incomplete")
+                        else:
+                            self.check(case, "invalid-timeline")
+
+    def test_an_unknown_wait_still_requires_a_possible_whole_second(self):
+        for case, name, last_valid, invalid in (
+                (EARLY, "signed_post", 4000, 3999), (LATE, "push", 1001, 1000),
+                (WITHHELD, "no_receipt_post_or_identity", 1001, 1000),
+                (ALTERED, "no_receipt_post_or_identity", 1001, 1000)):
+            with self.subTest(case=case):
+                self.raw = review.synthetic(CTX)
+                record = dict(json.loads(self.raw[case]), wait_seconds=None)
+                events = record["events"]
+                if case in (WITHHELD, ALTERED):
+                    for event in events[:-1]:
+                        event[1] //= 10
+                    if case == ALTERED:
+                        record["checks"]["json_parsed_ms"] = 600
+                for elapsed in (last_valid, invalid):
+                    next(e for e in events if e[0] == name)[1] = elapsed
+                    record["interval"]["end_ms"] = events[-1][1]
+                    self.store(case, record, events=events, wait_seconds=None)
+                    for key in ("traces", case):
+                        if elapsed == last_valid:
+                            self.check(key, "unanswered", "incomplete")
+                        else:
+                            self.check(key, "invalid-timeline")
+
+    def test_minimum_interval_without_either_list_of_events(self):
+        for case, offset in ((EARLY, 0), (LATE, 2), (ALTERED, 1), (WITHHELD, 1)):
+            for wait in (None, 5):
+                with self.subTest(case=case, wait=wait):
+                    self.raw = review.synthetic(CTX)
+                    record = dict(json.loads(self.raw[case]), wait_seconds=None, events=[])
+                    if case != WITHHELD:
+                        record["checks"]["json_parsed_ms"] = None
+                    record["interval"]["end_ms"] = (wait or 1) * 1000 + offset
+                    self.store(case, record, wait_seconds=wait, events=[])
+                    self.check(case, "unanswered", "incomplete")
+                    record["interval"]["end_ms"] -= 1
+                    self.store(case, record, wait_seconds=wait, events=[])
+                    self.check(case, "wrong-interval")
+
+    def test_possible_parsing_times_even_without_events(self):
+        for case, wait, end, feasible, impossible in (
+                (EARLY, 5, None, 4999, 5000), (EARLY, None, 5999, 4999, 5000),
+                (EARLY, None, None, device.MAX_WAIT_SECONDS * 1000 - 1, device.MAX_WAIT_SECONDS * 1000),
+                (LATE, 5, None, 5001, 5000), (LATE, None, None, 1001, 1000),
+                (LATE, 5, 6000, 5999, 6000), (ALTERED, 5, 6000, 5999, 6000)):
+            with self.subTest(case=case, wait=wait, end=end):
+                self.raw = review.synthetic(CTX)
+                record = dict(json.loads(self.raw[case]), wait_seconds=wait, events=[])
+                record["interval"]["end_ms"] = end
+                for parsed in (feasible, impossible):
+                    record["checks"]["json_parsed_ms"] = parsed
+                    self.store(case, record, wait_seconds=None, events=[])
+                    if parsed == feasible:
+                        self.check(case, "unanswered", "incomplete")
+                    else:
+                        self.check(case, "parsing-time")
+
     def test_no_unknown_fields_or_invalid_date_and_method(self):
         record = json.loads(self.raw[LATE])
         for arg, reason in (({"extra": 0}, "invalid-fields"), ({"schema": "unknown"}, "invalid-fields"),

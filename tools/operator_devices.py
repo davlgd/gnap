@@ -124,11 +124,14 @@ def _timeline(run):
     try:
         if wait is None:
             device.check_events(run, None)
-            return False
+            # The earliest possible whole second must fit the observed
+            # events. With an early receipt it must fall after that receipt.
+            earliest = dict(events)["received"] // 1000 + 1 if run["delivery"] == "early" else 1
+            run = dict(run, wait_seconds=earliest)
         device.timeline(run)
     except device.Invalid:
         raise _Issue("invalid-timeline") from None
-    return True
+    return wait is not None
 
 
 def _traces(ctx, raw):
@@ -181,6 +184,50 @@ def _observed(values, expected, reason):
     return None not in values.values()
 
 
+def _window(delivery, wait, end, parsed):
+    """Without any events, test whether the reported times could coexist."""
+    deadline = (wait or 1) * 1000
+    # An early POST may land at the deadline. A control ends strictly
+    # later. Late delivery requires both a later push and then a later POST.
+    offset = {"early": 0, "late": 2, "withheld": 1, "altered": 1}[delivery]
+    if end is not None and end < deadline + offset:
+        raise _Issue("wrong-interval")
+    if parsed is None:
+        return
+    if end is not None and parsed >= end:
+        raise _Issue("parsing-time")
+    if delivery == "late" and parsed <= deadline:
+        raise _Issue("parsing-time")
+    if delivery == "early":
+        earliest = parsed // 1000 + 1
+        if earliest > (wait or device.MAX_WAIT_SECONDS) or (end is not None and earliest * 1000 > end):
+            raise _Issue("parsing-time")
+
+
+def _compare_times(record, run):
+    """Use both accounts to find contradictions, never to fill in answers."""
+    wait, events = record["wait_seconds"], record["events"]
+    if run is not None:
+        wait = wait or run["wait_seconds"]
+        events = events or run["events"]
+    delivery = record["delivery"]
+    end = record["interval"]["end_ms"]
+    parsed = record["checks"].get("json_parsed_ms")
+    if not events:
+        _window(delivery, wait, end, parsed)
+        return
+    if wait is not None:
+        # A wait supplied on one side also constrains events on the other.
+        _timeline(dict(record, wait_seconds=wait, events=events))
+    if end is not None and end != events[-1][1]:
+        raise _Issue("wrong-interval")
+    if parsed is not None:
+        times = dict(events)
+        checked = "hash_rejected" if delivery == "altered" else "hash_verified"
+        if not times["push"] <= parsed <= times[checked]:
+            raise _Issue("parsing-time")
+
+
 def _record(ctx, raw, case, run):
     record = _read(raw, case)
     if record.keys() != FIELDS or record["schema"] != SCHEMA:
@@ -202,13 +249,6 @@ def _record(ctx, raw, case, run):
     observed = _observed(checks, expected, "wrong-checks")
     monitored = _observed(interval, counts, "wrong-interval")
     timed = _timeline(record)
-    if record["events"] and interval["end_ms"] is not None and interval["end_ms"] != record["events"][-1][1]:
-        raise _Issue("wrong-interval")
-    if record["events"] and checks.get("json_parsed_ms") is not None:
-        times = dict(record["events"])
-        checked = "hash_rejected" if record["delivery"] == "altered" else "hash_verified"
-        if not times["push"] <= checks["json_parsed_ms"] <= times[checked]:
-            raise _Issue("parsing-time")
     if run is not None:
         # A blank answer cannot explain a discrepancy with an available trace.
         if run["record_sha256"] is not None and hashlib.sha256(raw[case]).hexdigest() != run["record_sha256"]:
@@ -217,6 +257,7 @@ def _record(ctx, raw, case, run):
             raise _Issue("wait-mismatch")
         if record["events"] and run["events"] and record["events"] != run["events"]:
             raise _Issue("events-mismatch")
+    _compare_times(record, run)
     if not timed or not observed or not monitored or day is None or method is None:
         raise _Issue("unanswered", "incomplete")
 
