@@ -22,7 +22,7 @@ from tools.temporary_consumer import compile_consumer, private_cargo
 DIRECT = ("gnap-as", "gnap-crypto")
 PACKAGES = {*DIRECT, "gnap-core", "gnap-types", "gnap-registry"}
 DEPENDENCIES = "".join(f"{name} = {{ {dependency(name, None)} }}\n" for name in DIRECT) + """
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 """

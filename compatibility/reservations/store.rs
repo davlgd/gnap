@@ -50,7 +50,7 @@ impl Store {
     }
 
     pub(super) fn open(mode: &str) -> Result<Self> {
-        let db = Connection::open_with_flags(DATABASE, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let mut db = Connection::open_with_flags(DATABASE, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         db.busy_timeout(Duration::ZERO)?;
         if mode == "wait" {
             db.busy_handler(Some(|attempt| attempt == 0 && pause("blocked")))?;

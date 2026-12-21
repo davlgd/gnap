@@ -252,7 +252,7 @@ fn race() {
         Err(StoreError::Collision)
     ));
     let (winner, loser) = ("left", "right");
-    let writer = |db: Store, name: &str| {
+    let writer = |mut db: Store, name: &str| {
         let mut a = snapshot.aggregate.clone();
         a.record.continuation_token = Some(name.into());
         let (events, observed) = channel();

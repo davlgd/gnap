@@ -31,7 +31,7 @@ class Consumer(unittest.TestCase):
         self.assertEqual({name for name in dependencies if name.startswith("gnap-")}, expected)
         for name in expected:
             self.assertEqual(dependencies[name], {"path": str(durable.ROOT / "crates" / name)})
-        self.assertEqual(dependencies["rusqlite"], {"version": "=0.37.0", "features": ["bundled"]})
+        self.assertEqual(dependencies["rusqlite"], {"version": "=0.44.0", "default-features": False, "features": ["bundled", "fallible_uint"]})
         for name in ("main.rs", "store.rs"):
             self.assertTrue(filecmp.cmp(path / "src" / name,
                                         durable.ROOT / "compatibility/restart" / name, shallow=False))
