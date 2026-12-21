@@ -228,12 +228,14 @@ def client(receipts, result):
     if "fixture_extension" in wire:
         observed["extension-control"] = "query already contains fixture_extension"
     else:
-        observed["extension-control"] = "synthetic extension preserved" if preserved else "extension changed or refused"
+        observed["extension-control"] = ("synthetic extension preserved" if preserved
+                                         else "extension changed or refused")
     if wire.get("grant_request_endpoint") != QUERY:
         observed["endpoint-control"] = "query endpoint missing or different"
     else:
         refused = result["different"] == "endpoint mismatch"
-        observed["endpoint-control"] = "synthetic endpoint mismatch refused" if refused else "different endpoint result"
+        observed["endpoint-control"] = ("synthetic endpoint mismatch refused" if refused
+                                        else "different endpoint result")
     return observed
 
 

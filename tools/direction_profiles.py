@@ -78,10 +78,16 @@ DIRECTIONS = {
 
 def client_response(case, value):
     path = "/grants" if case == "options" else "/grants?test=1"
-    return re.fullmatch(r"OPTIONS " + re.escape(path) + r" returned [1-5][0-9]{2} "
-                        r"(?:application/json|missing-media|multiple-media|other-media) "
+    return re.fullmatch(r"OPTIONS " + re.escape(path) + r" returned (?P<status>[1-5][0-9]{2}) "
+                        r"(?P<media>application/json|missing-media|multiple-media|other-media) "
                         r"\((?P<shape>object|non-object)\) with SDK "
-                        r"(?:endpoint mismatch|parse|protocol|other refusal|accepted)", value)
+                        r"(?P<decision>endpoint mismatch|parse|protocol|other refusal|accepted)", value)
+
+
+def matching_fields(case, value):
+    path = "/grants" if case == "options" else "/grants?test=1"
+    return re.fullmatch(r"OPTIONS " + re.escape(path) + r" returned (?P<status>[1-5][0-9]{2}) "
+                        r"application/json with seven matching SDK fields", value)
 
 
 def diagnostic(profile, case, value):
@@ -91,11 +97,11 @@ def diagnostic(profile, case, value):
             return value in ("extension changed or refused", "query already contains fixture_extension")
         if case == "endpoint-control":
             return value in ("different endpoint result", "query endpoint missing or different")
-        if client_response(case, value):
-            return True
-        path = "/grants" if case == "options" else "/grants?test=1"
-        if re.fullmatch(r"OPTIONS " + re.escape(path) + r" returned [1-5][0-9]{2} application/json "
-                        r"with seven matching SDK fields", value):
+        response = client_response(case, value)
+        if response:
+            return not (response["decision"] == "accepted" and response["media"] == "application/json"
+                        and response["shape"] == "object")
+        if matching_fields(case, value):
             return True
         fields = ("grant_request_endpoint", "interaction_start_modes_supported", "interaction_finish_methods_supported",
                   "key_proofs_supported", "sub_id_formats_supported", "assertion_formats_supported",
@@ -144,6 +150,41 @@ def check_direction(profile, plan):
                 "unexpected token source or local control")
 
 
+def check_client_controls(outcomes):
+    """Only infer preconditions visible in the fixed diagnostic labels."""
+    keys = ("extension-control", "endpoint-control")
+    query = outcomes["options-query"]["actual"]
+    response = client_response("options-query", query or "")
+    if response and response["shape"] == "non-object":
+        require(all(outcomes[key]["status"] == "unsupported" for key in keys),
+                "client control without query object")
+        return keys
+
+    extension, endpoint = (outcomes[key]["actual"] for key in keys)
+    if not query or query == "SDK transport":
+        require(extension is None and endpoint is None, "client control without query response")
+        return ()
+
+    fields = matching_fields("options-query", query)
+    wrong = (query in ("missing advertised grant_request_endpoint", "different advertised grant_request_endpoint")
+             or response is not None and response["decision"] == "endpoint mismatch")
+    # The adapter compares the endpoint before every other advertised field.
+    checked = fields is not None or query == "unexpected discovery extensions" or query.startswith(
+        ("missing advertised ", "different advertised ", "SDK ignored ", "SDK changed "))
+    if endpoint and (wrong or checked):
+        require((endpoint == "query endpoint missing or different") == wrong, "client control contradicts query")
+    if fields:
+        require(extension != "query already contains fixture_extension", "client control contradicts query")
+
+    # Controls change only the body. A single other media value may still be JSON with parameters.
+    route = response or fields
+    wrong_status = route is not None and route["status"] != "200"
+    wrong_media = response is not None and response["media"] in ("missing-media", "multiple-media")
+    if wrong or wrong_status or wrong_media:
+        require(not any(outcomes[key]["status"] == "observed" for key in keys), "client control contradicts query")
+    return ()
+
+
 def check_dependencies(profile, outcomes):
     """Keep mismatches as evidence of a step, without inventing its prerequisites."""
     def observed(key):
@@ -159,20 +200,7 @@ def check_dependencies(profile, outcomes):
         return
     skipped = set(DIRECTIONS[profile].pending)
     if profile == CLIENT:
-        controls = ("extension-control", "endpoint-control")
-        query = outcomes["options-query"]["actual"]
-        response = client_response("options-query", query or "")
-        if response and response["shape"] == "non-object":
-            require(all(outcomes[key]["status"] == "unsupported" for key in controls),
-                    "client control without query object")
-            skipped.update(controls)
-        else:
-            received = evaluated("options-query") and query != "SDK transport"
-            require(received or not any(evaluated(key) for key in controls), "client control without query response")
-            if observed("options-query"):
-                require(outcomes["extension-control"]["actual"] != "query already contains fixture_extension"
-                        and outcomes["endpoint-control"]["actual"] != "query endpoint missing or different",
-                        "client control contradicts query")
+        skipped.update(check_client_controls(outcomes))
     if profile == TOKEN:
         skipped.update(key for kind, cases in POLICIES.items() for key in (f"{kind}-verify", *cases))
     for key, row in outcomes.items():

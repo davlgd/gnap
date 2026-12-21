@@ -133,7 +133,7 @@ class Plans(unittest.TestCase):
         )
         for profile, case, label in samples:
             with self.subTest(case=case, label=label):
-                observations = actual(profile)
+                observations = {} if case == "options-query" else actual(profile)
                 args = inputs(profile, {**observations, case: label})
                 self.assertEqual(self.verify(args)[1]["mismatched"], 1)
                 self.assertEqual(args[-1]["outcomes"][case]["actual"], label)
@@ -280,6 +280,61 @@ class Plans(unittest.TestCase):
                 self.assertEqual(args[-1]["outcomes"][key]["actual"], label)
                 with self.assertRaisesRegex(peers.EvidenceError, "control contradicts query"):
                     inputs(scope.CLIENT, {**actual(scope.CLIENT), key: label})
+
+    def test_verify_control_outcomes_against_the_routed_query(self):
+        prefix = "OPTIONS /grants?test=1 returned "
+
+        def guarded(label, extension, endpoint, reason):
+            values = {"options-query": label, "extension-control": extension, "endpoint-control": endpoint}
+            with self.assertRaisesRegex(peers.EvidenceError, reason):
+                inputs(scope.CLIENT, values)
+            args = inputs(scope.CLIENT)
+            for key, value in values.items():
+                if value != actual(scope.CLIENT)[key]:
+                    args[-1]["outcomes"][key].update(status="mismatched", actual=value,
+                                                     difference="different decision")
+            with self.assertRaisesRegex(peers.EvidenceError, reason):
+                self.verify(args)
+
+        extension = actual(scope.CLIENT)["extension-control"]
+        endpoint = actual(scope.CLIENT)["endpoint-control"]
+        changed, different = "extension changed or refused", "different endpoint result"
+        wrong = "query endpoint missing or different"
+        for label in ("missing advertised grant_request_endpoint", "different advertised grant_request_endpoint",
+                      prefix + "200 application/json (object) with SDK endpoint mismatch"):
+            with self.subTest(label=label):
+                args = inputs(scope.CLIENT, {"options-query": label, "extension-control": changed,
+                                             "endpoint-control": wrong})
+                self.assertEqual(self.verify(args)[1]["mismatched"], 3)
+                guarded(label, changed, endpoint, "control contradicts query")
+                guarded(label, extension, wrong, "control contradicts query")
+                guarded(label, changed, different, "control contradicts query")
+        for label in ("missing advertised key_rotation_supported", "different advertised key_proofs_supported",
+                      "SDK ignored grant_request_endpoint", "SDK changed grant_request_endpoint",
+                      "unexpected discovery extensions",
+                      prefix + "201 application/json with seven matching SDK fields"):
+            with self.subTest(label=label):
+                guarded(label, changed, wrong, "control contradicts query")
+        for route in ("201 application/json", "404 application/json", "200 multiple-media", "200 missing-media"):
+            with self.subTest(route=route):
+                label = prefix + route + " (object) with SDK protocol"
+                args = inputs(scope.CLIENT, {"options-query": label, "extension-control": changed,
+                                             "endpoint-control": different})
+                self.assertEqual(self.verify(args)[1]["mismatched"], 3)
+                guarded(label, extension, different, "control contradicts query")
+                guarded(label, changed, endpoint, "control contradicts query")
+        # A sole Content-Type can differ in casing or include parameters.
+        label = prefix + "200 other-media (object) with SDK accepted"
+        self.assertEqual(self.verify(inputs(scope.CLIENT, {**actual(scope.CLIENT), "options-query": label}))[1],
+                         {"observed": 3, "mismatched": 1})
+        duplicate = prefix + "200 application/json (object) with SDK accepted"
+        self.assertFalse(scope.diagnostic(scope.CLIENT, "options-query", duplicate))
+        with self.assertRaisesRegex(peers.EvidenceError, "control contradicts query"):
+            inputs(scope.CLIENT, {"options-query": prefix + "201 application/json with seven matching SDK fields",
+                                  "endpoint-control": endpoint})
+        with self.assertRaisesRegex(peers.EvidenceError, "control contradicts query"):
+            inputs(scope.CLIENT, {"options-query": prefix + "201 application/json with seven matching SDK fields",
+                                  "extension-control": "query already contains fixture_extension"})
 
     def test_discovery_outcomes_require_the_requests_that_produced_them(self):
         for profile, key, required, mismatch, reason in (

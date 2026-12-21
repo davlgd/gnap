@@ -148,7 +148,8 @@ class Discovery(unittest.TestCase):
         refused = {**self.result, "plain": {"wire": None, "sdk": "protocol"}}
         routes = [{**self.routes[0], "status": 204, "media": []}, self.routes[1]]
         observed = peer.client(peer.checked_trace(encoded(routes), routes, self.requests), refused)
-        self.assertEqual(observed["options"], "OPTIONS /grants returned 204 missing-media (non-object) with SDK protocol")
+        self.assertEqual(observed["options"],
+                         "OPTIONS /grants returned 204 missing-media (non-object) with SDK protocol")
         self.assertEqual(observed["extension-control"], expected["extension-control"])
         self.assertEqual(observed["endpoint-control"], expected["endpoint-control"])
 
