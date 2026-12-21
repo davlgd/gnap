@@ -46,3 +46,5 @@ Use `with_continuation_clock` with a monotonic clock. Four seconds after receipt
 [The token exercise](src/labels.rs) scripts replies in reverse order with different lifetimes. The SDK AS issues a batch in request order with a common lifetime. The client looks up `files` among `usable_tokens(now)` and passes the same label to `signer_for`. It signs and locally verifies the GET. The scripted receiver checks the destination and credential.
 
 After expiry the session still holds two tokens, so `signer_for(None)` is ambiguous. With a partial approval, it could select the sole remaining `reports` token. Neither case permits a files request. Read [the client session rules](../../docs/multiple-access-tokens.md#client-session-rules) for the distinction between labels, rights and audiences.
+
+One extra scripted reply binds `reports` to an explicit key reference. The client needs an application adapter to resolve that reference. Only `files` can use this session's signer. This check catches a client that selects the right token but asks for its sibling's signer. The SDK AS uses the requesting key for the whole batch.
