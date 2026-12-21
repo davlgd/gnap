@@ -18,18 +18,27 @@
 //!
 //! # Protecting a resource
 //!
-//! This function takes a deployment's transport, RS key and replay memory; it
-//! does not construct an AS or copy a token store. The application performs its
-//! protected operation only after this function returns an [`Authorized`], on
-//! the content it carries: for a `jws` proof, the JWS payload, not the body.
+//! This `httpsig` helper requires a finite lifetime and a prior agreement
+//! with the issuer to provide `sub`. The SDK AS does not supply that field
+//! here. See the [resource guide] for a policy based on rights alone.
 //!
-//! ```
+//! [resource guide]: https://github.com/davlgd/gnap/blob/main/docs/resource-server-sdk.md#write-the-access-policy
+//!
+//! [`Authorizer::authorize`] returns [`Authorized`]. This helper extracts
+//! the authenticated request bytes. A GET without a body gives an empty
+//! vector. Load the document only after the helper succeeds.
+//!
+//! In a library project, run `cargo add gnap-rs gnap-client gnap-crypto gnap-types`.
+//! Put this function in `src/lib.rs` and run `cargo check`. Call it from
+//! your read route with your transport, signer, replay memory and clock.
+//!
+//! ```rust
 //! use gnap_client::HttpTransport;
 //! use gnap_crypto::{proof::Signer, verify::NonceMemory};
 //! use gnap_rs::{Authorizer, AuthorizationError, AudiencePolicy, TokenInfo, TrustedAs};
 //! use gnap_types::{access::AccessItem, http::HttpRequest, rs::ResourceServer};
 //!
-//! fn authorize_read<T: HttpTransport>(
+//! pub fn authorize_read<T: HttpTransport>(
 //!     request: &HttpRequest,
 //!     transport: &T,
 //!     rs_signer: &dyn Signer,

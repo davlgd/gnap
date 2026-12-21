@@ -11,7 +11,10 @@
 //!
 //! # Assembling a server
 //!
-//! ```
+//! In a new binary project, run `cargo add gnap-as gnap-crypto gnap-types gnap-registry`.
+//! Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.
+//!
+//! ```rust
 //! use gnap_as::{
 //!     AuthorizationServer, Decision, Endpoints, KeyResolver, MemoryStorage, OsNonces, Policy,
 //! };
@@ -38,28 +41,30 @@
 //!     }
 //! }
 //!
-//! let server = AuthorizationServer::new(
-//!     RefuseAll,
-//!     NoClients,
-//!     MemoryStorage::new(),
-//!     OsNonces,
-//!     Endpoints {
-//!         grant: "https://as.example/gnap".into(),
-//!         continuation: "https://as.example/continue".into(),
-//!         interaction: "https://as.example/interact".into(),
-//!         token_management: "https://as.example/token".into(),
-//!     },
-//! );
+//! fn main() {
+//!     let server = AuthorizationServer::new(
+//!         RefuseAll,
+//!         NoClients,
+//!         MemoryStorage::new(),
+//!         OsNonces,
+//!         Endpoints {
+//!             grant: "https://as.example/gnap".into(),
+//!             continuation: "https://as.example/continue".into(),
+//!             interaction: "https://as.example/interact".into(),
+//!             token_management: "https://as.example/token".into(),
+//!         },
+//!     );
 //!
-//! // An unknown client is answered with `invalid_client` (§2.3.1), and every
-//! // response carries the cache directive §3 requires.
-//! let request = HttpRequest::new("POST", "https://as.example/gnap")
-//!     .json_body(br#"{"client":"stranger"}"#.to_vec());
-//! let response = server.handle(&request, 1_700_000_000);
+//!     // An unknown client is answered with `invalid_client` (§2.3.1), and every
+//!     // response carries the cache directive §3 requires.
+//!     let request = HttpRequest::new("POST", "https://as.example/gnap")
+//!         .json_body(br#"{"client":"stranger"}"#.to_vec());
+//!     let response = server.handle(&request, 1_700_000_000);
 //!
-//! assert_eq!(response.status, 400);
-//! assert!(String::from_utf8_lossy(&response.body).contains("invalid_client"));
-//! assert!(response.has_no_store());
+//!     assert_eq!(response.status, 400);
+//!     assert!(String::from_utf8_lossy(&response.body).contains("invalid_client"));
+//!     assert!(response.has_no_store());
+//! }
 //! ```
 
 //! # Access-token lifetimes

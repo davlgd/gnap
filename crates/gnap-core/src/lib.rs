@@ -9,16 +9,21 @@
 //! file and checks this implementation against it, so the two cannot drift
 //! apart unnoticed.
 //!
-//! ```
+//! In a new binary project, run `cargo add gnap-core`.
+//! Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.
+//!
+//! ```rust
 //! use gnap_core::{Event, Grant, State};
 //!
-//! let mut grant = Grant::new();
-//! assert_eq!(grant.state(), State::Processing);
+//! fn main() {
+//!     let mut grant = Grant::new();
+//!     assert_eq!(grant.state(), State::Processing);
 //!
-//! // The AS decides interaction is needed, and offers a continuation.
-//! grant.apply(Event::AsRequiresInteraction, 0).unwrap();
-//! assert_eq!(grant.state(), State::Pending);
-//! assert!(!grant.allowed().access_token, "no token is released while pending");
+//!     // The AS decides interaction is needed, and offers a continuation.
+//!     grant.apply(Event::AsRequiresInteraction, 0).unwrap();
+//!     assert_eq!(grant.state(), State::Pending);
+//!     assert!(!grant.allowed().access_token, "no token is released while pending");
+//! }
 //! ```
 
 pub mod event;

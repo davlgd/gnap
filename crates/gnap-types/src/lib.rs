@@ -13,13 +13,18 @@
 //! message produced here names the field, cites the RFC section, and gives the
 //! GNAP error code where one exists.
 //!
-//! ```
+//! In a new binary project, run `cargo add gnap-types serde_json`.
+//! Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.
+//!
+//! ```rust
 //! use gnap_types::message::GrantRequest;
 //!
-//! let e = serde_json::from_str::<GrantRequest>(
-//!     r#"{"client":"c","access_token":[{"access":["a"]},{"access":["b"]}]}"#
-//! ).unwrap_err();
-//! assert!(e.to_string().contains("invalid_request"));
+//! fn main() {
+//!     let e = serde_json::from_str::<GrantRequest>(
+//!         r#"{"client":"c","access_token":[{"access":["a"]},{"access":["b"]}]}"#
+//!     ).unwrap_err();
+//!     assert!(e.to_string().contains("invalid_request"));
+//! }
 //! ```
 //!
 //! **Unknown fields are kept.** Appendix D expects extension through newly

@@ -4,7 +4,7 @@ This crate issues real Biscuit tokens, lets their holders attenuate them locally
 
 Add it with `cargo add gnap-biscuit`. Its [API documentation](https://docs.rs/gnap-biscuit) is on docs.rs.
 
-Run the in-process token-issuance and resource-authorization example with:
+Run the file example and tests from the repository root or the unpacked `gnap-biscuit` package.
 
 ```bash
 cargo run -p gnap-biscuit --example file_access --locked

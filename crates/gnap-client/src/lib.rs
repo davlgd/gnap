@@ -11,9 +11,12 @@
 //! # Supplying a transport
 //!
 //! One trait method stands between this crate and the network. Here it answers
-//! from a canned reply instead:
+//! with a fixed reply.
 //!
-//! ```
+//! In a new binary project, run `cargo add gnap-client gnap-crypto gnap-types serde_json`.
+//! Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.
+//!
+//! ```rust
 //! use gnap_client::{HttpRequest, HttpResponse, HttpTransport, Session, Step};
 //! use gnap_crypto::ps256::Ps256Signer;
 //! use gnap_types::message::GrantRequest;
@@ -37,18 +40,18 @@
 //!     }
 //! }
 //!
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let signer = Ps256Signer::generate(2048, "my-key")?;
-//! let mut session = Session::new(&Canned, &signer, "https://as.example/gnap")
-//!     .with_finish_timeout(NonZeroU64::new(300).unwrap());
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let signer = Ps256Signer::generate(2048, "my-key")?;
+//!     let mut session = Session::new(&Canned, &signer, "https://as.example/gnap")
+//!         .with_finish_timeout(NonZeroU64::new(300).unwrap());
 //!
-//! let request: GrantRequest =
-//!     serde_json::from_str(r#"{"client":"my-client","access_token":{"access":["read"]}}"#)?;
+//!     let request: GrantRequest =
+//!         serde_json::from_str(r#"{"client":"my-client","access_token":{"access":["read"]}}"#)?;
 //!
-//! let step = session.start(&request, 1_700_000_000)?;
-//! assert!(matches!(step, Step::Approved(_)));
-//! # Ok(())
-//! # }
+//!     let step = session.start(&request, 1_700_000_000)?;
+//!     assert!(matches!(step, Step::Approved(_)));
+//!     Ok(())
+//! }
 //! ```
 
 //! # Ongoing grants and local state

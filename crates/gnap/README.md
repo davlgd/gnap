@@ -22,9 +22,13 @@ Add it with the roles you need, for example `cargo add gnap --features client`. 
 
 `full` enables every role. A module is the crate itself, so depending on a `gnap-*` crate directly gives the same items. The [integration guide](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#add-the-libraries-to-your-application) shows how to use each role.
 
+The [parsing example](https://docs.rs/gnap/) uses `serde_json` alongside the facade. The client transport path `gnap::client::HttpTransport` requires `client` even if you enable `rs`.
+
 These libraries are experimental: passing their tests isn't GNAP conformance, and they haven't had an independent security review.
 
 ## Verify
+
+Run the tests from the repository root or the unpacked `gnap` package.
 
 ```bash
 cargo test -p gnap --locked

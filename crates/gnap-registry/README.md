@@ -2,24 +2,30 @@
 
 The 23 IANA registries defined for GNAP by RFC 9635 and RFC 9767, generated from vendored official CSV files. Value registries provide enums; field-name registries provide slices of field names.
 
-Add it with `cargo add gnap-registry`. Its [API documentation](https://docs.rs/gnap-registry) is on docs.rs.
+Its [API documentation](https://docs.rs/gnap-registry) is on docs.rs.
 
 ## Use a registry value
+
+In a new binary project, run `cargo add gnap-registry`. Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.
 
 ```rust
 use gnap_registry::KeyProofingMethod;
 
-let known = KeyProofingMethod::from("httpsig");
-assert!(known.is_registered());
+fn main() {
+    let known = KeyProofingMethod::from("httpsig");
+    assert!(known.is_registered());
 
-let extension = KeyProofingMethod::from("example-proof");
-assert!(!extension.is_registered());
-assert_eq!(extension.as_str(), "example-proof");
+    let extension = KeyProofingMethod::from("example-proof");
+    assert!(!extension.is_registered());
+    assert_eq!(extension.as_str(), "example-proof");
+}
 ```
 
 Unregistered values are retained rather than discarded. Recognizing a name doesn't implement its protocol behavior; the consuming application decides which values it supports.
 
 ## Work from source
+
+Run the tests from the repository root or the unpacked `gnap-registry` package.
 
 ```bash
 cargo test -p gnap-registry --locked

@@ -20,6 +20,8 @@ No mutation retries automatically. An inconclusive exchange doesn't mean the ser
 
 ## Verify
 
+Run the tests from the repository root or the unpacked `gnap-client` package.
+
 ```bash
 cargo test -p gnap-client --locked
 ```

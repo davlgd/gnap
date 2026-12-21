@@ -11,7 +11,7 @@ Add it with `cargo add gnap-rs`. Its [API documentation](https://docs.rs/gnap-rs
 3. Choose an `AudiencePolicy`, and write an `AccessPolicy` for the rights your resource needs
 4. Call `Authorizer::authorize` with the original request, and perform the operation only on the `Authorized` content it returns
 
-The resource server's signer authenticates the introspection request, while the client's key comes from the authorization server's answer: a valid request signature alone doesn't establish the token's rights or audience. Each request makes a discovery and an introspection exchange, with no positive result cached. Run `cargo doc -p gnap-rs --open` for the API documentation and a complete example.
+The resource server's signer authenticates the introspection request, while the client's key comes from the authorization server's answer: a valid request signature alone doesn't establish the token's rights or audience. Each request makes a discovery and an introspection exchange, with no positive result cached. The [API helper](https://docs.rs/gnap-rs/#protecting-a-resource) returns authenticated request bytes. For a GET without a body, the application still has to load the document after authorization.
 
 ## Responsibilities and limits
 
@@ -22,6 +22,8 @@ The profile accepts `httpsig` signatures with public PS256, ES256, or Ed25519 ke
 ## Verification
 
 The tests script the authorization server's responses, without `gnap-as`, and cover trust substitution, the separation of proof and key, replay, clocks, audiences, policy refusals, and unusable responses. The delegation lab uses this crate over real HTTP, which is separate evidence, not a certification of independent implementations.
+
+Run the tests from the repository root or the unpacked `gnap-rs` package.
 
 ```bash
 cargo test -p gnap-rs --locked
