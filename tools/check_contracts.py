@@ -1,4 +1,4 @@
-"""Run wire and integration cases as a standalone Rust 1.95 consumer."""
+"""Run wire and integration cases as a standalone Rust consumer."""
 
 import argparse
 import hashlib
@@ -23,7 +23,21 @@ WIRE = (
     "local_name_type_preserves_method",
 )
 
-CONSUMERS = {"wire": WIRE, "calls": ("owned_messages_and_typed_errors",)}
+BASE_CALLS = ("owned_messages_and_typed_errors",)
+ROLE_CALLS = (
+    "roles::client_distinguishes_local_error_from_server_refusal",
+    "roles::stale_grant_write_preserves_the_committed_extension",
+    "roles::resource_distinguishes_outage_denial_and_authorized_content",
+)
+
+
+def consumers(published):
+    """Keep earlier releases on their original generic and typed error checks."""
+    calls = BASE_CALLS
+    if published is None or tuple(map(int, published.split("."))) >= (0, 18, 0):
+        calls += ROLE_CALLS
+    return {"wire": WIRE, "calls": calls}
+
 
 # Reuse the public integration examples, without their workspace, dev dependencies
 # or any crate-private modules. Each selected test must run by its exact name.
@@ -55,7 +69,8 @@ base64 = "0.23"
 prost = "0.14"
 biscuit-auth = { version = "=7.0.0", default-features = false, features = ["regex-full", "datalog-macro", "unsafe-protobuf-access"] }
 """
-    project(path, dependencies, "")
+    # This feature belongs to the temporary consumer. It changes no SDK dependency.
+    project(path, dependencies, "role-calls = []\n")
     resolved(path, published, SDK)
     digest = hashlib.sha256((path / "Cargo.lock").read_bytes()).hexdigest()
     print(f"{published or 'workspace'} consumer Cargo.lock SHA-256 {digest}", flush=True)
@@ -64,7 +79,7 @@ biscuit-auth = { version = "=7.0.0", default-features = false, features = ["rege
     fixtures.mkdir(parents=True)
     for name in ("rfc9421-b12.pkcs1.pem", "rfc9421-b12.spki.pem"):
         shutil.copyfile(ROOT / "crates/gnap-crypto/tests" / name, fixtures / name)
-    for target in CONSUMERS:
+    for target in consumers(published):
         name = target + ".rs"
         shutil.copyfile(ROOT / "compatibility" / name, tests / name)
     for target, (owner, _) in ADAPTERS.items():
@@ -73,8 +88,9 @@ biscuit-auth = { version = "=7.0.0", default-features = false, features = ["rege
 
 
 def run(path, target, cases, show_failures=False):
+    features = ["--features", "role-calls"] if target == "calls" and set(cases) & set(ROLE_CALLS) else []
     result = subprocess.run(
-        [*CARGO, "test", "--locked", "--test", target, "--", "--test-threads=1", "--exact", *cases],
+        [*CARGO, "test", "--locked", *features, "--test", target, "--", "--test-threads=1", "--exact", *cases],
         cwd=path, text=True, stdout=subprocess.PIPE,
     )
     if result.returncode:
@@ -92,16 +108,27 @@ def run(path, target, cases, show_failures=False):
     print(f"{target}: {len(cases)} passed", flush=True)
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--published", choices=[v for v in PUBLISHED if requires_migration(v)])
+    parser.add_argument("--toolchain", choices=("1.95.0", "1.98.0"), default="1.95.0")
     parser.add_argument("--show-failures", action="store_true",
                         help="include raw test output on failure for private local diagnosis")
-    args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as work:
-        path = Path(work) / "downstream"
-        prepare(path, args.published)
-        for target, cases in CONSUMERS.items():
-            run(path, target, cases, args.show_failures)
-        for target, (_, cases) in ADAPTERS.items():
-            run(path, target, cases, args.show_failures)
+    args = parser.parse_args(argv)
+    # The lockfile and all test binaries must use the same Cargo.
+    previous = CARGO[1]
+    CARGO[1] = "+" + args.toolchain
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "downstream"
+            prepare(path, args.published)
+            for target, cases in consumers(args.published).items():
+                run(path, target, cases, args.show_failures)
+            for target, (_, cases) in ADAPTERS.items():
+                run(path, target, cases, args.show_failures)
+    finally:
+        CARGO[1] = previous
+
+
+if __name__ == "__main__":
+    main()
