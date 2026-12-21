@@ -92,15 +92,23 @@ class Database(unittest.TestCase):
         self.restore_names()
         self.assertEqual(durable.snapshot(self.folder, 2)[0], self.data)
 
-    def test_revision_and_identity_must_match_one_row(self):
+    def test_revision_and_identity_must_match(self):
         with self.assertRaisesRegex(RuntimeError, "identity or revision"):
             durable.snapshot(self.folder, 3)
         with self.db:
             self.db.execute("UPDATE grants SET id=2")
         with self.assertRaisesRegex(RuntimeError, "identity or revision"):
             durable.snapshot(self.folder, 2)
+
+    def test_snapshot_rejects_an_empty_table(self):
         with self.db:
-            self.db.execute("INSERT INTO grants VALUES(1,2,?)", [self.data])
+            self.db.execute("DELETE FROM grants")
+        with self.assertRaisesRegex(RuntimeError, "identity or revision"):
+            durable.snapshot(self.folder, 2)
+
+    def test_snapshot_rejects_two_identical_valid_rows(self):
+        with self.db:
+            self.db.execute("INSERT INTO grants SELECT * FROM grants")
         with self.assertRaisesRegex(RuntimeError, "identity or revision"):
             durable.snapshot(self.folder, 2)
 
@@ -129,6 +137,20 @@ class Database(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unexpected stored bytes"):
             durable.replace(self.folder, self.data, b"changed")
         self.assertEqual(durable.snapshot(self.folder, 3)[0], self.data)
+
+    def test_replacement_checks_identity(self):
+        with self.db:
+            self.db.execute("UPDATE grants SET id=2")
+        with self.assertRaisesRegex(RuntimeError, "Unexpected stored bytes"):
+            durable.replace(self.folder, self.data, b"changed")
+        self.assertEqual(self.db.execute("SELECT id, data FROM grants").fetchall(), [(2, self.data)])
+
+    def test_replacement_rolls_back_duplicate_writes(self):
+        with self.db:
+            self.db.execute("INSERT INTO grants SELECT * FROM grants")
+        with self.assertRaisesRegex(RuntimeError, "Unexpected stored bytes"):
+            durable.replace(self.folder, self.data, b"changed")
+        self.assertEqual(self.db.execute("SELECT id, data FROM grants").fetchall(), [(1, self.data)] * 2)
 
     def test_malformed_examples_isolate_one_representation_change(self):
         original = json.loads(self.data)
