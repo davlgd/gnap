@@ -358,6 +358,9 @@ class Plans(unittest.TestCase):
                 guarded(label, changed, endpoint, "control contradicts query")
                 guarded(label, extension, wrong, "control contradicts query")
                 guarded(label, changed, different, "control contradicts query")
+                # The query alone can rule out preservation, even without the endpoint control.
+                self.check_extension_refusal({"options-query": label, "extension-control": changed},
+                                             {"mismatched": 2, "missing": 2})
         for label in ("missing advertised key_rotation_supported", "different advertised key_proofs_supported",
                       "SDK ignored grant_request_endpoint", "SDK changed grant_request_endpoint",
                       "unexpected discovery extensions",
