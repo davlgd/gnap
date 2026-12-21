@@ -228,6 +228,8 @@ Once all twelve crates are published, verify their versions, package contents an
 
 After publication and tagging, add the release to `PUBLISHED` in version order in the [consumer runner](../tools/check_consumers.py). Keep earlier patch versions in the list. For a new patch, keep the same minor version in all six installation forms. Pass the full patch version and commit to the publication check.
 
+Also append the version and the full commit ID of the tagged release to `RELEASES` in the [migration runner](../tools/check_migration.py). Set `CANDIDATE` to the next version chosen for a private rehearsal, or to `None` if none is planned. The [migration tests](../tools/tests/test_migration_lock.py) check that the published versions match `PUBLISHED` from 0.9.0 onward and that any candidate is newer.
+
 Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
 
 Run these checks with the published version and its full release commit. For example, to check 0.20.0 from the checkout that lists it last:
