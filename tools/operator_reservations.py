@@ -9,6 +9,7 @@ LINKED = ("linked-contention", "linked-interruption")
 ALGORITHMS = {"ps256", "es256", "ed25519"}
 PAIRS = {f"{a}+{b}" for a in ALGORITHMS for b in ALGORITHMS}
 MAX_SECONDS = (1 << 64) - 1
+SNAPSHOT_REQUIRED = ("incomplete", "snapshot-required")
 REASONS = frozenset({
     "observations-match", "linked-disabled", "missing-record", "unanswered", "invalid-record",
     "wrong-attribution", "unknown-case", "invalid-snapshot", "snapshot-required",
@@ -76,18 +77,23 @@ def _profiles(names, choices):
             and len(set(names)) == len(names))
 
 
+def _window(skew, last):
+    # A proof dated one skew ahead remains current for another skew.
+    return ((skew is None or 0 <= 2 * skew < MAX_SECONDS)
+            and (last is None or 0 < last < MAX_SECONDS)
+            and (skew is None or last is None or 2 * skew <= last))
+
+
 def _snapshot(data):
     if not isinstance(data, dict) or data.keys() != {
             "hosts", "workers", "store", "single", "linked", "skew_seconds", "window_seconds"}:
         return False
     if not all(type(data[k]) is int for k in ("hosts", "workers", "skew_seconds", "window_seconds")):
         return False
-    # A proof dated one skew ahead remains current for another skew.
     return (data["workers"] >= 2 and 1 <= data["hosts"] <= data["workers"]
             and data["store"] in ("local", "shared", "replicated")
             and (data["store"] != "local" or data["hosts"] == 1)
-            and 0 < data["window_seconds"] < MAX_SECONDS
-            and 0 <= 2 * data["skew_seconds"] <= data["window_seconds"]
+            and _window(data["skew_seconds"], data["window_seconds"])
             and _profiles(data["single"], ALGORITHMS)
             and (data["linked"] == "disabled" or _profiles(data["linked"], PAIRS)))
 
@@ -101,7 +107,8 @@ def _contention(data, workers, width):
         if not isinstance(row, list) or len(row) != 3:
             return "failed", "invalid-workers"
         worker, decision, added = row
-        if (type(worker) is not int or not 1 <= worker <= workers or worker in seen
+        if (type(worker) is not int or worker < 1 or worker in seen
+                or (workers is not None and worker > workers)
                 or type(added) is not int or (decision, added) not in (("reserved", width), ("replay", 0))):
             return "failed", "invalid-workers"
         seen.add(worker)
@@ -110,17 +117,46 @@ def _contention(data, workers, width):
     expected = {"overlap": True, "committed": width}
     if width == 2:
         expected.update(shared="replacement", partial_visible=False)
-    if not _same(summary, expected) or winners > 1 or len(seen) == workers and winners == 0:
+    if not _same(summary, expected) or winners > 1 or (len(seen) == workers and winners == 0):
         return "failed", "invalid-linked-contention" if width == 2 else "invalid-contention"
+    if workers is None:
+        return SNAPSHOT_REQUIRED
     if len(seen) < workers:
         return "incomplete", "missing-worker"
     return "consistent", "observations-match"
 
 
-def _observation(case, data, snapshot, width):
+def _observed_times(case, data):
+    # Each time is forced by the observation. The full comparison below still
+    # checks every field, including the shape of the sequence and exact seconds.
+    try:
+        if case == "reserve":
+            return {"skew_seconds": data["created"]}
+        if case == "retention":
+            proof = data["same_proof"]
+            return {"skew_seconds": proof[0 if len(proof) == 1 else 1][0],
+                    "window_seconds": data["fresh_same_nonce"][0]}
+        if case == "expired":
+            return {"skew_seconds": (data["at"] - 1) // 2}
+        if case == "cleanup":
+            return {"window_seconds": data["removed"][0][0]}
+    except (KeyError, IndexError, TypeError):
+        return None
+    return {}
+
+
+def _compatible_times(left, right):
+    if any(left[key] != right[key] for key in left.keys() & right.keys()):
+        return False
+    times = left | right
+    return (all(type(value) is int for value in times.values())
+            and _window(times.get("skew_seconds"), times.get("window_seconds")))
+
+
+def _observation(case, data, settings, width):
     if case in ("contention", "linked-contention"):
-        return _contention(data, snapshot["workers"], width)
-    skew, last = snapshot["skew_seconds"], snapshot["window_seconds"]
+        return _contention(data, settings.get("workers"), width)
+    skew, last = settings.get("skew_seconds"), settings.get("window_seconds")
     # Keep proof validity and storage retention separate, even when their ends coincide.
     if case == "reserve":
         expected = {"at": 0, "created": skew, "decision": "reserved", "stored": width}
@@ -146,27 +182,40 @@ def _observation(case, data, snapshot, width):
     return "consistent", "observations-match"
 
 
-def _review(case, data, snapshot):
-    linked = snapshot["linked"]
+def _review(case, data, snapshot, partial):
+    linked = PAIRS if snapshot is None else snapshot["linked"]
     if case in LINKED and linked == "disabled":
         if data == "disabled":
             return "inactive", "linked-disabled"
         return "failed", "unexpected-disablement"
     if data == "disabled":
+        if snapshot is None and case in LINKED:
+            partial[case] = (data, {})
+            return SNAPSHOT_REQUIRED
         return "failed", "unexpected-disablement"
-    required = set() if case in LINKED else set(snapshot["single"])
+    single = ALGORITHMS if snapshot is None else snapshot["single"]
+    profiles = set() if case in LINKED else set(single)
     if case != "contention" and linked != "disabled":
-        required.update(linked)
-    if not isinstance(data, dict) or not data.keys() <= required:
+        profiles.update(linked)
+    if not isinstance(data, dict) or not data.keys() <= profiles:
         return "failed", "invalid-profiles"
     result = ("consistent", "observations-match")
+    settings = {} if snapshot is None else snapshot
     for profile in sorted(data):
-        verdict = _observation(case, data[profile], snapshot, 2 if profile in PAIRS else 1)
+        if snapshot is None:
+            times = _observed_times(case, data[profile])
+            if times is None or not _compatible_times(settings, times):
+                return "failed", f"invalid-{case}"
+            settings.update(times)
+        verdict = _observation(case, data[profile], settings, 2 if profile in PAIRS else 1)
         if verdict[0] == "failed":
             return verdict
         if verdict[0] == "incomplete":
             result = verdict
-    if data.keys() != required:
+    if snapshot is None:
+        partial[case] = (data, settings)
+        return SNAPSHOT_REQUIRED
+    if data.keys() != profiles:
         return "incomplete", "missing-profile"
     return result
 
@@ -175,6 +224,7 @@ def assess(ctx, raw):
     """Return one fixed status and reason for every case, including absent records."""
     result = {}
     snapshot = None
+    partial = {}
     for case in CASES:
         if case == "snapshot" and raw.keys() - set(CASES):
             result[case] = ("failed", "unknown-case")
@@ -201,14 +251,20 @@ def assess(ctx, raw):
                 result[case] = ("consistent", "observations-match")
             else:
                 result[case] = ("failed", "invalid-snapshot")
-        elif snapshot is None:
-            result[case] = ("incomplete", "snapshot-required")
         else:
-            result[case] = _review(case, data, snapshot)
+            result[case] = _review(case, data, snapshot, partial)
             if result[case][0] != "consistent":
                 continue
             if case in ("reopen", "retention", "expired", "cleanup") and result["reserve"][0] != "consistent":
                 result[case] = ("incomplete", "reserve-required")
             elif case in ("expired", "cleanup") and result["retention"][0] != "consistent":
                 result[case] = ("incomplete", "retention-required")
+    # Without a snapshot there is no authority for choosing between
+    # conflicting times. Flag both records and never infer an enabled profile.
+    pairs = any(isinstance(data, dict) and data.keys() & PAIRS for data, _ in partial.values())
+    for case, (data, times) in partial.items():
+        if data == "disabled" and pairs:
+            result[case] = ("failed", "unexpected-disablement")
+        elif any(not _compatible_times(times, other) for _, other in partial.values()):
+            result[case] = ("failed", f"invalid-{case}")
     return result

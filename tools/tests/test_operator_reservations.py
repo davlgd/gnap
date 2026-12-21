@@ -17,6 +17,7 @@ SINGLE = "ed25519"
 PAIR = "ed25519+ed25519"
 OK = ("consistent", "observations-match")
 OFF = ("inactive", "linked-disabled")
+WAIT = ("incomplete", "snapshot-required")
 
 
 class Reservations(unittest.TestCase):
@@ -84,7 +85,7 @@ class Reservations(unittest.TestCase):
                              ("single", ["other"]), ("linked", []), ("linked", [PAIR, PAIR]),
                              ("linked", [SINGLE]), ("linked", [{}]), ("unknown", "field")):
             data = {**self.samples["snapshot"], field: value}
-            waiting = dict.fromkeys(CASES[1:], ("incomplete", "snapshot-required"))
+            waiting = dict.fromkeys(CASES[1:], WAIT)
             self.assertEqual(self.results(snapshot=data), {"snapshot": ("failed", "invalid-snapshot"), **waiting})
         bad = self.results(reserve=None)
         for case in ("reopen", "retention", "expired", "cleanup"):
@@ -93,6 +94,85 @@ class Reservations(unittest.TestCase):
             self.assertEqual(bad[case], OK)
         for case in ("expired", "cleanup"):
             self.assertEqual(self.results(retention=None)[case], ("incomplete", "retention-required"))
+
+    def test_partial_pair_fails_even_without_a_usable_snapshot(self):
+        broken = deepcopy(self.samples)
+        broken["linked-interruption"][PAIR]["reopened"] = 1
+        broken["linked-contention"][PAIR]["writers"][1][2] = 1
+        broken["retention"][PAIR]["fresh_same_nonce"][0] = 599
+        raw = {k: encode({**decode(self.raw[k]), "observation": v}) for k, v in broken.items() if k != "snapshot"}
+        invalid = encode({**decode(self.raw["snapshot"]), "observation": {"workers": 1}})
+        empty = review.template(CTX)["snapshot"]
+        for record, reason in ((None, ("incomplete", "missing-record")), (empty, ("incomplete", "unanswered")),
+                               (invalid, ("failed", "invalid-snapshot")), (b"[]", ("failed", "invalid-record")),
+                               (self.raw["reopen"], ("failed", "wrong-attribution"))):
+            with self.subTest(reason=reason):
+                result = review.assess(CTX, raw if record is None else {**raw, "snapshot": record})
+                self.assertEqual(result, {**dict.fromkeys(CASES, WAIT), "snapshot": reason,
+                                          "linked-interruption": ("failed", "invalid-linked-interruption"),
+                                          "linked-contention": ("failed", "invalid-workers"),
+                                          "retention": ("failed", "invalid-retention")})
+
+    def test_intrinsic_failures_need_no_other_observations(self):
+        for case, name, changes in (
+                ("reserve", PAIR, {"stored": 1}), ("reserve", SINGLE, {"created": -1}),
+                ("reserve", SINGLE, {"created": True}), ("reserve", PAIR, {"created": 1 << 63}),
+                ("reopen", SINGLE, {"new_process": False}), ("reopen", PAIR, {"stored": 1}),
+                ("retention", SINGLE, {"same_proof": []}), ("retention", SINGLE, {"same_proof": None}),
+                ("retention", PAIR, {"same_proof": [[0, "replay"], [20, "replay"], [41, "replay"]]}),
+                ("retention", SINGLE, {"fresh_same_nonce": [599, "replay"]}),
+                ("retention", PAIR, {"same_proof": [[0, "replay"]], "fresh_same_nonce": [0, "replay"]}),
+                ("retention", SINGLE, {"fresh_same_nonce": [(1 << 64) - 1, "replay"]}),
+                ("expired", SINGLE, {"store_calls": 1}), ("expired", PAIR, {"decision": "expired"}),
+                ("expired", PAIR, {"at": 600}), ("expired", SINGLE, {"at": "601"}),
+                ("cleanup", PAIR, {"removed": [[600, 0], [601, 1]]}), ("cleanup", SINGLE, {"removed": []}),
+                ("cleanup", SINGLE, {"repeat": [600, "replay", 1]}),
+                ("contention", SINGLE, {"writers": [[1, "reserved", 1], [2, "reserved", 1]]}),
+                ("linked-contention", PAIR, {"partial_visible": True}), ("linked-interruption", PAIR, {"visible": 1})):
+            with self.subTest(case=case, changes=changes):
+                sample = {name: {**self.samples[case][name], **changes}}
+                row = encode({**decode(self.raw[case]), "observation": sample})
+                self.assertEqual(review.assess(CTX, {case: row})[case], ("failed", "invalid-" + case))
+
+    def test_worker_count_is_unknown_without_a_snapshot(self):
+        for case, name, width in (("contention", SINGLE, 1), ("linked-contention", PAIR, 2)):
+            winner = [1, "reserved", width]
+            for other in ([1, "replay", 0], [0, "replay", 0], [2.0, "replay", 0], [2, "replay", 1]):
+                sample = {name: {**self.samples[case][name], "writers": [winner, other]}}
+                self.assertEqual(self.results(snapshot=None, **{case: sample})[case], ("failed", "invalid-workers"))
+            for rows in ([], [winner], [[1, "replay", 0], [2, "replay", 0]], [winner, [90, "replay", 0]]):
+                sample = {name: {**self.samples[case][name], "writers": rows}}
+                self.assertEqual(self.results(snapshot=None, **{case: sample})[case], WAIT)
+
+    def test_profiles_without_a_snapshot(self):
+        for case, name in (("reserve", "unknown"), ("contention", PAIR), ("linked-interruption", SINGLE)):
+            sample = next(iter(self.samples[case].values()))
+            self.assertEqual(self.results(snapshot=None, **{case: {name: sample}})[case], ("failed", "invalid-profiles"))
+        linked = ("linked-contention", "linked-interruption")
+        for case in CASES[1:]:
+            self.assertEqual(self.results(snapshot=None, **{case: {}})[case], WAIT)
+            self.assertEqual(self.results(snapshot=None, **{case: "disabled"})[case],
+                             ("failed", "unexpected-disablement"))
+        singles = {case: {SINGLE: self.samples[case][SINGLE]} for case in CASES[1:] if case not in linked}
+        result = self.results(snapshot=None, **singles, **dict.fromkeys(linked, "disabled"))
+        self.assertEqual(result, {"snapshot": ("incomplete", "unanswered"), **dict.fromkeys(CASES[1:], WAIT)})
+
+    def test_timing_must_agree_without_assuming_the_snapshot(self):
+        reserve = deepcopy(self.samples["reserve"])
+        reserve[PAIR]["created"] = 299
+        result = self.results(snapshot=None, reserve=reserve, retention=None, expired=None, cleanup=None)
+        self.assertEqual(result["reserve"], ("failed", "invalid-reserve"))
+        # Both times are possible separately, but cannot describe the same verifier.
+        for case, changes, other in (("expired", {"at": 603}, "cleanup"), ("expired", {"at": 599}, "reserve"),
+                                     ("retention", {"fresh_same_nonce": [601, "replay"]}, "cleanup")):
+            data = dict.fromkeys(CASES)
+            data[case] = {SINGLE: {**self.samples[case][SINGLE], **changes}}
+            data[other] = self.samples[other]
+            result = self.results(**data)
+            self.assertEqual(result[case], ("failed", "invalid-" + case))
+            self.assertEqual(result[other], ("failed", "invalid-" + other))
+            data[other] = None
+            self.assertEqual(self.results(**data)[case], WAIT)
 
     def test_disabled_needs_a_declaration_and_both_records(self):
         linked = ("linked-contention", "linked-interruption")
@@ -165,20 +245,24 @@ class Reservations(unittest.TestCase):
                 self.check_change("cleanup", name, changed)
 
     def test_retention_can_outlast_proof_validity(self):
-        for skew in (0, 120):
+        for skew, last in ((0, 900), (120, 900), (0, 1), ((1 << 63) - 1, (1 << 64) - 2)):
             data = deepcopy(self.samples)
-            data["snapshot"].update(skew_seconds=skew, window_seconds=900)
+            data["snapshot"].update(skew_seconds=skew, window_seconds=last)
             for name, count in ((SINGLE, 1), (PAIR, 2)):
                 data["reserve"][name]["created"] = skew
-                times = [0] if not skew else [0, 120, 240]
+                times = [0] if not skew else [0, skew, 2 * skew]
                 data["retention"][name].update(same_proof=[[at, "replay"] for at in times],
-                                               fresh_same_nonce=[900, "replay"])
+                                               fresh_same_nonce=[last, "replay"])
                 data["expired"][name]["at"] = 2 * skew + 1
-                data["cleanup"][name].update(removed=[[900, 0], [901, count]],
-                                             fresh_same_nonce=[901, "reserved", count], repeat=[901, "replay", count])
+                data["cleanup"][name].update(removed=[[last, 0], [last + 1, count]],
+                                             fresh_same_nonce=[last + 1, "reserved", count],
+                                             repeat=[last + 1, "replay", count])
             self.assertEqual(self.results(**data), dict.fromkeys(CASES, OK))
-            data["expired"][PAIR]["at"] = 901
-            self.assertEqual(self.results(**data)["expired"], ("failed", "invalid-expired"))
+            self.assertEqual(self.results(**{**data, "snapshot": None}),
+                             {"snapshot": ("incomplete", "unanswered"), **dict.fromkeys(CASES[1:], WAIT)})
+            if last > 2 * skew:
+                data["expired"][PAIR]["at"] = last + 1
+                self.assertEqual(self.results(**data)["expired"], ("failed", "invalid-expired"))
 
     def test_interrupted_pair_is_never_partial(self):
         for changed in ({"visible": 1}, {"reopened": 1}, {"reopened_after_commit": 1},
