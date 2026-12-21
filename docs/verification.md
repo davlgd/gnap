@@ -225,6 +225,8 @@ Use the [device review](device-review.md) for push delivery on a physical client
 
 Run `python3 -B tools/check_operator_review.py` on committed sources to rehearse the [operator review](operator-review.md). Expect eight partial criteria and 31 synthetic records. The separate integration assessment must still hold all 47 obligations.
 
+For `Unexpected stderr from operator_review inventory`, run `python3 -B tools/operator_review.py inventory` in a private terminal. Git can warn on success. Keep local paths private, address the warning and repeat the rehearsal.
+
 ## Operational checks
 
 Review [who sees each value](operational-controls.md) for your profile. The Python suite checks the control headings, owners, retention, data, procedures and follow-up fields. It compares assigned sections with both pinned RFCs. A missing check fails even when the next control has one. Read the procedures yourself to judge their adequacy.
