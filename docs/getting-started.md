@@ -80,11 +80,13 @@ This request is refused on purpose: several requested tokens need labels. The sh
 
 ## Add the libraries to your application
 
-In your project, choose either the component crates or the `gnap` facade for each task. Keep all SDK dependencies on the same release. The snippets below use [crates.io](https://crates.io/crates/gnap) and show what the opening examples on [docs.rs](https://docs.rs/gnap) import.
+Choose a role below. Start in a new Cargo project and replace the entire empty `[dependencies]` section of `Cargo.toml` with the block for that role. Keep all SDK dependencies on the same [crates.io](https://crates.io/crates/gnap) release.
+
+Each linked file contains the complete example. Use the component crates as written, or follow the import changes below the block to use the `gnap` facade.
 
 ### Build a client
 
-For the [client example](../crates/gnap-client/src/lib.rs), add these dependencies to `Cargo.toml`. Copy the example into `src/main.rs` and run `cargo run`. The client signs a request and checks the fixed reply.
+Copy the [client example](../crates/gnap-client/src/intro.rs) into `src/main.rs` and run `cargo run`. The client signs a request and checks the fixed reply.
 
 ```toml
 [dependencies]
@@ -96,7 +98,7 @@ serde_json = "1"
 
 For the facade, replace the three SDK lines with `gnap = { version = "0.18", features = ["client"] }`. Keep `serde_json`. Replace the import prefixes `gnap_client`, `gnap_crypto` and `gnap_types` with `gnap::client`, `gnap::crypto` and `gnap::types`.
 
-Implement `HttpTransport::send`, provide a signer, and create a `Session` for the grant endpoint of the authorization server. The [client API documentation](../crates/gnap-client/src/lib.rs) has a compiled example, and the [`jwk_client` example](../crates/gnap-as/examples/jwk_client.rs) connects it to a real authorization server without a network.
+Implement `HttpTransport::send`, provide a signer, and create a `Session` for the grant endpoint of the authorization server. The [`jwk_client` example](../crates/gnap-as/examples/jwk_client.rs) connects it to a real authorization server without a network.
 
 Handle approval, pending interaction and recoverable errors carrying a continuation. Validate a callback through the session before you continue the grant. Pass consistent timestamps and configure a finish timeout. After a transport failure, establish whether the server committed the operation before deciding whether to retry.
 
@@ -104,7 +106,7 @@ For an HTTP client, start from the [delegation lab](../apps/delegation-demo/READ
 
 ### Build an authorization server
 
-The [constructor example](../crates/gnap-as/src/lib.rs) uses a resolver that recognizes no clients. Copy the example into `src/main.rs` and run `cargo run`. It checks for `invalid_client` and the cache directive.
+The [constructor example](../crates/gnap-as/src/intro.rs) uses a resolver that recognizes no clients. Copy the example into `src/main.rs` and run `cargo run`. It checks for `invalid_client` and the cache directive.
 
 ```toml
 [dependencies]
@@ -116,13 +118,13 @@ gnap-registry = "0.18"
 
 For the facade use `gnap = { version = "0.18", features = ["server"] }`. Change `gnap_as` to `gnap::server`, including imports. Use `gnap::crypto`, `gnap::types` and `gnap::registry` for the other components.
 
-Assemble an `AuthorizationServer` with your policy, key resolution, storage, nonce generation, and endpoint URIs. Route each request to its handler without changing the signed method, URI, headers, or body. The [server API documentation](../crates/gnap-as/src/lib.rs) shows the constructor and the transactional storage contract.
+Assemble an `AuthorizationServer` with your policy, key resolution, storage, nonce generation, and endpoint URIs. Route each request to its handler without changing the signed method, URI, headers, or body. The [server API documentation](https://docs.rs/gnap-as) describes the transactional storage contract.
 
 Your policy authenticates the resource owner, decides the approved rights, and chooses the lifetimes: proving a client's key doesn't authorize its request. The default encoder issues opaque reference tokens, and a trusted [`TokenEncoder`](../crates/gnap-as/src/encoding.rs) can issue another format, as Biscuit files does with a matching verifier.
 
 ### Build a resource server
 
-Copy the [read helper](../crates/gnap-rs/src/lib.rs) into `src/lib.rs` in a library project. Run `cargo check`. The helper needs a caller, a transport and an issuer that provides the agreed subject and expiration.
+Copy the [read helper](../crates/gnap-rs/src/intro.rs) into `src/lib.rs` in a library project. Run `cargo check`. The helper needs a caller, a transport and an issuer that provides the agreed subject and expiration.
 
 ```toml
 [dependencies]
