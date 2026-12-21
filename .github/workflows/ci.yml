@@ -186,6 +186,10 @@ jobs:
           python3 -B tools/qualify.py report --sdk "$result" | python3 -B tools/qualify.py verify --sdk "$result"
       - name: Rehearse the operator records and check the separate integration holds
         run: python3 -B tools/check_operator_review.py
+      - name: Check the release decisions against all crates and profile choices
+        run: |
+          python3 -B tools/check_contract_decisions.py
+          python3 -B tools/check_profile_decisions.py
 
   msrv:
     name: Minimum supported Rust version
@@ -213,7 +217,7 @@ jobs:
       - name: Rehearse upgrades from published releases and check mixed versions
         timeout-minutes: 10
         run: python3 -B tools/check_upgrade.py
-      - name: Upgrade one consumer with its saved JSON, reports and lockfile
+      - name: Upgrade one consumer and replay saved decisions, checkpoints and CLI reports
         timeout-minutes: 10
         run: |
           rustfmt +1.95.0 --edition 2024 --check compatibility/migration.rs
