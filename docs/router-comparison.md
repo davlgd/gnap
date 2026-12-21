@@ -50,7 +50,7 @@ Two synthetic Rust controls change a copy of the second response. The SDK keeps 
 
 If the SDK receives an object but refuses it, the controls can still run. Check the original fields before interpreting their results. The extension must be new and the original endpoint must include the expected query. A different starting point counts as a mismatch.
 
-A transport failure supplies no response to copy. Even a successful announcement leaves proof verification, consent, issuance and rotation untested.
+A transport failure leaves no response to copy. Discovery alone cannot confirm proof, consent, issuance or rotation.
 
 ## Resource discovery
 
