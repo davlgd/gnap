@@ -69,7 +69,7 @@ The index can miss the loss of an auto trait such as `Send` or `Sync` because ru
 
 The [contract runner](../tools/check_contracts.py) builds [external calls](../compatibility/calls.rs). The compiler checks the generic adapters, the JSON extension accessor and the `Send + Sync` bounds on owned grant messages. The binary exercises typed errors. From 0.18 it also checks a borrowed transport, competing writes and a resource decision. Run all eight binaries with each toolchain and review the [decisions for each crate](contract-decisions.md).
 
-Use `--toolchain 1.98.0` for the second run. Expect 18 passing cases on the workspace and published versions from 0.18, and 15 on earlier releases. Check the names and assertions against the [support matrix](support-matrix.md) before relying on the counts.
+Use `--toolchain 1.98.0` for the second run. Expect 18 passing cases on the workspace and published versions from 0.18, and 15 on releases from 0.7.0 through 0.17.0. Check the names and assertions against the [support matrix](support-matrix.md) before relying on the counts.
 
 ### Changes since 0.3.0
 

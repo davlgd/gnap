@@ -196,7 +196,9 @@ The [runner](../tools/check_migration.py) first tries a copy with only the facad
 
 From 0.18, each writer saves an application record in `export.json`. Its `export/1` envelope holds the writer version, a request with an extension, the refusal code and a terminal grant checkpoint. Each reader evaluates the typed decision again and checks that the restored grant refuses a start that succeeds on a fresh grant.
 
-Every later reader tries ten changes to each earlier export in private copies. A missing file, a changed destination or a different checkpoint must trigger the expected diagnostic. The original must still pass.
+Every later reader tries ten changes to private copies of each earlier export. For example, it must report a missing file, a changed destination, a malformed checkpoint or a checkpoint that restores a pending grant. The original must still pass.
+
+The reader checks the restored grant's state and behavior. Different valid checkpoints can give the same result. The runner compares file digests separately to confirm that earlier records stay unchanged.
 
 The [CLI checks](cli-compatibility.md#rehearse-the-transition) separately exercise both reports. They check that the reader accepts compatible additions and rejects incompatible changes to the report format.
 
