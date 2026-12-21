@@ -28,6 +28,7 @@ The root [README](../README.md#try-the-applications) links to the hosted instanc
 
 ## Test an integration
 
+- [Measure a first integration](first-integration.md) and compare the results with the 0.18.0 review
 - [Upstream comparisons](upstream-comparisons.md) check grants with SUNET and file policy with Biscuit Go
 - [Interoperability matrix](interop.md) lists the comparisons by direction and the gaps that remain
 - [Web-Based Redirection](web-redirection.md) compares the C.1 checks in the CLI, Chromium and both local Node.js exchanges
