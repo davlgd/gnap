@@ -1,6 +1,6 @@
 [package]
 name = "gnap-net"
-version = "0.21.0"
+version = "0.22.0"
 keywords = ["gnap","network","ip-address","security"]
 categories = ["authentication", "network-programming"]
 description = "Conservative network address policies for GNAP example applications"

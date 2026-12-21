@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.22.0
+
+The public SDK API is unchanged from 0.21.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.21.0 with one lockfile.
+
+The [offline operator review](docs/operator-review.md) checks redacted observations for one revision and configuration. Rehearse the workflow with synthetic records before collecting evidence for [secondary devices](docs/operator-devices.md), [delivery](docs/operator-delivery.md) and [reservation recovery](docs/operator-reservations.md).
+
+All eight deployment criteria remain partial. The [integration review](docs/operator-review.md#compare-the-separate-integration-review) still checks 76 application contracts separately.
+
 ## 0.21.0
 
 The public SDK API is unchanged from 0.20.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.20.0 with one lockfile.
