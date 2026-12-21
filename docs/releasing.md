@@ -24,7 +24,7 @@ Run `mise run lint:commits` while the release commit is ahead of `origin/main` a
 
 Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
-For 0.10 through 0.20, use the [proposed compatibility policy](compatibility.md). Repeat the checks on each integrated revision and report any change in scope. Record the results and exact commit on the release review issue in the corresponding [milestone](https://github.com/davlgd/gnap/milestones).
+For 0.10 through 0.21, use the [proposed compatibility policy](compatibility.md). Repeat the checks on each integrated revision and report any change in scope. Record the results and exact commit on the release review issue in the corresponding [milestone](https://github.com/davlgd/gnap/milestones).
 
 ### Evidence for the 0.9.0 decision
 
@@ -76,7 +76,7 @@ The [contract runner](../tools/check_contracts.py) builds [external calls](../co
 | 0.3.0 | Baseline of 2,004 distinct records across twelve crates. |
 | 0.4.0 to 0.6.0 | 2,005 records. The additional `gnap_conformance::cli::c2` also appears under `gnap::conformance`. Both Appendix C checks inspect issued tokens. |
 | 0.7.0 to 0.9.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
-| 0.10.0 through 0.19.0 and workspace | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
+| 0.10.0 through 0.20.0 and workspace | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
@@ -228,14 +228,16 @@ Once all twelve crates are published, verify their versions, package contents an
 
 After publication and tagging, add the release to `PUBLISHED` in version order in the [consumer runner](../tools/check_consumers.py). Keep earlier patch versions in the list. For a new patch, keep the same minor version in all six installation forms. Pass the full patch version and commit to the publication check.
 
+Also append the version and the full commit ID of the tagged release to `RELEASES` in the [migration runner](../tools/check_migration.py). Set `CANDIDATE` to the next version chosen for a private rehearsal, or to `None` if none is planned. The [migration tests](../tools/tests/test_migration_lock.py) check that the published versions match `PUBLISHED` from 0.9.0 onward and that any candidate is newer.
+
 Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
 
-Run these checks with the published version and its full release commit. For example, to check 0.19.0 from the checkout that lists it last:
+Run these checks with the published version and its full release commit. For example, to check 0.20.0 from the checkout that lists it last:
 
 ```bash
-python3 -B tools/check_published.py 0.19.0 c7fd4c50252fa572d7c86dbed0f7682cbfdb5c29
-python3 -B tools/check_consumers.py --published 0.19.0
-python3 -B tools/check_contracts.py --published 0.19.0
+python3 -B tools/check_published.py 0.20.0 811fa7efd375fe45b10514104f6fabaeb07f3ff4
+python3 -B tools/check_consumers.py --published 0.20.0
+python3 -B tools/check_contracts.py --published 0.20.0
 python3 -B tools/check_upgrade.py
 ```
 
