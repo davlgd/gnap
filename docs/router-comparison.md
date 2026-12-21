@@ -44,9 +44,11 @@ In `gnap-client-discovery/1`, [discover](../crates/gnap-client/src/discovery.rs)
 | `assertion_formats_supported` | `jwt` |
 | `key_rotation_supported` | `true` |
 
-For a mismatch, inspect `actual` in the comparison report. It identifies the first advertised field that was missing, different, ignored or changed. A parse error and an endpoint refusal have their own labels. Unrecognized diagnostic text becomes `other decision`.
+For a mismatch, inspect `actual` in the comparison report. It identifies the first advertised field that was missing, different, ignored or changed. When the SDK refuses a response, the report records the HTTP status, media category, JSON shape and SDK decision. It omits raw header values and response bodies.
 
-Two synthetic Rust controls change a copy of the second response. The SDK keeps an added extension and refuses the endpoint after the query is removed. Neither control contacts Go. The announcements leave proof verification, consent, issuance and rotation untested.
+Two synthetic Rust controls change a copy of the second response. The SDK keeps an added extension and refuses the endpoint after the query is removed. Neither control contacts Go. If the second response has no JSON object to copy, both controls remain `unsupported`.
+
+A transport failure supplies no response to copy. If the SDK receives an object but refuses it, the controls can still run. The announcements leave proof verification, consent, issuance and rotation untested.
 
 ## Resource discovery
 
