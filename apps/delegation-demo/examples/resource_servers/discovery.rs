@@ -1,6 +1,6 @@
 //! This closed fixture knows the complete profiles of its three peers.
 //! Discovery checks the configuration and never expands the trust list.
-use super::{Cluster, Endpoint, Result, check, now};
+use super::{Cluster, Endpoint, Result, check, now, transport::Wire};
 use gnap_client::{HttpRequest, HttpResponse, HttpTransport, Session, Step, discover};
 use gnap_crypto::Ed25519Signer;
 use gnap_registry::{InteractionStartMode, KeyProofingMethod};
@@ -66,6 +66,16 @@ impl Endpoint {
         self.send(HttpRequest::new("POST", self.url(path)))
     }
 
+    pub fn posts(&self) -> Result<usize> {
+        let r = self.get("/posts")?;
+        if r.status != 200 {
+            return Err("missing receiver observations");
+        }
+        serde_json::from_slice(&r.body).map_err(|_| "invalid receiver count")
+    }
+}
+
+impl Wire {
     pub fn client_profile(&self) -> Result<String> {
         let grant = self.url("/gnap");
         let profile = discover(self, &grant).map_err(|e| match e {
@@ -92,7 +102,7 @@ impl Endpoint {
     }
 
     pub fn rs_profile(&self) -> Result<RsDiscovery> {
-        let response = self.get(WELL_KNOWN)?;
+        let response = self.send(HttpRequest::new("GET", self.url(WELL_KNOWN)))?;
         if response.status != 200 || !response.has_json_content_type() {
             return Err("RS discovery failed");
         }
@@ -112,14 +122,6 @@ impl Endpoint {
             return Err(REFUSED);
         }
         Ok(profile)
-    }
-
-    pub fn posts(&self) -> Result<usize> {
-        let r = self.get("/posts")?;
-        if r.status != 200 {
-            return Err("missing receiver observations");
-        }
-        serde_json::from_slice(&r.body).map_err(|_| "invalid receiver count")
     }
 
     fn pending(&self) -> Result<String> {
@@ -175,13 +177,14 @@ pub fn scenarios() -> Result<()> {
         let a = &p.authority;
         match mode {
             Standard | NoRegistration => {
-                let profile = a.rs_profile()?;
-                if profile.grant_request_endpoint != a.client_profile()?
+                let profiles = a.operation()?;
+                let profile = profiles.rs_profile()?;
+                if profile.grant_request_endpoint != profiles.client_profile()?
                     || profile.resource_registration_endpoint.is_some() != (mode == Standard)
                 {
                     return Err("discovery disagreement");
                 }
-                let redirect = a.pending()?;
+                let redirect = a.operation()?.pending()?;
                 check(&p.files)?;
                 let r = p.files.post("/register")?;
                 if mode == Standard {
@@ -194,7 +197,7 @@ pub fn scenarios() -> Result<()> {
                 }
                 let a = a.clone();
                 cluster.configure(|s| s.instant += gnap_as::INTERACTION_LIFETIME - 1)?;
-                a.visit(&redirect)?;
+                a.operation()?.visit(&redirect)?;
                 cluster.configure(|s| s.instant += 1)?;
                 if a.send(HttpRequest::new("GET", &redirect))?.status != 404
                     || a.send(HttpRequest::new("POST", &redirect))?.status != 400
@@ -212,7 +215,7 @@ pub fn scenarios() -> Result<()> {
                 }
             }
             InvalidDocument => {
-                if !matches!(a.rs_profile(), Err("invalid discovery"))
+                if !matches!(a.operation()?.rs_profile(), Err("invalid discovery"))
                     || p.files.get("/check")?.status != 502
                     || p.metadata.post("/register")?.status != 502
                     || a.posts()? != 0
@@ -227,7 +230,7 @@ pub fn scenarios() -> Result<()> {
                     ClientStart => REFUSED,
                     _ => unreachable!(),
                 };
-                if a.pending() != Err(reason) || a.posts()? != 0 {
+                if a.operation()?.pending() != Err(reason) || a.posts()? != 0 {
                     return Err("client discovery control failed");
                 }
             }

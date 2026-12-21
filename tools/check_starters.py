@@ -37,6 +37,9 @@ TESTS = {
     },
     "https": {
         "https::tests::local_tls_target_and_body_limits",
+        "https::tests::signed_content_reaches_the_listener",
+        "https::tests::body_progress_cannot_extend_the_operation",
+        "transport::tests::skip_expired_work_and_discard_a_late_result",
         "https::tests::an_outstanding_request_uses_the_original_deadline",
         "signed_requests_revocation_and_lost_grant",
         "worker::tests::cancellation_keeps_the_slot_until_completion",

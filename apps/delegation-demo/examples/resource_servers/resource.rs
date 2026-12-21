@@ -31,6 +31,10 @@ impl<'a> Service<'a> {
 
     fn read(&self, request: &HttpRequest) -> HttpResponse {
         let a = &self.peers.authority;
+        let upstream = match a.operation() {
+            Ok(io) => io,
+            Err(reason) => return super::wire::upstream_failure(reason),
+        };
         let trusted =
             TrustedAs::new(a.url("/gnap"), a.url("/introspect")).expect("configured endpoints");
         let identity = ResourceServer::ByReference(self.role.name().into());
@@ -57,7 +61,7 @@ impl<'a> Service<'a> {
         let outcome = Authorizer::new(
             &trusted,
             &identity,
-            a,
+            &upstream,
             self.driver.key.as_ref(),
             &replay,
             &audience,
@@ -69,7 +73,7 @@ impl<'a> Service<'a> {
                     && request.method == "GET"
                     && super::settings().issue =>
             {
-                match self.driver.issue(self.peers, request) {
+                match self.driver.issue(self.peers, &upstream, request) {
                     Ok(()) => reply(201, b""),
                     Err(super::delegation::DENIED) => reply(502, b"request_denied"),
                     Err(reason) => {
@@ -125,7 +129,10 @@ impl<'a> Service<'a> {
         if request.method != "GET" || request.url != own.url("/check") {
             return reply(404, b"");
         }
-        let a = &self.peers.authority;
+        let a = match self.peers.authority.operation() {
+            Ok(io) => io,
+            Err(reason) => return super::wire::upstream_failure(reason),
+        };
         let profile = match a.rs_profile() {
             Ok(p) => p,
             Err(reason) => return super::wire::upstream_failure(reason),
@@ -139,7 +146,7 @@ impl<'a> Service<'a> {
         .json_body(serde_json::to_vec(&body).unwrap());
         let signed =
             sign_request(req, self.driver.key.as_ref(), None, now()).expect("sign introspection");
-        match self.peers.authority.send(signed) {
+        match a.send(signed) {
             Ok(r)
                 if r.status == 200
                     && r.has_json_content_type()

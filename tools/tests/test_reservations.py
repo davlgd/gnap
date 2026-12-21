@@ -1,16 +1,18 @@
 """Independent checks for the reservation supervisor's observations."""
 
-from contextlib import closing, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 from io import StringIO
 import json
 import os
 from pathlib import Path
+import signal
 import sqlite3
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, TimeoutExpired
 import sys
 import tempfile
+from traceback import format_exception
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import check_reservations as check
@@ -117,6 +119,55 @@ class Reservations(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "expected exactly Replay"):
                         self.probe.call("Replay", "initial", "single", now=1600)
 
+    def test_suppress_private_worker_arguments_and_diagnostics(self):
+        for result in (CompletedProcess([], 1, "", ""), CompletedProcess([], 0, "Reserved\n", "sql detail")):
+            with patch.object(check.subprocess, "run", return_value=result):
+                with self.assertRaises(RuntimeError) as failed:
+                    self.probe.call("Reserved", "single", "synthetic input")
+                self.assertNotIn("synthetic input", str(failed.exception))
+                self.assertNotIn("sql detail", str(failed.exception))
+
+    @contextmanager
+    def worker_timeout(self):
+        private = "synthetic timeout argument"
+        expired = TimeoutExpired(["worker", private], check.TIMEOUT, output=b"partial output",
+                                 stderr=b"worker diagnostic")
+        try:
+            yield expired
+        except Exception as error:
+            trace = "".join(format_exception(error))
+            for value in (private, expired.output.decode(), expired.stderr.decode()):
+                self.assertNotIn(value, trace)
+            self.assertIsInstance(error, RuntimeError)
+            self.assertEqual(str(error), "Reservation worker timed out")
+        else:
+            self.fail("worker timeout was ignored")
+
+    def test_run_timeout_hides_the_command(self):
+        with self.worker_timeout() as expired, patch.object(check.subprocess, "run", side_effect=expired):
+            self.probe.call("Reserved", "single", expired.cmd[-1])
+
+    def test_resume_and_cleanup_timeouts_hide_the_command_and_reap_the_writer(self):
+        for resume in (True, False):
+            with self.subTest(resume=resume), patch.object(check.subprocess, "Popen") as start:
+                worker = start.return_value.__enter__.return_value
+                worker.poll.return_value = None
+                with self.worker_timeout() as expired, patch.object(Path, "exists", side_effect=[False, True]):
+                    worker.communicate.side_effect = [expired, ("", "")]
+                    with self.probe.paused("hold", "locked", "single", expired.cmd[-1]):
+                        if resume:
+                            check.resume(worker, "writer", "Reserved")
+                worker.kill.assert_called_once_with()
+                self.assertEqual(worker.communicate.call_count, 2 if resume else 1)
+
+    def test_interruption_timeout_hides_the_command(self):
+        probe = MagicMock(spec=check.Probe)
+        writer = probe.paused.return_value.__enter__.return_value
+        with self.worker_timeout() as expired:
+            writer.communicate.side_effect = expired
+            check.interruption(probe)
+        writer.kill.assert_called_once_with()
+
     def test_same_count_cannot_hide_a_different_nonce_or_a_renewed_clock(self):
         with self.probe.connect("rw") as db:
             db.execute("INSERT INTO reservations VALUES ('old', 1000)")
@@ -149,7 +200,7 @@ class Reservations(unittest.TestCase):
             start.assert_not_called()
 
     def test_missing_case_or_contender_cannot_pass_as_a_complete_run(self):
-        names = ("retention", "limits", "atomic", "outage")
+        names = ("retention", "limits", "atomic", "outage", "interruption")
         cases = {name: Mock(__name__=name) for name in names}
         with patch.multiple(check, **cases), patch.object(check, "Probe") as probe:
             with patch.object(check, "race") as race, redirect_stdout(StringIO()):
@@ -165,6 +216,16 @@ class Reservations(unittest.TestCase):
             (("pair", "a", "common"), ("pair", "b", "common")),
             (("single", "d"), ("single", "e")),
         ])
+
+    def test_interruption_requires_a_killed_writer_and_no_earlier_outcome(self):
+        probe = MagicMock(spec=check.Probe)
+        writer = probe.paused.return_value.__enter__.return_value
+        killed = -signal.SIGKILL
+        for code, result in ((0, ("", "")), (killed, ("Reserved\n", "")), (killed, ("", "error"))):
+            writer.returncode = code
+            writer.communicate.return_value = result
+            with self.assertRaisesRegex(RuntimeError, "interrupted writer"):
+                check.interruption(probe)
 
     def test_both_proofs_reach_the_inclusive_boundary_before_cleanup(self):
         probe = Mock(spec=check.Probe)

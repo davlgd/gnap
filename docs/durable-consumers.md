@@ -45,12 +45,80 @@ In `outage`, a SQLite trigger interrupts an index write. Before removing it, the
 
 ## Check nonce retention
 
-The [reservation test](../tools/check_reservations.py) gives one verifier a [separate store](../compatibility/reservations/store.rs) with four slots and a 64-byte limit per nonce. With a 300-second clock tolerance, the verifier accepts [proofs](../compatibility/reservations/proof.rs) dated 1,300 at second 1,000. It refuses repeats through second 1,600, even across restarts.
+The [reservation test](../tools/check_reservations.py) gives one verifier four slots in a [SQLite file](../compatibility/reservations/sqlite.rs). With a 300-second clock tolerance, the verifier accepts [proofs](../compatibility/reservations/proof.rs) dated 1,300 at second 1,000. It refuses repeats through second 1,600, even across process restarts.
 
 At second 1,601 the verifier rejects the original proofs before it consults the store. Cleanup removes the three oldest reservations and keeps a later one. A fresh proof can then reuse each released nonce once.
 
-Five pairs of processes compete for reservations. The store admits one writer in each race. For key rotation, the verifier reserves both proof nonces together. If the store fills or the second insert fails, the request leaves no new reservation.
+Five pairs of processes compete for reservations. The store admits one writer in each race. For key rotation it reserves both nonces together. A missing nonce needs no row. A full table, a failed second insert or a failed commit leaves no new reservation.
+
+The [test worker](../compatibility/reservations/store.rs) pauses after removing an expired row and inserting the first nonce. The supervisor kills it. Another process sees the old row and neither nonce. A fresh attempt removes that row and commits both values.
+
+## Reuse the transaction
+
+Copy [sqlite.rs](../compatibility/reservations/sqlite.rs) into `src/`, declare `mod sqlite;` and add this line under `[dependencies]` in `Cargo.toml`.
+
+```toml
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint"] }
+```
+
+Use a private directory on a local disk. Call `sqlite::create` once for a new file. Use `sqlite::open` on each subsequent connection. If the file disappears or the table is missing, stop accepting proofs. Recreating the store would forget earlier reservations.
+
+In your [nonce callback](../crates/gnap-as/src/storage.rs), pass the connection, your capacity, `[Some(nonce), None]` and the verifier's time to `sqlite::reserve`. For rotation pass `[previous, replacement]` in a single call. Return `true` only for `Decision::Reserved`. Keep the reason local. A replay, invalid input, full table and unavailable database all produce `false`.
+
+Use one file and capacity per verifier domain. Allow up to 64 UTF-8 bytes per nonce. Size the table for all nonces first seen at or after `now - 600`. Use Unix seconds and keep clocks synchronized. The tests assume time never goes backwards.
+
+Each valid reservation starts an immediate transaction. The zero busy timeout avoids waiting for another writer. You still need a separate budget for disk access. The tests use a strict table and a rollback journal. Close the connection before making a network request. The [route tests](../compatibility/reservations/observer.rs) share the file path across threads and open a connection per proof.
+
+## Reopen the store on two routes
+
+The [HTTPS example](../starters/https/README.md) normally uses two volatile stores for these proofs. The [delegation lab](../apps/delegation-demo/src/introspection.rs) also keeps client and introspection proofs in memory. Both need to reject a repeated client proof while the grant stays active. Neither needs the other verifier's history.
+
+Try the optional exercise outside the workspace. Follow the [HTTPS copy instructions](../starters/https/README.md#run-the-example), including the C toolchain and OpenSSL 3 or later. Add [sqlite.rs](../compatibility/reservations/sqlite.rs), [observer.rs](../compatibility/reservations/observer.rs) and [reopen.rs](../compatibility/reservations/reopen.rs) beside `src/main.rs`. Append this section to `Cargo.toml`.
+
+```toml
+[dev-dependencies]
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint"] }
+```
+
+Add the following lines to the end of `src/main.rs`.
+
+```rust
+#[cfg(test)]
+mod reopen;
+```
+
+Run the ordinary example to update your lockfile. Then select the SQLite exercise.
+
+```bash
+cargo run --quiet
+cargo test --locked -- --exact reopen::sqlite_verifiers_reopen_on_the_real_notes_route --show-output
+```
+
+The exercise starts the real HTTPS listeners. It uses eight slots per verifier. The [lab test](../apps/delegation-demo/src/introspection_tests.rs) exercises the HTTP folder route with 16 slots per verifier. Each store accepts the same synthetic value once and then refuses it independently. The following five reads use one active token.
+
+| Signed read | Client proof at the RS | HTTPS notes | HTTP folder |
+| --- | --- | --- | --- |
+| First presentation | Reserved | 200 | 200 |
+| Same signature after reopen | Replay | 403 | 401 |
+| Fresh signature | Reserved | 200 | 200 |
+| Competing writer | Unavailable | 403 | 401 |
+| Fresh signature after recovery | Reserved | 200 | 200 |
+
+Each read also reserves a fresh introspection proof at the AS. The tests check the local decision, HTTP status and delivered content separately. Neither refusal returns protected data. The two applications choose their own HTTP statuses.
+
+To check both routes from the repository root, install both Rust toolchains and run the [application checks](../tools/check_reservations_apps.py).
+
+```bash
+python3 -B tools/check_reservations_apps.py --toolchain 1.95.0
+python3 -B tools/check_reservations_apps.py --toolchain 1.98.0
+```
+
+The runner checks the compiler versions and registry archives, repeats the process tests and builds the HTTPS project from the published SDK. The lab uses the workspace SDK. Keep the two lockfile digests and both five-read traces with the revision you tested.
+
+Copying the module lets you choose the SQLite dependency and its build options. An SDK feature would tie those choices to the SDK release. You maintain your copy and choose its path, clock and capacity.
+
+Only HTTP signature nonces use SQLite in these routes. The applications keep grants in memory, and the lab keeps its separate JOSE replay cache. Reopening connections leaves the application running. The process test separately checks interruption and restart.
 
 ## Check your deployment separately
 
-Trace your own client's decision after a lost response. Establish the [committed outcome](operational-controls.md#authorization-server-and-storage) before you retry. Check atomic nonce reservations across your full time window and all verifiers sharing state. Test power loss, backup restoration and replication on your infrastructure. The [HTTP applications](support-matrix.md#diagnostics-and-deployment) use volatile stores. Check [push delivery to a physical device](device-review.md) separately.
+Trace your own client's decision after a lost response. Establish the [committed outcome](operational-controls.md#authorization-server-and-storage) before you retry. Check atomic nonce reservations across your full time window and all verifiers sharing state. Test power loss, backup restoration and replication on your infrastructure. The [ordinary HTTP applications](support-matrix.md#diagnostics-and-deployment) use volatile stores. Check [push delivery to a physical device](device-review.md) separately.

@@ -46,9 +46,9 @@ class QuoteTests(unittest.TestCase):
         fetch.assert_called_once_with(files)
         return result, output.getvalue(), errors.getvalue()
 
-    def test_selects_nested_source_tests_examples_in_both_categories(self):
+    def test_selects_nested_sources_tests_and_examples(self):
         expected = []
-        for category in ("crates", "apps"):
+        for category in ("crates", "apps", "starters"):
             for source in ("src", "tests", "examples"):
                 for name in ("root.rs", "nested/deeper/case.rs"):
                     path = f"{category}/sample/{source}/{name}"
@@ -78,7 +78,7 @@ class QuoteTests(unittest.TestCase):
 
     def test_fixture_target_vendor_and_external_names_do_not_hide_rust_modules(self):
         expected = []
-        for category in ("crates", "apps"):
+        for category in ("crates", "apps", "starters"):
             for source in ("src", "tests", "examples"):
                 for name in ("external", "fixtures", "target", "vendor"):
                     path = f"{category}/sample/{source}/{name}/helper.rs"
@@ -92,6 +92,13 @@ class QuoteTests(unittest.TestCase):
         result, output, _ = self.check({"9767": "The actual source says something different."})
         self.assertEqual(result, 1)
         self.assertIn(f"{Path('crates/sample/src/target/helper.rs')}:1: introuvable dans 9767", output)
+
+    def test_invalid_quote_in_shared_starter_is_not_ignored(self):
+        path = "starters/https/src/transport.rs"
+        self.write(path, '// RFC 9767: "This invented sentence does not exist anywhere."\n')
+        result, output, _ = self.check({"9767": "The actual source says something different."})
+        self.assertEqual(result, 1)
+        self.assertIn(f"{Path(path)}:1: introuvable dans 9767", output)
 
     def test_invalid_quote_under_source_fixtures_is_not_ignored(self):
         self.write("apps/sample/src/fixtures/helper.rs", '// RFC 9767: "This invented sentence does not exist anywhere."\n')

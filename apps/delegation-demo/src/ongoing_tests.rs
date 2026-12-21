@@ -94,7 +94,7 @@ async fn repeated_http_starts_get_new_ids_and_worker_duplicate_preserves_existin
         transport: Arc::new(introspection::Http {
             origin: origin.clone(),
         }),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         jose_replay: introspection::jose_replay(),
     });
     let (sender, receiver) = mpsc::sync_channel(8);

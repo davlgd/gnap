@@ -70,11 +70,44 @@ mod tests {
             .enable_time()
             .build()
             .unwrap();
+        let worker = super::Worker::new();
+        let (ready, entered) = super::oneshot::channel();
+        let (finish, gate) = super::oneshot::channel();
         runtime.block_on(async {
             tokio::time::timeout(crate::BUDGET, super::exercise())
                 .await
                 .unwrap()
                 .unwrap();
+
+            let held = worker.clone();
+            let caller = tokio::spawn(async move {
+                held.run(move || {
+                    ready.send(()).unwrap();
+                    gate.blocking_recv().unwrap();
+                })
+                .await
+            });
+            tokio::time::timeout(crate::BUDGET, entered)
+                .await
+                .unwrap()
+                .unwrap();
+            drop(caller);
+        });
+        // A runtime can stop waiting while its blocking work continues.
+        runtime.shutdown_background();
+        assert_eq!(worker.0.available_permits(), 0);
+        finish.send(()).unwrap();
+        let next = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        next.block_on(async {
+            let slot = tokio::time::timeout(crate::BUDGET, worker.0.acquire())
+                .await
+                .unwrap()
+                .unwrap();
+            drop(slot);
+            worker.run(|| ()).await.unwrap();
         });
     }
 }

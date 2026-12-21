@@ -142,7 +142,7 @@ jobs:
       - name: Quotations are literal
         # The code quotes the RFCs to justify what it does. A drifted quotation
         # lends the authority of the normative text to a sentence nobody wrote,
-        # so this checks selected quotations in crate/app source trees against
+        # so this checks quotations in SDK, app and starter sources against
         # the RFCs, downloading missing source texts. Test the selection too.
         run: |
           python3 -B -m unittest discover -s tools/tests -v
@@ -220,6 +220,11 @@ jobs:
         run: python3 -B tools/check_consumers.py
       - name: Run the published first read and call the documented RS function
         run: python3 -B tools/check_starters.py --ci
+      - name: Reopen the SQLite verifier in a copy of the published HTTPS example
+        timeout-minutes: 10
+        run: |
+          rustfmt +1.95.0 --edition 2024 --check compatibility/reservations/reopen.rs
+          python3 -B tools/check_reservations_apps.py --ci
       - name: Exercise wire formats and adapters outside the SDK workspace
         run: python3 -B tools/check_contracts.py
       - name: Reopen a transactional adapter after interrupted issuance

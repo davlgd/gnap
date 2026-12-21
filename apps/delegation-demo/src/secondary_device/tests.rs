@@ -540,7 +540,7 @@ async fn two_independent_http_sessions_decide_then_poll_and_read_the_resource() 
         transport: Arc::new(introspection::Http {
             origin: origin.clone(),
         }),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         jose_replay: introspection::jose_replay(),
     });
     let (sender, receiver) = mpsc::sync_channel(8);

@@ -24,7 +24,7 @@ pub(super) struct Registration {
     pub decisions: Decisions,
     /// The lab's clients, to know a token's client as live or ended.
     pub lab: super::lab::SharedLabKeys,
-    pub nonces: MemoryStorage,
+    pub nonces: Arc<dyn NonceStore + Send + Sync>,
     pub derivation_nonces: MemoryStorage,
     pub resources: Arc<MemoryResourceSetStore>,
 }
@@ -184,7 +184,7 @@ pub(super) struct ResourceClient {
     pub origin: String,
     pub signer: Arc<Ps256Signer>,
     pub transport: Arc<Transport>,
-    pub nonces: MemoryStorage,
+    pub nonces: Arc<dyn NonceStore + Send + Sync>,
     /// The `jws` and `jwsd` proofs this resource server accepted, for as long
     /// as the application runs: never one per request.
     pub jose_replay: gnap_crypto::ReplayCache,

@@ -1,8 +1,14 @@
 //! Run a GNAP client and two HTTPS services on the loopback interface.
 mod https;
+#[cfg(test)]
+mod messages;
 mod roles;
+mod transport;
 mod worker;
 
+use gnap::client as sdk;
+#[cfg(test)]
+use gnap::crypto;
 use gnap::{
     client::{ClientError, HttpRequest, HttpTransport, Session, Step, sign_request},
     crypto::{Ed25519Signer, Signer},
@@ -35,7 +41,7 @@ fn client(authority: &Wire, files: &Wire, probe: &Probe) -> Result<()> {
         "access_token":{"access":[READ]}
     }))
     .map_err(|_| "request")?;
-    let grant = format!("{}/gnap", authority.origin);
+    let grant = format!("{}/gnap", authority.origin());
     let mut session = Session::new(authority, &signer, &grant);
     if !matches!(session.start(&request, NOW), Ok(Step::Approved(_))) {
         return Err("grant not approved");
@@ -53,7 +59,7 @@ fn client(authority: &Wire, files: &Wire, probe: &Probe) -> Result<()> {
     // Keep a test-only copy for a fresh read after revocation.
     let issued = token.value.clone();
     let send = |method: &str, key: &dyn Signer, status: u16, body: &[u8]| -> Result<()> {
-        let mut r = HttpRequest::new(method, format!("{}/notes", files.origin));
+        let mut r = HttpRequest::new(method, format!("{}/notes", files.origin()));
         if method == "PUT" {
             r = r.json_body(b"42".to_vec());
         }
@@ -100,14 +106,14 @@ async fn journey(authority: Endpoint, files: Endpoint, deadline: Instant) -> Res
     }))
     .map_err(|_| "registration")?;
     let trusted = TrustedAs::new(
-        format!("{}/gnap", authority.origin),
-        format!("{}/introspect", authority.origin),
+        format!("{}/gnap", authority.origin()),
+        format!("{}/introspect", authority.origin()),
     )
     .map_err(|_| "endpoints")?;
     let probe = Arc::new(Probe::default());
-    let as_route = roles::authority(&authority.origin, registration, probe.clone());
+    let as_route = roles::authority(authority.origin(), registration, probe.clone());
     let rs_route = roles::resource(
-        format!("{}/notes", files.origin),
+        format!("{}/notes", files.origin()),
         trusted,
         authority.clone(),
         service,

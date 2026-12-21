@@ -18,7 +18,9 @@ COMPARISON_TIMEOUT_SECONDS = 570
 MIN_OPENSSL_MAJOR = 3
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_FILES = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml", "mise.toml")
-INPUTS = (*BUILD_FILES, "crates", "apps", "tools", "vectors", "registries")
+# The delegation demo also compiles the shared HTTPS and SQLite adapters.
+INPUTS = (*BUILD_FILES, "crates", "apps", "tools", "vectors", "registries",
+          "starters/https/src", "compatibility/reservations")
 
 
 @dataclass(frozen=True)

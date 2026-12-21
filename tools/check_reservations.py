@@ -9,6 +9,7 @@ from contextlib import closing, contextmanager
 import hashlib
 from pathlib import Path
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -19,13 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.check_consumers import ROOT, dependency, project, resolved
 from tools.temporary_consumer import compile_consumer, private_cargo
 
+FIXTURE = ("main.rs", "store.rs", "proof.rs", "sqlite.rs")
 DIRECT = ("gnap-as", "gnap-crypto")
 PACKAGES = {*DIRECT, "gnap-core", "gnap-types", "gnap-registry"}
-DEPENDENCIES = "".join(f"{name} = {{ {dependency(name, None)} }}\n" for name in DIRECT) + """
-rusqlite = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-"""
 TIMEOUT = 30
 FIRST = 1_000
 SKEW = 300
@@ -36,13 +33,21 @@ NONCE_BYTES = 64
 CONFIG = f"skew={SKEW} window={2 * SKEW} rows={CAPACITY} bytes={NONCE_BYTES}"
 
 
+def dependencies(published):
+    return "".join(f"{name} = {{ {dependency(name, published)} }}\n" for name in DIRECT) + """
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint", "hooks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+"""
+
+
 def build(work):
     with private_cargo(work) as target:
         path = work / "consumer"
-        project(path, DEPENDENCIES, "")
+        project(path, dependencies(None), "")
         resolved(path, None, PACKAGES)
         print("Cargo.lock SHA-256", hashlib.sha256((path / "Cargo.lock").read_bytes()).hexdigest())
-        for name in ("main.rs", "store.rs", "proof.rs"):
+        for name in FIXTURE:
             shutil.copyfile(ROOT / "compatibility/reservations" / name, path / "src" / name)
         return compile_consumer(path, target)
 
@@ -50,6 +55,14 @@ def build(work):
 def decision(context, expected, code, output):
     if code != 0 or output != expected + "\n":
         raise RuntimeError(f"{context}: expected exactly {expected} and exit 0")
+
+
+def wait_for_worker(operation, *args, **kwargs):
+    try:
+        return operation(*args, timeout=TIMEOUT, **kwargs)
+    except subprocess.TimeoutExpired:
+        # The original exception includes the command and its nonce arguments.
+        raise RuntimeError("Reservation worker timed out") from None
 
 
 class Probe:
@@ -61,9 +74,11 @@ class Probe:
         self.rows({})
 
     def run(self, expected, *args):
-        process = subprocess.run([self.binary, *args], cwd=self.folder, text=True,
-                                 stdout=subprocess.PIPE, timeout=TIMEOUT)
-        decision(f"{self.folder.name} {' '.join(args)}", expected, process.returncode, process.stdout)
+        process = wait_for_worker(subprocess.run, [self.binary, *args], cwd=self.folder,
+                                  text=True, capture_output=True)
+        if process.stderr:
+            raise RuntimeError(f"{self.folder.name}: unexpected worker diagnostics")
+        decision(self.folder.name, expected, process.returncode, process.stdout)
 
     def call(self, expected, *action, now=FIRST):
         self.run(expected, "run", str(now), *action)
@@ -80,12 +95,13 @@ class Probe:
             raise RuntimeError(f"{self.folder.name}: unexpected persisted reservations")
 
     @contextmanager
-    def paused(self, mode, marker, *action):
+    def paused(self, mode, marker, *action, now=FIRST):
         path = self.folder / marker
         if path.exists():
             raise RuntimeError(f"Stale {marker} marker")
-        with subprocess.Popen([self.binary, mode, str(FIRST), *action], cwd=self.folder,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker:
+        with subprocess.Popen([self.binary, mode, str(now), *action], cwd=self.folder,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as worker:
             try:
                 deadline = time.monotonic() + TIMEOUT
                 while not path.exists():
@@ -96,7 +112,7 @@ class Probe:
             finally:
                 if worker.poll() is None:
                     worker.kill()
-                    worker.communicate(timeout=TIMEOUT)
+                    wait_for_worker(worker.communicate)
 
 
 def retention(probe):
@@ -160,10 +176,14 @@ def atomic(probe):
         probe.call("Replay", "single", name)
     probe.call("Reserved", "single", "fresh")
     probe.rows({"old": FIRST, "new": FIRST, "fresh": FIRST})
+    probe.call("Reserved", "pair", "-", "-", now=AFTER)
+    probe.rows({"old": FIRST, "new": FIRST, "fresh": FIRST})
 
 
 def resume(worker, context, expected):
-    output, _ = worker.communicate("resume\n", timeout=TIMEOUT)
+    output, errors = wait_for_worker(worker.communicate, "resume\n")
+    if errors:
+        raise RuntimeError(f"{context}: unexpected worker diagnostics")
     decision(context, expected, worker.returncode, output)
 
 
@@ -174,6 +194,7 @@ def race(probe, first, second, winners, rejected, seed=()):
     # Signed actions reach the store after authentication. The second writer
     # must report real lock contention before the first can proceed.
     with probe.paused("hold", "locked", *first) as writer:
+        probe.rows(dict.fromkeys(seed, FIRST))
         with probe.paused("wait", "blocked", *second) as contender:
             resume(writer, f"{probe.folder.name} first writer", "Reserved")
             probe.rows(rows)
@@ -184,13 +205,21 @@ def race(probe, first, second, winners, rejected, seed=()):
 
 
 def outage(probe):
+    probe.call("busy_ms=0", "timeout")
     probe.call("Reserved", "single", "sentinel")
     prior = {"sentinel": FIRST}
+    probe.run("AlreadyExists", "reinitialize")
+    probe.rows(prior)
     live = probe.folder / "reservations.db"
     saved = live.rename(probe.folder / "saved.db")
     probe.call("CannotOpen", "initial", "single")
     if live.exists():
         raise RuntimeError("Missing state was silently recreated")
+    live.touch(exist_ok=False)
+    probe.call("CannotOpen", "initial", "single")
+    if live.stat().st_size:
+        raise RuntimeError("A blank file was silently initialized")
+    live.unlink()
     saved.rename(live)
     probe.rows(prior)
     with probe.connect("rw") as db:
@@ -223,8 +252,23 @@ def outage(probe):
     probe.rows({**prior, "solo": FIRST, "old": FIRST, "new": FIRST})
 
 
+def interruption(probe):
+    # Interrupt the process with both cleanup and the first insert uncommitted.
+    probe.call("Reserved", "single", "prior")
+    prior = {"prior": FIRST}
+    with probe.paused("hold", "locked", "fresh", "linked", now=AFTER) as writer:
+        probe.rows(prior)
+        writer.kill()
+        if wait_for_worker(writer.communicate) != ("", "") or writer.returncode != -signal.SIGKILL:
+            raise RuntimeError("Expected an interrupted writer before commit")
+    probe.rows(prior)
+    probe.call("Reserved", "fresh", "linked", now=AFTER)
+    probe.rows({"old": AFTER, "new": AFTER})
+    probe.call("Replay", "fresh", "linked", now=AFTER)
+
+
 def exercise(binary, work):
-    for case in (retention, limits, atomic, outage):
+    for case in (retention, limits, atomic, outage, interruption):
         case(Probe(binary, work / case.__name__))
         print(f"{case.__name__} passed", flush=True)
     race(Probe(binary, work / "repeat"), ("initial", "single"), ("initial", "single"),

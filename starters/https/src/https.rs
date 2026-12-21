@@ -1,6 +1,11 @@
-//! One pinned HTTPS origin per role. One request per connection.
-use crate::{Result, worker::Worker};
-use gnap::client::{HttpRequest, HttpResponse, HttpTransport};
+//! Local certificate setup and one request per connection.
+pub use crate::transport::{LOST, Wire};
+use crate::{
+    Result,
+    transport::{BODY, HEADER_BYTES, HEADERS, pairs},
+    worker::Worker,
+};
+use gnap::client::{HttpRequest, HttpResponse};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Request, Response,
@@ -9,12 +14,8 @@ use hyper::{
     service::service_fn,
 };
 use hyper_util::rt::TokioIo;
-use std::{process::Command, sync::Arc, time::Duration};
-use tokio::{
-    net::TcpListener,
-    runtime::Handle,
-    time::{Instant, timeout_at},
-};
+use std::{process::Command, sync::Arc};
+use tokio::{net::TcpListener, time::Instant};
 use tokio_rustls::{
     TlsAcceptor,
     rustls::{
@@ -23,35 +24,12 @@ use tokio_rustls::{
     },
 };
 
-const BODY: usize = 8192;
-const HEADERS: usize = 32;
-const HEADER_BYTES: usize = 16384;
-const CONNECT: Duration = Duration::from_secs(2);
 const TEST_KEY: &str = "rsa:2048";
 const CERT_DAYS: &str = "1";
-pub const LOST: &str = "local exchange failed";
-
-// A failed connection alone would not demonstrate certificate verification.
-fn transport_error(error: &reqwest::Error) -> &'static str {
-    let mut cause: &(dyn std::error::Error + 'static) = error;
-    loop {
-        if let Some(rustls::Error::InvalidCertificate(_)) = cause.downcast_ref::<rustls::Error>() {
-            return "certificate refused";
-        }
-        let inner = cause
-            .downcast_ref::<std::io::Error>()
-            .and_then(std::io::Error::get_ref)
-            .map(|e| e as &(dyn std::error::Error + 'static));
-        match inner.or_else(|| cause.source()) {
-            Some(next) => cause = next,
-            None => return LOST,
-        }
-    }
-}
 
 pub struct Endpoint {
     tls: TlsAcceptor,
-    client: reqwest::Client,
+    leaf: CertificateDer<'static>,
 }
 
 impl Endpoint {
@@ -92,21 +70,9 @@ impl Endpoint {
         .with_no_client_auth()
         .with_single_cert(vec![cert.clone()], key)
         .map_err(|_| "TLS identity")?;
-        let pinned = reqwest::Certificate::from_der(&cert).map_err(|_| "trust anchor")?;
-        let client = reqwest::Client::builder()
-            .https_only(true)
-            .http1_only()
-            .http1_max_headers(HEADERS)
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .tls_certs_only([pinned])
-            .connect_timeout(CONNECT)
-            .build()
-            .map_err(|_| "HTTPS client")?;
         Ok(Self {
             tls: TlsAcceptor::from(Arc::new(config)),
-            client,
+            leaf: cert,
         })
     }
 
@@ -114,105 +80,17 @@ impl Endpoint {
         let socket = TcpListener::bind(("127.0.0.1", 0))
             .await
             .map_err(|_| "loopback listener")?;
-        let host = socket
-            .local_addr()
-            .map_err(|_| "socket address")?
-            .to_string();
-        let wire = Wire {
-            origin: format!("https://{host}"),
-            client: self.client,
-            deadline,
-        };
+        let address = socket.local_addr().map_err(|_| "socket address")?;
+        let wire = Wire::new(address.port(), &self.leaf, deadline)?;
         Ok((
             wire,
             Listener {
                 socket,
                 tls: self.tls,
-                host,
+                host: address.to_string(),
             },
         ))
     }
-}
-
-#[derive(Clone)]
-pub struct Wire {
-    pub origin: String,
-    client: reqwest::Client,
-    deadline: Instant,
-}
-
-impl HttpTransport for Wire {
-    type Error = &'static str;
-
-    fn send(&self, request: HttpRequest) -> Result<HttpResponse> {
-        // Only a blocking worker calls this adapter. Each nested request and
-        // every body chunk draws on the same budget as the original call.
-        if Instant::now() >= self.deadline {
-            return Err("deadline");
-        }
-        Handle::current().block_on(async {
-            timeout_at(self.deadline, self.exchange(request))
-                .await
-                .map_err(|_| "deadline")?
-        })
-    }
-}
-
-impl Wire {
-    async fn exchange(&self, r: HttpRequest) -> Result<HttpResponse> {
-        if !r.url.starts_with(&format!("{}/", self.origin)) {
-            return Err("unexpected origin");
-        }
-        if r.body.as_ref().is_some_and(|b| b.len() > BODY) {
-            return Err("request too large");
-        }
-        let method = reqwest::Method::from_bytes(r.method.as_bytes()).map_err(|_| "method")?;
-        let mut builder = self.client.request(method, &r.url);
-        for (k, v) in r.headers {
-            builder = builder.header(k, v);
-        }
-        if let Some(body) = r.body {
-            builder = builder.body(body);
-        }
-        let outgoing = builder.build().map_err(|_| "request")?;
-        if outgoing.url().as_str() != r.url || outgoing.url().fragment().is_some() {
-            return Err("target changed");
-        }
-        let mut response = self
-            .client
-            .execute(outgoing)
-            .await
-            .map_err(|e| transport_error(&e))?;
-        let status = response.status().as_u16();
-        let headers = pairs(response.headers())?;
-        let mut body = Vec::new();
-        while let Some(bytes) = response.chunk().await.map_err(|_| "response read")? {
-            if bytes.len() > BODY - body.len() {
-                return Err("response too large");
-            }
-            body.extend_from_slice(&bytes);
-        }
-        Ok(HttpResponse {
-            status,
-            headers,
-            body,
-        })
-    }
-}
-
-fn pairs(headers: &hyper::HeaderMap) -> Result<Vec<(String, String)>> {
-    if headers
-        .iter()
-        .map(|(name, value)| name.as_str().len() + value.len())
-        .sum::<usize>()
-        > HEADER_BYTES
-    {
-        return Err("headers too large");
-    }
-    headers
-        .iter()
-        .map(|(k, v)| Ok((k.as_str().into(), v.to_str().map_err(|_| "header")?.into())))
-        .collect()
 }
 
 pub struct Listener {
@@ -245,7 +123,9 @@ impl Listener {
             method: p.method.to_string(),
             url: format!("https://{}{}", self.host, p.uri),
             headers: pairs(&p.headers)?,
-            body: (!body.is_empty()).then(|| body.to_vec()),
+            // The SDK signs empty content with a digest and omits it for absent content.
+            body: (!body.is_empty() || p.headers.contains_key("content-digest"))
+                .then(|| body.to_vec()),
         })
     }
 
@@ -284,8 +164,10 @@ impl Listener {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use gnap::client::HttpTransport;
+    use std::{sync::Mutex, time::Duration};
     use tokio::sync::oneshot;
+    use tokio::time::timeout_at;
 
     fn check(test: impl Future<Output = Result<()>>) -> Result<()> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -297,16 +179,36 @@ mod tests {
     }
 
     #[test]
+    fn signed_content_reaches_the_listener() -> Result<()> {
+        let endpoint = Endpoint::new()?;
+        check(async move {
+            let (wire, listener) = endpoint.bind(Instant::now() + crate::BUDGET).await?;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let task = tokio::spawn(listener.serve(crate::messages::capture(tx)));
+            let outcome = Worker::new()
+                .run(move || crate::messages::exercise(&wire, &rx))
+                .await;
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+            outcome?
+        })
+    }
+
+    #[test]
     fn local_tls_target_and_body_limits() -> Result<()> {
         let endpoint = Endpoint::new()?;
         let other = Endpoint::new()?;
         check(async move {
-            let (wire, listener) = endpoint.bind(Instant::now() + crate::BUDGET).await?;
-            let url = |tail: &str| format!("{}{tail}", wire.origin);
+            let deadline = Instant::now() + crate::BUDGET;
+            let direct = crate::transport::pinned(&endpoint.leaf)?;
+            let (wire, listener) = endpoint.bind(deadline).await?;
+            let listener_port = listener.socket.local_addr().unwrap().port();
+            let url = |tail: &str| format!("{}{tail}", wire.origin());
             let echo = url("/a%2Fb?x=1&x=2");
             let redirect = url("/redirect");
             let large = url("/large");
             let oversize = url("/wide");
+            let many = url("/many");
             let task = tokio::spawn(listener.serve(move |r| {
                 let (status, headers, body) = if r.url == echo
                     && r.method == "POST"
@@ -319,6 +221,12 @@ mod tests {
                     (
                         200,
                         vec![("X-Wide".into(), "x".repeat(HEADER_BYTES + 1))],
+                        vec![],
+                    )
+                } else if r.url == many {
+                    (
+                        200,
+                        vec![("X-Test".into(), "x".into()); HEADERS + 1],
                         vec![],
                     )
                 } else if r.url == large {
@@ -339,50 +247,135 @@ mod tests {
                     .json_body(vec![b' '; size])
             };
             let get = |path| HttpRequest::new("GET", url(path));
-            let bad_trust = Wire {
-                client: other.client,
-                ..wire.clone()
+            let bad_trust = Wire::new(listener_port, &other.leaf, deadline)?;
+            let send = async |wire: &Wire, request| {
+                let wire = wire.clone();
+                Worker::new().run(move || wire.send(request)).await?
             };
             assert_eq!(
-                bad_trust.exchange(post(BODY)).await.err(),
+                send(&bad_trust, post(BODY)).await.err(),
                 Some("certificate refused")
             );
-            let echoed = wire.exchange(post(BODY)).await?;
+            let echoed = send(&wire, post(BODY)).await?;
             assert!(echoed.status == 200 && echoed.body == vec![b' '; BODY]);
-            assert_eq!(wire.exchange(get("/redirect")).await?.status, 307);
+            assert_eq!(send(&wire, get("/redirect")).await?.status, 307);
             assert_eq!(
-                wire.exchange(get("/a/../b")).await.err(),
+                send(&wire, get("/a/../b")).await.err(),
                 Some("target changed")
             );
             assert_eq!(
-                wire.exchange(get("/a#part")).await.err(),
+                send(&wire, get("/a#part")).await.err(),
                 Some("target changed")
             );
             let http = HttpRequest::new("GET", url("/a").replace("https:", "http:"));
-            assert_eq!(wire.exchange(http).await.err(), Some("unexpected origin"));
+            assert_eq!(send(&wire, http).await.err(), Some("unexpected origin"));
             assert_eq!(
-                wire.exchange(post(BODY + 1)).await.err(),
+                send(&wire, post(BODY + 1)).await.err(),
                 Some("request too large")
             );
             assert_eq!(
-                wire.exchange(get("/large")).await.err(),
+                send(&wire, get("/large")).await.err(),
                 Some("response too large")
             );
             assert_eq!(
-                wire.exchange(get("/wide")).await.err(),
+                send(&wire, get("/wide")).await.err(),
                 Some("headers too large")
             );
-            listener_limits(&wire, &url("/a%2Fb?x=1&x=2")).await;
+            assert_eq!(send(&wire, get("/many")).await.err(), Some(LOST));
+            listener_limits(&direct, &url("/a%2Fb?x=1&x=2")).await;
             task.abort();
             assert!(task.await.unwrap_err().is_cancelled());
+            connection_limits(other).await
+        })
+    }
+
+    async fn connection_limits(endpoint: Endpoint) -> Result<()> {
+        let leaf = endpoint.leaf.clone();
+        let (wire, listener) = endpoint
+            .bind(Instant::now() + Duration::from_secs(5))
+            .await?;
+        let socket = listener.socket.into_std().unwrap();
+        let expired = Wire::new(socket.local_addr().unwrap().port(), &leaf, Instant::now())?;
+        let request = HttpRequest::new("GET", format!("{}/pending", wire.origin()));
+        let first = request.clone();
+        let outcome = Worker::new().run(move || expired.send(first)).await?;
+        assert_eq!(outcome.err(), Some("deadline"));
+        assert_eq!(
+            socket.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+
+        // Accept TCP but leave the TLS handshake pending. Its own limit fires first.
+        let socket = TcpListener::from_std(socket).unwrap();
+        let started = Instant::now();
+        let caller =
+            tokio::spawn(async move { Worker::new().run(move || wire.send(request)).await });
+        let _pending = socket.accept().await.unwrap();
+        let outcome = caller.await.unwrap()?;
+        assert_eq!(
+            outcome.err(),
+            Some(LOST),
+            "the TLS handshake must time out first"
+        );
+        assert!(started.elapsed() >= Duration::from_secs(2));
+        Ok(())
+    }
+
+    #[test]
+    fn body_progress_cannot_extend_the_operation() -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        const PARTS: usize = 24;
+        const PAUSE: Duration = Duration::from_millis(250);
+        let endpoint = Endpoint::new()?;
+        check(async move {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let (wire, listener) = endpoint.bind(deadline).await?;
+            let peer = tokio::spawn(async move {
+                let (socket, _) = listener.socket.accept().await.unwrap();
+                socket.set_nodelay(true).unwrap();
+                let mut tls = listener.tls.accept(socket).await.unwrap();
+                let mut request = vec![0; HEADER_BYTES];
+                let mut used = 0;
+                while !request[..used].ends_with(b"\r\n\r\n") {
+                    let count = tls.read(&mut request[used..]).await.unwrap();
+                    assert!(count > 0);
+                    used += count;
+                }
+                assert!(request[..used].starts_with(b"GET /slow HTTP/1.1\r\n"));
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {PARTS}\r\n\r\n");
+                tls.write_all(response.as_bytes()).await.unwrap();
+                let mut written = 0;
+                for _ in 0..PARTS {
+                    if tls.write_all(b"x").await.is_err() || tls.flush().await.is_err() {
+                        break;
+                    }
+                    written += 1;
+                    tokio::time::sleep(PAUSE).await;
+                }
+                written
+            });
+            let request = HttpRequest::new("GET", format!("{}/slow", wire.origin()));
+            let outcome = Worker::new().run(move || wire.send(request)).await?;
+            assert_eq!(outcome.err(), Some("deadline"));
+            assert!(Instant::now() >= deadline);
+            assert!(
+                Instant::now() < deadline + Duration::from_secs(2),
+                "progress extended the body deadline"
+            );
+            let written = peer.await.unwrap();
+            assert!(
+                (3..PARTS).contains(&written),
+                "expected several writes and cancellation"
+            );
             Ok(())
         })
     }
 
     // Bypass the sender's guards to reach the listener's own bounds.
-    async fn listener_limits(wire: &Wire, echo: &str) {
+    async fn listener_limits(client: &reqwest::Client, echo: &str) {
         let direct = |size| {
-            wire.client
+            client
                 .post(echo)
                 .header("X-Test", "one")
                 .header("X-Test", "two")
@@ -422,7 +415,10 @@ mod tests {
             let caller = tokio::spawn(async move {
                 Worker::new()
                     .run(move || {
-                        wire.send(HttpRequest::new("GET", format!("{}/pending", wire.origin)))
+                        wire.send(HttpRequest::new(
+                            "GET",
+                            format!("{}/pending", wire.origin()),
+                        ))
                     })
                     .await
             });

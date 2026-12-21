@@ -13,7 +13,7 @@ cargo new --bin --vcs none gnap-starter-https
 cd gnap-starter-https
 ```
 
-Replace [Cargo.toml](Cargo.toml) and [src/main.rs](src/main.rs) with the linked files. Save [https.rs](src/https.rs), [roles.rs](src/roles.rs) and [worker.rs](src/worker.rs) alongside `main.rs`. If you already have this directory, run the following command here.
+Replace [Cargo.toml](Cargo.toml) and [src/main.rs](src/main.rs) with the linked files. Save [https.rs](src/https.rs), [messages.rs](src/messages.rs), [roles.rs](src/roles.rs), [transport.rs](src/transport.rs) and [worker.rs](src/worker.rs) alongside `main.rs`. If you already have this directory, run the following command here.
 
 ```bash
 cargo run --quiet
@@ -46,18 +46,27 @@ For a separate grant, the AS confirms the issued token in its store and closes t
 
 ## Supply the transport
 
-[https.rs](src/https.rs) implements the synchronous `HttpTransport::send` with a Tokio worker and an async HTTP client. OpenSSL creates a fresh identity for each listener in memory. Each client trusts only its configured certificate and accepts one origin. The adapter rejects changes to the signed target and preserves body bytes. It disables redirects, ambient proxies and automatic retries.
+[transport.rs](src/transport.rs) implements the synchronous `HttpTransport::send`. You can call it from an ordinary thread. In an async application, move the SDK operation to a bounded blocking worker. Each call runs an async HTTP client on a private Tokio runtime. Calling it directly from an async task would nest runtimes and panic.
 
-The listeners handle one connection at a time and stop when the exercise ends. Requests and responses have an 8 KiB body limit. After certificate setup, one 30-second deadline covers the journey, including nested discovery, introspection and body reads. The client allows two seconds to establish a connection.
+The [listeners](src/https.rs) each use a fresh OpenSSL identity and serve one connection at a time. The client trusts the supplied certificate for one IPv4 loopback port. It refuses target changes and disables proxies, redirects, automatic retries and decompression. It allows two seconds to connect and limits request and response bodies to 8 KiB. One 30-second deadline after certificate setup covers all three roles, including discovery, introspection and all response chunks.
+
+The client signs the exact URL and content. For zero bytes, each listener uses `Content-Digest` to distinguish signed empty content (`Some(vec![])`) from absent content (`None`). The header itself proves nothing. The [message tests](src/messages.rs) check the digest, repeated fields, body and signature at the receiver. An unsigned message with zero bytes and no digest carries no such distinction.
 
 [worker.rs](src/worker.rs) gives each role one slot. The blocking job holds its permit until it finishes. Cancelling the wait leaves the worker busy. The test releases the job and checks that a new call succeeds. Blocking work can outlive the caller’s deadline.
 
-Run the four tests to check the journey, cancellation, HTTPS controls and a pending request that reaches its deadline.
+Run the seven tests to check the journey, signed messages, TLS, cancellation and shutdown. The deadline tests cover expired work, a pending reply and a slow response that keeps sending bytes.
 
 ```bash
 cargo test --locked
 ```
 
-## Decide what to reuse
+## Reuse the outgoing client
 
-The transport and runtime belong to this example. The SDK calls stay the same. This exercise uses a fixed protocol clock, volatile stores and fixed origins. The 0.20.0 adapter decision needs to account for certificate rotation, concurrent requests, shutdown and cancellation of ongoing work. Review the [deployment responsibilities](../../docs/resource-server-sdk.md#deployment-responsibilities) before integrating a service.
+Copy [transport.rs](src/transport.rs) into `src/`. Keep the `reqwest`, `tokio` and `tokio-rustls` entries from [Cargo.toml](Cargo.toml). Declare `mod transport;` at the root of your application. Choose one SDK dependency and its matching import.
+
+- For the facade, keep the `gnap` entry with just `features = ["client"]`. Write `use gnap::client as sdk;`.
+- For a direct import, replace the entire `gnap` line. Set `gnap-client` to the same quoted version, including the leading `=`. Omit the feature list. Write `use gnap_client as sdk;`.
+
+Call `transport::Wire::new(port, &der, deadline)` with your configured port, certificate bytes and an absolute `tokio::time::Instant`. Use `wire.origin()` to build the URL before signing. Give the same handle or a clone to each exchange in one operation. Start a new operation with its own deadline. Keep protocol time, keys, admission, policy and storage in your application.
+
+The [delegation lab](../../docs/resource-server-sdk.md#run-three-local-processes) uses this same source in separate processes. See [deployment responsibilities](../../docs/resource-server-sdk.md#deployment-responsibilities) for certificate renewal, outstanding work and the limits of this local adapter.

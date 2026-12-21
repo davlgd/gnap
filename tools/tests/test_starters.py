@@ -55,6 +55,8 @@ class Recipes(unittest.TestCase):
                          {"rustdoc-gnap-rs", "guide-rs-direct", "guide-rs-facade"})
         self.assertEqual({r.name for r in found if r.output}, {"read", "next", "https"})
         self.assertEqual(next(r.output for r in found if r.name == "read"), READ)
+        self.assertEqual(set(next(r.sources for r in found if r.name == "https")),
+                         {"main.rs", "https.rs", "messages.rs", "roles.rs", "transport.rs", "worker.rs"})
         for recipe in found:
             if recipe.library:
                 self.assertIn("pub fn authorize_read<", recipe.sources["lib.rs"])
@@ -86,6 +88,10 @@ class Recipes(unittest.TestCase):
         new, cd = "cargo new --bin first-read", "cd first-read"
         self.rejected(read, f"{new}\n{cd}", f"{cd}\n{new}", "ordered setup")
         self.rejected(read, "cargo test --locked", "cargo test --locked\ncargo test --locked", "ordered setup")
+        self.rejected("starters/https/README.md", "[transport.rs](src/transport.rs)",
+                      "[messages.rs](src/transport.rs)", "transport.rs")
+        self.rejected("starters/https/README.md", "[messages.rs](src/messages.rs)",
+                      "messages.rs", "messages.rs")
         self.rejected("starters/next/README.md", "[consent.rs](src/consent.rs), [continuation.rs](src/continuation.rs)",
                       "[consent.rs](src/continuation.rs), [continuation.rs](src/consent.rs)", "consent.rs")
 

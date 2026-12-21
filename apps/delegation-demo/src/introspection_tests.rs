@@ -162,7 +162,7 @@ async fn real_http_introspection_authenticates_rs_and_protects_resource_lifecycl
         transport: Arc::new(introspection::Http {
             origin: origin.clone(),
         }),
-        nonces: MemoryStorage::default(),
+        nonces: Arc::new(MemoryStorage::default()),
         jose_replay: introspection::jose_replay(),
     });
     let router = application_router(app.clone(), CanonicalOrigin::parse(&origin).unwrap());
@@ -387,7 +387,7 @@ fn remote_metadata_and_responses_cannot_remove_local_proof_or_deadline_policy() 
         app.resource_client = Arc::new(introspection::ResourceClient {
             origin: app.origin.clone(),
             signer: app.resource_client.signer.clone(),
-            nonces: MemoryStorage::default(),
+            nonces: Arc::new(MemoryStorage::default()),
             transport: Arc::new(Altered {
                 direct: introspection::Direct {
                     server: app.server.clone(),
@@ -429,7 +429,7 @@ fn remote_metadata_and_responses_cannot_remove_local_proof_or_deadline_policy() 
         app.resource_client = Arc::new(introspection::ResourceClient {
             origin: app.origin.clone(),
             signer: app.resource_client.signer.clone(),
-            nonces: MemoryStorage::default(),
+            nonces: Arc::new(MemoryStorage::default()),
             transport: Arc::new(Altered {
                 direct: introspection::Direct {
                     server: app.server.clone(),
@@ -502,4 +502,55 @@ fn policy_refuses_unknown_audience_or_rights_and_clock_rollback() {
             .is_err()
         );
     }
+}
+
+#[path = "../../../compatibility/reservations/observer.rs"]
+mod observer;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sqlite_verifiers_reopen_on_the_real_folder_route() {
+    // Each verifier sees one synthetic cross-domain control and at most five requests.
+    const SLOTS: usize = 16;
+    const _: () = assert!(observer::WINDOW >= 2 * gnap_as::MAX_CLOCK_SKEW);
+    const _: () = assert!(observer::WINDOW >= 2 * gnap_rs::MAX_CLOCK_SKEW);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let mut app = test_app_at(&origin);
+    let domains = observer::Domains::new(SLOTS, now());
+    // Drop the direct transport's reference before installing the AS store.
+    let resource = Arc::get_mut(&mut app.resource_client).unwrap();
+    resource.transport = Arc::new(introspection::Http {
+        origin: origin.clone(),
+    });
+    resource.nonces = domains.client.clone();
+    Arc::get_mut(&mut app.rs_registration).unwrap().nonces = domains.introspection.clone();
+    let router = application_router(app.clone(), CanonicalOrigin::parse(&origin).unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    tokio::task::spawn_blocking(move || {
+        let value = "synthetic-verified-folder";
+        app.storage
+            .create(test_aggregate("handle", test_record(value)))
+            .unwrap();
+        let http = Network::new(origin.clone(), reqwest::Client::builder());
+        let signed = || resource_request(&origin, value, &app.signer).unwrap();
+        domains.exercise(
+            signed,
+            |request| http.send(request).unwrap(),
+            |decision, response| {
+                let body: Value = serde_json::from_slice(&response.body).unwrap();
+                if decision == observer::Decision::Reserved {
+                    assert_eq!(response.status, 200);
+                    assert!(body["granted_right"] == FOLDER_READ);
+                    assert!(body["documents"][0]["name"] == "readme.txt");
+                } else {
+                    assert_eq!(response.status, 401);
+                    assert!(body == json!({"error":"invalid_token_or_proof"}));
+                }
+            },
+        );
+    })
+    .await
+    .unwrap();
+    server.abort();
+    let _ = server.await;
 }

@@ -1,31 +1,17 @@
-//! Each verifier uses a separate database. Its trusted signers share one nonce domain.
+//! Coordination and observations for the competing verifier processes.
 
-use gnap_as::{MAX_CLOCK_SKEW, NonceStore, RotationNonceStore};
-use rusqlite::{Connection, OpenFlags, Result, Transaction, TransactionBehavior, params};
-use std::cell::Cell;
-use std::fs::File;
-use std::time::Duration;
+use super::sqlite::{self, Decision, Unavailable};
+use gnap_as::{NonceStore, RotationNonceStore};
+use rusqlite::{Connection, hooks::Action};
+use std::{cell::Cell, fs::File, path::Path};
 
 const DATABASE: &str = "reservations.db";
 pub const CAPACITY: usize = 4;
-pub const NONCE_BYTES: usize = 64;
-// A request dated one skew ahead remains valid one skew after that date.
-pub const WINDOW: u64 = 2 * MAX_CLOCK_SKEW;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Decision {
-    Reserved,
-    Replay,
-    Invalid,
-    Full,
-    Unavailable,
-}
 
 // The SDK callback returns a bool. Retain the local reason separately so a
 // refusal before reservation cannot pass for replay or a storage failure.
 pub struct Store {
     db: Connection,
-    hold: bool,
     outcome: Cell<Option<Decision>>,
 }
 
@@ -37,29 +23,41 @@ fn pause(marker: &str) -> bool {
 }
 
 impl Store {
-    pub(super) fn create() {
-        File::create_new(DATABASE).unwrap();
-        Connection::open(DATABASE)
-            .unwrap()
-            .execute_batch(
-                "CREATE TABLE reservations(
-                     nonce TEXT PRIMARY KEY NOT NULL, first_seen INTEGER NOT NULL
-                 ) STRICT;",
-            )
-            .unwrap();
+    pub(super) fn create() -> Result<(), Unavailable> {
+        sqlite::create(Path::new(DATABASE))
     }
 
-    pub(super) fn open(mode: &str) -> Result<Self> {
-        let mut db = Connection::open_with_flags(DATABASE, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        db.busy_timeout(Duration::ZERO)?;
-        if mode == "wait" {
-            db.busy_handler(Some(|attempt| attempt == 0 && pause("blocked")))?;
+    pub(super) fn open(mode: &str) -> Result<Self, Unavailable> {
+        let mut db = sqlite::open(Path::new(DATABASE))?;
+        match mode {
+            "hold" => {
+                // Pause after the first insert while readers can still observe
+                // the previous snapshot and a second writer must wait.
+                let mut first = true;
+                db.update_hook(Some(move |action, _: &str, _: &str, _| {
+                    if first && action == Action::SQLITE_INSERT {
+                        if !pause("locked") {
+                            std::process::exit(1);
+                        }
+                        first = false;
+                    }
+                }))?;
+            }
+            "wait" => db
+                .busy_handler(Some(|attempt| attempt == 0 && pause("blocked")))
+                .map_err(|_| Unavailable)?,
+            _ => (),
         }
         Ok(Self {
             db,
-            hold: mode == "hold",
             outcome: Cell::new(None),
         })
+    }
+
+    pub(super) fn busy_timeout(&self) -> Result<u64, Unavailable> {
+        Ok(self
+            .db
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))?)
     }
 
     pub(super) fn decision(&self, accepted: bool) -> Decision {
@@ -72,54 +70,8 @@ impl Store {
         self.outcome.get().is_none()
     }
 
-    pub(super) fn cleanup(&self, now: u64) -> Result<usize> {
-        self.db.execute(
-            "DELETE FROM reservations WHERE first_seen < ?1",
-            [now.saturating_sub(WINDOW)],
-        )
-    }
-
-    fn reserve(&self, pair: [Option<&str>; 2], now: u64) -> Result<Decision> {
-        let names = pair.into_iter().flatten();
-        if (pair[0].is_some() && pair[0] == pair[1])
-            || names
-                .clone()
-                .any(|name| name.is_empty() || name.len() > NONCE_BYTES)
-        {
-            return Ok(Decision::Invalid);
-        }
-
-        // Take the writer lock before inspecting availability. All early
-        // returns drop the transaction, including errors on the second insert.
-        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
-        if self.hold && !pause("locked") {
-            return Ok(Decision::Unavailable);
-        }
-        self.cleanup(now)?;
-        for name in names.clone() {
-            if tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM reservations WHERE nonce=?1)",
-                [name],
-                |row| row.get::<_, bool>(0),
-            )? {
-                return Ok(Decision::Replay);
-            }
-        }
-        let count: usize = tx.query_row("SELECT COUNT(*) FROM reservations", [], |r| r.get(0))?;
-        if count + names.clone().count() > CAPACITY {
-            return Ok(Decision::Full);
-        }
-        for name in names {
-            if tx.execute(
-                "INSERT INTO reservations(nonce,first_seen) VALUES (?1,?2)",
-                params![name, now],
-            )? != 1
-            {
-                return Ok(Decision::Unavailable);
-            }
-        }
-        tx.commit()?;
-        Ok(Decision::Reserved)
+    pub(super) fn cleanup(&self, now: u64) -> Result<usize, Unavailable> {
+        sqlite::cleanup(&self.db, now)
     }
 }
 
@@ -131,9 +83,7 @@ impl NonceStore for Store {
 
 impl RotationNonceStore for Store {
     fn remember_nonce_pair(&self, old: Option<&str>, new: Option<&str>, now: u64) -> bool {
-        let result = self
-            .reserve([old, new], now)
-            .unwrap_or(Decision::Unavailable);
+        let result = sqlite::reserve(&self.db, CAPACITY, [old, new], now);
         assert!(self.outcome.replace(Some(result)).is_none());
         result == Decision::Reserved
     }

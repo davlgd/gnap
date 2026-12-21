@@ -22,7 +22,7 @@ READMES = {"gnap-core", "gnap-registry", "gnap-types"}
 STARTERS = {
     "read": ("main", "tests"),
     "next": ("main", "consent", "continuation", "labels"),
-    "https": ("main", "roles", "https", "worker"),
+    "https": ("main", "roles", "https", "messages", "transport", "worker"),
 }
 NEW = {
     "read": "first-read",

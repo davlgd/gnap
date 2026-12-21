@@ -18,7 +18,7 @@ The SDK derives the well-known discovery address from your grant endpoint, and d
 
 The resource server's signer authenticates the introspection request: it isn't the key of the incoming client. The SDK reads the client's key from the authorization server's answer, and a valid request signature alone doesn't establish the token's rights or audience.
 
-The transport is blocking, like the client's. From an async server, call it in a bounded blocking worker rather than on the event loop, and keep the worker's capacity until the blocking work really finishes. The delegation lab shows that arrangement.
+The transport is blocking, like the client's. In an async server, use a [bounded blocking worker](../starters/https/src/worker.rs). Keep its capacity until the blocking job finishes, even if the caller stops waiting.
 
 ## Authorize a request
 
@@ -75,6 +75,12 @@ The replay memories must reserve atomically, nonces for `httpsig` and proof iden
 
 A revocation can race a decision already made, and the next request always gets a fresh one: the SDK reuses no positive result and retries no failure. `TrustedAs::for_local_development` allows plain HTTP on the loopback interface for local tests, as a development exception that keeps exact endpoint matching and never allows HTTP elsewhere.
 
+The [HTTPS starter](../starters/https/README.md#reuse-the-outgoing-client) and the [process example](../apps/delegation-demo/examples/resource_servers/wire.rs) share one outbound client. The starter runs all three roles on Tokio. The example uses a supervisor thread and synchronous handlers in child processes. Each app owns its listeners, certificates, keys and clocks.
+
+Sharing source keeps the local TLS policy visible and the [first read](../starters/read/README.md) free of HTTP runtimes. An optional SDK feature would let applications receive adapter updates through Cargo. It would also commit the SDK to a runtime, TLS provider and certificate policy. Both callers use fixed loopback origins. Public destinations, certificate distribution and framework integration need separate design and testing.
+
+When a listener renews its certificate, authenticate the replacement through your own provisioning channel. Build a new client for new work. Retire the old client after outstanding jobs finish or reach their deadlines. Stop admissions before shutting down, wait for the jobs you own and reconcile uncertain writes with the issuer. Closing a connection can leave an operation committed at its destination.
+
 ## Run three local processes
 
 With OpenSSL 3 or later on your path, run the [process example](../apps/delegation-demo/examples/resource_servers/main.rs) from the repository root.
@@ -91,13 +97,23 @@ Each RS signs an introspection request for an absent synthetic token. The AS aut
 
 The [discovery checks](../apps/delegation-demo/examples/resource_servers/discovery.rs) compare client OPTIONS with `/.well-known/gnap-as-rs`. Both advertise the same grant endpoint and HTTP signatures. On `/check` and `/register`, each RS checks the advertised profile before a signed POST. Resource reads use the SDK's `TrustedAs` checks.
 
-With [registration](../apps/delegation-demo/examples/resource_servers/registration.rs) enabled, Files registers `documents:read` and Metadata registers `metadata:read`. The test transport hides the first successful response from each caller. Signing the same request again with a fresh proof returns the same reference for that owner. The AS refuses a named token format, an attempt by Metadata to register the right of Files and a simulated loss of introspection eligibility for Files. After simulated consent, an unknown reference is refused and both original references yield exactly their registered rights.
+With [registration](../apps/delegation-demo/examples/resource_servers/registration.rs) enabled, Files registers `documents:read` and Metadata registers `metadata:read`. On `/retry`, the application hides the first successful response from each caller. It signs a second POST with a fresh proof and checks that the owner gets the same reference. The AS refuses a named token format, an attempt by Metadata to register the right of Files and a simulated loss of introspection eligibility for Files. After simulated consent, an unknown reference is refused and both original references yield exactly their registered rights.
 
 The [resource checks](../apps/delegation-demo/examples/resource_servers/access.rs) pair each HTTPS result with a fresh observation from the AS. This fixture adds the intended RS origin as `aud` to active responses and uses `AudiencePolicy::Exact`. Files verifies the request proof and requires `documents:read`. With that right removed, the answer stays active and Files returns HTTP 403. An incompatible issuer, malformed answer or simulated outage gives HTTP 503. At expiry the AS reports inactivity and Files returns HTTP 401.
 
 The [delegation scenarios](downstream-delegation.md#follow-a-grant-across-processes) follow a child token from Files to Metadata and check when it stops working. The private pipes also carry test commands and synthetic token values for these checks. Each signing key stays in its own process.
 
-The supervisor advances a logical clock before continuation. TLS and process deadlines use real time. The blocking HTTP client applies a timeout while waiting for response headers, then restarts it for each body read. This transport has no total deadline. A deployment must also bound the full exchange.
+The supervisor advances a logical clock before continuation. Each process starts its own monotonic deadlines and keeps them local. Each operation allows three seconds for the AS, 11 for Metadata or 16 for Files. Each server gives the asynchronous connection handler 20 seconds. A synchronous handler can finish later. The scripted grant session shares its AS deadline through later management calls.
+
+Run the [listener tests](../apps/delegation-demo/examples/resource_servers/process/tests.rs) to check signed content and cumulative timing on local HTTPS.
+
+```bash
+cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked --example resource_servers
+```
+
+Both discovery and introspection normally succeed. With a two-second delay on each response, the AS still verifies the signed introspection and prepares the same inactive reply. Files reports 503 on both `/check` and the protected route because the pair exceeds three seconds. The AS and Files listeners in these timing tests run on separate threads in one process.
+
+Each child rejects a previous listener's configuration. The supervisor checks certificate isolation and waits for each child on shutdown. Children read the control pipe between commands and exit on EOF without draining incoming requests.
 
 The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. Interoperability with an independent server remains unverified.
 

@@ -2,6 +2,7 @@
 //! read for a metadata read. Grant changes stay inside the AS process.
 use super::{
     Cluster, Endpoint, Network, Result, Role, Settings, access::Answer, now, store::Store,
+    transport::Wire,
 };
 use gnap_as::{
     DerivationPolicy, DerivedAccess, GrantId, GrantSelector, GrantSnapshot, GrantStore,
@@ -165,7 +166,7 @@ impl Driver {
 
     fn request(
         &self,
-        a: &Endpoint,
+        a: &Wire,
         role: Role,
         parent: &TokenValue,
         access: &str,
@@ -179,9 +180,9 @@ impl Driver {
         )
     }
 
-    pub fn issue(&self, p: &Network, request: &HttpRequest) -> Result<()> {
+    pub fn issue(&self, p: &Network, upstream: &Wire, request: &HttpRequest) -> Result<()> {
         let parent = parent_value(request)?;
-        let r = self.request(&p.authority, Role::Files, &parent, READ)?;
+        let r = self.request(upstream, Role::Files, &parent, READ)?;
         let grant = decode(&r)?;
         if refused(&r, &grant) {
             return Err(DENIED);
@@ -229,7 +230,7 @@ impl Driver {
     }
 
     fn denied(&self, p: &Network, role: Role, value: &TokenValue, access: &str) -> Result<Report> {
-        let response = self.request(&p.authority, role, value, access)?;
+        let response = self.request(&p.authority.operation()?, role, value, access)?;
         let grant = decode(&response)?;
         if !refused(&response, &grant) {
             return Err("expected derivation refusal");

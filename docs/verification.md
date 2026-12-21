@@ -160,9 +160,26 @@ python3 -B tools/check_starters.py --toolchain 1.95.0
 python3 -B tools/check_starters.py --toolchain 1.98.0
 ```
 
-Expect 19 projects per toolchain. Three check the RS function as a library. Thirteen run assertions from the examples. The three starters compare their output with the guides and run 11, 3 and 4 tests respectively. Two additional projects share a Cargo package name and must print different results. A build cache must never substitute the first executable for the second.
+Expect 19 projects per toolchain. Three check the RS function as a library. Thirteen run assertions from the examples. The three starters compare their output with the guides and run 11, 3 and 7 tests respectively. Two additional projects share a Cargo package name and must print different results. A build cache must never substitute the first executable for the second.
 
 Record the SDK version, command, status and output for each run. Keep [private rehearsals](releasing.md#test-the-starters-before-publication) separate. Automated checks measure reproducibility. Use the [first integration protocol](first-integration.md) to record time spent following the instructions.
+
+### Check the adapters together
+
+Install the [SQLite prerequisites](durable-consumers.md) as well as the HTTPS tools. Check the [shared modules](architecture.md#choose-what-to-copy) from the repository root.
+
+```bash
+python3 -B tools/check_reservations_apps.py --toolchain 1.95.0
+python3 -B tools/check_reservations_apps.py --toolchain 1.98.0
+```
+
+Check the Cargo and rustc versions and the published SDK version. Two projects copy just the [outgoing client](../starters/https/README.md#reuse-the-outgoing-client). Both run the deadline test, once with `gnap-client` and once with the facade's `client` feature.
+
+Check the two lockfile digests for the reservation projects. Five storage scenarios and five pairs of competing processes exercise the transaction. A new copy of the HTTPS starter reads a note. The delegation lab reads a folder with the workspace SDK. Compare each HTTP status with [both verifier decisions](durable-consumers.md#reopen-the-store-on-two-routes).
+
+Run the [resource server tests and transcript check](#applications) separately on Rust 1.95.0 and 1.98.0. Select each toolchain for both Cargo commands that use `--example resource_servers`. Record the Cargo and rustc versions for each run. Expect twelve tests and the same fifteen lines of output on both toolchains.
+
+CI runs the copied note test with `--ci`. The workspace checks cover the process scenarios and the delegation lab separately. Each store lives in a temporary directory. Review deployment retention and recovery with the people who operate the database.
 
 ## Claims about the RFCs
 
@@ -178,7 +195,11 @@ python3 -B tools/conformance_ledger.py discovery-tests
 
 The checks in this section use Python 3.11 or newer with its standard library.
 
-`check_quotes.py` checks the double-quoted passages of five words or more that sit near an RFC citation in a Rust comment, against the RFC text. It reads the `.rs` files under `crates/*/` and `apps/*/`, in their `src`, `tests`, and `examples` directories, and downloads the RFC texts it misses. It normalizes whitespace, quotation marks, emphasis, and line-break hyphenation, and accepts an explicit `[...]` elision. It verifies these quotations, not paraphrases, section references, or protocol conformance.
+`check_quotes.py` compares double-quoted prose near RFC references in Rust line comments with the RFC text. It checks passages of at least five words and 20 characters. It downloads missing RFC texts.
+
+The checker reads `.rs` files in `src`, `tests` and `examples` under `crates/*/`, `apps/*/` and `starters/*/`. It skips symbolic links and ignores quotation marks in inline code.
+
+The checker normalizes whitespace, quotation marks, emphasis and line-break hyphenation. It accepts an explicit `[...]` elision. Paraphrases, section references and protocol conformance need separate review.
 
 `check_getting_started.py` runs the `flow` example and compares its output with the transcript in [Getting started](getting-started.md). `check_package_assets.py` checks that each crate carries its license and README, that every file it includes with `include_str!` or `include_bytes!` sits inside the crate, and that its test fixtures match their canonical copies.
 

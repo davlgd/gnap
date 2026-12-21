@@ -3,8 +3,7 @@ use super::{
     Cluster, Network, Result, Role, access::Answer, now, registration::Grant, wire::reply,
 };
 use gnap_client::{
-    ClientError, HttpRequest, HttpResponse, HttpTransport, challenge::ResourceChallenge,
-    sign_request,
+    ClientError, HttpRequest, HttpResponse, challenge::ResourceChallenge, sign_request,
 };
 use gnap_crypto::Ed25519Signer;
 use std::cell::Cell;

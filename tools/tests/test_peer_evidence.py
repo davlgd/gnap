@@ -377,6 +377,29 @@ class CheckoutTests(GitTestCase):
         with self.assertRaisesRegex(peers.EvidenceError, "peer input differs"):
             peers.checkout()
 
+    def test_shared_adapter_inputs(self):
+        for path in ("starters/https/src/messages.rs", "starters/https/src/transport.rs",
+                     "compatibility/reservations/observer.rs", "compatibility/reservations/sqlite.rs"):
+            with self.subTest(path=path):
+                source = self.root / path
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text("// shared adapter\n")
+                self.git("add", path)
+                self.git("commit", "-qm", "shared fixture")
+                revision = peers.checkout()
+                source.write_text("// changed adapter\n")
+                try:
+                    with self.assertRaises(peers.DirtyInputs) as dirty:
+                        peers.checkout()
+                    self.assertEqual(dirty.exception.path, path)
+                    self.git("update-index", "--assume-unchanged", path)
+                    with self.assertRaisesRegex(peers.EvidenceError, "peer input differs"):
+                        peers.checkout()
+                finally:
+                    source.write_text("// shared adapter\n")
+                    self.git("update-index", "--no-assume-unchanged", path)
+                self.assertEqual(peers.checkout(), revision)
+
     def test_committed_link(self):
         (self.source.parent / "link").symlink_to(self.source.name)
         self.git("add", "tools/link")
