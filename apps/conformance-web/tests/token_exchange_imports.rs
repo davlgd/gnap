@@ -190,14 +190,15 @@ fn ambiguous_or_limited_json_is_inconclusive_without_last_wins_checks() {
         assert!(!r.checks.iter().any(|c| c.id == "token-exchange-pair"));
         unobserved(&r);
     }
+    let deep = format!("{}0{}", "[".repeat(150), "]".repeat(150));
     for body in [
         "{\"number\":1e999}".to_owned(),
-        format!("{}0{}", "[".repeat(150), "]".repeat(150)),
+        format!(r#"{{"nested":{deep}}}"#),
     ] {
         let r = raw(&body);
         assert_eq!(status(&r, "token-exchange-json-object"), Status::NotTested);
     }
-    for body in ["no json", "[]", "null"] {
+    for body in ["no json", "[]", "null", "[1e309]", &deep] {
         assert_eq!(
             status(&raw(body), "token-exchange-json-object"),
             Status::Fail

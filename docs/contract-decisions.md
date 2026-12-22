@@ -16,6 +16,8 @@ A PATCH never carries a callback reference. If the interaction stays pending and
 
 After that POST, a decision such as `user_denied` spends the reference even if negotiation stays open. Wait before you use the new continuation. This SDK treats `too_fast` as a [timing refusal before processing](getting-started.md#run-a-grant) and keeps the reference for that retry.
 
+The client now [honors the refusal](../crates/gnap-client/src/session/tests/outcomes.rs) even when an ignored error field exceeds the number or depth limits of `serde_json::Value`. Use the replacement offer and its wait if the server provides one. A final refusal ends negotiation without revoking earlier tokens.
+
 On a well-formed callback without a current offer, `accept_callback` and `accept_redirect` return `ClientError::Usage`. That includes arrivals after approval or a final refusal. Use `accept_push` for a push endpoint. It returns `ClientError::Interaction` so `as_callback_error()` can supply `unknown_interaction` even after approval.
 
 Send a JSON object with `hash` and `interact_ref` to a push endpoint. [The push reader](../crates/gnap-types/tests/push_object.rs) accepts extra fields. It rejects duplicate required fields and arrays, even if both values are present.
@@ -29,7 +31,11 @@ The workspace adds two `Session` methods. Both run locally. Existing calls stay 
 
 Both token lookups skip tokens recorded after the time you supply. Use the same Unix clock for the grant and the lookup. A token with [zero lifetime](../crates/gnap-client/src/session/tests/token_time.rs) is never usable.
 
+An empty HTTP 204 confirms revocation for both grants and tokens. In 0.23.0, `revoke_token` ignored any body your transport supplied with that status. The [updated client](../crates/gnap-client/tests/key_rotation/owned.rs) reports a protocol error and preserves local state. The server may already have revoked the token.
+
 [Error objects](../crates/gnap-types/tests/error_diagnostics.rs) still need a string code. A null description still counts as absent. Match the code instead of parsing diagnostics. Serde errors can include submitted data, so keep them out of shared logs.
+
+If you check response headers, [`HttpResponse::has_no_store()`](../crates/gnap-types/tests/cache_control.rs) now reads repeated `Cache-Control` fields as one list. Send a separate `no-store` directive without an argument. In the Biscuit demo, a reply with only `no-store=1` now leaves the live decision unavailable.
 
 Use [`gnap-conformance/1`](cli-compatibility.md) for CLI automation. The [import analyzer](../crates/gnap-conformance/tests/import.rs) gives more specific advice in a separate report with `schema_version` 1. The [`lint` example](../crates/gnap-types/README.md#inspect-a-message-from-the-command-line) checks selected message fields and has its own exit codes.
 

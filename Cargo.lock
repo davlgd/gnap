@@ -615,6 +615,7 @@ dependencies = [
  "gnap-registry",
  "gnap-subject",
  "gnap-types",
+ "serde",
  "serde_json",
 ]
 

@@ -857,11 +857,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
                 "grant revocation requires 204 No Content (RFC 9635 §5.4)".into(),
             ));
         }
-        if !response.body.is_empty() {
-            return Err(ClientError::Protocol(
-                "a 204 revocation response must have no content".into(),
-            ));
-        }
+        response::check_revocation_content(&response)?;
         revoked.withhold_continuation();
         // Nothing is held any more, so no rotated key is either (§5.4).
         self.rotated.clear();

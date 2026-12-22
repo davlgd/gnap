@@ -48,9 +48,10 @@
 </select>
 <p id="kind-help" class="hint">Select the message actually captured. Request and response checks are distinct.</p>
 <div id="discovery-context" hidden><label for="queried-endpoint">Exact URL queried for discovery (optional, never fetched)</label><input id="queried-endpoint" class="code" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="https://test-as.example/gnap"><label for="http-status">Captured HTTP status (optional)</label><input id="http-status" type="number" min="100" max="599" inputmode="numeric"><p class="hint">Missing context isn't tested, and optional capability lists may be omitted. HTTP on loopback is a development deviation, not a conformant discovery endpoint.</p></div>
-<label for="body">Exact JSON body (32 KiB of UTF-8 at most)</label><textarea id="body" rows="6" spellcheck="false" autocomplete="off">{"client":"must-not-be-repeated"}</textarea>
+<label for="body">JSON body (up to 32 KiB of UTF-8)</label><textarea id="body" rows="6" spellcheck="false" autocomplete="off">{"client":"must-not-be-repeated"}</textarea>
 <label for="headers">Optional headers in JSON pairs</label><textarea id="headers" rows="3" spellcheck="false" autocomplete="off" placeholder='[["Cache-Control","no-store"]]'></textarea>
-<div id="digest-context"><label for="digest">Optional Content-Digest for the exact body bytes</label><input id="digest" class="code" autocomplete="off" spellcheck="false"></div>
+<div id="digest-context"><label for="digest">Content-Digest (optional)</label><input id="digest" class="code" autocomplete="off" spellcheck="false" aria-describedby="digest-help">
+<p class="hint" id="digest-help">This form uses LF for line breaks. To keep CRLF, send the import directly to <code>/api/analyze</code>.</p></div>
 <details id="context-section" hidden><summary>Optional caller-declared comparison context</summary><p class="hint">This is your declaration, not verified network or token evidence. No URL is fetched. Leave it blank when unknown: context can't override a contradiction in the message.</p><label for="rs-context">Context JSON object</label><textarea id="rs-context" rows="3" spellcheck="false" autocomplete="off" aria-describedby="context-help"></textarea><p id="context-help" class="hint"></p></details>
 <div class="actions">
 <button id="analyze" type="button" class="primary" aria-describedby="analysis-feedback">Analyze the message</button>

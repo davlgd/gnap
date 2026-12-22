@@ -70,7 +70,7 @@ The following local GET checks all receive HTTP 200 for discovery and active int
 
 Choose the subject variant only when your issuer agrees to disclose that claim. One separate fixture adds only `sub` to an active response and the same subject policy succeeds. See the [RS profile limits](../../docs/resource-server-sdk.md#profile-limits) for the time and proof checks.
 
-Files maps `Denied` to 403 and `Unavailable` to 503. Neither error identifies a cause. An inactive answer can also mean the AS couldn't decide. Use status, field presence and call counts for local diagnosis. Keep credentials, subject identifiers and raw messages out of errors.
+Files maps `Denied` to 403 and `Unavailable` to 503. Neither status tells you the cause. The AS can also return an inactive result when it can't decide. Check the status, fields and call counts locally. Keep credentials, subject identifiers and raw messages out of errors.
 
 ## Where to go next
 

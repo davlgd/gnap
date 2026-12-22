@@ -453,11 +453,25 @@ fn managing_one_of_several_needs_its_label_and_revokes_it_alone() {
     assert!(e.to_string().contains("calendar"), "{e}");
     assert_eq!(as_.sent(), 1, "neither ambiguous call left the client");
 
+    let before = labels(&s, 1_010);
+    as_.replies.borrow_mut().push(HttpResponse {
+        status: 204,
+        headers: vec![],
+        body: vec![b' '],
+    });
+    let err = s.revoke_token(Some("documents"), 1_011).unwrap_err();
+    assert!(matches!(err, ClientError::Protocol(_)));
+    assert_eq!(labels(&s, 1_011), before, "both tokens survive");
+    assert_eq!(as_.sent(), 2);
+
     s.revoke_token(Some("documents"), 1_020).unwrap();
     assert_eq!(labels(&s, 1_020), vec![Some("reports".to_owned())]);
     let sent = as_.seen.borrow();
-    assert_eq!(sent[1].method, "DELETE");
-    assert_eq!(sent[1].url, "https://as.example/token/D");
+    assert_eq!(sent.len(), 3);
+    for delete in &sent[1..] {
+        assert_eq!(delete.method, "DELETE");
+        assert_eq!(delete.url, "https://as.example/token/D");
+    }
 }
 
 /// GNAP-9635-§5.3 — a modification amends the request, and the response to

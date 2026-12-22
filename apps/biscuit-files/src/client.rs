@@ -14,7 +14,7 @@ use axum::{
 };
 use biscuit_auth::PublicKey;
 use gnap_biscuit::VerifiedToken;
-use gnap_client::{HttpRequest, HttpTransport, Session};
+use gnap_client::{HttpRequest, HttpResponse, HttpTransport, Session};
 use gnap_crypto::{Ps256Signer, Signer, httpsig::fresh_nonce};
 use gnap_types::{message::GrantRequest, token::TokenValue};
 use serde::Deserialize;
@@ -39,7 +39,7 @@ struct Command {
     id: String,
     action: String,
     args: Action,
-    reply: tokio::sync::oneshot::Sender<Result<Value, ActionError>>,
+    reply: tokio::sync::oneshot::Sender<HttpResponse>,
 }
 enum ActionError {
     MissingSession,
@@ -276,7 +276,7 @@ fn worker(
                     s.selected = None;
                     s.restrictions.clear();
                     Ok(json!({"event": if action == "rotate-key" {
-                        "Presentation key and authority replaced. Test the previous key and retired token."
+                        "Presentation key and authority replaced."
                     } else { "Authority rotated. Old tokens and their descendants should now be denied." },
                     "key_rotations": s.key_rotations}))
                 }
@@ -355,9 +355,35 @@ fn worker(
             }
             Ok(value)
         });
-        let _ = command.reply.send(result);
+        // A failed attempt can also spend the last action. Report the outcome
+        // separately from the remaining capacity of this browser session.
+        let exhausted = sessions
+            .get(&command.id)
+            .is_some_and(|s| s.operations >= MAX_SESSION_ACTIONS);
+        let _ = command.reply.send(action_reply(result, exhausted));
     }
 }
+
+fn action_reply(result: Result<Value, ActionError>, exhausted: bool) -> HttpResponse {
+    let (status, mut body) = match result {
+        Ok(value) => (200, value),
+        Err(ActionError::Failed(error)) => (400, json!({"error": error})),
+        Err(ActionError::MissingSession) => {
+            return http::answer(401, json!({"error": "session missing or expired"}));
+        }
+        Err(ActionError::SessionLimit) => {
+            return http::answer(
+                400,
+                json!({"code": "session_action_limit", "error": "session action limit reached; start again"}),
+            );
+        }
+    };
+    if exhausted {
+        body["actions_exhausted"] = Value::Bool(true);
+    }
+    http::answer(status, body)
+}
+
 #[derive(Clone)]
 pub struct App {
     origin: Origin,
@@ -436,15 +462,7 @@ async fn action(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let response = match tokio::time::timeout(Duration::from_secs(response_wait), receive).await {
-        Ok(Ok(Ok(result))) => http::answer(200, result),
-        Ok(Ok(Err(ActionError::MissingSession))) => {
-            http::answer(401, json!({"error": "session missing or expired"}))
-        }
-        Ok(Ok(Err(ActionError::SessionLimit))) => http::answer(
-            400,
-            json!({"code": "session_action_limit", "error": "session action limit reached; start again"}),
-        ),
-        Ok(Ok(Err(ActionError::Failed(error)))) => http::answer(400, json!({"error": error})),
+        Ok(Ok(reply)) => reply,
         _ => http::denied(503),
     };
     let success = response.status == 200;

@@ -18,11 +18,15 @@ The client refuses an unrequested `interact.finish` or an unusable nonce. Approv
 
 After a decision such as `user_denied`, the next POST omits the spent reference. The SDK treats `too_fast` as a refusal before processing and retains the reference for that retry.
 
+An ignored field inside an error object could turn a refusal into a parse error in 0.23.0. The client now honors the decision and any new wait even when that field contains a large number or deeply nested JSON.
+
 Late callbacks after approval or a final refusal can now give `ClientError::Usage` on a direct call or redirect. `InteractCallback::from_push` now requires a JSON object.
 
 Without a current finish offer, `accept_push` returns `ClientError::Interaction` for a well-formed push. Before `start`, 0.23.0 returned `ClientError::Usage`. Call [`as_callback_error()`](docs/contract-decisions.md#upgrade-from-0230) to reply with `unknown_interaction`.
 
 Use `Session::usable_token(Some(label), now)` for an exact match. Pass `None` for a single token. Both `usable_token` and `usable_tokens` skip expired tokens and those recorded after `now`.
+
+If a custom transport returns HTTP 204 with a body, `Session::revoke_token` now returns `ClientError::Protocol`. It keeps the token and its signer. Check the [server’s decision](docs/contract-decisions.md#upgrade-from-0230) before trying again.
 
 If a token expires beyond `u64::MAX`, it stays usable through the last second the clock can represent.
 
@@ -35,6 +39,14 @@ The [JSON linter](crates/gnap-types/README.md#inspect-a-message-from-the-command
 The `gnap-types` decoder identifies a missing error code or a wrong type in a code or description.
 
 The [CLI](crates/gnap-conformance/README.md) gives a short explanation when it refuses an endpoint. The JSON format and exit rules stay the same. An initial HTTP 200 with an empty JSON object now [fails the lifecycle profile](docs/cli-compatibility.md). The command exits with 1 where 0.23.0 returned 2.
+
+The `probe` command now accepts a large number in an ignored error field. A numeric error code or description still fails. The command also rejects `"continue": null`. Both `probe` and `discover` can report a [JSON reader limit](docs/cli-compatibility.md#compare-reports-across-the-upgrade) as inconclusive.
+
+In `gnap-types`, `HttpResponse::has_no_store()` now checks the combined header for a separate directive without an argument. Both the SDK and the signed workbench skip `no-store` inside a quoted value.
+
+The unsigned probe and both demos now preserve cache directives around quoted non-ASCII bytes. Discovery, resource server and token pair imports reject non-object messages and syntax errors even after a number or nesting limit.
+
+The [signed workbench](docs/authenticated-workbench.md#read-the-report) now requires an object in its JSON checks for consent, approval, rotation and denial. It compares readable token values after rotation even when the media type is wrong.
 
 The [Biscuit comparison](docs/upstream-comparisons.md) now reports which process or local decision stopped the check. It filters child output and keeps the eight local decisions separate from the seven shared with Go.
 

@@ -170,8 +170,11 @@ function render(data, requestedAt = Date.now()) {
   if (data.error) { error.textContent = data.error; return; }
   lastView = data;
   const exhausted = data.actions_exhausted === true;
-  // Reloading the interaction itself would spend another action.
-  if (exhausted && location.pathname?.startsWith('/interact/')) history.replaceState(null, '', '/');
+  // Only an active consent page can be reloaded, and doing so costs an action.
+  if (location.pathname?.startsWith('/interact/') &&
+      (exhausted || data.interaction_uri !== location.origin + location.pathname)) {
+    history.replaceState(null, '', '/');
+  }
   error.textContent = actionError;
   if (outcomeView !== null && outcomeView !== resultContext(data)) clearOutcome();
   document.querySelector('#startup').textContent = exhausted ? 'Session action limit reached. Start a new request.' : '';

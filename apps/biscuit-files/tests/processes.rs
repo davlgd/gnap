@@ -638,10 +638,12 @@ fn session_action_limit_allows_the_eightieth_action_then_needs_a_new_session() {
     for _ in 1..80 {
         let (_, status) = action(&client, origin, &cookie, "status", json!({}));
         assert_eq!(status["session"]["next_request_uses"], "issued");
+        assert!(status.get("actions_exhausted").is_none());
     }
     let (code, last) = call(&client, origin, &cookie, "read", json!({}));
     assert_eq!(code, 200, "action 80 must still reach the file server");
     assert_eq!(last["status"], 200);
+    assert_eq!(last["actions_exhausted"], true);
     for name in ["status", "read", "rotate"] {
         let (code, refusal) = call(&client, origin, &cookie, name, json!({}));
         assert_eq!(code, 400, "{name}");
@@ -656,6 +658,20 @@ fn session_action_limit_allows_the_eightieth_action_then_needs_a_new_session() {
     assert!(!fresh.is_empty() && fresh != cookie);
     let (_, read) = action(&client, origin, &fresh, "read", json!({}));
     assert_eq!(read["status"], 200);
+    assert!(read.get("actions_exhausted").is_none());
+
+    // A failed attempt spends an action but never reports a file response.
+    for _ in 2..80 {
+        action(&client, origin, &fresh, "status", json!({}));
+    }
+    let (code, failure) = call(&client, origin, &fresh, "attenuate", json!({}));
+    assert_eq!(code, 400);
+    assert_eq!(failure["error"], "choose the notes or the draft");
+    assert_eq!(failure["actions_exhausted"], true);
+    assert!(failure.get("status").is_none());
+    let (code, refusal) = call(&client, origin, &fresh, "status", json!({}));
+    assert_eq!(code, 400);
+    assert_eq!(refusal["code"], "session_action_limit");
 }
 
 #[test]
@@ -809,6 +825,7 @@ fn every_answer_describes_the_session_the_client_holds() {
         json!({"file": "notes", "seconds": 120}),
     );
     let (_, rekeyed) = action(&client, origin, &a, "rotate-key", json!({}));
+    assert_eq!(rekeyed["event"], "Presentation key and authority replaced.");
     assert_eq!(view(&rekeyed)["restrictions"], json!([]));
     assert_eq!(view(&rekeyed)["key_rotations"], 1);
     assert_eq!(view(&rekeyed)["key_attempts_left"], 2);

@@ -21,9 +21,23 @@ A check that meets its expectation reports `passed`. A deviation reports `failed
 
 For unreached steps, `c1` and `c2` use `inconclusive`. The `lifecycle` command uses `skipped` for its fixed steps. Conditional findings such as `interaction-outcome` and `grant-revocation` can be absent.
 
-In 0.24.0, an initial HTTP 200 with only `{}` makes `grant-request` fail. In 0.23.0 it was inconclusive. An explicit GNAP refusal still leaves this check inconclusive. Check the grant at the server before retrying.
-
 Any `failed` finding gives exit 1. Otherwise, an inconclusive finding or zero passes gives 2. Other reports give 0. [Usage and output errors](../crates/gnap-conformance/README.md#read-the-report) can also give 2 without a usable report. Require a result for the operation you need even when the command exits successfully.
+
+## Compare reports across the upgrade
+
+In 0.24.0, an initial HTTP 200 with only `{}` makes the `lifecycle` finding `grant-request` fail. In 0.23.0 it was inconclusive. An explicit GNAP refusal still leaves this check inconclusive. Check the grant at the server before retrying.
+
+For `probe`, a large number such as `1e309` in an ignored error field no longer turns a valid refusal into a failure. The same number in place of the error code or description fails the check. Both fields take strings.
+
+A continuation alongside an error must be an object. Sending `"continue": null` now fails the check. If an extension exceeds a reader limit, the probe still checks the error, required continuation fields, token value and flags.
+
+When the JSON reader can't represent a number in `wait`, `probe` can't tell whether it gives a valid delay. This can lead to an `inconclusive` result, as can an unreadable extension that the SDK keeps.
+
+An extra field beside `error` and `continue` always fails the refusal check. After a reader limit, the probe skips the contents of these extra fields. The separate JSON finding can remain inconclusive.
+
+For `discover`, a number or nesting limit inside a valid JSON object can change exit 1 to 2. An array or number in place of the object still gives 1. So does a later syntax error or a wrong HTTP status.
+
+When checking `Cache-Control`, send `no-store` on its own or as a separate directive in a list. A quoted argument containing those words won't count. A directive with its own argument such as `no-store=1` now fails to satisfy this check.
 
 ## Match the local observations
 

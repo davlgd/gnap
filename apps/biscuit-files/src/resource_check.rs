@@ -278,6 +278,40 @@ impl LiveCheck {
     }
 }
 
+#[test]
+fn opaque_cache_arguments_do_not_hide_or_supply_the_required_directive() {
+    let request =
+        HttpRequest::new("POST", "https://as.example/resource-check").json_body(b"{}".to_vec());
+    for (fields, expected) in [
+        (
+            &[b"x=\"\x80\", no-store".as_slice()][..],
+            LiveDecision::Denied,
+        ),
+        (
+            &[b"x=\"\xff", b"no-store", b"end\""],
+            LiveDecision::Unavailable,
+        ),
+        (
+            &[b"x=\"\xc3\xa9", b"no-store", b"end\", No-Store"],
+            LiveDecision::Denied,
+        ),
+    ] {
+        let mut response = http::cache_reply(fields, |origin| {
+            Network::new(Origin::parse(&origin).unwrap())
+                .unwrap()
+                .send(HttpRequest::new("GET", format!("{origin}/headers")))
+                .unwrap()
+        });
+        assert_eq!(response.header_value("x-other"), Some(""));
+        // Keep the nonce, request hash and negative decision fixed. Only
+        // the cache fields change between replies.
+        response.headers.push((CORRELATION.into(), "nonce".into()));
+        response.headers.push((REQUEST_HASH.into(), hash(b"{}")));
+        response.body = br#"{"request_allowed":false}"#.to_vec();
+        assert_eq!(check_response(&response, &request, "nonce"), expected);
+    }
+}
+
 #[cfg(test)]
 mod nonce_tests {
     use super::*;

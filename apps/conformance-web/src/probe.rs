@@ -16,6 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../../response_headers.rs"]
+mod response_headers;
+
 const COOLDOWN: Duration = Duration::from_secs(60);
 const RESPONSE_LIMIT: usize = 32_768;
 
@@ -285,11 +288,7 @@ async fn response_checks(
     operation: Operation,
 ) -> Result<Vec<Check>, ()> {
     let status = response.status();
-    let headers: Vec<(String, String)> = response
-        .headers()
-        .iter()
-        .map(|(name, value)| (name.to_string(), value.to_str().unwrap_or("").to_string()))
-        .collect();
+    let headers = response_headers::capture(response.headers());
     if response
         .content_length()
         .is_some_and(|len| len > RESPONSE_LIMIT as u64)
@@ -423,6 +422,91 @@ mod tests {
                     .await
                     .is_err()
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_downloads_explain_what_the_reader_could_decide() {
+        let target = discovery_target();
+        for (operation, status, body, id, expected) in [
+            (
+                Operation::Rejection,
+                400,
+                r#"{"error":{"code":"invalid_request","marker":"SYNTHETIC_REPLY","ext":1e309}}"#,
+                "malformed-request-gnap-error-only",
+                crate::Status::Pass,
+            ),
+            (
+                Operation::AsDiscovery,
+                200,
+                r#"{"grant_request_endpoint":"https://as.example/gnap","marker":"SYNTHETIC_REPLY","ext":1e309}"#,
+                "discovery-json-object",
+                crate::Status::NotTested,
+            ),
+        ] {
+            let response = axum::http::Response::builder()
+                .status(status)
+                .header("content-type", "application/json")
+                .header("cache-control", "no-store")
+                .body(body)
+                .unwrap()
+                .into();
+            let checks = response_checks(response, &target, operation).await.unwrap();
+            let finding = checks.iter().find(|c| c.id == id).unwrap();
+            assert_eq!(finding.status, expected);
+            assert!(finding.remediation.is_none());
+            assert!(checks.iter().all(|c| c.status != crate::Status::Fail));
+            let download =
+                serde_json::to_string(&report(0, target.role, operation, checks)).unwrap();
+            assert!(!download.contains("SYNTHETIC_REPLY"));
+            assert!(!download.contains("undecided"));
+            if expected == crate::Status::NotTested {
+                assert!(download.contains("nesting limit"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn opaque_bytes_preserve_cache_directives_in_the_probe_report() {
+        let target = discovery_target();
+        for (fields, wanted) in [
+            (
+                &[b"x=\"SYNTHETIC_REPLY\x80\", no-store".as_slice()][..],
+                crate::Status::Pass,
+            ),
+            (&[b"x=\"\xff", b"no-store", b"end\""], crate::Status::Fail),
+            (
+                &[b"x=\"\xc3\xa9", b"no-store", b"end\", No-Store"],
+                crate::Status::Pass,
+            ),
+            (&[b"x=\"\xff\\\",no-store,end\""], crate::Status::Fail),
+        ] {
+            let mut response = axum::http::Response::builder()
+                .status(400)
+                .header("content-type", "application/json");
+            for &value in fields {
+                response = response.header("cache-control", value);
+            }
+            let response = response
+                .body(r#"{"error":"invalid_request"}"#)
+                .unwrap()
+                .into();
+            let checks = response_checks(response, &target, Operation::Rejection)
+                .await
+                .unwrap();
+            let cache = checks
+                .iter()
+                .find(|c| c.id == "error-response-no-store")
+                .unwrap();
+            assert_eq!(cache.status, wanted);
+            assert!(
+                checks
+                    .iter()
+                    .all(|c| c.id == cache.id || c.status != crate::Status::Fail)
+            );
+            let json = serde_json::to_string(&report(0, target.role, Operation::Rejection, checks))
+                .unwrap();
+            assert!(!json.contains("SYNTHETIC_REPLY"));
         }
     }
 

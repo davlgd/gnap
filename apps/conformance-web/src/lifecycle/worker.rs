@@ -7,7 +7,7 @@ use super::{
 use gnap_client::{ClientError, HttpRequest, HttpTransport, Session, Step, sign_request};
 use gnap_crypto::{Ps256Signer, proof::Signer};
 use gnap_types::{GrantRequest, token::TokenValue};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     num::NonZeroU64,
     sync::{Arc, Mutex, mpsc},
@@ -153,13 +153,7 @@ fn exercise(
     let response = network.last().ok_or(())?;
     if matches!(&step, Err(ClientError::Server(e)) if e.code == gnap_registry::ErrorCode::UserDenied)
     {
-        oracle::headers(&response, checks, oracle::Phase::Denied);
-        let body: Value = serde_json::from_slice(&response.body).map_err(|_| ())?;
-        let error = body.get("error");
-        let denied = error.and_then(Value::as_str) == Some("user_denied")
-            || error.and_then(|e| e.get("code")).and_then(Value::as_str) == Some("user_denied");
-        checks.push(oracle::assertion("lifecycle-owner-denial-no-token", denied && body.get("access_token").is_none() && body.get("continue").is_none(),
-            "The manually denied scenario returned user_denied without an access token or a continuation in this closed-grant profile. Resource lifecycle checks were not executed."));
+        oracle::denied(&response, checks)?;
         return Ok("denied");
     }
     if !oracle::token(&response, &network.target, None, checks) {
@@ -177,7 +171,7 @@ fn exercise(
         &network.send(request.clone()).map_err(|_| ())?,
         "lifecycle-valid-token-read",
         checks,
-    );
+    )?;
     oracle::refusal(
         &network.send(request).map_err(|_| ())?,
         "lifecycle-replay-refused",
@@ -194,7 +188,7 @@ fn exercise(
         &network.send(fresh).map_err(|_| ())?,
         "lifecycle-valid-after-negative-probes",
         checks,
-    );
+    )?;
     let rotated = client.rotate_token(None, now());
     let response = network.last().ok_or(())?;
     if !oracle::token(&response, &network.target, Some(token.as_str()), checks) {
@@ -212,7 +206,7 @@ fn exercise(
         &network.send(fresh).map_err(|_| ())?,
         "lifecycle-rotated-token-read",
         checks,
-    );
+    )?;
     let revoked = client.revoke_token(None, now());
     oracle::revoked(&network.last().ok_or(())?, checks);
     revoked.map_err(|_| ())?;

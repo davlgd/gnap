@@ -215,6 +215,76 @@ test('a missing session offers a fresh start after an uncertain rotation', async
   assert.equal(lab.button('write').disabled, true);
 });
 
+for (const [action, panel, description] of [
+  ['status', 'access', 'Action limit reached'],
+  ['revoke', 'renew', 'Token revoked'],
+  ['rotate', 'renew', 'Token rotated'],
+  ['rotate-key', 'renew', 'Key and token rotated'],
+  ['attenuate', 'restrict', 'Restriction added'],
+  ['read', 'access', 'file server answered 200'],
+  ['check-retired', 'retired', 'file server answered 403'],
+]) {
+  test(`the final ${action} keeps its result and offers only a fresh start`, async () => {
+    const lab = page();
+    lab.reply(0, 200, held({ retired_token_testable: true }));
+    await settle();
+    const last = lab.button(action).click();
+    assert.equal(lab.requests[1].url, '/action/' + action);
+    const status = action === 'read' ? 200 : action === 'check-retired' ? 403 : null;
+    const final = held({
+      next_request_uses: action === 'revoke' ? 'none' : action === 'attenuate' ? 'restricted' : 'issued',
+      previous_key_testable: action === 'rotate-key', retired_token_testable: true,
+    });
+    if (status) Object.assign(final, {status, result: {name: 'notes'}});
+    lab.reply(1, 200, {...final, actions_exhausted: true});
+    await last;
+    const message = lab.nodes.get('#' + panel + '-feedback').textContent;
+    assert.ok(message.includes(description), message);
+    assert.match(message, /Action limit reached.*Start a session/);
+    assert.equal(lab.nodes.get('#error').textContent, '');
+    assert.equal(lab.nodes.get('#state').textContent, 'Action limit reached');
+    const advice = ['#access-guide', '#next', '#retired', '#previous', '#rotations', '#' + panel + '-feedback'];
+    for (const id of advice) {
+      assert.doesNotMatch(lab.nodes.get(id).textContent,
+        /can be presented|Can sign|attempts? left|next request uses|Present the retired token(?!:)|Check the session state/);
+    }
+    if (status) {
+      assert.match(lab.nodes.get('#outcome').textContent, new RegExp(description));
+      assert.match(lab.nodes.get('#result').textContent, /notes/);
+    }
+    for (const name of ['read', 'status', 'rotate', 'revoke', 'check-retired', 'check-old-key']) {
+      assert.equal(lab.button(name).disabled, true, name);
+    }
+    assert.equal(lab.requests.length, 2);
+    assert.equal(lab.button('start').disabled, false);
+    const fresh = lab.button('start').click();
+    lab.reply(2, 200, held());
+    await fresh;
+    assert.equal(lab.button('read').disabled, false);
+    assert.doesNotMatch(lab.all(), /Action limit reached/);
+  });
+}
+
+test('the last action may be a page load or a failed attempt', async () => {
+  const lab = page();
+  lab.reply(0, 200, {...held(), actions_exhausted: true});
+  await settle();
+  assert.match(lab.nodes.get('#access-feedback').textContent, /Action limit reached.*Start a session/);
+  assert.equal(lab.button('status').disabled, true);
+  assert.equal(lab.nodes.get('#error').textContent, '');
+  const other = page();
+  other.reply(0, 200, held());
+  await settle();
+  const rotate = other.button('rotate-key').click();
+  other.reply(1, 400, {error: 'key generation is busy', actions_exhausted: true});
+  await rotate;
+  assert.equal(other.nodes.get('#state').textContent, 'Action limit reached');
+  assert.match(other.nodes.get('#renew-feedback').textContent, /key generation is busy.*Start a session/);
+  assert.doesNotMatch(other.nodes.get('#error').textContent, /Check the session state/);
+  assert.equal(other.button('status').disabled, true);
+  assert.equal(other.button('start').disabled, false);
+});
+
 test('only a new session can recover from the action limit', async () => {
   for (const reload of [false, true]) {
     const lab = page();

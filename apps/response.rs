@@ -3,6 +3,9 @@ use gnap_client::HttpResponse;
 use std::time::Duration;
 use tokio::time::{Instant, timeout, timeout_at};
 
+#[path = "response_headers.rs"]
+mod response_headers;
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
     Runtime,
@@ -56,16 +59,7 @@ async fn collect(
         .map_err(|_| Failure::Headers)?
         .map_err(|_| Failure::Headers)?;
     let status = response.status().as_u16();
-    let headers = response
-        .headers()
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.to_string(),
-                value.to_str().unwrap_or_default().to_owned(),
-            )
-        })
-        .collect();
+    let headers = response_headers::capture(response.headers());
     let mut body = Vec::new();
     while let Some(chunk) = timeout(wait, response.chunk())
         .await
@@ -115,6 +109,37 @@ pub(crate) mod fixture {
                 Err(e) => panic!("missing connection: {e}"),
             }
         }
+    }
+
+    /// Exercise the application's real HTTP reader with repeated fields
+    /// that cannot be represented by HeaderValue::to_str.
+    pub(crate) fn cache_reply(
+        fields: &[&[u8]],
+        send: impl FnOnce(String) -> HttpResponse,
+    ) -> HttpResponse {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut stream = accept(&listener);
+                let mut lines = BufReader::new(&stream).lines();
+                assert!(lines.next().unwrap().unwrap().starts_with("GET "));
+                while !lines.next().unwrap().unwrap().is_empty() {}
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Other: \x80\r\n",
+                    )
+                    .unwrap();
+                for value in fields {
+                    stream.write_all(b"Cache-Control: ").unwrap();
+                    stream.write_all(value).unwrap();
+                    stream.write_all(b"\r\n").unwrap();
+                }
+                stream.write_all(b"Content-Length: 2\r\n\r\n{}").unwrap();
+            });
+            send(origin)
+        })
     }
 
     /// The peer sees the cancelled connection close before serving the

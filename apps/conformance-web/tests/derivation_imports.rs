@@ -403,16 +403,17 @@ fn ambiguity_limits_and_context_do_not_smuggle_evidence_or_echo_values() {
             );
             inconclusive(&r);
         }
+        let deep = format!("{}0{}", "[".repeat(140), "]".repeat(140));
         for body in [
             "{\"big\":1e999}".to_owned(),
-            format!("{}0{}", "[".repeat(140), "]".repeat(140)),
+            format!(r#"{{"nested":{deep}}}"#),
         ] {
             assert_eq!(
                 status(&raw(kind, &body), "rs-message-json-object"),
                 Status::NotTested
             );
         }
-        for body in ["{", "null", "[]"] {
+        for body in ["{", "null", "[]", "[1e309]", &deep] {
             assert_eq!(
                 status(&raw(kind, body), "rs-message-json-object"),
                 Status::Fail

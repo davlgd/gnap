@@ -318,16 +318,17 @@ fn duplicate_members_and_parser_limits_do_not_create_last_wins_or_gnap_failures(
                 assert_eq!(status(&r, id), Status::NotTested);
             }
         }
+        let deep = format!("{}0{}", "[".repeat(140), "]".repeat(140));
         for body in [
             "{\"huge\":1e999}".to_owned(),
-            format!("{}0{}", "[".repeat(140), "]".repeat(140)),
+            format!(r#"{{"nested":{deep}}}"#),
         ] {
             assert_eq!(
                 status(&raw_report(kind, &body), "rs-message-json-object"),
                 Status::NotTested
             );
         }
-        for body in ["{", "[]", "null"] {
+        for body in ["{", "[]", "null", "[1e309]", &deep] {
             assert_eq!(
                 status(&raw_report(kind, body), "rs-message-json-object"),
                 Status::Fail

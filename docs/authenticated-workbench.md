@@ -93,6 +93,12 @@ A service that always denies access fails the positive checks. After denial, the
 
 A completed run can include failures. A network error, timeout or unsupported response leaves the run inconclusive. Earlier failures still count. Check counts don't measure RFC coverage.
 
+The JSON checks for consent, approval, rotation and denial now require an object. An array or a number fails these checks, even if a large value or deep nesting prevents the workbench from reading its contents.
+
+Inside an object, the reader checks the remaining syntax before reporting a limit as `not_tested`. Malformed JSON still fails. A failed resource read can leave the other checks running. An unreadable value alone can't establish whether rotation changed the token.
+
+After rotation, the workbench compares the token values whenever it can read both. A wrong media type still fails the JSON and profile checks and stops the run. For `Cache-Control`, use a separate `no-store` directive without an argument.
+
 Each check gives its ID, explanation and status (`pass`, `fail` or `not_tested`). The report gives the target ID, UTC observation time, harness version and revision when available.
 
 Downloads omit tokens, proofs, raw responses, owner tickets, callback references and the pending interaction link. The application logs no request bodies. Browser history and hosting infrastructure can retain data.

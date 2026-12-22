@@ -43,7 +43,9 @@ curl --fail-with-body http://localhost:8080/api/analyze \
 
 ### Prepare an import
 
-Use the following envelope for a grant response. Keep `body` as a string so the digest check sees the original UTF-8 bytes.
+Use this envelope for a grant response. Keep `body` as a string so the digest check sees the UTF-8 bytes you captured.
+
+The browser form converts line breaks to LF. For a message with CRLF, send the envelope directly to `POST /api/analyze`. Encode each original line break as `\r\n` in the JSON string. Even a single changed byte affects the digest.
 
 ```json
 {
@@ -101,6 +103,8 @@ Non-null discovery context on another message kind fails the import. Discovery i
 #### Read the discovery checks
 
 This OPTIONS profile expects HTTP 200. [RFC 9635 §9](https://www.rfc-editor.org/rfc/rfc9635.html#section-9) doesn't require that specific status. The profile checks for one `application/json` Content-Type and a JSON object.
+
+At a number or nesting limit, the reader checks the remaining syntax. Malformed JSON fails, as does an array or number in place of the object. A limit inside a valid object leaves the result `not_tested`. Status and media type checks still run when you supply them.
 
 Duplicate top-level members fail an ambiguity check. RFC 8259 recommends unique names. Dependent checks never choose the last duplicate to resolve the ambiguity.
 
@@ -241,7 +245,7 @@ The [offline tests](tests/derivation_imports.rs) cover multiple tokens, continua
 
 These limits apply to the eight RFC 9767 imports. An imported header can't establish real HTTP or media behavior. RFC examples add no HTTP 200 or single Content-Type requirement.
 
-Duplicate JSON members at any depth leave field interpretation inconclusive. Number-range and depth limits give `not_tested`.
+Each message must be a JSON object. An array or number at the root fails this check. Inside an object, a number or nesting limit leaves the result `not_tested`. Duplicate names at any depth prevent the reader from interpreting the fields.
 
 Discovery and active issuer checks use the recipient policy from RFC 9110 §4.2.4. They reject user information, even an empty prefix before `@`. The finding names this policy and its source.
 
@@ -267,7 +271,9 @@ The JSON comparison checks each `access_token` shape, unique string labels in ar
 
 A singleton repeats the requested label. If none was requested, the AS may add one. Reports omit labels and values.
 
-Absent fields and empty arrays can't prove issuance. Empty arrays have no labels to compare. Invalid labels get a separate finding and prevent a correspondence check. Duplicate members and parser limits leave results inconclusive.
+Absent fields and empty arrays can't prove issuance. Empty arrays have no labels to compare. Invalid labels get a separate finding and prevent a correspondence check.
+
+Submit the pair as one JSON object. An array at the root fails even if the reader reaches a limit. Inside an object, duplicate members or a reader limit can leave the comparison inconclusive.
 
 The checks leave authenticity, authority and lifecycle open. A passing label check tells you nothing about the token values, rights, extensions, consent or signatures.
 
@@ -294,7 +300,13 @@ Consent to a target by index from `GET /api/targets`. Only the server sets the r
 
 Send that JSON to `POST /api/probe`. For an AS target, the workbench sends one credential-free POST with `Content-Type: application/json` and the malformed body `{`. Omitting `operation` selects `"rejection"`.
 
-The report checks for a JSON GNAP error without success fields, a known error code and `no-store`. Local policy prefers HTTP 4xx. RFC 9635 doesn't require that class. A GNAP error with HTTP 200 alone establishes no violation or successful authentication.
+The report checks for a JSON GNAP error without success fields and looks up the error code. Only a continuation can accompany the error. Omit `continue` if you have no offer to send. A null value fails the check.
+
+The workbench skips unknown fields inside the error. If a number or nesting limit prevents it from reading the response, affected checks show `not_tested`. The server still needs a separate `no-store` directive in `Cache-Control`.
+
+The unsigned probe checks the combined list of cache directives. A quoted argument can contain non-ASCII bytes. The CLI and the signed scenario stop the exchange if the transport can't read a header as text.
+
+The probe prefers HTTP 4xx for a malformed request. RFC 9635 doesn't require that status class. If you see a GNAP error with HTTP 200, check the error code before interpreting the result.
 
 For an AS discovery probe, send this body instead.
 

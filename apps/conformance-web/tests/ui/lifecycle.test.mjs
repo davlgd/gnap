@@ -247,6 +247,47 @@ for (const [label, redirect, protocol, visible] of [
   });
 }
 
+test('identical polls keep the same rows while new links, checks and decisions still arrive', async () => {
+  const { el, take, timers, blobs } = await loadApp();
+  const first = 'https://as.example/interact/one';
+  const second = 'https://as.example/interact/two';
+  const poll = async (status, redirect, report = sampleReport) => {
+    const started = timers.shift()?.callback();
+    take('/api/lifecycle/status').resolve(response(200, state(status, { redirect, report: structuredClone(report) })));
+    await started;
+    await flush();
+    assert.equal(timers.length, status === 'complete' ? 0 : 1);
+    assert.equal(el('download').disabled, false);
+  };
+  await poll('pending', first);
+  const original = el('report').children[0];
+  assert.ok(original);
+  assert.equal(el('redirect').href, first);
+  await poll('pending', first);
+  assert.equal(el('report').children[0], original);
+  await poll('pending', second);
+  assert.equal(el('redirect').href, second);
+  assert.equal(el('report').children[0], original);
+  await poll('running', second);
+  assert.equal(el('redirect').hidden, true);
+  assert.equal(el('redirect').href, '');
+  assert.match(el('status').textContent, /Scenario: running/);
+  const updated = { ...sampleReport, checks: [{ ...sampleReport.checks[0], status: 'fail' }] };
+  await poll('running', null, updated);
+  const changed = el('report').children[0];
+  assert.notEqual(changed, original);
+  assert.equal(changed.dataset.status, 'fail');
+  await poll('running', null, updated);
+  assert.equal(el('report').children[0], changed);
+  const completed = { ...updated, target_id: 7 };
+  await poll('complete', null, completed);
+  assert.equal(el('report-target').textContent, 'Unknown target 7');
+  assert.match(el('status').textContent, /Scenario: complete/);
+  assert.equal(el('start').disabled, false);
+  await el('download').emit('click');
+  assert.deepEqual(JSON.parse(await blobs[0].text()), completed);
+});
+
 test('checks render as text and download contains only the report, not the redirect', async () => {
   const { el, take, blobs, created, timers, revoked } = await loadApp();
   take('/api/lifecycle/status').resolve(response(200, state('pending', { redirect: 'https://as.example/interact/private-handle' })));

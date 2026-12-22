@@ -1,5 +1,6 @@
 // Drive the actual local applications used by CI. Keep callback URLs, codes,
 // file data and Playwright's exception messages out of test output.
+import { createHash } from 'node:crypto';
 import { chromium } from 'playwright-core';
 
 const consentOrigin = 'http://127.0.0.1:18083';
@@ -90,6 +91,27 @@ async function checkRights(page, selector, expected) {
   }, expected);
   check(intact, 'whole rights on separate lines in ' + selector + ' at 320 px');
   await page.setViewportSize({width: 390, height: 844});
+}
+
+async function reloadAfterRevocation() {
+  const page = await open();
+  await page.locator('[data-action="start"]:enabled').waitFor();
+  await post(page, '/api/start', action(page, 'start'));
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  const consent = page.url();
+  check(new URL(consent).pathname.startsWith('/interact/'), 'consent address');
+  const pending = await page.reload();
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  check(pending.status() === 200 && page.url() === consent, 'pending consent can reload');
+  await page.locator('[data-action="revoke-grant"]:enabled').waitFor();
+  await post(page, '/api/revoke-grant', action(page, 'revoke-grant'));
+  await page.locator('#state', { hasText: 'grant_revoked' }).waitFor();
+  check(page.url() === origin + '/', 'retire the consent address after revocation');
+  const closed = await page.reload();
+  check(closed.status() === 200, 'reload the revoked grant');
+  await page.locator('#state', { hasText: 'grant_revoked' }).waitFor();
+  check(await action(page, 'approve').isDisabled(), 'no new decision on the revoked grant');
+  await page.close();
 }
 
 async function lab(choice) {
@@ -241,6 +263,33 @@ async function partialApproval() {
   await page.close();
 }
 
+async function compareLineEndings(page) {
+  stage = 'checking the bytes behind Content-Digest';
+  const original = '{\r\n  "client": "sample"\r\n}';
+  const normalized = original.replaceAll('\r\n', '\n');
+  const digest = page.locator('#digest');
+  const body = page.locator('#body');
+  const help = page.locator('#digest-help');
+  check(await digest.getAttribute('aria-describedby') === 'digest-help' && await help.isVisible()
+    && /LF.*CRLF.*\/api\/analyze/.test(await help.innerText()), 'line ending advice on the digest field');
+  await body.fill(original);
+  check(await body.inputValue() === normalized, 'the form uses LF');
+  const verdict = report => report.checks.find(c => c.id === 'content-digest').status;
+  for (const bytes of [original, normalized]) {
+    const value = 'sha-256=:' + createHash('sha256').update(bytes).digest('base64') + ':';
+    await digest.fill(value);
+    const fromForm = await post(page, '/api/analyze', page.locator('#analyze'));
+    const direct = await page.evaluate(async envelope => {
+      const response = await fetch('/api/analyze', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(envelope),
+      });
+      return response.json();
+    }, {kind: 'grant_request', body: original, content_digest: value});
+    check(verdict(fromForm) === (bytes === normalized ? 'pass' : 'fail') &&
+      verdict(direct) === (bytes === original ? 'pass' : 'fail'), 'each digest matches only the intended bytes');
+  }
+}
+
 async function workbench() {
   const page = await open();
   stage = 'inspection';
@@ -277,14 +326,33 @@ async function workbench() {
   check(!(await page.locator('#analysis-feedback').innerText()) && await page.locator('#download').isDisabled(), 'clear');
   await page.locator('#target-info', { hasText: 'No approved targets' }).waitFor();
   check(await page.locator('#probe').isDisabled(), 'no approved probe');
+  stage = 'finding the repair next to the inspection button';
+  await page.locator('#kind').selectOption('grant_request');
+  for (const [message, id, remedy] of [
+    [{client: {key: {proof: 'httpsig', jwk: {kid: 'sample', alg: 'PS256', kty: 'RSA', d: null}}}},
+      'key-presentation', 'Remove private fields'],
+    [{client: 'sample', interact: {start: ['redirect'], finish: {
+      method: 'redirect', uri: 'https://client.example/cb?hash=sample', nonce: 'sample',
+    }}}, 'interaction-finish', 'hash or interact_ref'],
+  ]) {
+    await body.fill(JSON.stringify(message));
+    const reply = await post(page, '/api/analyze', page.locator('#analyze'));
+    const failures = reply.checks.filter(row => row.status === 'fail');
+    check(failures.length === 1 && failures[0].id === id && failures[0].remediation.includes(remedy),
+      'one targeted failure for ' + id);
+    await visible(page.locator('#analysis-feedback', { hasText: failures[0].remediation }));
+  }
+  await compareLineEndings(page);
+  await enter(page.locator('#clear'));
   await page.locator('#headers').fill('{');
   await enter(page.locator('#analyze'));
   await visible(page.locator('#analysis-feedback', { hasText: 'Headers must be valid' }));
   await enter(page.locator('#discovery-fixture'));
   const status = page.locator('#http-status');
   check(await status.inputValue() === '200', 'discovery fixture status');
-  await status.press('End');
-  await status.press('e');
+  // End can keep scrolling the page after the browser displays the error.
+  await status.fill('');
+  await status.pressSequentially('200e');
   check(await status.evaluate(el => el.validity.badInput && !el.value), 'unfinished number');
   const sent = [];
   page.on('request', request => {
@@ -326,6 +394,15 @@ async function signed(choice) {
   await enter(start);
   const link = page.locator('#lifecycle-redirect');
   await link.waitFor();
+  stage = 'keeping keyboard focus while the signed run waits for consent';
+  const focused = choice === 'allow' ? link : page.locator('#lifecycle-report a.cite').first();
+  await focused.focus();
+  // A second poll starts only after the previous reply has been rendered.
+  for (let i = 0; i < 2; i++) {
+    const poll = await page.waitForResponse(origin + '/api/lifecycle/status');
+    check(poll.status() === 200, 'the pending report stays available');
+  }
+  check(await focused.evaluate(node => document.activeElement === node), 'polling preserves keyboard focus');
   stage = 'reading the external consent form';
   await enter(link);
   await page.waitForURL(url => url.origin === consentOrigin && url.pathname.startsWith('/interact/'));
@@ -425,7 +502,10 @@ async function files() {
 try {
   browser = await chromium.launch();
   if (site === 'lab') for (const choice of ['approve', 'deny', 'code']) await lab(choice);
-  if (site === 'lab') await partialApproval();
+  if (site === 'lab') {
+    await partialApproval();
+    await reloadAfterRevocation();
+  }
   if (site === 'workbench') await workbench();
   if (site === 'files') await files();
   if (origin === signedOrigin) await signed(site);

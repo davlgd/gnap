@@ -21,6 +21,82 @@ fn raw_report(kind: MessageKind, body: &str) -> Report {
 }
 
 #[test]
+fn private_jwk_members_get_a_repair_without_echoing_key_material() {
+    let mut jwk = json!({"kid":"synthetic-id","alg":"PS256","kty":"RSA"});
+    let inspect = |key: &serde_json::Value| {
+        report(
+            MessageKind::GrantRequest,
+            &json!({"client":{"key":{"proof":"httpsig","jwk":key}}}),
+        )
+    };
+    let valid = inspect(&jwk);
+    let status = |r: &Report, id: &str| r.checks.iter().find(|c| c.id == id).unwrap().status;
+    assert_eq!(status(&valid, "key-presentation"), Status::Pass);
+    for name in ["d", "p", "q", "dp", "dq", "qi", "oth", "k"] {
+        jwk[name] = if name == "d" {
+            json!(null)
+        } else {
+            json!("synthetic-private")
+        };
+        let invalid = inspect(&jwk);
+        assert_eq!(status(&invalid, "message-shape"), Status::Pass);
+        let check = invalid
+            .checks
+            .iter()
+            .find(|c| c.id == "key-presentation")
+            .unwrap();
+        assert_eq!(check.status, Status::Fail, "{name}");
+        assert!(check.detail.contains("private JWK fields even when null"));
+        let advice = check.remediation.unwrap();
+        assert!(advice.contains("Remove private fields"));
+        assert!(
+            !serde_json::to_string(&invalid)
+                .unwrap()
+                .contains("synthetic-")
+        );
+        jwk.as_object_mut().unwrap().remove(name);
+    }
+}
+
+#[test]
+fn finish_advice_distinguishes_reserved_query_names_from_ordinary_state() {
+    for (name, expected) in [
+        ("state", Status::Pass),
+        ("hash", Status::Fail),
+        ("%68ash", Status::Fail),
+        ("interact_ref", Status::Fail),
+    ] {
+        let uri = format!("https://client.example/cb?{name}=synthetic");
+        let result = report(
+            MessageKind::GrantRequest,
+            &json!({
+                "client":"sample", "interact":{"start":["redirect"],
+                "finish":{"method":"redirect","uri":uri,"nonce":"synthetic-nonce"}}
+            }),
+        );
+        let check = result
+            .checks
+            .iter()
+            .find(|c| c.id == "interaction-finish")
+            .unwrap();
+        assert_eq!(check.status, expected);
+        if expected == Status::Fail {
+            let advice = check.remediation.unwrap();
+            assert!(advice.contains("query parameters named hash or interact_ref"));
+            assert!(check.detail.contains("absolute"));
+            assert!(check.detail.contains("nonempty ASCII nonce"));
+            assert!(
+                !serde_json::to_string(&result)
+                    .unwrap()
+                    .contains("synthetic")
+            );
+        } else {
+            assert!(check.remediation.is_none());
+        }
+    }
+}
+
+#[test]
 fn empty_token_arrays_fail_the_sdk_profile_only() {
     for (kind, mut message, token) in [
         (

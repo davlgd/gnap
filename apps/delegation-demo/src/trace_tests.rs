@@ -35,6 +35,30 @@ fn json(value: &impl Serialize) -> String {
 }
 
 #[test]
+fn opaque_cache_arguments_count_toward_the_trace_bound() {
+    for length in [MAX_FIELD_BYTES, MAX_FIELD_BYTES + 1] {
+        let mut field = format!("x=\"{CANARY}").into_bytes();
+        field.resize(length - 1, 0xff);
+        field.push(b'"');
+        let reply = crate::response::fixture::cache_reply(&[&field], |origin| {
+            crate::Network::new(origin.clone(), reqwest::Client::builder())
+                .send(HttpRequest::new("GET", format!("{origin}/gnap")))
+                .unwrap()
+        });
+        assert_eq!(reply.header_value("cache-control").unwrap().len(), length);
+        let outcome = summarize_response(&reply);
+        assert!(!json(&outcome).contains(CANARY));
+        let Outcome::Response { media, .. } = outcome else {
+            panic!("expected response")
+        };
+        assert_eq!(
+            media,
+            (length == MAX_FIELD_BYTES).then_some(MediaType::Json)
+        );
+    }
+}
+
+#[test]
 fn only_the_labs_own_origin_and_exact_paths_are_classified() {
     for (path, to, route) in [
         ("/gnap", Party::AuthorizationServer, Route::Grant),

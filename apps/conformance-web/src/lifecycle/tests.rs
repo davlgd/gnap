@@ -7,7 +7,7 @@ use axum::{
 use std::sync::OnceLock;
 use tower::ServiceExt;
 
-fn target() -> Target {
+pub(super) fn target() -> Target {
     Target {
         name: "Synthetic test".into(),
         grant: "https://as.example/gnap".into(),
