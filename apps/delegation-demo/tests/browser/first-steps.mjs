@@ -228,13 +228,21 @@ async function files() {
     ['check-retired', 'retired', 'refused'],
   ]) {
     const answer = await post(page, '/action/' + command, action(page, command));
-    await visible(page.locator('#' + panel + '-feedback', { hasText: words }));
-    check(await action(page, command).evaluate(b => b === document.activeElement), 'focus stays on ' + command);
+    const feedback = page.locator('#' + panel + '-feedback', { hasText: words });
+    await visible(feedback);
+    const focus = command === 'revoke' ? feedback : action(page, command);
+    check(await focus.evaluate(e => e === document.activeElement), 'focus after ' + command);
     if (command === 'read') check(answer.status === 200, 'allowed read');
     if (words === 'refused') check([401, 403].includes(answer.status), 'file refusal');
     if (command === 'revoke') {
       check((await page.locator('#next').innerText()) === 'No token to present'
         && (await page.locator('#outcome').innerText()).includes('Write the draft'), 'session after revocation');
+      check(await action(page, 'revoke').isDisabled() && await action(page, 'rotate-key').isDisabled()
+        && await action(page, 'check-retired').isEnabled(), 'only probe the retired token');
+      await page.reload();
+      await page.locator('#access-feedback', { hasText: 'Present the retired token' }).waitFor();
+      check(await action(page, 'rotate-key').isDisabled() && await action(page, 'check-retired').isEnabled(),
+        'no key rotation after reloading the session');
     }
   }
   await page.close();
