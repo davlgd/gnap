@@ -158,6 +158,17 @@ function unlock() {
   }
 }
 
+const restart = 'Action limit reached. Start a session to continue.';
+function limitReached(view) {
+  setState('limited');
+  node('#next').textContent = 'No more requests in this session';
+  node('#initial-rights').hidden = true;
+  node('#access-guide').textContent = 'Session checks and failed attempts count toward the limit.';
+  if (view && keyCounts(view)) node('#rotations').textContent = rotations(view.key_rotations);
+  node('#retired').textContent = 'No requests left';
+  node('#previous').textContent = 'No requests left';
+}
+
 // The client's answer, read whole before anything is shown.
 async function read(response) {
   let data = null;
@@ -172,6 +183,7 @@ function show({ status, data }, action, asked) {
   if (status === 200 && object) {
     node('#error').textContent = '';
     renderView(data.session);
+    if (data.actions_exhausted === true) limitReached(data.session);
     if (FILE_ACTIONS.includes(action)) renderResource(data, asked);
     else event(`${asked} — ${node('#next').textContent}`);
   } else if (status === 401) {
@@ -179,10 +191,12 @@ function show({ status, data }, action, asked) {
     node('#error').textContent = 'No session for this browser. Start a session.';
   } else if (status === 400 && object && data.code === 'session_action_limit') {
     renderView(null);
-    setState('limited');
-    node('#next').textContent = 'No more requests in this session';
-    node('#access-guide').textContent = 'A session check also uses an action.';
-    node('#error').textContent = 'Action limit reached. Start a session to continue.';
+    limitReached();
+    node('#error').textContent = restart;
+  } else if (status === 400 && object && data.actions_exhausted === true && typeof data.error === 'string') {
+    renderView(null);
+    limitReached();
+    node('#error').textContent = `The client could not complete this action (${data.error}). ${restart}`;
   } else if (status === 400 && object && typeof data.error === 'string') {
     unknown(`The client could not complete this action (${data.error}). Check the session state.`);
   } else {
@@ -222,7 +236,17 @@ function describe(action, response) {
     }
     const kind = outcomeOf(response.data.status);
     if (kind !== 'unknown') message.dataset.outcome = kind;
-    message.textContent = node('#outcome').textContent;
+    message.textContent = node('#outcome').textContent + (known === 'limited' ? '. ' + restart : '');
+    return;
+  }
+  if (known === 'limited') {
+    const final = {
+      attenuate: 'Restriction added. ',
+      rotate: 'Token rotated. ',
+      'rotate-key': 'Key and token rotated. ',
+      revoke: 'Token revoked. ',
+    };
+    message.textContent = (Object.hasOwn(final, action) ? final[action] : '') + restart;
     return;
   }
   const uses = response.data.session?.next_request_uses;
@@ -320,7 +344,7 @@ unlock();
     show(answered, 'status', 'Session state');
     // On load, show a way forward beside the start button.
     if (known === 'none' || known === 'limited') {
-      node('#access-feedback').textContent = node('#error').textContent;
+      node('#access-feedback').textContent = node('#error').textContent || restart;
       node('#error').textContent = '';
     }
     if (known === 'held' && answered.data.session.next_request_uses === 'none') describe('status', answered);
