@@ -326,6 +326,15 @@ async function signed(choice) {
   await enter(start);
   const link = page.locator('#lifecycle-redirect');
   await link.waitFor();
+  stage = 'keeping keyboard focus while the signed run waits for consent';
+  const focused = choice === 'allow' ? link : page.locator('#lifecycle-report a.cite').first();
+  await focused.focus();
+  // A second poll starts only after the previous reply has been rendered.
+  for (let i = 0; i < 2; i++) {
+    const poll = await page.waitForResponse(origin + '/api/lifecycle/status');
+    check(poll.status() === 200, 'the pending report stays available');
+  }
+  check(await focused.evaluate(node => document.activeElement === node), 'polling preserves keyboard focus');
   stage = 'reading the external consent form';
   await enter(link);
   await page.waitForURL(url => url.origin === consentOrigin && url.pathname.startsWith('/interact/'));

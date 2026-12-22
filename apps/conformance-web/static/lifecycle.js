@@ -23,6 +23,45 @@ function lostStatus(message) {
   element('lifecycle-status').textContent = message + ' Reload to check the run before starting another.';
 }
 
+// An unchanged poll must leave focused links and the live announcement alone.
+function showResult({ status, report: next, redirect }) {
+  // The selector belongs to the next start. A callback can restore a different run.
+  const id = next.target_id;
+  const target = targetsById.get(id);
+  const label = !target ? `Unknown target ${id}`
+    : target.name.trim() ? `Target ${id} (${target.name})` : `Target ${id}`;
+  if (report?.target_id !== id) {
+    element('lifecycle-report-target').textContent = target ? `${label} — ${target.grant} → ${target.resource}` : label;
+  }
+  const message = `Scenario: ${status}. ${label}. A completed scenario can still contain failed checks.`;
+  const announcement = element('lifecycle-status');
+  if (announcement.textContent !== message) announcement.textContent = message;
+  const start = element('lifecycle-start');
+  const blocked = element('lifecycle-target').disabled || ['pending', 'running'].includes(status);
+  if (start.disabled !== blocked) start.disabled = blocked;
+
+  const link = element('lifecycle-redirect');
+  let href = '';
+  if (target && status === 'pending' && typeof redirect === 'string') {
+    const url = new URL(redirect);
+    if (url.protocol === 'https:' || (location.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && url.protocol === 'http:')) {
+      href = url.href;
+    }
+  }
+  if (link.href !== href) {
+    if (href) link.href = href;
+    else link.removeAttribute('href');
+    link.hidden = !href;
+  }
+
+  if (report?.target_id !== id || JSON.stringify(report.checks) !== JSON.stringify(next.checks)) {
+    element('lifecycle-report').replaceChildren(...next.checks.map(GNAP.checkRow));
+  }
+  report = next;
+  const download = element('lifecycle-download');
+  if (download.disabled) download.disabled = false;
+}
+
 async function refresh() {
   if (polling) { queued = true; return; }
   polling = true;
@@ -42,26 +81,7 @@ async function refresh() {
         !Array.isArray(state.report?.checks) || !validId(state.report.target_id)) {
       return lostStatus('The workbench returned no usable report.');
     }
-    clearResult();
-    // The selector belongs to the next start. A callback can restore a different run.
-    const id = state.report.target_id;
-    const target = targetsById.get(id);
-    const label = !target ? `Unknown target ${id}`
-      : target.name.trim() ? `Target ${id} (${target.name})` : `Target ${id}`;
-    element('lifecycle-report-target').textContent = target ? `${label} — ${target.grant} → ${target.resource}` : label;
-    element('lifecycle-status').textContent = `Scenario: ${state.status}. ${label}. A completed scenario can still contain failed checks.`;
-    element('lifecycle-start').disabled = element('lifecycle-target').disabled || ['pending', 'running'].includes(state.status);
-    const link = element('lifecycle-redirect');
-    if (target && state.status === 'pending' && typeof state.redirect === 'string') {
-      const url = new URL(state.redirect);
-      if (url.protocol === 'https:' || (location.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && url.protocol === 'http:')) {
-        link.href = url.href;
-        link.hidden = false;
-      }
-    }
-    report = state.report;
-    for (const check of report.checks) element('lifecycle-report').append(GNAP.checkRow(check));
-    element('lifecycle-download').disabled = false;
+    showResult(state);
     if (['pending', 'running'].includes(state.status)) setTimeout(refresh, 1000);
   } catch (error) {
     if (requestedGeneration === generation) {
