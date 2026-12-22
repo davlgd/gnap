@@ -23,12 +23,17 @@ fn usage_errors_exit_with_two_before_any_network() {
     ] {
         let output = cli().args(&arguments).output().unwrap();
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(error.lines().count(), 2);
+        assert_eq!(
+            error.lines().nth(1),
+            Some("Run gnap-conformance --help for usage.")
+        );
         assert!(
             output.stdout.is_empty(),
             "{arguments:?}: a usage error prints no report"
         );
         if arguments.len() < 2 {
-            let error = String::from_utf8_lossy(&output.stderr);
             assert_eq!(
                 error.lines().next(),
                 Some(
@@ -74,6 +79,7 @@ fn usage_errors_exit_with_two_before_any_network() {
             .unwrap();
         assert_eq!(output.status.code(), Some(2));
         assert!(!String::from_utf8_lossy(&output.stderr).contains("SYNTHETIC_SECRET"));
+        assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 2);
     }
     let help = cli().arg("--help").output().unwrap();
     assert_eq!(help.status.code(), Some(0));
@@ -83,45 +89,147 @@ fn usage_errors_exit_with_two_before_any_network() {
 }
 
 #[test]
-fn discover_checks_a_loopback_server_through_the_bounded_transport() {
-    let body = "{\"grant_request_endpoint\":\"ENDPOINT\"}";
-    // The document has to announce the endpoint it was queried at.
+fn endpoint_refusals_name_the_command_and_send_nothing() {
+    use std::io::ErrorKind;
+
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!(
-        "http://127.0.0.1:{}/gnap",
-        listener.local_addr().unwrap().port()
-    );
-    let document = body.replace("ENDPOINT", &endpoint);
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{document}",
-        document.len()
-    );
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut buffer = [0_u8; 4096];
-        let read = stream.read(&mut buffer).unwrap();
-        stream.write_all(response.as_bytes()).unwrap();
-        String::from_utf8_lossy(&buffer[..read]).into_owned()
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}/PRIVATE", listener.local_addr().unwrap());
+    for command in ["discover", "probe", "lifecycle"] {
+        for json in [false, true] {
+            let mut invocation = cli();
+            invocation.args([command, &endpoint]);
+            if command == "lifecycle" {
+                invocation.args(["--access", "read"]);
+            }
+            if json {
+                invocation.arg("--json");
+            }
+            let output = invocation.output().unwrap();
+            assert!(matches!(listener.accept(), Err(e) if e.kind() == ErrorKind::WouldBlock));
+            assert_eq!(output.status.code(), Some(2));
+            assert!(
+                output.stdout.is_empty(),
+                "a refusal must not print a report"
+            );
+            let diagnostic = String::from_utf8(output.stderr).unwrap();
+            let reason = format!(
+                "gnap-conformance: {command} refused the endpoint. For local HTTP tests, add --allow-loopback-http. Discovery still checks for HTTPS."
+            );
+            assert_eq!(diagnostic.lines().next(), Some(reason.as_str()));
+            assert_eq!(diagnostic.lines().count(), 2);
+            assert!(!diagnostic.contains("PRIVATE"));
+        }
+    }
+}
+
+#[test]
+fn endpoint_length_has_its_own_diagnostic() {
+    use gnap_conformance::net::endpoint;
+    for (size, valid) in [(2047, true), (2048, true), (2049, false), (2050, false)] {
+        let prefix = "https://as.example/PRIVATE";
+        let url = format!("{prefix}{}", "x".repeat(size - prefix.len()));
+        assert_eq!(url.len(), size);
+        if valid {
+            assert_eq!(endpoint(&url, false).unwrap().as_str(), url);
+        } else {
+            let reason = "Use an endpoint URL of at most 2048 bytes.";
+            assert_eq!(endpoint(&url, false).unwrap_err(), reason);
+            let output = cli().args(["probe", &url, "--json"]).output().unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            assert_eq!(output.stdout, b"");
+            assert_eq!(
+                String::from_utf8(output.stderr).unwrap(),
+                format!(
+                    "gnap-conformance: probe refused the endpoint. {reason}\nRun gnap-conformance --help for usage.\n"
+                )
+            );
+        }
+    }
+}
+
+fn local_reply(command: &'static str, json: bool, body: &str, status: i32) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}/gnap", listener.local_addr().unwrap());
+    let mut invocation = cli();
+    invocation.args([command, &endpoint, "--allow-loopback-http"]);
+    if json {
+        invocation.arg("--json");
+    }
+    let binary = std::thread::spawn(move || invocation.output().unwrap());
+    let mut requests = 0;
+    let output = serve_while_running(&listener, binary, |stream| {
+        requests += 1;
+        if command == "discover" {
+            let document = body.replace("ENDPOINT", &endpoint);
+            let request = answer_request(stream, "OPTIONS /gnap", "200 OK", &document);
+            assert!(request.is_empty(), "OPTIONS sent a body");
+        } else {
+            let request = answer_request(stream, "POST /gnap", "400 Bad Request", body);
+            assert_eq!(request, b"{");
+        }
     });
-    let output = cli()
-        .args(["discover", &endpoint, "--json", "--allow-loopback-http"])
-        .output()
-        .unwrap();
-    let request = server.join().unwrap();
-    assert!(request.starts_with("OPTIONS /gnap HTTP/1.1"), "{request}");
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["schema"], "gnap-conformance/1");
-    assert_eq!(report["target"], endpoint);
-    let endpoint_match = report["findings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|finding| finding["id"] == "discovery-endpoint-match")
-        .unwrap();
-    assert_eq!(endpoint_match["outcome"], "passed", "{report}");
-    // A loopback HTTP endpoint is nonconformant discovery, so the endpoint
-    // check fails and the exit code says so.
-    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert_eq!(requests, 1);
+    assert_eq!(output.status.code(), Some(status));
+    assert!(
+        output.stderr.is_empty(),
+        "a completed probe printed diagnostics"
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(!stdout.contains("PRIVATE"));
+    if json {
+        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(report["schema"], "gnap-conformance/1");
+        assert_eq!(report["target"], endpoint);
+        assert_eq!(report["command"], command);
+    } else {
+        assert!(stdout.starts_with(&format!("{command} {endpoint} ")));
+    }
+    stdout
+}
+
+#[test]
+fn discover_checks_a_loopback_server_through_the_bounded_transport() {
+    let document = r#"{"grant_request_endpoint":"ENDPOINT","extra":"PRIVATE"}"#;
+    let text = local_reply("discover", false, document, 1);
+    assert!(text.contains("PASS  discovery-http-200\n"));
+    assert!(text.contains("PASS  discovery-endpoint-match\n"));
+    assert!(text.contains("FAIL  discovery-endpoint\n"));
+    assert!(text.contains("HTTPS"));
+
+    let json = local_reply("discover", true, document, 1);
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(report["summary"]["failed"], 1);
+    let findings = report["findings"].as_array().unwrap();
+    let outcome = |id| &findings.iter().find(|f| f["id"] == id).unwrap()["outcome"];
+    assert_eq!(outcome("discovery-http-200"), "passed");
+    assert_eq!(outcome("discovery-endpoint-match"), "passed");
+    assert_eq!(outcome("discovery-endpoint"), "failed");
+}
+
+#[test]
+fn probe_reports_a_pass_and_an_undecided_code_without_the_raw_reply() {
+    for (code, status, marker, outcome) in [
+        ("invalid_request", 0, "PASS", "passed"),
+        ("PRIVATE", 2, "????", "inconclusive"),
+    ] {
+        let body = serde_json::json!({"error":{"code":code,"description":"PRIVATE"}}).to_string();
+        let text = local_reply("probe", false, &body, status);
+        assert!(text.contains("PASS  malformed-request-http-4xx\n"));
+        assert!(text.contains(&format!("{marker}  known-error-code\n")));
+
+        let json = local_reply("probe", true, &body, status);
+        let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let findings = report["findings"].as_array().unwrap();
+        let known = findings
+            .iter()
+            .find(|f| f["id"] == "known-error-code")
+            .unwrap();
+        assert_eq!(known["outcome"], outcome);
+        assert_eq!(report["summary"]["failed"], 0);
+        assert_eq!(report["summary"]["inconclusive"], usize::from(status == 2));
+    }
 }
 
 #[test]

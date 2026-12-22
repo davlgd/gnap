@@ -400,7 +400,7 @@ impl<D: Destinations> Bounded<D> {
 impl<D: Destinations> HttpTransport for Bounded<D> {
     type Error = &'static str;
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, Self::Error> {
-        const ERROR: &str = "Lifecycle network operation unavailable";
+        const ERROR: &str = "Network operation unavailable";
         let limits = self.limits;
         let started = *self.started.get_or_init(Instant::now);
         self.observed.lock().map_err(|_| ERROR)?.clear();
@@ -444,6 +444,8 @@ impl<D: Destinations> HttpTransport for Bounded<D> {
     }
 }
 
+const MAX_ENDPOINT_BYTES: usize = 2048;
+
 /// A canonical endpoint: no credentials, query, or fragment, and HTTPS on
 /// port 443 to a public DNS name, or HTTP loopback when `local` allows it.
 ///
@@ -451,9 +453,11 @@ impl<D: Destinations> HttpTransport for Bounded<D> {
 ///
 /// Refuses any other URL, with a reason that doesn't repeat it.
 pub fn endpoint(raw: &str, local: bool) -> Result<Url, &'static str> {
-    let url = Url::parse(raw).map_err(|_| "Invalid lifecycle endpoint")?;
-    if raw.len() > 2048
-        || url.as_str() != raw
+    if raw.len() > MAX_ENDPOINT_BYTES {
+        return Err("Use an endpoint URL of at most 2048 bytes.");
+    }
+    let url = Url::parse(raw).map_err(|_| "Use an absolute URL.")?;
+    if url.as_str() != raw
         || !url.username().is_empty()
         || url.password().is_some()
         || raw
@@ -463,19 +467,25 @@ pub fn endpoint(raw: &str, local: bool) -> Result<Url, &'static str> {
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err("Lifecycle endpoint must be canonical without credentials, query or fragment");
+        return Err("Use a canonical URL without credentials, query or fragment.");
     }
-    if local && url.scheme() == "http" && loopback(&url) {
-        return Ok(url);
+    if url.scheme() == "http" && loopback(&url) {
+        return if local {
+            Ok(url)
+        } else {
+            Err(
+                "For local HTTP tests, add --allow-loopback-http. Discovery still checks for HTTPS.",
+            )
+        };
     }
-    let host = url.host_str().ok_or("Lifecycle endpoint needs a host")?;
+    let host = url.host_str().ok_or("Supply a host in the URL.")?;
     if url.scheme() != "https"
         || url.port_or_known_default() != Some(443)
         || !host.contains('.')
         || host.starts_with('[')
         || host.parse::<std::net::IpAddr>().is_ok()
     {
-        return Err("Lifecycle HTTPS endpoint requires a public DNS name on port 443");
+        return Err("Use HTTPS on port 443 with a public DNS name.");
     }
     Ok(url)
 }
