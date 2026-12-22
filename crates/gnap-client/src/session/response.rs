@@ -8,6 +8,8 @@ use gnap_core::{Event, State, check_response};
 use gnap_crypto::proof::Signer;
 use gnap_types::message::GrantResponse;
 use gnap_types::token::{AccessTokenRequest, Cardinality};
+use serde::de::IgnoredAny;
+use std::collections::BTreeMap;
 
 impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// Applies the checks §3.2 places on the client, not on the AS.
@@ -236,13 +238,16 @@ pub(super) fn grant_response(http: &HttpResponse) -> Result<GrantResponse, Clien
         serde_json::from_slice(&http.body).map_err(|e| ClientError::Parse(e.to_string()))?;
 
     if response.error.is_some() {
-        // Option<T> loses the distinction between absent and explicit null.
-        // Check the wire keys before committing a refusal or a replacement offer.
-        let fields: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_slice(&http.body).map_err(|e| ClientError::Parse(e.to_string()))?;
+        // Only field names and explicit nulls matter here. Decoding ignored
+        // extensions as Values would impose new number and depth limits.
+        // Check UTF-8 even in strings skipped by IgnoredAny.
+        let text =
+            std::str::from_utf8(&http.body).map_err(|e| ClientError::Parse(e.to_string()))?;
+        let fields: BTreeMap<String, Option<IgnoredAny>> =
+            serde_json::from_str(text).map_err(|e| ClientError::Parse(e.to_string()))?;
         if fields
-            .keys()
-            .any(|key| key != "error" && !(key == "continue" && response.r#continue.is_some()))
+            .iter()
+            .any(|(key, value)| key != "error" && !(key == "continue" && value.is_some()))
         {
             return Err(ClientError::Protocol(
                 "a grant error carries fields besides the error and an optional continuation (RFC 9635 §3.6)".into(),

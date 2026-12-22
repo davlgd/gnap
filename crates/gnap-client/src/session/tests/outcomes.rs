@@ -152,3 +152,114 @@ fn a_recoverable_denial_preserves_the_new_wait_and_the_spent_reference() {
     );
     assert!(sent[2].body.is_none());
 }
+
+#[test]
+fn an_ignored_error_extension_does_not_change_the_decision_or_the_wait() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    let key = signer();
+    let deep = format!("{}true{}", "[".repeat(130), "]".repeat(130));
+    for extension in ["42", "1e309", deep.as_str()] {
+        for status in [200, 400] {
+            for (code, keep_reference) in [("user_denied", false), ("too_fast", true)] {
+                let body = format!(
+                    r#"{{"error":{{"code":"{code}","custom":{extension}}},"continue":{{"uri":"https://as.example/new","access_token":{{"value":"next"}},"wait":4}}}}"#
+                );
+                let transport = Script::new(vec![
+                    Ok(response(200, PENDING)),
+                    Ok(response(status, &body)),
+                    Ok(response(200, APPROVED)),
+                ]);
+                let clock = Arc::new(AtomicU64::new(7));
+                let now = clock.clone();
+                let mut session =
+                    Session::new(&transport, &key, ENDPOINT).with_continuation_clock(move || {
+                        Duration::from_secs(now.load(Ordering::Relaxed))
+                    });
+                session.start(&request(), 100).unwrap();
+                session.accept_callback(&callback(), 101).unwrap();
+                clock.store(9, Ordering::Relaxed);
+                let result = session.continue_grant(102).unwrap();
+                let Step::Recoverable(decision) = result else {
+                    panic!("missing replacement")
+                };
+                assert_eq!(decision.error.unwrap().code.as_str(), code);
+                assert_eq!(
+                    session.continuation_wait_remaining().unwrap(),
+                    Some(Duration::from_secs(4))
+                );
+                clock.store(12, Ordering::Relaxed);
+                assert!(
+                    matches!(session.continue_grant(106), Err(ClientError::Usage(msg)) if msg.contains("receipt"))
+                );
+                assert_eq!(transport.seen.borrow().len(), 2);
+                clock.store(13, Ordering::Relaxed);
+                assert!(matches!(session.continue_grant(107), Ok(Step::Approved(_))));
+                let sent = transport.seen.borrow();
+                assert_eq!(sent.len(), 3);
+                assert_eq!(sent[2].url, "https://as.example/new");
+                assert_eq!(sent[2].header_value("authorization"), Some("GNAP next"));
+                let reference = br#"{"interact_ref":"accepted-ref"}"#.as_slice();
+                assert_eq!(sent[1].body.as_deref(), Some(reference));
+                assert_eq!(sent[2].body.as_deref(), keep_reference.then_some(reference));
+            }
+        }
+    }
+}
+
+#[test]
+fn final_denial_with_an_extension_retires_the_offer() {
+    let key = signer();
+    for status in [200, 400] {
+        let refusal = r#"{"\u0065rror":{"code":"user_denied","custom":1e309}}"#;
+        let transport = Script::new(vec![
+            Ok(response(200, PENDING)),
+            Ok(response(status, refusal)),
+        ]);
+        let mut session = Session::new(&transport, &key, ENDPOINT);
+        session.start(&request(), 100).unwrap();
+        session.accept_callback(&callback(), 101).unwrap();
+        assert!(
+            matches!(session.continue_grant(102), Err(ClientError::Server(e)) if e.code.as_str() == "user_denied")
+        );
+        assert!(session.continuation().is_none());
+        assert!(matches!(
+            session.continue_grant(103),
+            Err(ClientError::Usage(_))
+        ));
+        assert_eq!(transport.seen.borrow().len(), 2);
+    }
+}
+
+#[test]
+fn unreadable_denials_cannot_replace_the_offer() {
+    let key = signer();
+    let mut invalid = response(400, r#"{"error":{"code":"user_denied","custom":"X"}}"#);
+    let at = invalid.body.iter().position(|&b| b == b'X').unwrap();
+    invalid.body[at] = 0xff;
+    for reply in [
+        invalid,
+        response(400, r#"{"error":{"custom":1e309}}"#),
+        response(400, r#"{"error":{"code":3,"custom":1e309}}"#),
+        response(400, r#"{"error":{"code":"user_denied","code":"too_fast"}}"#),
+        response(
+            400,
+            r#"{"error":{"code":"user_denied","description":null,"description":"again"}}"#,
+        ),
+        response(400, r#"{"error":"user_denied","error":"too_fast"}"#),
+        response(400, r#"{"error":{"code":"user_denied","custom":[1,2}"#),
+    ] {
+        let transport = Script::new(vec![Ok(response(200, PENDING)), Ok(reply)]);
+        let mut session = Session::new(&transport, &key, ENDPOINT);
+        session.start(&request(), 100).unwrap();
+        session.accept_callback(&callback(), 101).unwrap();
+        let before = session.protocol.clone();
+        assert!(matches!(
+            session.continue_grant(102),
+            Err(ClientError::Parse(_))
+        ));
+        assert_eq!(session.protocol, before);
+        assert_eq!(transport.seen.borrow().len(), 2);
+    }
+}
