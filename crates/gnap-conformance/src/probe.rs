@@ -4,6 +4,8 @@
 //! request, or a protected resource's answer to a request without
 //! credentials. The caller sends the request and captures the answer.
 
+mod limited;
+
 use crate::{Check, check};
 use serde::de::IgnoredAny;
 use std::collections::BTreeMap;
@@ -58,17 +60,16 @@ fn as_response_checks(
     // there, and inspect top-level names and nulls without converting values.
     let text = std::str::from_utf8(body).unwrap_or_default();
     let fields = serde_json::from_str::<BTreeMap<String, Option<IgnoredAny>>>(text).ok();
-    let has_error = fields
-        .as_ref()
-        .is_some_and(|map| matches!(map.get("error"), Some(Some(_))));
-    let only_error_fields = fields.is_some_and(|map| {
+    let only_error_fields = fields.as_ref().is_some_and(|map| {
         map.iter()
             .all(|(name, value)| name == "error" || (name == "continue" && value.is_some()))
     });
     let response = serde_json::from_str::<gnap_types::GrantResponse>(text);
     let parsed = match &response {
         Ok(value) => Some(value.error.is_some()),
-        Err(error) if has_error && crate::json_limit(error) => None,
+        Err(error) if fields.is_some() && crate::json_limit(error) && limited::plausible(text) => {
+            None
+        }
         Err(_) => Some(false),
     };
     let error = response.ok().and_then(|r| r.error);

@@ -117,6 +117,110 @@ fn invalid_bytes_or_a_duplicate_error_cannot_pass_as_a_refusal() {
     }
 }
 
+fn expect_bad_refusal(body: &str) {
+    let report = refusal(body.as_bytes());
+    expect(&report, ERROR_ONLY, Failed);
+    expect(&report, ERROR_JSON, Failed);
+    expect(&report, CODE, Skipped);
+    assert_eq!(report.exit_code(), 1);
+}
+
+#[test]
+fn an_out_of_range_number_cannot_be_an_error_string() {
+    for number in ["42", "1e309"] {
+        for error in [
+            number.to_owned(),
+            format!(r#"{{"code":{number}}}"#),
+            format!(r#"{{"code":"invalid_request","description":{number}}}"#),
+        ] {
+            expect_bad_refusal(&format!(r#"{{"error":{error}}}"#));
+        }
+    }
+}
+
+#[test]
+fn a_reader_limit_in_the_continuation_cannot_hide_a_bad_error() {
+    let offer = r#""continue":{"uri":"https://as.example/next","access_token":{"value":"SYNTHETIC_REPLY"},"custom":1e309}"#;
+    for error in [
+        r#""error":{"code":42}"#,
+        r#""err\u006fr":{"c\u006fde":1e309}"#,
+        r#""error":{"description":"SYNTHETIC_REPLY"}"#,
+        r#""error":"invalid_request","error":"invalid_request""#,
+    ] {
+        expect_bad_refusal(&format!("{{{offer},{error}}}"));
+        expect_bad_refusal(&format!("{{{error},{offer}}}"));
+    }
+}
+
+#[test]
+fn the_continuation_must_be_an_object_even_after_a_limit() {
+    for number in ["42", "1e309"] {
+        expect_bad_refusal(&format!(
+            r#"{{"other":{number},"error":"invalid_request","continue":["https://as.example/next",{{"value":"token"}},5]}}"#
+        ));
+    }
+}
+
+#[test]
+fn a_reader_limit_cannot_hide_a_malformed_continuation() {
+    for offer in [
+        "1e309",
+        r#"{"uri":1e309,"access_token":{"value":"SYNTHETIC_REPLY"}}"#,
+        r#"{"uri":"https://as.example/next","access_token":1e309}"#,
+        r#"{"custom":1e309,"access_token":{"value":"SYNTHETIC_REPLY"}}"#,
+        r#"{"custom":1e309,"uri":"https://as.example/next"}"#,
+        r#"{"custom":1e309,"uri":"https://as.example/next","uri":"https://as.example/other","access_token":{"value":"token"}}"#,
+        r#"{"custom":1e309,"uri":"https://as.example/next","access_token":["token"]}"#,
+        r#"{"custom":1e309,"uri":"https://as.example/next","access_token":{"value":"token"},"wait":"5"}"#,
+        r#"{"wait":1e309,"access_token":{"value":"SYNTHETIC_REPLY"}}"#,
+    ] {
+        expect_bad_refusal(&format!(
+            r#"{{"error":"invalid_request","continue":{offer}}}"#
+        ));
+    }
+}
+
+#[test]
+fn a_reader_limit_cannot_hide_an_invalid_continuation_token() {
+    for fields in [
+        r#""custom":1e309"#,
+        r#""value":1e309"#,
+        r#""value":"token","flags":[1e309]"#,
+        r#""custom":1e309,"value":"bad space""#,
+        r#""custom":1e309,"value":"one","value":"two""#,
+        r#""custom":1e309,"value":"token","key":null"#,
+        r#""custom":1e309,"value":"token","manage":null"#,
+        r#""custom":1e309,"value":"token","flags":["bearer"]"#,
+        r#""custom":1e309,"value":"token","flags":["durable","durable"]"#,
+    ] {
+        expect_bad_refusal(&format!(
+            r#"{{"error":"invalid_request","continue":{{"uri":"https://as.example/next","access_token":{{{fields}}}}}}}"#
+        ));
+    }
+}
+
+#[test]
+fn a_limit_alone_does_not_establish_a_bad_continuation() {
+    let delay = "1".to_owned() + &"0".repeat(309);
+    for fields in [
+        format!(r#""wait":{delay},"access_token":{{"value":"SYNTHETIC_REPLY"}}"#),
+        r#""access_token":{"value":"SYNTHETIC_REPLY","flags":["durable"],"custom":1e309}"#.into(),
+        format!(
+            r#""access_token":{{"value":"SYNTHETIC_REPLY","custom":{}}}"#,
+            nested()
+        ),
+    ] {
+        let body = format!(
+            r#"{{"continue":{{"uri":"https://as.example/next",{fields}}},"error":{{"code":"invalid_request","ignored":1e309}}}}"#
+        );
+        let report = refusal(body.as_bytes());
+        expect(&report, ERROR_ONLY, Inconclusive);
+        expect(&report, ERROR_JSON, Inconclusive);
+        expect(&report, CODE, Skipped);
+        assert_eq!(report.exit_code(), 2);
+    }
+}
+
 #[test]
 fn retained_extensions_can_exceed_the_reader_but_other_failures_still_count() {
     let body = br#"{"error":"invalid_request","continue":{"uri":"https://as.example/next","access_token":{"value":"SYNTHETIC_REPLY"},"custom":1e309}}"#;
