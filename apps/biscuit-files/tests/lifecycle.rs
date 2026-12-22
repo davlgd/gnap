@@ -233,6 +233,24 @@ fn resource_check_authenticates_rs_and_correlates_the_exact_request() {
         resource_check::check_response(&response, &request, "another-request"),
         LiveDecision::Unavailable
     );
+    for (field, decision) in [
+        (r#"private="a,no-store,b""#, LiveDecision::Unavailable),
+        ("no-store=1", LiveDecision::Unavailable),
+        ("private, No-Store", LiveDecision::Denied),
+    ] {
+        let mut captured = response.clone();
+        let cache = captured
+            .headers
+            .iter_mut()
+            .find(|(name, _)| name.eq_ignore_ascii_case("cache-control"))
+            .unwrap();
+        field.clone_into(&mut cache.1);
+        assert_eq!(
+            resource_check::check_response(&captured, &request, &nonce),
+            decision,
+            "{field}"
+        );
+    }
     let mut changed = request.clone();
     changed.body = Some(b"{}".to_vec());
     assert_eq!(

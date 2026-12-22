@@ -164,25 +164,16 @@ impl HttpResponse {
 
     /// Whether the AS sent `Cache-Control: no-store`, which §3 requires of it.
     ///
-    /// A client cannot force the AS to comply, but it can notice that it did
-    /// not — which is exactly what a conformance check wants.
-    ///
-    /// `no-store` has to be a directive of its own (RFC 9111 §5.2): the field
-    /// is a comma-separated list, directive names are case-insensitive, and a
-    /// directive may carry a quoted argument. So `x-no-store` is not it, and
-    /// neither is `foo="no-store"` — a substring search would take both.
+    /// Match the directive on its own, without an argument (RFC 9111
+    /// §5.2.2.5). Read repeated fields as one list, ignoring commas inside
+    /// quoted strings. Neither `no-store=1` nor `x="a,no-store,b"` counts.
     #[must_use]
     pub fn has_no_store(&self) -> bool {
-        self.headers
-            .iter()
-            .filter(|(n, _)| n.eq_ignore_ascii_case("cache-control"))
-            .flat_map(|(_, v)| split_directives(v))
-            .any(|directive| {
-                directive
-                    .split_once('=')
-                    .map_or(directive, |(name, _)| name)
-                    .trim()
-                    .eq_ignore_ascii_case("no-store")
+        self.combined_header_value("Cache-Control")
+            .is_some_and(|field| {
+                split_directives(&field)
+                    .iter()
+                    .any(|directive| directive.eq_ignore_ascii_case("no-store"))
             })
     }
 }
@@ -201,12 +192,12 @@ fn split_directives(value: &str) -> Vec<&str> {
             '\\' if in_quotes => escaped = true,
             '"' => in_quotes = !in_quotes,
             ',' if !in_quotes => {
-                out.push(value[start..i].trim());
+                out.push(value[start..i].trim_matches([' ', '\t']));
                 start = i + 1;
             }
             _ => {}
         }
     }
-    out.push(value[start..].trim());
+    out.push(value[start..].trim_matches([' ', '\t']));
     out
 }
