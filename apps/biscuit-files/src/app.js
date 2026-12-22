@@ -16,6 +16,7 @@ const MAX_RESTRICTIONS = 8;
 const MAX_KEY_ATTEMPTS = 3;
 const MAX_EVENTS = 20;
 const FILE_REQUESTS = ['read', 'write', 'read-draft', 'write-notes'];
+const FILE_ACTIONS = [...FILE_REQUESTS, 'check-retired', 'check-old-key'];
 
 const buttons = [...document.querySelectorAll('button[data-action]')];
 const node = selector => document.querySelector(selector);
@@ -25,6 +26,7 @@ let busy = false;
 let generation = 0;
 
 const count = value => Number.isInteger(value) && value >= 0;
+const knownFile = file => typeof file === 'string' && Object.hasOwn(FILES, file);
 const label = (table, value) => (typeof value === 'string' && Object.hasOwn(table, value) ? table[value] : 'Unknown');
 
 // Failed attempts consume the allowance without increasing the rotations.
@@ -52,13 +54,33 @@ function actions(facts) {
   return ready;
 }
 
+// The selector sets up a future block. Only the client's current blocks
+// describe the token, and none of them guarantees a successful request.
+function restrictedGuide(list) {
+  if (!Array.isArray(list) || !list.length || list.length > MAX_RESTRICTIONS
+      || !list.every(block => knownFile(block?.file))) {
+    return 'The token is restricted. Check the blocks in Session.';
+  }
+  if (list.every(block => block.file === 'notes')) {
+    return 'The token is restricted to the notes. Rotate it to restore the right to write the draft.';
+  }
+  if (list.every(block => block.file === 'draft')) {
+    return 'The token is restricted to the draft. Rotate it to restore the right to read the notes.';
+  }
+  return 'Neither file matches all the blocks. Rotate the token to restore the original rights.';
+}
+
 // The facts of a session the client holds, or Unknown for each.
 function renderView(view) {
   const valid = view !== null && typeof view === 'object' && !Array.isArray(view);
   setState(valid ? 'held' : 'unknown');
   const facts = valid ? view : {};
   available = actions(facts);
-  node('#next').textContent = label(NEXT, facts.next_request_uses);
+  const uses = facts.next_request_uses;
+  node('#initial-rights').hidden = uses === 'restricted' || uses === 'none';
+  node('#access-guide').textContent = uses === 'restricted' ? restrictedGuide(facts.restrictions)
+    : uses === 'none' ? 'The client has no current token.' : '';
+  node('#next').textContent = label(NEXT, uses);
   node('#restrictions').textContent = blocks(facts.restrictions);
   node('#rotations').textContent = keyCounts(facts)
     ? `${rotations(facts.key_rotations)}; ${facts.key_attempts_left} key-generation ${facts.key_attempts_left === 1 ? 'attempt' : 'attempts'} left`
@@ -75,7 +97,7 @@ function blocks(list) {
   if (!Array.isArray(list)) return 'Unknown';
   if (list.length === 0) return `None yet, of ${MAX_RESTRICTIONS} at most`;
   const shown = list.slice(0, MAX_RESTRICTIONS).map(block => {
-    const file = block !== null && typeof block === 'object' && Object.hasOwn(FILES, block.file) ? FILES[block.file] : 'an unknown file';
+    const file = knownFile(block?.file) ? FILES[block.file] : 'an unknown file';
     const until = block !== null && typeof block === 'object' && count(block.until)
       ? new Date(block.until * 1000).toLocaleTimeString() : 'an unknown time';
     return `${file} until ${until}`;
@@ -94,7 +116,6 @@ function unknown(message) {
 }
 
 function event(text) {
-  if (typeof text !== 'string') return;
   const item = document.createElement('li');
   item.textContent = text;
   const list = node('#events');
@@ -121,6 +142,8 @@ function renderResource(data, asked) {
     ? `${asked}: the client relayed no valid status`
     : `${asked}: ${OUTCOMES[kind]}, the file server answered ${data.status}`;
   if (kind === 'unknown') delete outcome.dataset.outcome; else outcome.dataset.outcome = kind;
+  event(kind === 'unknown' ? `${asked} — invalid file server status`
+    : `${asked} — HTTP ${data.status} (${OUTCOMES[kind]})`);
   node('#result').textContent = JSON.stringify(data.result ?? null, null, 2);
 }
 
@@ -141,13 +164,13 @@ async function read(response) {
 
 // What the client answered. Its HTTP status is the client's, never the file
 // server's: a refused file request still arrives in a 200.
-function show({ status, data }, asked) {
+function show({ status, data }, action, asked) {
   const object = data !== null && typeof data === 'object' && !Array.isArray(data);
   if (status === 200 && object) {
     node('#error').textContent = '';
     renderView(data.session);
-    event(data.event);
-    renderResource(data, asked);
+    if (FILE_ACTIONS.includes(action)) renderResource(data, asked);
+    else event(`${asked} — ${node('#next').textContent}`);
   } else if (status === 401) {
     renderView(null);
     setState('none');
@@ -184,7 +207,11 @@ function describe(action, response) {
     message.textContent = error;
     return;
   }
-  if (Object.hasOwn(response.data, 'status')) {
+  if (FILE_ACTIONS.includes(action)) {
+    if (!Object.hasOwn(response.data, 'status')) {
+      message.textContent = 'No file server answer for this request. Check the session state.';
+      return;
+    }
     const kind = outcomeOf(response.data.status);
     if (kind !== 'unknown') message.dataset.outcome = kind;
     message.textContent = node('#outcome').textContent;
@@ -199,20 +226,18 @@ function describe(action, response) {
     start: 'Session started. Try reading the notes.',
     status: 'The client holds a session.',
     attenuate: 'Restriction added. Try a file request to test it.',
-    rotate: 'Token rotated. Test the retired token below.',
-    'rotate-key': 'Key and token rotated. Try the previous key below.',
+    rotate: available.has('check-retired') ? 'Token rotated. Test the retired token below.' : 'Token rotated.',
+    'rotate-key': available.has('check-old-key') ? 'Key and token rotated. Try the previous key below.' : 'Key and token rotated.',
     revoke: 'Token revoked. The session remains open.',
   };
+  const resume = available.has('check-retired')
+    ? 'Present the retired token or start a new session.' : 'Start a new session.';
   const next = {
     issued: 'The next request uses the original rights.',
     restricted: 'The next request uses the restricted token.',
-    none: available.has('check-retired')
-      ? 'There is no token for a new file request. Present the retired token or start a new session.'
-      : 'There is no token for a new file request. Start a new session.',
+    none: 'There is no token for a new file request. ' + resume,
   };
-  message.textContent = Object.hasOwn(steps, action)
-    ? steps[action] + ' ' + next[uses]
-    : 'No file server answer for this request. Check the session state.';
+  message.textContent = action === 'status' && uses === 'none' ? resume : label(steps, action) + ' ' + next[uses];
 }
 
 function body(action) {
@@ -221,7 +246,7 @@ function body(action) {
   const seconds = /^[0-9]{1,3}$/.test(raw) ? Number(raw) : NaN;
   if (!(seconds >= 1 && seconds <= 600)) throw new RangeError('Enter a whole number of seconds from 1 to 600.');
   const file = node('#file').value;
-  if (!Object.hasOwn(FILES, file)) throw new RangeError('Choose the notes or the draft.');
+  if (!knownFile(file)) throw new RangeError('Choose the notes or the draft.');
   return { file, seconds };
 }
 
@@ -252,7 +277,7 @@ for (const button of buttons) {
         node('#outcome').textContent = 'No file request yet.';
         delete node('#outcome').dataset.outcome;
       }
-      show(answer, button.textContent);
+      show(answer, action, button.textContent);
       describe(action, answer);
     } catch {
       unknown('The client could not be reached. Check that the three services are available, then check the session state.');
@@ -284,7 +309,7 @@ unlock();
     });
     const answered = await read(response);
     if (opened !== generation || busy) return;
-    show(answered, 'Session state');
+    show(answered, 'status', 'Session state');
     // Opening the page without a session isn't an error.
     if (known === 'none') node('#error').textContent = '';
     if (known === 'held' && answered.data.session.next_request_uses === 'none') describe('status', answered);
