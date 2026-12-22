@@ -252,9 +252,17 @@ fn shape_advice(input: &Import) -> (&'static str, &'static str) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&input.body) else {
         return (
             "The SDK cannot read this body as JSON.",
-            "Check the JSON syntax and nesting depth.",
+            "Check the JSON syntax, nesting depth and number range.",
         );
     };
+    // Value keeps a single entry per name. Do not select a repair from
+    // its surviving fields when the original has conflicting copies.
+    if !rs_import::unambiguous(&input.body) {
+        return (
+            "Repeated member names make the input ambiguous.",
+            "Use each name only once per JSON object and check the message again.",
+        );
+    }
     let Some(fields) = value.as_object() else {
         return (
             "This message type requires a JSON object.",
