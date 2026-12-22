@@ -446,7 +446,11 @@ node apps/delegation-demo/tests/browser/first-steps.mjs workbench
 node apps/delegation-demo/tests/browser/first-steps.mjs files
 ```
 
-Check approval, denial and code entry on port 18081. The lab should wait for you to continue. On port 18082, inspect the broken continuation, filter its report, download it and clear the inputs. Try an invalid header and check both pages without targets.
+Test approval, denial and code entry on port 18081. Review the rights in each case. After the decision, the lab waits for you to continue before it requests the result.
+
+On port 18082, inspect the broken continuation. Filter the report and download it. Replace the body with `{}`. The old report should disappear. Analyze again and check that the shape passes. Some checks still need more information.
+
+Clear the inputs, try an invalid header and check both pages without configured targets. The workbench should explain why a probe or signed run is unavailable.
 
 Use the three Biscuit processes on ports 18085 through 18087. Read the notes, restrict the token and verify that the server refuses a draft write. Rotate, revoke and present the retired token. The last file answer should survive token management.
 

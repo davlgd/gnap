@@ -1,6 +1,8 @@
 # GNAP diagnostic workbench
 
-Open the [hosted workbench](https://gnap-conformance.cleverapps.io) or [run it locally](#run-and-test). Choose **Load an invalid continuation**, then **Analyze the message**. The report flags `message-shape` because a continuation repeats `client`. Remove that member, leave `{}` and analyze again.
+Open the [hosted workbench](https://gnap-conformance.cleverapps.io) or [run it locally](#run-and-test). Choose **Load an invalid continuation**, then **Analyze the message**. The report flags `message-shape` because the initial request already identified the client.
+
+Remove `client` and leave `{}`. Editing the input clears the inspection report. Analyze again to see the shape pass. The workbench still needs more evidence to check a signature or a live grant.
 
 Use only synthetic messages. The inspector sends the text to the workbench server. Never paste production credentials, private keys or personal data. A passing check covers only the named rule. No report certifies an implementation.
 
