@@ -257,6 +257,17 @@ pub(super) fn grant_response(http: &HttpResponse) -> Result<GrantResponse, Clien
     Ok(response)
 }
 
+/// An adapter can return a body even though HTTP 204 forbids one. Neither
+/// DELETE may commit a local revocation on that contradictory response.
+pub(super) fn check_revocation_content(http: &HttpResponse) -> Result<(), ClientError> {
+    if !http.body.is_empty() {
+        return Err(ClientError::Protocol(
+            "a 204 revocation response must have no content".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A management error (§6) cannot offer grant continuation (§3.6).
 pub(super) fn management_response(http: &HttpResponse) -> Result<GrantResponse, ClientError> {
     let response = grant_response(http)?;

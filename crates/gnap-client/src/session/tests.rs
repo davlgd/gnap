@@ -427,6 +427,8 @@ fn revocation_requires_an_empty_204_and_preserves_state_on_inconclusive_response
         Err("connection lost".into()),
         Ok(response(503, "")),
         Ok(response(204, "not empty")),
+        Ok(response(204, " ")),
+        Ok(response(204, r#"{"error":"invalid_client"}"#)),
         Ok(response(200, APPROVED)),
         Ok(response(
             400,

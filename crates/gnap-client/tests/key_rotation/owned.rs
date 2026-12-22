@@ -51,6 +51,69 @@ fn an_owned_key_outlives_its_local_handle_and_follows_value_rotation() {
 }
 
 #[test]
+fn a_token_delete_needs_an_empty_204_before_releasing_the_rotated_key() {
+    let sk = signer();
+    let as_ = FakeAs::with(vec![&managed(true)]);
+    let mut session = Session::new(&as_, &sk, ENDPOINT);
+    session.start(&request(), 1_000).unwrap();
+    let next = Arc::new(replacement());
+    let verifier = next.verifier();
+    let key = presented(&next);
+    let weak = Arc::downgrade(&next);
+    as_.push(
+        200,
+        vec![],
+        &rebound(
+            REBOUND,
+            Some(serde_json::to_value(&key).unwrap()),
+            "rotated",
+        ),
+    );
+    session.rotate_key(None, next, &key, 1_010).unwrap();
+    let offer = session.continuation().unwrap().clone();
+    let refusal = r#"{"error":"invalid_client"}"#;
+    for (status, body) in [
+        (204, " "),
+        (204, refusal),
+        (400, refusal),
+        (200, "{}"),
+        (503, ""),
+        (400, "{"),
+    ] {
+        as_.push(status, vec![], body);
+        let sent = as_.sent();
+        let err = session.revoke_token(None, 1_020).unwrap_err();
+        if status == 204 {
+            assert!(
+                matches!(err, ClientError::Protocol(ref message) if message.contains("no content"))
+            );
+        } else if body == refusal {
+            assert!(matches!(err, ClientError::Server(e) if e.code.as_str() == "invalid_client"));
+        } else {
+            assert!(matches!(err, ClientError::Protocol(_)));
+        }
+        let delete = as_.last();
+        assert_eq!(as_.sent(), sent + 1);
+        assert_eq!(delete.method, "DELETE");
+        assert_eq!(delete.url, "https://as.example/token/rotated");
+        assert!(delete.body.is_none());
+        assert!(signed_by(&delete, &verifier, "rotated-1", 1_020));
+        assert_eq!(weak.strong_count(), 1);
+        assert_eq!(session.continuation(), Some(&offer));
+        assert_eq!(
+            session.usable_token(None, 1_020).unwrap().value.as_str(),
+            REBOUND
+        );
+    }
+    as_.push(204, vec![], "");
+    session.revoke_token(None, 1_021).unwrap();
+    assert!(signed_by(&as_.last(), &verifier, "rotated-1", 1_021));
+    assert!(session.usable_token(None, 1_021).is_none());
+    assert!(weak.upgrade().is_none());
+    assert_eq!(session.continuation(), Some(&offer));
+}
+
+#[test]
 fn replacing_a_key_or_lot_closing_a_grant_and_dropping_a_session_release_owned_handles() {
     for action in ["key", "borrowed", "lot", "grant", "drop"] {
         let sk = signer();
