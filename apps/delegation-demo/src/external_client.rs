@@ -383,8 +383,21 @@ pub(super) fn entry(app: &App, handle: &str, headers: &HeaderMap) -> Response {
             },
         },
     );
+    // Keep an exact Origin on the form POST without sending the interaction path.
     let page = format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><link rel=\"stylesheet\" href=\"/assets/gnap.css\"><title>External GNAP client consent</title><main><h1>Authorize a synthetic test client?</h1><p>This external workbench client requests <code>synthetic-folder:read</code>. No real owner account or private document is involved.</p><p>Consent must be completed within five minutes of the initial grant. Reloading does not extend this limit.</p><form method=\"post\" class=\"actions\"><input type=\"hidden\" name=\"ticket\" value=\"{ticket}\"><button name=\"choice\" value=\"allow\" class=\"primary\">Allow synthetic folder read</button><button name=\"choice\" value=\"deny\">Deny</button></form></main></html>"
+        r#"<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="referrer" content="strict-origin">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/assets/gnap.css">
+<title>External GNAP client consent</title>
+<main><h1>Authorize a synthetic test client?</h1>
+<p>This external workbench client requests <code>synthetic-folder:read</code>. No real owner account or private document is involved.</p>
+<p>Consent must be completed within five minutes of the initial grant. Reloading does not extend this limit.</p>
+<form method="post" class="actions">
+<input type="hidden" name="ticket" value="{ticket}">
+<button name="choice" value="allow" class="primary">Allow synthetic folder read</button>
+<button name="choice" value="deny">Deny</button>
+</form></main></html>"#
     );
     let mut response = Html(page).into_response();
     let secure = if app.origin.starts_with("https:") {
@@ -527,7 +540,34 @@ fn submitted(app: &App, handle: &str, headers: &HeaderMap, body: &[u8]) -> Respo
             allow,
         },
     );
+    // Chromium applies form-action 'self' to the redirect chain. Finish the
+    // form here and let the next document navigate to the verified callback.
+    if headers
+        .get("sec-fetch-mode")
+        .is_some_and(|v| v == "navigate")
+        && headers
+            .get("sec-fetch-dest")
+            .is_some_and(|v| v == "document")
+    {
+        return return_page(&uri).into_response();
+    }
     (StatusCode::SEE_OTHER, [("location", uri)]).into_response()
+}
+
+fn return_page(uri: &str) -> Html<String> {
+    let href = uri
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    Html(format!(
+        r#"<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Return to the workbench</title>
+<meta http-equiv="refresh" content="0;url={href}">
+<main><h1>Decision recorded</h1>
+<p><a rel="noreferrer" href="{href}">Return to the workbench</a></p></main></html>"#
+    ))
 }
 
 #[cfg(test)]
