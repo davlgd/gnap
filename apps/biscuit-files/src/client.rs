@@ -276,7 +276,7 @@ fn worker(
                     s.selected = None;
                     s.restrictions.clear();
                     Ok(json!({"event": if action == "rotate-key" {
-                        "Presentation key and authority replaced. Test the previous key and retired token."
+                        "Presentation key and authority replaced."
                     } else { "Authority rotated. Old tokens and their descendants should now be denied." },
                     "key_rotations": s.key_rotations}))
                 }

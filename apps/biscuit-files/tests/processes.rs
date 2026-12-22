@@ -825,6 +825,7 @@ fn every_answer_describes_the_session_the_client_holds() {
         json!({"file": "notes", "seconds": 120}),
     );
     let (_, rekeyed) = action(&client, origin, &a, "rotate-key", json!({}));
+    assert_eq!(rekeyed["event"], "Presentation key and authority replaced.");
     assert_eq!(view(&rekeyed)["restrictions"], json!([]));
     assert_eq!(view(&rekeyed)["key_rotations"], 1);
     assert_eq!(view(&rekeyed)["key_attempts_left"], 2);
