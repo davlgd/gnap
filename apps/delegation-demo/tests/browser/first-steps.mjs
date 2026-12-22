@@ -93,6 +93,20 @@ async function checkRights(page, selector, expected) {
   await page.setViewportSize({width: 390, height: 844});
 }
 
+async function returnFromConsent(page, consent, status, state) {
+  stage = 'returning from an unavailable consent page';
+  let posts = 0;
+  page.on('request', request => { if (request.method() === 'POST') posts++; });
+  const response = await page.goto(consent);
+  check(response.status() === status, 'consent address still returns ' + status);
+  const back = page.getByRole('link', {name: 'Return to the lab'});
+  check(await back.isVisible(), 'the ' + status + ' page offers a way back');
+  await enter(back);
+  await page.waitForURL(origin + '/');
+  await page.locator('#state[data-state="' + state + '"]').waitFor();
+  check(posts === 0 && await action(page, 'approve').isDisabled(), 'return without sending a decision');
+}
+
 async function reloadAfterRevocation() {
   const page = await open();
   await page.locator('[data-action="start"]:enabled').waitFor();
@@ -100,6 +114,11 @@ async function reloadAfterRevocation() {
   await page.locator('[data-action="approve"]:enabled').waitFor();
   const consent = page.url();
   check(new URL(consent).pathname.startsWith('/interact/'), 'consent address');
+  // A separate browser context has no session for this active offer.
+  const visitor = await open();
+  await returnFromConsent(visitor, consent, 401, 'new');
+  await visitor.locator('[data-action="start"]:enabled').waitFor();
+  await visitor.close();
   const pending = await page.reload();
   await page.locator('[data-action="approve"]:enabled').waitFor();
   check(pending.status() === 200 && page.url() === consent, 'pending consent can reload');
@@ -111,17 +130,7 @@ async function reloadAfterRevocation() {
   check(closed.status() === 200, 'reload the revoked grant');
   await page.locator('#state', { hasText: 'grant_revoked' }).waitFor();
   check(await action(page, 'approve').isDisabled(), 'no new decision on the revoked grant');
-  stage = 'returning from an unavailable consent page';
-  let posts = 0;
-  page.on('request', request => { if (request.method() === 'POST') posts++; });
-  const stale = await page.goto(consent);
-  check(stale.status() === 404, 'a retired address still returns 404');
-  const back = page.getByRole('link', {name: 'Return to the lab'});
-  check(await back.isVisible(), 'the unavailable consent page offers a way back');
-  await enter(back);
-  await page.waitForURL(origin + '/');
-  await page.locator('#state[data-state="grant_revoked"]').waitFor();
-  check(posts === 0 && await action(page, 'approve').isDisabled(), 'return without sending a decision');
+  await returnFromConsent(page, consent, 404, 'grant_revoked');
   await page.close();
 }
 

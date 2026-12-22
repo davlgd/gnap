@@ -2087,16 +2087,13 @@ async fn interaction(
         .await
         .unwrap_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response());
     }
+    let unavailable = Html(include_str!("../static/unavailable.html"));
     let Some(session) = session_cookie(&headers) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return (StatusCode::UNAUTHORIZED, unavailable).into_response();
     };
     match dispatch(&app, session, format!("interaction:{handle}")).await {
         Ok(view) => consent_page(view["offer_marker"].as_str()).into_response(),
-        Err(_) => (
-            StatusCode::NOT_FOUND,
-            Html(include_str!("../static/unavailable.html")),
-        )
-            .into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, unavailable).into_response(),
     }
 }
 
