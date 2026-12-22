@@ -177,13 +177,22 @@ async function lab(choice) {
             'display the successful read before checking the retired token');
         }
         if (command === 'check-retired') {
-          const retained = Boolean(answer.folder);
-          check(answer.last_resource_status === 401 &&
+          const retained = answer.token_present;
+          check(answer.last_resource_status === 401 && retained === Boolean(answer.folder) &&
             (await page.locator('#use-feedback').innerText()).includes('previous read') === retained &&
             await page.locator('#resource-title').innerText() === 'Last resource read' &&
             await page.locator('#resource').innerText() === previous, 'retired check and read stay separate');
         }
       }
+      await page.locator('[data-action="continue"]:enabled').waitFor();
+      check(await action(page, 'continue').innerText() === 'Poll without reissuing tokens',
+        'the grant can still be polled after revocation');
+      const polled = await post(page, '/api/continue', action(page, 'continue'));
+      await page.locator('#state', {hasText: 'approved'}).waitFor();
+      check(!polled.token_present && await action(page, 'read').isDisabled() &&
+        (await page.locator('#next-step').innerText()).includes('Polling does not restore access') &&
+        (await page.locator('#change-guide').innerText()).includes('must approve access'),
+        'polling cannot restore a revoked token');
     }
   }
   await page.close();
