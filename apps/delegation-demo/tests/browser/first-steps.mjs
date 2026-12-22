@@ -192,6 +192,9 @@ async function signed(choice) {
     ['lifecycle-finish-binding-sdk', ...required].every(id => ids.includes(id)) &&
     await page.locator('#lifecycle-report [data-status=pass]').count() === ids.length,
     'complete observations for ' + choice);
+  const source = await page.locator('#lifecycle-report-target').innerText();
+  check(source.includes('Target 0') && source.includes(consentOrigin + '/gnap') &&
+    source.includes(consentOrigin + '/resource/folder'), 'target of the signed report');
   check(await link.isHidden() && await page.locator('#lifecycle-download').isEnabled(), 'report replaces consent');
   await page.close();
 }

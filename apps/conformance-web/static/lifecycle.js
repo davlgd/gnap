@@ -1,5 +1,7 @@
 'use strict';
 const element = id => document.getElementById(id);
+const targetsById = new Map();
+const validId = id => Number.isSafeInteger(id) && id >= 0;
 let report = null;
 let polling = false;
 let generation = 0;
@@ -7,6 +9,7 @@ let queued = false;
 
 function clearResult() {
   report = null;
+  element('lifecycle-report-target').textContent = '';
   element('lifecycle-report').replaceChildren();
   element('lifecycle-download').disabled = true;
   const link = element('lifecycle-redirect');
@@ -36,14 +39,19 @@ async function refresh() {
     const state = await response.json().catch(() => null);
     if (requestedGeneration !== generation) return;
     if (!['pending', 'running', 'denied', 'complete', 'inconclusive'].includes(state?.status) ||
-        !Array.isArray(state.report?.checks)) {
+        !Array.isArray(state.report?.checks) || !validId(state.report.target_id)) {
       return lostStatus('The workbench returned no usable report.');
     }
     clearResult();
-    element('lifecycle-status').textContent = `Scenario: ${state.status}. A completed scenario can still contain failed checks.`;
+    // The selector belongs to the next start. A callback can restore a different run.
+    const id = state.report.target_id;
+    const target = targetsById.get(id);
+    const label = target ? `Target ${id} (${target.name})` : `Unknown target ${id}`;
+    element('lifecycle-report-target').textContent = target ? `${label} — ${target.grant} → ${target.resource}` : label;
+    element('lifecycle-status').textContent = `Scenario: ${state.status}. ${label}. A completed scenario can still contain failed checks.`;
     element('lifecycle-start').disabled = element('lifecycle-target').disabled || ['pending', 'running'].includes(state.status);
     const link = element('lifecycle-redirect');
-    if (state.status === 'pending' && typeof state.redirect === 'string') {
+    if (target && state.status === 'pending' && typeof state.redirect === 'string') {
       const url = new URL(state.redirect);
       if (url.protocol === 'https:' || (location.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && url.protocol === 'http:')) {
         link.href = url.href;
@@ -95,6 +103,14 @@ element('lifecycle-download').addEventListener('click', () => {
     const response = await fetch('/api/lifecycle/targets', { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error();
     const targets = await response.json();
+    if (!Array.isArray(targets)) throw new Error();
+    for (const target of targets) {
+      if (!validId(target?.id) || targetsById.has(target.id) ||
+          ![target.name, target.grant, target.resource].every(value => typeof value === 'string' && value.trim())) {
+        throw new Error();
+      }
+      targetsById.set(target.id, target);
+    }
     if (targets.length) {
       element('lifecycle-target').replaceChildren();
       for (const target of targets) {

@@ -17,7 +17,7 @@
 <p class="hint">Runs and probes share one start per minute. Up to four runs can be active. Consent and network activity expire after five minutes.</p>
 <p class="hint">The workbench keeps up to eight reports for ten minutes. An outage may prevent cleanup and leave results inconclusive.</p>
 <p class="hint" id="lifecycle-availability" role="status"></p>
-<label for="lifecycle-target">Authorization server and resource</label><select id="lifecycle-target" disabled><option>No targets configured</option></select>
+<label for="lifecycle-target">Authorization server and resource for the next run</label><select id="lifecycle-target" disabled><option>No targets configured</option></select>
 <label class="inline"><input type="checkbox" id="lifecycle-consent"> I authorize this whole synthetic run, including its refused requests, its rotation, and its revocation.</label>
 <div class="actions"><button type="button" id="lifecycle-start" class="primary" disabled>Start, then decide at the authorization server</button></div>
 <p id="lifecycle-status" class="summary" role="status" aria-live="polite"></p>
@@ -26,6 +26,7 @@
 
 <section class="panel" aria-labelledby="report-title">
 <h2 id="report-title">Observed checks</h2>
+<p id="lifecycle-report-target" class="summary"></p>
 <p class="hint">Only this run is covered. The SDK builds the messages and verifies the finish. Separate checks inspect HTTP and JSON outcomes.</p>
 <section id="lifecycle-report" class="checks" aria-label="Observed checks"></section>
 <div class="actions"><button type="button" id="lifecycle-download" disabled>Download the redacted report</button></div>
