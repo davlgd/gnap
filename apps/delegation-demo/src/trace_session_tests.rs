@@ -367,6 +367,59 @@ async fn a_local_refusal_does_not_restart_the_continuation_wait() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approved_poll_reports_whether_continuation_remains_open() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // Keep the first poll intact. On the second, model a final successful
+    // reply with neither a new offer nor a new token.
+    let close = Arc::new(AtomicBool::new(false));
+    let final_reply = close.clone();
+    let (app, router, origin, _) = served_lab(SESSION_LIFETIME, None, now, |router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: Request, next: Next| {
+                let last = request.uri().path() == "/continue"
+                    && request.method() == Method::POST
+                    && final_reply.load(Ordering::SeqCst);
+                async move {
+                    let response = next.run(request).await;
+                    if last && response.status() == StatusCode::OK {
+                        Json(json!({})).into_response()
+                    } else {
+                        response
+                    }
+                }
+            },
+        ))
+    })
+    .await;
+    let id = start(&router, &origin).await;
+    approve_and_callback(&app, &id).await;
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, approved) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(approved["token_present"], true);
+    for (open, event) in [
+        (
+            true,
+            "Signed POST poll renewed continuation without issuing or extending any access token.",
+        ),
+        (
+            false,
+            "Signed POST poll closed continuation without issuing or extending any access token.",
+        ),
+    ] {
+        close.store(!open, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+        let (code, polled) = post(&router, &origin, &id, "continue").await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(polled["state"], "approved");
+        assert_eq!(polled["continuation_open"], open);
+        assert_eq!(polled["tokens"], approved["tokens"]);
+        assert_eq!(polled["events"].as_array().unwrap().last().unwrap(), event);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn terminal_poll_refusal_closes_continuation() {
     let (app, router, origin, id) = ready_session().await;
     let grant = only_grant(&app);

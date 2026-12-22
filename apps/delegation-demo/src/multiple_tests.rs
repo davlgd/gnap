@@ -695,6 +695,10 @@ async fn browser_flow_selects_tokens_by_label_over_http() {
     assert_eq!(labels(&view), vec![multiple::REPORTS]);
     assert_eq!(view["rights"], json!([multiple::REPORTS_READ]));
     assert_eq!(
+        view["events"].as_array().unwrap().last().unwrap(),
+        "Signed continuation issued only the reports token, replacing any earlier tokens."
+    );
+    assert_eq!(
         view["retired_token_present"], false,
         "nothing was retired: the lot had no documents token before"
     );
@@ -769,7 +773,11 @@ async fn browser_flow_selects_tokens_by_label_over_http() {
         .await
         .unwrap();
     assert_eq!(view["state"], "pending");
-    assert_eq!(view["requested_tokens"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        view["requested_tokens"],
+        json!([{"label":multiple::DOCUMENTS, "rights":[FOLDER_READ]}])
+    );
+    assert_eq!(labels(&view), vec![multiple::REPORTS]);
     let refused = dispatch(&app, lot.clone(), "approve-reports".into())
         .await
         .unwrap_err();
@@ -784,6 +792,10 @@ async fn browser_flow_selects_tokens_by_label_over_http() {
     assert_eq!(view["state"], "approved");
     assert_eq!(labels(&view), vec![multiple::DOCUMENTS]);
     assert_eq!(view["rights"], json!([FOLDER_READ]));
+    assert_eq!(
+        view["events"].as_array().unwrap().last().unwrap(),
+        "Signed continuation granted access and replaced any earlier tokens."
+    );
     assert_eq!(
         view["retired_token_present"], false,
         "the replaced lot had no documents token to retire"
@@ -805,6 +817,10 @@ async fn browser_flow_selects_tokens_by_label_over_http() {
     let view = settle(&app, &lot).await;
     assert_eq!(view["state"], "approved");
     assert_eq!(labels(&view), vec![multiple::DOCUMENTS, multiple::REPORTS]);
+    assert_eq!(
+        view["events"].as_array().unwrap().last().unwrap(),
+        "Signed continuation granted access and replaced any earlier tokens."
+    );
     assert_eq!(view["retired_token_label"], multiple::DOCUMENTS);
     let view = dispatch(&app, lot.clone(), "read".into()).await.unwrap();
     assert_eq!(view["last_resource_status"], 200);

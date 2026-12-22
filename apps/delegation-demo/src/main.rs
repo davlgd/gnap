@@ -1438,7 +1438,26 @@ fn run_worker(
                         ));
                     }
                     session.received(&step, requested_at, before)?;
-                    session.events.push(if step.response().access_token.is_some() { "Signed continuation approved the requested rights and atomically replaced all earlier tokens." } else { "Signed POST poll renewed continuation without issuing another token or renewing its lifetime." }.into());
+                    let response = step.response();
+                    let issued = response
+                        .access_token
+                        .as_ref()
+                        .map(|lot| lot.tokens.as_slice());
+                    let event = match issued {
+                        Some([token]) if token.label.as_deref() == Some(multiple::REPORTS) => {
+                            "Signed continuation issued only the reports token, replacing any earlier tokens."
+                        }
+                        Some(_) => {
+                            "Signed continuation granted access and replaced any earlier tokens."
+                        }
+                        None if response.r#continue.is_some() => {
+                            "Signed POST poll renewed continuation without issuing or extending any access token."
+                        }
+                        None => {
+                            "Signed POST poll closed continuation without issuing or extending any access token."
+                        }
+                    };
+                    session.events.push(event.into());
                 }
                 "downscope" | "expand" => {
                     if !matches!(session.state, "approved" | "revoked")

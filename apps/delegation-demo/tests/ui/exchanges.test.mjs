@@ -1007,6 +1007,35 @@ for (const action of ['rotate-reports', 'revoke-reports']) {
   });
 }
 
+test('only a reduction within existing folder rights can skip consent and claim narrower access', async () => {
+  const documents = {label: 'documents', rights: access.rights};
+  const reports = {label: 'reports', rights: ['synthetic-reports:read']};
+  const folder = {label: 'documents', rights: ['synthetic-folder:read']};
+  const uri = 'https://demo.example/interact/offer';
+  for (const tokens of [[reports], [documents, reports], [documents]]) {
+    const lab = page();
+    const current = {...access, mode: 'multiple', tokens, rights: tokens.flatMap(token => token.rights)};
+    lab.answer(0, current);
+    await settle();
+    let navigation;
+    lab.location.assign = url => { navigation = url; };
+    const button = lab.nodes.get('[data-action="downscope"]');
+    const needsConsent = !tokens.includes(documents);
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, needsConsent ? 'Ask for the folder only' : 'Keep the folder only');
+    const started = button.click();
+    assert.equal(lab.requests[1].url, '/api/downscope');
+    lab.answer(1, needsConsent
+      ? {...current, state: 'pending', interaction_uri: uri, requested_tokens: [folder]}
+      : {...current, tokens: [folder], rights: folder.rights, retired_token_present: true});
+    await started;
+    assert.equal(navigation, needsConsent ? uri : undefined);
+    const feedback = lab.nodes.get('#change-feedback').textContent;
+    if (needsConsent) assert.equal(feedback, '');
+    else assert.match(feedback, /Access narrowed/);
+  }
+});
+
 test('an expansion must yield the additional right or lead to another approval', async () => {
   for (const result of ['approved', 'pending', 'unchanged']) {
     const lab = page();

@@ -104,7 +104,7 @@ function decisionSummary(state, documents, reports) {
   }
   if (state === 'approved') {
     if (documents) return 'Access approved. Read the folder to try it.';
-    if (reports) return 'Access approved. Try reading the reports.';
+    if (reports) return 'Only the reports token is active. Try reading the reports.';
     return 'Access approved, but no live token remains.';
   }
   return documents || reports ? 'The client still has access from an earlier request.'
@@ -212,22 +212,32 @@ function render(data, requestedAt = Date.now()) {
   document.querySelector('[data-action="expand"]').textContent = lot
     ? 'Ask for the folder, archive and reports'
     : 'Ask for the folder and the archive';
-  const has = label => (data.tokens || []).some(t => t.label === label);
-  const documents = lot ? has('documents') : data.token_present;
-  const reports = lot && has('reports');
+  const documentsToken = (data.tokens || []).find(t => t.label === 'documents');
+  const documents = lot ? Boolean(documentsToken) : data.token_present;
+  const reports = lot && (data.tokens || []).some(t => t.label === 'reports');
+  const documentRights = lot ? documentsToken?.rights : data.rights;
+  const folderHeld = documents && documentRights?.includes('synthetic-folder:read');
+  document.querySelector('[data-action="downscope"]').textContent = folderHeld
+    ? 'Keep the folder only' : 'Ask for the folder only';
+  document.querySelector('#change-guide').textContent = continuationClosed
+    ? 'Changes are closed. Start a new request to ask for different rights.'
+    : reports && !documents
+      ? 'The owner must approve folder access. A folder-only grant replaces the reports token. You can still read reports while you decide.'
+      : 'The owner must approve new rights. Old tokens work while you decide. Approval replaces them. Denial ends changes and keeps those tokens.';
   const decision = decisionSummary(data.state, documents, reports);
   document.querySelector('#decision').textContent = decision;
-  const complete = lot ? has('documents') && has('reports') && (data.rights || []).includes('synthetic-archive:read') : (data.rights || []).includes('synthetic-archive:read');
+  const complete = (!lot || (documents && reports)) && (data.rights || []).includes('synthetic-archive:read');
   const startable = !['starting', 'failed'].includes(data.state);
   const canDecide = Boolean(request) && data.continuation_open === true && data.state === 'pending' && !codes;
+  const canApproveReports = canDecide && lot && data.requested_tokens.some(t => t.label === 'reports');
   const next = document.querySelector('#next-step');
   const message = nextStep(data, {push, codes, wait, canDecide, continuable, decision});
   if (next.textContent !== message) next.textContent = message;
   for (const action of ownerDecisions) {
     document.querySelector(`[data-action="${action}"]`).hidden =
-      !canDecide || Boolean(push?.expired) || (action === 'approve-reports' && !lot);
+      !canDecide || Boolean(push?.expired) || (action === 'approve-reports' && !canApproveReports);
   }
-  const enabled = {start: startable, 'start-identity': startable, 'start-multiple': startable, 'start-code': startable, approve: canDecide, 'approve-reports': canDecide && lot && (data.requested_tokens || []).some(t => t.label === 'reports'), deny: canDecide, continue: continuable && wait === 0, read: documents, 'read-archive': documents, 'read-metadata': documents, 'read-reports': reports, rotate: documents, revoke: documents, 'rotate-reports': reports, 'revoke-reports': reports, 'revoke-grant': data.continuation_open && wait === 0, downscope: changeable && (lot ? (reports || (data.rights || []).includes('synthetic-archive:read')) : (data.rights || []).length > 1), expand: changeable && !complete, 'check-retired':data.retired_token_present};
+  const enabled = {start: startable, 'start-identity': startable, 'start-multiple': startable, 'start-code': startable, approve: canDecide, 'approve-reports': canApproveReports, deny: canDecide, continue: continuable && wait === 0, read: documents, 'read-archive': documents, 'read-metadata': documents, 'read-reports': reports, rotate: documents, revoke: documents, 'rotate-reports': reports, 'revoke-reports': reports, 'revoke-grant': data.continuation_open && wait === 0, downscope: changeable && (lot ? (reports || (data.rights || []).includes('synthetic-archive:read')) : (data.rights || []).length > 1), expand: changeable && !complete, 'check-retired':data.retired_token_present};
   for (const button of document.querySelectorAll('[data-action]')) button.disabled = !enabled[button.dataset.action];
   document.querySelector('[data-action="start-push"]').disabled = !startable;
   lastStartable = startable;

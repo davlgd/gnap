@@ -260,6 +260,64 @@ test('expansion states whether the client also asks for reports', () => {
   }
 });
 
+test('only a requested reports token offers a reports-only decision', () => {
+  const documents = {label: 'documents', rights: ['synthetic-folder:read']};
+  const reports = {label: 'reports', rights: ['synthetic-reports:read']};
+  for (const include of [false, true]) {
+    const view = renderSnapshot({
+      state: 'pending', mode: 'multiple', continuation_open: true, tokens: [reports],
+      requested_tokens: include ? [documents, reports] : [documents],
+    });
+    const choice = view.get('[data-action="approve-reports"]');
+    assert.equal(choice.hidden, !include);
+    assert.equal(choice.disabled, !include);
+    for (const action of ['approve', 'deny']) {
+      const button = view.get('[data-action="' + action + '"]');
+      assert.equal(button.hidden, false);
+      assert.equal(button.disabled, false);
+    }
+  }
+});
+
+test('a reports-only grant asks the owner for the folder even during the countdown', () => {
+  for (const wait of [0, 3]) {
+    const view = renderSnapshot({
+      state: 'approved', mode: 'multiple', continuation_open: true, continuation_wait_seconds: wait,
+      token_present: true, rights: ['synthetic-reports:read'],
+      tokens: [{label: 'reports', rights: ['synthetic-reports:read']}],
+    }, []);
+    const button = view.get('[data-action="downscope"]');
+    assert.equal(button.textContent, 'Ask for the folder only');
+    assert.equal(button.disabled, wait > 0);
+    assert.match(view.get('#change-guide').textContent, /owner.*approve.*folder.*replace.*reports/i);
+    assert.match(view.get('#decision').textContent, /only.*reports/i);
+    assert.equal(view.get('[data-action="read-reports"]').disabled, false);
+    assert.equal(view.get('[data-action="read"]').disabled, true);
+  }
+});
+
+test('a closed continuation offers no further change to a reports-only grant', () => {
+  const view = renderSnapshot({
+    state: 'denied', mode: 'multiple', continuation_open: false,
+    tokens: [{label: 'reports', rights: ['synthetic-reports:read']}],
+  });
+  assert.match(view.get('#change-guide').textContent, /Changes are closed/);
+  assert.equal(view.get('[data-action="downscope"]').disabled, true);
+  assert.equal(view.get('[data-action="read-reports"]').disabled, false);
+});
+
+test('the folder right must belong to the documents token before the lab offers to keep it', () => {
+  const folder = 'synthetic-folder:read';
+  const archive = 'synthetic-archive:read';
+  const single = renderSnapshot({state: 'approved', token_present: true, rights: [folder, archive]});
+  assert.equal(single.get('[data-action="downscope"]').textContent, 'Keep the folder only');
+  const mismatched = renderSnapshot({
+    state: 'approved', mode: 'multiple', continuation_open: true, token_present: true, rights: [folder, archive],
+    tokens: [{label: 'documents', rights: [archive]}, {label: 'reports', rights: [folder]}],
+  });
+  assert.equal(mismatched.get('[data-action="downscope"]').textContent, 'Ask for the folder only');
+});
+
 for (const [label, request] of [
   ['no rights', {}],
   ['empty rights', {requested_rights: []}],
