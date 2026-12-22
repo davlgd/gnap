@@ -104,7 +104,7 @@ Non-null discovery context on another message kind fails the import. Discovery i
 
 This OPTIONS profile expects HTTP 200. [RFC 9635 §9](https://www.rfc-editor.org/rfc/rfc9635.html#section-9) doesn't require that specific status. The profile checks for one `application/json` Content-Type and a JSON object.
 
-When the reader reaches a number or nesting limit, it checks the remaining syntax. Malformed JSON fails. Otherwise, the object check and those that need the document stay `not_tested`. Status and media type checks still run when you supply them.
+At a number or nesting limit, the reader checks the remaining syntax. Malformed JSON fails, as does an array or number in place of the object. A limit inside a valid object leaves the result `not_tested`. Status and media type checks still run when you supply them.
 
 Duplicate top-level members fail an ambiguity check. RFC 8259 recommends unique names. Dependent checks never choose the last duplicate to resolve the ambiguity.
 
@@ -245,7 +245,7 @@ The [offline tests](tests/derivation_imports.rs) cover multiple tokens, continua
 
 These limits apply to the eight RFC 9767 imports. An imported header can't establish real HTTP or media behavior. RFC examples add no HTTP 200 or single Content-Type requirement.
 
-Duplicate JSON members at any depth leave field interpretation inconclusive. Number-range and depth limits give `not_tested`.
+Each message must be a JSON object. An array or number at the root fails this check. Inside an object, a number or nesting limit leaves the result `not_tested`. Duplicate names at any depth prevent the reader from interpreting the fields.
 
 Discovery and active issuer checks use the recipient policy from RFC 9110 §4.2.4. They reject user information, even an empty prefix before `@`. The finding names this policy and its source.
 
@@ -271,7 +271,9 @@ The JSON comparison checks each `access_token` shape, unique string labels in ar
 
 A singleton repeats the requested label. If none was requested, the AS may add one. Reports omit labels and values.
 
-Absent fields and empty arrays can't prove issuance. Empty arrays have no labels to compare. Invalid labels get a separate finding and prevent a correspondence check. Duplicate members and parser limits leave results inconclusive.
+Absent fields and empty arrays can't prove issuance. Empty arrays have no labels to compare. Invalid labels get a separate finding and prevent a correspondence check.
+
+Submit the pair as one JSON object. An array at the root fails even if the reader reaches a limit. Inside an object, duplicate members or a reader limit can leave the comparison inconclusive.
 
 The checks leave authenticity, authority and lifecycle open. A passing label check tells you nothing about the token values, rights, extensions, consent or signatures.
 

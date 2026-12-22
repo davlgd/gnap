@@ -35,7 +35,7 @@ When the JSON reader can't represent a number in `wait`, `probe` can't tell whet
 
 An extra field beside `error` and `continue` always fails the refusal check. After a reader limit, the probe skips the contents of these extra fields. The separate JSON finding can remain inconclusive.
 
-For `discover`, a number or nesting limit alone changes exit 1 to 2. A syntax error later in the body or a wrong HTTP status still gives 1.
+For `discover`, a number or nesting limit inside a valid JSON object can change exit 1 to 2. An array or number in place of the object still gives 1. So does a later syntax error or a wrong HTTP status.
 
 When checking `Cache-Control`, send `no-store` on its own or as a separate directive in a list. A quoted argument containing those words won't count. A directive with its own argument such as `no-store=1` now fails to satisfy this check.
 
