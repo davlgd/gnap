@@ -11,7 +11,7 @@ cargo new --bin first-read
 cd first-read
 ```
 
-Replace the two generated files with [`Cargo.toml`](Cargo.toml) and [`src/main.rs`](src/main.rs). Copy each file in full. Cargo downloads `gnap` 0.22.0 with the `client`, `server` and `rs` features and `serde_json` 1. The program itself opens no network connections.
+Replace the two generated files with [`Cargo.toml`](Cargo.toml) and [`src/main.rs`](src/main.rs). Copy each file in full. Cargo downloads `gnap` 0.23.0 with the `client`, `server` and `rs` features and `serde_json` 1. The program itself opens no network connections.
 
 ```bash
 cargo run --quiet

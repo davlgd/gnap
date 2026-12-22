@@ -1,6 +1,6 @@
 # Review an SDK change for 0.23
 
-Review 0.23.x patches against these decisions. The applications and comparison runners inform this update to the [compatibility proposal](compatibility.md). Treat each later 0.x minor as a separate upgrade. The maintainer decides whether to release 0.23.0 and what to guarantee for 1.0.
+Review 0.23.x patches against these decisions. The applications and comparison runners inform this update to the [compatibility proposal](compatibility.md). Treat each later 0.x minor as a separate upgrade. The maintainer decides whether to release a patch and what to guarantee for 1.0.
 
 ## Check the twelve crates
 

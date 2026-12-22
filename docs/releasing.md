@@ -78,7 +78,7 @@ Use `--toolchain 1.98.0` for the second run. Expect 18 passing cases on the work
 | 0.3.0 | Baseline of 2,004 distinct records across twelve crates. |
 | 0.4.0 to 0.6.0 | 2,005 records. The additional `gnap_conformance::cli::c2` also appears under `gnap::conformance`. Both Appendix C checks inspect issued tokens. |
 | 0.7.0 to 0.9.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
-| 0.10.0 through 0.22.0 and workspace | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
+| 0.10.0 through 0.23.0 and workspace | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
@@ -234,12 +234,12 @@ Also append the version and the full commit ID of the tagged release to `RELEASE
 
 Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
 
-Run these checks with the published version and its full release commit. For example, to check 0.22.0 from the checkout that lists it last:
+Run these checks with the published version and its full release commit. For example, to check 0.23.0 from the checkout that lists it last:
 
 ```bash
-python3 -B tools/check_published.py 0.22.0 1dcc4646fa02f426d49c69fb0037e1ffaa332757
-python3 -B tools/check_consumers.py --published 0.22.0
-python3 -B tools/check_contracts.py --published 0.22.0
+python3 -B tools/check_published.py 0.23.0 9ffb6ffd3dce142f374ca06f77983e14ff74b146
+python3 -B tools/check_consumers.py --published 0.23.0
+python3 -B tools/check_contracts.py --published 0.23.0
 python3 -B tools/check_upgrade.py
 ```
 
