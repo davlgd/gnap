@@ -160,6 +160,10 @@ async function lab(choice) {
     if (choice === 'deny') {
       await enter(page.locator('nav a[href="#grant"]'));
       await page.waitForURL(consent + '#grant');
+      // Control+Enter can stay here or open another tab, depending on the platform.
+      const entries = await page.evaluate(() => history.length);
+      await page.locator('nav a[href="#consent"]').press('Control+Enter');
+      check(await page.evaluate(() => history.length) === entries, 'no extra consent entry after Control+Enter');
     }
     const navigations = [];
     page.on('response', response => {

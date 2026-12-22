@@ -132,7 +132,7 @@ test('a refresh keeps the rows shown, appends new attempts, and a new trace repl
 
 /// The page with its buttons, a fetch whose answers the test gives, and the
 /// timers it schedules.
-function page(clock = Date, pathname = '/') {
+function page(clock = Date, pathname = '/', navigation) {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const buttons = [...html.matchAll(/data-action="([^"]+)"/g)].map(([, action]) => {
     const button = element('button');
@@ -150,6 +150,7 @@ function page(clock = Date, pathname = '/') {
   const timers = [];
   const cleared = new Set();
   const context = {
+    navigation,
     document: {
       querySelector: selector => nodes.get(selector),
       querySelectorAll: selector => selector === '[data-action]' ? buttons : [link],
@@ -893,7 +894,37 @@ test('only the consent page is replaced by a callback or a fresh offer', async (
   }
 });
 
-test('only ordinary same-tab links replace the current consent entry', async () => {
+test('only same-tab jumps and returns to the lab replace consent on navigation', async () => {
+  const nav = element('navigation');
+  const lab = page(Date, '/interact/current', nav);
+  const home = lab.location.origin + '/';
+  const section = lab.location.origin + lab.location.pathname + '#grant';
+  assert.equal(lab.link.click, undefined, 'the browser handles keyboard modifiers');
+  const navigate = options => {
+    let prevented = false;
+    nav.navigate?.({
+      navigationType: 'push', cancelable: true, downloadRequest: null,
+      destination: {url: home}, preventDefault() { prevented = true; }, ...options,
+    });
+    return prevented;
+  };
+  for (const other of [
+    {navigationType: 'traverse'}, {navigationType: 'replace'}, {navigationType: 'reload'},
+    {defaultPrevented: true}, {cancelable: false}, {downloadRequest: ''},
+    {destination: {url: home + 'callback'}},
+  ]) assert.equal(navigate(other), false);
+  assert.deepEqual(lab.visits, []);
+  assert.equal(navigate({hashChange: true, destination: {url: section}}), true);
+  assert.equal(navigate({}), true);
+  assert.deepEqual(lab.visits, [['replace', section], ['replace', home]]);
+  lab.answer(0, {state: 'grant_revoked'});
+  await settle();
+  assert.equal(lab.location.pathname, '/');
+  assert.equal(navigate({}), false);
+  assert.equal(lab.visits.length, 2);
+});
+
+test('without the Navigation API only ordinary clicks replace the consent entry', async () => {
   const lab = page(Date, '/interact/current');
   const { link, visits } = lab;
   const native = options => link.click?.({ button: 0, preventDefault: () => assert.fail('keep native navigation'), ...options });

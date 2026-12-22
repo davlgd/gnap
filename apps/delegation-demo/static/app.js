@@ -19,8 +19,18 @@ function follow(url) {
   if (onConsentPage()) location.replace(url);
   else location.assign(url);
 }
-if (onConsentPage()) {
-  // Even a jump to a section can leave another copy in browser history.
+if (onConsentPage() && globalThis.navigation) {
+  // Let the browser decide which shortcuts open another tab. Only a
+  // navigation in this tab can leave a second copy of the consent entry.
+  navigation.addEventListener('navigate', event => {
+    if (!onConsentPage() || event.navigationType !== 'push' || !event.cancelable ||
+        event.downloadRequest !== null || event.defaultPrevented) return;
+    if (!event.hashChange && event.destination.url !== location.origin + '/') return;
+    event.preventDefault();
+    location.replace(event.destination.url);
+  });
+} else if (onConsentPage()) {
+  // Older browsers can still replace the entry for ordinary clicks.
   for (const link of document.querySelectorAll('a[href^="#"], a[href="/"]')) {
     link.addEventListener('click', event => {
       if (!onConsentPage() || event.defaultPrevented || event.button !== 0 ||
