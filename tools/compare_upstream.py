@@ -1,6 +1,7 @@
 """Plan a pinned local comparison, then run that exact plan in separate processes."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -91,9 +92,28 @@ def build(profile, revision, environment, data):
 
 def child(command, env, cwd, data=None, timeout=peers.COMPARISON_TIMEOUT_SECONDS):
     job = peers.run_process(command, cwd=cwd, env=env, timeout=timeout, data=data,
-                            stderr=subprocess.DEVNULL)
+                            stderr=subprocess.PIPE if command == POLICY_SENDER else subprocess.DEVNULL)
     job.check_returncode()
     return job.stdout
+
+
+@contextmanager
+def process_stage(name, *, policy_recipe=None):
+    """Keep process failures in the existing report category. Describe the stage on stderr."""
+    try:
+        yield
+    except (OSError, subprocess.SubprocessError) as error:
+        outcome = controls.process_outcome(error)
+        if policy_recipe is not None and getattr(error, "output", None):
+            try:
+                transcript = rust_recipe(policy_recipe, error.output)
+            except peers.EvidenceError:
+                name = "Rust policy recipe"
+            else:
+                diagnostic = error.stderr if isinstance(error, subprocess.CalledProcessError) else None
+                name = controls.rust_progress(transcript, diagnostic)
+        print(f"{name}: {outcome}", file=sys.stderr)
+        raise
 
 
 def go_context(env):
@@ -104,7 +124,8 @@ def go_context(env):
 
 def runtime(profile, python):
     def version(command, env, cwd=peers.ROOT):
-        return child(command, env, cwd, timeout=PROBE_TIMEOUT_SECONDS).decode().strip()
+        with process_stage("Tool version check"):
+            return child(command, env, cwd, timeout=PROBE_TIMEOUT_SECONDS).decode().strip()
 
     sender = dict(os.environ, CARGO_NET_OFFLINE="true")
     versions = {"os": platform.system(), "arch": platform.machine(),
@@ -203,22 +224,36 @@ def policy_decisions(raw):
     return {case: policy_label(case, verdict) for case, verdict in result.items()}
 
 
-def check_policy_sender(data, env):
-    raw, _, transcript = child(POLICY_SENDER, env, peers.ROOT).partition(b"\n")
+def rust_recipe(data, output):
+    raw, separator, transcript = output.partition(b"\n")
     supplied = independent.decode(raw, "Rust policy recipe")
-    require((json.dumps(supplied, sort_keys=True) + "\n").encode() == data, "different Rust policy recipe")
-    controls.transcript("biscuit", transcript)
+    require(separator and (json.dumps(supplied, sort_keys=True) + "\n").encode() == data,
+            "different Rust policy recipe")
+    return transcript
+
+
+def check_policy_sender(data, env):
+    with process_stage("Biscuit sender", policy_recipe=data):
+        output = child(POLICY_SENDER, env, peers.ROOT)
+    transcript = rust_recipe(data, output)
+    try:
+        controls.transcript("biscuit", transcript)
+    except peers.EvidenceError as error:
+        raise peers.EvidenceError(f"{controls.rust_progress(transcript)}: incomplete or unexpected control") from error
 
 
 def policy(data, env):
     check_policy_sender(data, env)
     local, folder = go_context(env)
-    module = independent.decode(child(GO_SOURCE, local, folder), "Go module")
+    with process_stage("Go module lookup"):
+        module = independent.decode(child(GO_SOURCE, local, folder), "Go module")
     require(module["Path"] == GO_MODULE and module["Version"] == GO_VERSION and module["Sum"] == GO_SUM
             and "Replace" not in module, "unexpected Biscuit Go module")
-    require(child(["go", "mod", "verify"], local, folder).strip() == b"all modules verified",
-            "missing Go module verification")
-    return policy_decisions(child(GO, local, folder, data))
+    with process_stage("Go module verification"):
+        require(child(["go", "mod", "verify"], local, folder).strip() == b"all modules verified",
+                "missing Go module verification")
+    with process_stage("Go receiver"):
+        return policy_decisions(child(GO, local, folder, data))
 
 
 def response(plan, pin, actual, failure=None):

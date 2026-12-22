@@ -13,8 +13,7 @@ from tools.independent_peers import require
 GRANT_BYTES = 4096
 
 
-def check():
-    env = dict(os.environ, CARGO_NET_OFFLINE="true")
+def check_grant_sender(env):
     fixture = driver.fixture(driver.GRANT)
     require(0 < len(fixture) < GRANT_BYTES, "expected a short grant fixture")
     for data in (fixture, fixture.ljust(GRANT_BYTES)):
@@ -29,7 +28,13 @@ def check():
         require(result.returncode == 1 and not result.stdout
                 and result.stderr.strip().splitlines()[-1:] == [b'Error: "' + reason + b'"'],
                 "missing grant input refusal")
-    print("Checked the grant fixture, byte limit and endpoint")
+
+
+def check():
+    env = dict(os.environ, CARGO_NET_OFFLINE="true")
+    with driver.process_stage("Grant sender"):
+        check_grant_sender(env)
+    print("Checked the grant fixture, byte limit and endpoint", flush=True)
     driver.check_policy_sender(driver.fixture(driver.BISCUIT), env)
     print("Matched the file policy recipe and all eight local decisions")
 
