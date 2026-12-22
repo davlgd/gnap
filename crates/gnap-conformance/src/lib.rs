@@ -254,12 +254,13 @@ fn json_limit(error: &serde_json::Error) -> bool {
 fn json_object(parsed: &serde_json::Result<serde_json::Value>, body: &[u8]) -> Option<bool> {
     match parsed {
         Ok(value) => Some(value.is_object()),
-        // A limit can mask a later syntax error. Check the entire UTF-8
-        // text without building a tree or converting the numbers.
+        // A limit can mask a later syntax error, but cannot hide the root
+        // type. Check the full original text without converting numbers.
         Err(error)
             if json_limit(error)
                 && std::str::from_utf8(body).is_ok_and(|text| {
-                    serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
+                    text.trim_ascii_start().starts_with('{')
+                        && serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
                 }) =>
         {
             None

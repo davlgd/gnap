@@ -330,6 +330,7 @@ fn syntax_errors_after_a_reader_limit_still_fail() {
         r#"{"x":1e309}more"#,
         r#"{"x":1e309,"y":"\q"}"#,
         &"[".repeat(130),
+        &format!("{{\"nested\":{}", "[".repeat(130)),
     ] {
         let report = discover(&reply("OPTIONS", 200, body.as_bytes()), ENDPOINT, 1);
         expect(&report, OBJECT, Failed);
@@ -366,4 +367,44 @@ fn syntax_errors_after_a_reader_limit_still_fail() {
     expect(&malformed, ERROR_ONLY, Failed);
     expect(&malformed, ERROR_JSON, Failed);
     assert_eq!(malformed.exit_code(), 1);
+}
+
+#[test]
+fn an_object_is_still_required_after_a_reader_limit() {
+    for value in ["[1e309]", r#"[{"x":1e309}]"#, "1e309", "-1e309", &nested()] {
+        let root = format!(" \r\n\t{value} ");
+        let report = discover(&reply("OPTIONS", 200, root.as_bytes()), ENDPOINT, 1);
+        expect(&report, "discovery-http-200", Passed);
+        expect(&report, "discovery-media-type", Passed);
+        expect(&report, OBJECT, Failed);
+        assert_eq!(report.exit_code(), 1);
+        let object = format!(" \r\n\t{{\"extra\":{value}}} ");
+        let report = discover(&reply("OPTIONS", 200, object.as_bytes()), ENDPOINT, 1);
+        expect(&report, OBJECT, Inconclusive);
+        assert_eq!(report.exit_code(), 2);
+
+        for (kind, id) in [
+            (MessageKind::AsDiscovery, OBJECT),
+            (MessageKind::RsDiscovery, "rs-message-json-object"),
+            (MessageKind::TokenExchange, "token-exchange-json-object"),
+        ] {
+            for (body, expected) in [(&root, Status::Fail), (&object, Status::NotTested)] {
+                let report = analyze(&Import {
+                    kind,
+                    body: body.clone(),
+                    headers: None,
+                    http_status: None,
+                    queried_endpoint: None,
+                    content_digest: None,
+                    rs_context: None,
+                })
+                .unwrap();
+                let shape = report.checks.iter().find(|c| c.id == id).unwrap();
+                assert_eq!(shape.status, expected, "{id}");
+                if expected == Status::Fail {
+                    assert!(!shape.undecided);
+                }
+            }
+        }
+    }
 }

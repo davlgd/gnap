@@ -43,13 +43,15 @@ impl Json {
         }) && types.next().is_none();
         let value = serde_json::from_slice(&response.body).map_err(|error| {
             let reason = error.to_string();
-            // Recheck the whole syntax only on a reader limit. IgnoredAny
-            // skips number conversion and the recursive Value construction.
+            // Only a complete object can leave the profile undecided.
+            // IgnoredAny checks the original text without building a tree.
             let limited = reason.starts_with("number out of range")
                 || reason.starts_with("recursion limit exceeded");
             if limited
-                && std::str::from_utf8(&response.body)
-                    .is_ok_and(|text| serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok())
+                && std::str::from_utf8(&response.body).is_ok_and(|text| {
+                    text.trim_ascii_start().starts_with('{')
+                        && serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
+                })
             {
                 ParseError::Limit
             } else {
@@ -193,8 +195,8 @@ fn headers(response: &HttpResponse, checks: &mut Vec<Check>, phase: Phase) -> Js
     checks.push(body.check(
         json_id,
         body.media,
-        |_| true,
-        "The response must contain valid JSON and exactly one application/json Content-Type.",
+        Value::is_object,
+        "The response must contain one JSON object and exactly one application/json Content-Type.",
     ));
     body
 }

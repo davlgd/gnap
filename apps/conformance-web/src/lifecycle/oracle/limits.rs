@@ -48,7 +48,7 @@ fn denial_is_independent_of_the_client_and_of_cache_headers() {
         let mut response = reply(
             400,
             &format!(
-                r#"{{"error":{{"code":"user_denied","example":"synthetic-value","custom":{extra}}}}}"#
+                " \t\r\n{{\"error\":{{\"code\":\"user_denied\",\"example\":\"synthetic-value\",\"custom\":{extra}}}}}"
             ),
         );
         for cache in [Pass, Fail] {
@@ -269,6 +269,7 @@ fn a_reader_limit_cannot_hide_a_later_syntax_error() {
         br#"{"x":1e309}more"#.to_vec(),
         b"{\"x\":1e309,\"y\":\"\xff\"}".to_vec(),
         vec![b'['; 130],
+        format!("{{\"nested\":{}", "[".repeat(130)).into_bytes(),
     ] {
         let mut response = reply(400, "");
         response.body = body;
@@ -292,6 +293,68 @@ fn a_reader_limit_cannot_hide_a_later_syntax_error() {
                 ("lifecycle-issued-no-store", Pass),
                 ("lifecycle-issued-json", Fail),
                 ("lifecycle-issued-token-profile", Fail),
+            ],
+        );
+        checks.clear();
+        let id = "lifecycle-valid-token-read";
+        assert!(read(&response, id, &mut checks).is_ok());
+        expect(&checks, &[(id, Fail)]);
+    }
+}
+
+#[test]
+fn each_phase_requires_an_object_even_after_a_reader_limit() {
+    let target = crate::lifecycle::tests::target();
+    let deep = format!("{}0{}", "[".repeat(150), "]".repeat(150));
+    for body in [
+        "[1e309]",
+        r#"[{"x":1e309}]"#,
+        " \t1e309\r\n",
+        &deep,
+        "[42]",
+        "null",
+    ] {
+        let mut response = reply(400, body);
+        let mut checks = vec![];
+        let _ = denied(&response, &mut checks);
+        expect(
+            &checks,
+            &[
+                ("lifecycle-denial-no-store", Pass),
+                ("lifecycle-denial-json", Fail),
+                ("lifecycle-owner-denial-no-token", Fail),
+            ],
+        );
+        response.status = 200;
+        checks.clear();
+        assert!(!pending(&response, &target, &mut checks));
+        expect(
+            &checks,
+            &[
+                ("lifecycle-pending-no-store", Pass),
+                ("lifecycle-pending-json", Fail),
+                ("lifecycle-manual-consent-required", Fail),
+            ],
+        );
+        checks.clear();
+        assert!(!token(&response, &target, None, &mut checks));
+        expect(
+            &checks,
+            &[
+                ("lifecycle-issued-no-store", Pass),
+                ("lifecycle-issued-json", Fail),
+                ("lifecycle-issued-token-profile", Fail),
+            ],
+        );
+        checks.clear();
+        assert!(!token(&response, &target, Some("previous"), &mut checks));
+        expect(
+            &checks,
+            &[
+                ("lifecycle-rotated-no-store", Pass),
+                ("lifecycle-rotated-json", Fail),
+                ("lifecycle-rotated-token-profile", Fail),
+                ("lifecycle-rotation-changes-value", NotTested),
             ],
         );
         checks.clear();
