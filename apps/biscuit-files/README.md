@@ -57,7 +57,7 @@ The session shows which credential the client will use next. It lists the restri
 
 The page checks the session once on opening. After a timeout, choose **Check the session state** to see what the client holds. A status check costs one action and cannot recover a lost file response.
 
-Each session allows 80 actions. When you see **Action limit reached**, choose **Start a session**. The refusal leaves the last file response on the page. Reloading clears it.
+A session allows 80 actions, including failed attempts. The last action still shows its result. At **Action limit reached**, choose **Start a session**. Read the last file response first. Starting over or reloading clears it.
 
 ### Rotate or revoke the token
 
@@ -157,7 +157,9 @@ On Clever Cloud, set `KEY_SOURCE=environment`, omit `KEY_DIRECTORY` and supply t
 | Client | `BISCUIT_CLIENT_PRIVATE_KEY_PEM` | Client private key as PKCS#8 PEM, with real newlines |
 | Client | `BISCUIT_CLIENT_ROOT_PUBLIC_KEY_HEX` | Public Biscuit root in hexadecimal |
 
-Supply these values through private deployment configuration, never repository files, commands containing keys, or build logs. Environment mode keeps keys in process memory and writes no key file. Required keys are validated before the listener starts, and errors never include PEM, JWK, hex values or parser details. The AS refuses the same RSA key for client and RS, whatever their `kid` labels.
+Supply these values through private deployment configuration. Keep keys out of repository files, command arguments and build logs. In environment mode the process holds keys in memory and writes no key file.
+
+The application checks the keys before it starts listening. Its errors omit PEM, JWK, hex values and parser details. The AS rejects a shared RSA key for the client and the RS even if their `kid` labels differ.
 
 Private platform variables are still accessible to authorized platform operators and the application process. They aren't a hardware-backed key store. Keep a protected operator backup and use dedicated demonstration keys, never production credentials. The [public delivery guide](../../docs/biscuit-public-delivery.md) describes the three-role configuration and its acceptance checks.
 

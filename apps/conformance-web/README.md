@@ -43,7 +43,9 @@ curl --fail-with-body http://localhost:8080/api/analyze \
 
 ### Prepare an import
 
-Use the following envelope for a grant response. Keep `body` as a string so the digest check sees the original UTF-8 bytes.
+Use this envelope for a grant response. Keep `body` as a string so the digest check sees the UTF-8 bytes you captured.
+
+The browser form converts line breaks to LF. For a message with CRLF, send the envelope directly to `POST /api/analyze`. Encode each original line break as `\r\n` in the JSON string. Even a single changed byte affects the digest.
 
 ```json
 {
