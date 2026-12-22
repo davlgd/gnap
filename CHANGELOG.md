@@ -12,7 +12,7 @@ The [workbench](apps/conformance-web/README.md) identifies the target of each re
 
 In `gnap-client`, `Step::Pending` now requires a validated continuation. After a start, a return from interaction or a modification, a response with no approval, continuation or GNAP error gives `ClientError::Protocol`. The session keeps its previous local state. A poll on an approved grant can still close continuation without replacing your tokens.
 
-The client refuses an unrequested `interact.finish` or a nonce it cannot use. Approval or a replacement interaction retires the previous callback. An unchanged pending interaction keeps its unused reference for the next POST. See the [upgrade notes](docs/contract-decisions.md#upgrade-from-0230) before retrying a request.
+The client refuses an unrequested `interact.finish` or an unusable nonce. Approval or a new interaction retires the old callback. An unchanged pending interaction keeps its [unused reference](docs/contract-decisions.md#upgrade-from-0230) for the next POST.
 
 Use `Session::usable_token(Some(label), now)` to borrow an unexpired token by exact label. Pass `None` only when the session holds a single token. Check its rights and choose the signer separately.
 
