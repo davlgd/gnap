@@ -527,7 +527,7 @@ async fn entry_rejects_client_cookies_csrf_replays_and_excess_attempts() {
         );
     }
     let (_, _, reloaded) = router_call(&router, "GET", "/code", cookie, Value::Null).await;
-    assert!(reloaded.contains("0 of five attempts"));
+    assert!(reloaded.contains("You have 0 of 5 attempts left"));
     assert!(reloaded.contains(r#"data-remaining="0""#));
 }
 

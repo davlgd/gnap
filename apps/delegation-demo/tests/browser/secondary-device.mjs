@@ -224,6 +224,11 @@ export async function secondaryDevice(browser, origin, helpers) {
         && (await remaining.innerText()).startsWith(count === 1 ? '1 attempt remains.' : count + ' attempts remain.'),
         'remaining owner attempts after each lookup');
       ticket = reply.ticket;
+      if (count === 1) {
+        await reloadOwner(owner);
+        check((await remaining.innerText()).startsWith('You have 1 of 5 attempts left') &&
+          await owner.locator('#lookup button').isEnabled(), 'one attempt left after reload');
+      }
     }
     async function locked() {
       const error = owner.locator('#error');
@@ -235,7 +240,7 @@ export async function secondaryDevice(browser, origin, helpers) {
     await locked();
     await reloadOwner(owner);
     await locked();
-    check(await remaining.isVisible() && (await remaining.innerText()).startsWith('0 of five attempts remain'),
+    check(await remaining.isVisible() && (await remaining.innerText()).startsWith('You have 0 of 5 attempts left'),
       'reloading preserves the exhausted owner budget');
     // The form is unavailable. Exercise server enforcement separately with
     // the same browser cookie and the ticket the reload actually supplied.

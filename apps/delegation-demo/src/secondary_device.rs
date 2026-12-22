@@ -169,6 +169,7 @@ pub(super) async fn entry(
     let owner = &entries.owners[&id];
     let page = include_str!("../static/code.html")
         .replace("__TICKET__", &owner.ticket)
+        .replace("__ATTEMPTS__", &SESSION_ATTEMPTS.to_string())
         .replace(
             "__REMAINING__",
             &SESSION_ATTEMPTS.saturating_sub(owner.attempts).to_string(),
