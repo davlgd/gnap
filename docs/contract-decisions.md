@@ -10,7 +10,7 @@ Check the outcome with the authorization server before retrying. It may have act
 
 When the server returns `interact.finish`, the SDK must be able to verify a callback. It refuses an unrequested finish and requires a nonempty ASCII nonce without a newline. A push callback still works with an empty list of start modes.
 
-A successful modification that replaces `interact` retires the previous callback. If the server responds with just a continuation, you can poll after the wait.
+Approval ends the current interaction. A successful modification that replaces `interact` also retires the previous callback. If a later modification returns just a continuation, you can poll after the wait.
 
 If neither side replaces the interaction and the grant stays pending, the next POST still sends any unused callback reference. The PATCH never carries that reference.
 
