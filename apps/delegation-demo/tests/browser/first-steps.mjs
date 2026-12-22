@@ -350,8 +350,9 @@ async function workbench() {
   await enter(page.locator('#discovery-fixture'));
   const status = page.locator('#http-status');
   check(await status.inputValue() === '200', 'discovery fixture status');
-  await status.press('End');
-  await status.press('e');
+  // End can keep scrolling the page after the browser displays the error.
+  await status.fill('');
+  await status.pressSequentially('200e');
   check(await status.evaluate(el => el.validity.badInput && !el.value), 'unfinished number');
   const sent = [];
   page.on('request', request => {
