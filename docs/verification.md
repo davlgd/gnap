@@ -91,7 +91,9 @@ Run [the local C.2 scenario](../crates/gnap-conformance/README.md#exercise-secon
 
 ### Local Web redirection peer
 
-Use the Node.js version in [mise.toml](../mise.toml) for `c1_peer`. The [Rust client](../crates/gnap-client/examples/c1_peer.rs) exchanges messages over pipes with a [Node.js test AS](../crates/gnap-client/examples/c1_peer.mjs). Both processes generate temporary keys. The harness pins two issuer keys before the first request. The simulated owner chooses a response after the initial grant request.
+Use the Node.js version in [mise.toml](../mise.toml) for `c1_peer`. The [Rust client](../crates/gnap-client/examples/c1_peer.rs) exchanges messages over pipes with a [Node.js test AS](../crates/gnap-client/examples/c1_peer.mjs). Both processes generate temporary keys.
+
+The harness pins two issuer keys before the first request. The simulated owner chooses a response after the initial grant request.
 
 Node checks the two HTTP signatures over the actual request bodies and headers. It also checks altered bodies, signatures and continuation credentials. It computes the callback hash, the key thumbprint and the PS256 assertion independently. Rust checks the callback, a changed hash, replay, explicit refusal and the returned identity.
 
@@ -103,7 +105,7 @@ This project maintains both sides. The peer accepts one signature serialization 
 
 For one comparison, run the [comparison tool](../tools/peer_evidence.py) on a committed checkout. Keep the report outside the source tree. Use the same checkout and tool versions for verification. Run the [interoperability matrix](interop.md) for all comparisons, including the file service. The verifier prints the recorded outcome to standard error.
 
-Each replay gives Cargo a fresh directory for build and target files. The tool checks the revision and tool versions before and after the comparison. It checks root build files and crate and application build scripts even when Git ignores them. You still need a trusted local toolchain and environment.
+Each replay gives Cargo a fresh directory for build and target files. The tool checks the revision and tool versions before and after the comparison. It also checks root build files and crate and application build scripts even when Git ignores them. You still need a trusted local toolchain and environment.
 
 ```bash
 report=$(mktemp)
@@ -209,7 +211,11 @@ The checker normalizes whitespace, quotation marks, emphasis and line-break hyph
 
 `check_getting_started.py` runs the `flow` example and compares its output with the transcript in [Getting started](getting-started.md). `check_package_assets.py` checks that each crate carries its license and README, that every file it includes with `include_str!` or `include_bytes!` sits inside the crate, and that its test fixtures match their canonical copies.
 
-`conformance_ledger.py check` is offline and read-only: it verifies the vendored RFC sources, the evidence receipts, and the generated inventory. Its `run-tests` command tests the ledger tooling itself, not GNAP. Its `discovery-tests` command runs six independent assertions on a discovery response: against the bundled synthetic fixture by default, or against a reviewed capture, which gives a dated observation of one server, not a proof of conformance. The [ledger guide](../conformance/README.md) explains the inventory, the applicability decisions, and the receipts.
+`conformance_ledger.py check` verifies the vendored RFC sources, evidence receipts and generated inventory offline without writing files. Its `run-tests` command checks only the ledger tooling.
+
+The `discovery-tests` command runs six independent assertions on a discovery response. Use the bundled synthetic fixture by default or supply a reviewed capture for a dated observation of one server. This check alone can't establish conformance.
+
+The [ledger guide](../conformance/README.md) explains the inventory, the applicability decisions and the evidence receipts.
 
 Run `python3 -B tools/sdk_evidence.py --export` with committed sources to exercise six Rust tests in isolation. Feed the local JSON to `python3 -B tools/sdk_evidence.py --verify-export` on standard input. [CI](../conformance/README.md#sdk-results-in-ci) adds `--github-run ID/ATTEMPT` when verifying its export before sharing it in the job summary. A match shows that the result fits the checkout. It doesn't authenticate the run.
 
@@ -221,7 +227,9 @@ Run `python3 -B tools/qualify.py check` to check the acceptance and control rows
 
 Run `python3 -B tools/triage.py check` on committed sources to follow the [incomplete criteria from 0.11.0](../conformance/triage/README.md). Check each hold before recommending a release.
 
-Run `python3 -B tools/integration_review.py check` to reconcile the 76 [integration procedures](../conformance/integration/README.md). Run `python3 -B tools/scope_review.py check` to review the [profile choices](../conformance/integration/scope.md) for all 620 assignments and seven guidance entries. Both commands work offline. Collect deployment evidence separately.
+Run `python3 -B tools/integration_review.py check` to reconcile the 76 [integration procedures](../conformance/integration/README.md). Run `python3 -B tools/scope_review.py check` to review the [profile choices](../conformance/integration/scope.md) for all 620 assignments and seven guidance entries.
+
+Both commands work offline. Collect deployment evidence separately for the environment you plan to use.
 
 Compare the [report](../conformance/qualification/README.md) with a fresh SDK replay. Run direct SDK, browser and process checks separately.
 
@@ -237,7 +245,7 @@ Review [who sees each value](operational-controls.md) for your profile. The Pyth
 
 ### Public input corpus
 
-Run `cargo test --workspace --locked` for the SDK and the [application suites](#applications) for host routes. These deterministic cases run in normal builds of the tests. Keep the fixture sizes independent of implementation constants so a one-byte policy change needs an explicit decision.
+Run `cargo test --workspace --locked` for the SDK and the [application suites](#applications) for host routes. These deterministic cases run in normal test builds. Set fixture sizes independently of implementation constants so even a one-byte policy change needs an explicit decision.
 
 | Input and public entry point | Cases and observations |
 | --- | --- |
@@ -254,7 +262,7 @@ Also run [RS requests](../crates/gnap-rs/tests/authorize.rs), [identity assertio
 
 ### Clocks and cleanup
 
-Run the SDK suites with the supplied timestamps. Keep host timeouts separate from protocol deadlines and from local tolerances for clock differences.
+Run the SDK suites with the supplied timestamps. Check host timeouts, protocol deadlines and local clock tolerances separately.
 
 | Clock owner | Boundary and check |
 | --- | --- |
@@ -265,15 +273,25 @@ Run the SDK suites with the supplied timestamps. Keep host timeouts separate fro
 | Issuer and RS | [Stored lifetime](../crates/gnap-as/tests/storage.rs) includes issuance and excludes expiration. Check arithmetic overflow and refusal on a backward RS clock during authorization. Proof tolerance doesn't extend access. |
 | Deriving AS | Limit a [child](../crates/gnap-as/tests/derivation.rs) to its parent's remaining lifetime. Check refusal when the commit clock reaches parent expiration during the operation. |
 
-The client restarts a full receipt wait when attaching a new clock. It must preserve the issued token's deadline. Repeat the lab and Biscuit tests for restoration of a record and clock failure, then check [lost responses and storage](architecture.md#store-recovery). A process restart requires the operator's recovery procedure.
+The client restarts a full receipt wait when attaching a new clock. It must preserve the issued token's deadline. Repeat the lab and Biscuit tests for record restoration and clock failure.
+
+Check [lost responses and storage](architecture.md#store-recovery). A process restart requires the operator's recovery procedure.
 
 ### Local workloads
 
-Run `python3 -B tools/measure.py` from a clean checkout and keep its JSON output outside the checkout. The [collector](../tools/measure.py) builds seven optimized test binaries in a fresh directory, checks the exact test and observations, and records the revision and environment. Each invocation starts a fresh process. Warm-up exercises the host and filesystem caches. Each fixture prepares the initial input before timing. The RS read, opaque introspection and derivation fixtures generate a fresh 2,048-bit RSA key per process before timing those operations. Each Biscuit process generates a fresh root key. The timed handlers include resolver and policy calls. The RS read builds its authorizer and performs scripted discovery and introspection within the interval.
+Run `python3 -B tools/measure.py` from a clean checkout and keep its JSON output outside the checkout. The [collector](../tools/measure.py) builds seven optimized test binaries in a fresh directory, checks the exact test and observations, and records the revision and environment.
+
+Each invocation starts a fresh process. Warm-up exercises the host and filesystem caches. Before timing, the RS read, opaque introspection and derivation fixtures generate a fresh 2,048-bit RSA key per process. Each Biscuit process generates a fresh root key.
+
+Each fixture prepares the initial input before timing. The timed handlers include resolver and policy calls. The RS read builds its authorizer and performs scripted discovery and introspection within the interval.
 
 Keep the default run free of latency thresholds. To exercise a local cutoff, pass `--biscuit-p95-us 1` for a deliberately small one-microsecond threshold. The collector records each Biscuit batch above that p95 limit as failed, preserves its distribution and exits unsuccessfully. This option leaves the Datalog budget unchanged.
 
-The collector runs serial batches in the order defined by `CASES`, followed by the Biscuit repeat and parallel batches. It checks input sizes within each batch and stops scheduling new work in a batch after a failed wave. Each wave launches one process per worker. Completed Biscuit batches must match the first complete batch in both input and decoded token sizes. A mismatch fails the comparison while retaining each distribution. The report lists selected inherited build variable names without their values. It includes `CARGO_INCREMENTAL` when set and excludes the two build directories that the collector overrides. Check effective compiler flags and Cargo configuration separately before comparing machines.
+The collector runs serial batches in `CASES` order, then the Biscuit repeat and parallel batches. Each wave starts one process per worker. The collector checks input sizes within each batch and stops scheduling work in that batch after a failed wave.
+
+Completed Biscuit batches must match the first complete batch in both input and decoded token sizes. A mismatch fails the comparison while retaining each distribution.
+
+The report lists selected inherited build variable names without values. It includes `CARGO_INCREMENTAL` when set and omits the two build directories the collector overrides. Before comparing machines, check compiler flags and Cargo configuration separately.
 
 The [local report](measurements/01302b7.json) for [01302b7](https://github.com/davlgd/gnap/commit/01302b7c2eb4ceb3dcda5348d2943f9b58524ead) used Rust and Cargo 1.100.1, Darwin 27.2 arm64 and an Apple M3 Pro with 12 logical CPUs. Each serial batch had three warm-ups and 30 measured cases. Times below are microseconds rounded to one decimal. Percentiles use nearest rank, so p99 is the maximum at this sample size.
 
@@ -290,15 +308,25 @@ The [local report](measurements/01302b7.json) for [01302b7](https://github.com/d
 | Biscuit repeat | 1,966 | 88.4 | 97.1 | 200.9 | 215.3 |
 | Biscuit with two workers | 1,966 | 92.9 | 108.3 | 124.3 | 134.5 |
 
-The first serial batch still shows start-up drift after three warm-ups. The first eight PS256 samples fall from 79.4 to 58.0 microseconds. The first sample sets p95, well above the 52.3 microsecond median. Inspect the sample order before interpreting upper percentiles as steady-state latency.
+The first serial batch still shows start-up drift after three warm-ups. The first eight PS256 samples fall from 79.4 to 58.0 microseconds. The first sample sets p95, well above the 52.3 microsecond median.
+
+Inspect the sample order before interpreting upper percentiles as steady-state latency.
 
 The [previous run](measurements/f30b29c.json) followed Cargo's artifact order and listed `CARGO_TARGET_DIR` even though the collector replaced its value. Keep those observations separate from the table.
 
 Count method, URI, header names and values and body bytes without HTTP framing. The callback input is the URI alone. AS handlers process signed inputs. The RS read includes request signing for introspection with a scripted transport. Measure the real network separately. The [separated example](resource-server-sdk.md) checks downstream reads over local HTTPS.
 
-The Biscuit case uses a verified two-block token of 1,080 decoded bytes. It times a signed GET decision including proof, policy and a local live-state callback. Both nonce and live-state callbacks always accept. The downstream fixture shares one key across RS identities. The second serial median was 16.1% lower than the first. Its p95 rose 57% to 200.9 microseconds. The first 17 repeat samples stayed below 100 microseconds and the last 13 ranged from 113.1 to 215.3. The lower median hides that late increase. With two concurrent process slots, six warm-ups and 60 measurements, the maximum was 5.2% higher than the first serial maximum. Scheduling and setup can overlap across processes. These runs cannot attribute a delay to the evaluator alone.
+The Biscuit case uses a verified two-block token of 1,080 decoded bytes. It times a signed GET decision including proof, policy and a local live-state callback. Both nonce and live-state callbacks always accept. The downstream fixture shares one key across RS identities.
 
-The [evaluation budget](../crates/gnap-biscuit/src/lib.rs) remains 20 ms, 128 facts, ten iterations and 1,000 steps. The time limit is cooperative. A generic refusal doesn't diagnose a timeout. The collector reports a 15-second process timeout separately from a test failure and discards the batch distribution if either occurs, even during warm-up. No sample failed or timed out in this run. An [earlier attempt](measurements/cpu-preflight.txt) stopped before sampling because the host restricted CPU metadata. The linked diagnostic omits local paths and the stack trace. The collector now falls back to the machine architecture.
+The second serial median was 16.1% lower than the first. Its p95 rose 57% to 200.9 microseconds. The first 17 repeat samples stayed below 100 microseconds and the last 13 ranged from 113.1 to 215.3. The lower median hides that late increase.
+
+With two concurrent process slots, six warm-ups and 60 measurements, the maximum was 5.2% higher than the first serial maximum. Scheduling and setup can overlap across processes. These runs cannot attribute a delay to the evaluator alone.
+
+The [evaluation budget](../crates/gnap-biscuit/src/lib.rs) remains 20 ms, 128 facts, ten iterations and 1,000 steps. The time limit is cooperative. A generic refusal doesn't diagnose a timeout.
+
+The collector reports a 15-second process timeout separately from a test failure and discards the batch distribution if either occurs, even during warm-up. No sample failed or timed out in this run.
+
+An [earlier attempt](measurements/cpu-preflight.txt) stopped before sampling because the host restricted CPU metadata. The linked diagnostic omits local paths and the stack trace. The collector now falls back to the machine architecture.
 
 The [cleanup workload](../crates/gnap-as/tests/storage.rs) runs eight cycles on one store. Each cycle creates 64 indexed grants, checks each identity and access alias, removes the grants and confirms their absence. The 64 nonce entries grow to 65 at the inclusive retention boundary, then fall to two on the next insertion one second later. The simulated clock advances past both remaining reservations before the next cycle. These are state counts. Resident memory, saturation, storage latency and hosted capacity remain unmeasured.
 
@@ -306,7 +334,9 @@ Investigate any failed case or retained grant. If p95 doubles across two compara
 
 ### Repeat the Biscuit example
 
-From a clean checkout run `python3 -B tools/check_biscuit.py --count 5`. Save standard output in a fresh file for each run. Keep build diagnostics separately. The first JSON line records the commit, toolchain, lockfile digest, trial count, process timeout and [build variable names](#local-workloads). The runner checks the source revision before and after each successful build and at the end of the run. Discard the comparison if those checks fail.
+Run `python3 -B tools/check_biscuit.py --count 5` from a clean checkout. For each run, save standard output in a fresh file and keep build diagnostics separate. The first JSON line records the commit, toolchain, lockfile digest, trial count, process timeout and the inherited [build variable names](#local-workloads) the runner tracks.
+
+The runner checks the source revision before and after each successful build. It checks the revision again at the end of the run. Discard the comparison if any of those checks fail.
 
 Compare the header with the [local workload report](#local-workloads). Both record the operating system, release and architecture in `platform`, the processor description in `cpu` and the logical processor count in `logical_cpus`.
 
@@ -314,13 +344,17 @@ Expect five runs of [file_access](../crates/gnap-biscuit/examples/file_access.rs
 
 A refusal before the live callback reports `unreached` and fails the example even after revocation. A first request can also report `Err(Denied)` with `allowed`. In that case the callback approved the request and a [final time check](../crates/gnap-biscuit/src/lib.rs) refused it. Both results fail the run.
 
-The final five rows cover [sample_biscuit](../crates/gnap-biscuit/tests/file_profile.rs) in the release profile. This fixture uses a fixed time and checks one allowed operation. Compare its timings separately. Any failure makes the command fail even if later trials pass. Successful repetitions cannot identify the cause of an earlier refusal.
+The final five rows cover [sample_biscuit](../crates/gnap-biscuit/tests/file_profile.rs) in the release profile. The fixture checks one allowed operation at a fixed time. Compare those timings separately from the example's timings.
+
+Any failure makes the command fail even if later trials pass. Successful repetitions cannot identify the cause of an earlier refusal.
 
 ### Integrated operational review
 
 On the proposed revision, install the browser dependencies and export `PLAYWRIGHT_BROWSERS_PATH` as for the [browser journeys](../apps/delegation-demo/README.md). Run the [operational review](../tools/operational_review.py) with local loopback available. Set `REPORT` to a new file outside the checkout.
 
-Use an absolute, existing directory for `PLAYWRIGHT_BROWSERS_PATH`. The collector also recognizes Playwright's `0` setting for a browser installed under the driver. It excludes that cache from the copy and gives the child processes its absolute path on the host. If unset or empty, Playwright chooses its default cache. An explicit directory check runs before copying sources. Only the live browser tests establish that Chromium starts.
+Use an absolute, existing directory for `PLAYWRIGHT_BROWSERS_PATH`. The collector also recognizes Playwright's `0` setting for a browser installed under the driver. It excludes that cache from the copy and gives the child processes its absolute path on the host.
+
+If the setting is empty or absent, Playwright chooses its default cache. An explicit directory check runs before copying sources. Only the live browser tests establish that Chromium starts.
 
 ```bash
 python3 -B tools/operational_review.py > "$REPORT"
@@ -347,13 +381,15 @@ The `--verify` command checks the revision, complete inventory and exact test ou
 | Browser | Redirect and Secondary Device journeys exercise approval and denial in Chromium. |
 | Biscuit | Interrupt the AS, observe unavailable service, restart it, refuse old access and obtain new access in a fresh session. |
 
-Run `cargo test --workspace --locked` for the CLI binary tests. The interruption case above simulates the signal at the scenario layer. Also run the full application suites, the workbench import and download, the [separated HTTPS example](resource-server-sdk.md), the [peer matrix](interop.md) and the [audit backlog](gnap-audit/backlog.md). Record the same revision for the release review and CI. A missing cleanup or recovery observation blocks the review even when the approval cases pass.
+Run `cargo test --workspace --locked` for the CLI binary tests. The interruption case above simulates the signal at the scenario layer. Record the same revision for the release review and CI.
+
+Also run the full application suites, the workbench import and download, the [separated HTTPS example](resource-server-sdk.md), the [peer matrix](interop.md) and the [audit backlog](gnap-audit/backlog.md). A missing cleanup or recovery observation blocks the review even when the approval cases pass.
 
 Use the [support matrix](support-matrix.md) for supported combinations and [operational controls](operational-controls.md) for deployment checks. The local results cover synthetic identities, configured peers and volatile adapters. Confirm upstream deadlines, time synchronization, durable recovery, certificate policy and log deletion on the intended deployment. Neither hosted capacity nor third-party interoperability follows from these checks.
 
 ### Destinations and recipients
 
-Run the SDK and application suites above and below. Distinguish the address classifier in [gnap-net](../crates/gnap-net/src/lib.rs) from the caller that actually opens a connection. Confirm your deployment uses authenticated TLS, approved DNS and a trusted proxy. Use loopback exceptions only for explicit local fixtures.
+Run the SDK and application suites. Distinguish the address classifier in [gnap-net](../crates/gnap-net/src/lib.rs) from the caller that opens a connection. Confirm your deployment uses authenticated TLS, approved DNS and a trusted proxy. Use loopback exceptions only for explicit local fixtures.
 
 | Path | Recipient and configured limits | Related checks |
 | --- | --- | --- |
@@ -388,9 +424,15 @@ The [Chromium check](../apps/delegation-demo/tests/browser/workbench.mjs) uses t
 node apps/delegation-demo/tests/browser/workbench.mjs "$WORKBENCH_LOG"
 ```
 
-The test puts a synthetic reference in the editor. The analysis route receives the exact body and checks its digest. The second submission uses an object in the editor's headers field where the server expects an array. Check the HTTP 400 message on the page, the empty results and the disabled download. The editor ignores the error body, so the test repeats the same request to inspect it. The marker must stay out of the response, download, rendered results, console, other observed requests, cookies, web storage and process output sampled during the check.
+The test puts a synthetic reference in the editor. The analysis route receives the exact body and checks its digest. The second submission uses an object in the editor's headers field where the server expects an array.
 
-Clearing the page removes the input, rows, tally and summary and disables the download. Chromium also replays the report and a refusal after Clear while analysis is pending. Neither response should repopulate the page. The check looks for the literal marker. It makes no claim about transformed values, proxy logs, browser history, all application paths or later log writes. Repeat the operator review for each additional sink.
+Check the HTTP 400 message on the page, the empty results and the disabled download. The editor ignores the error body, so the test repeats the same request to inspect it.
+
+The marker must stay out of the response, download, rendered results, console, other observed requests, cookies, web storage and process output sampled during the check.
+
+Clearing the page removes the input, rows, tally and summary and disables the download. Chromium also replays the report and a refusal after Clear while analysis is pending. Neither response should repopulate the page.
+
+The check looks for the literal marker. It makes no claim about transformed values, proxy logs, browser history, all application paths or later log writes. Repeat the operator review for each additional sink.
 
 ## Applications
 
@@ -458,7 +500,9 @@ python3 -B tools/peer_matrix.py > "$matrix"
 python3 -B tools/peer_matrix.py --verify < "$matrix"
 ```
 
-After building the applications, run the [two Rust senders](../tools/check_peer_inputs.py) offline. Expect both lines below. The grant check accepts a 4,096-byte fixture and rejects one more byte. It also checks the endpoint. The file check compares the recipe and all eight local decisions, including retirement.
+After building the applications, run the [two Rust senders](../tools/check_peer_inputs.py) offline. Expect both lines below. The grant check accepts a 4,096-byte fixture and rejects one more byte. It also checks the endpoint.
+
+The file check compares the recipe and all eight local decisions, including retirement.
 
 ```bash
 python3 -B tools/check_peer_inputs.py
@@ -477,7 +521,9 @@ Run the [JOSE comparison](jose-interop.md) with the Node.js version in [mise.tom
 cargo run --quiet --locked --manifest-path apps/delegation-demo/Cargo.toml --example jose_peer
 ```
 
-To inspect the requests the client sends, run the [proof comparison](../apps/delegation-demo/examples/proof_compare/main.rs). A [Node.js reader](../tools/interop/proof-compare/reader.mjs) checks the declared key, covered fields and body digest on HTTP signatures. It also checks the protected headers of attached and detached JWS proofs. The project maintains both sides of this comparison.
+To inspect the requests the client sends, run the [proof comparison](../apps/delegation-demo/examples/proof_compare/main.rs). A [Node.js reader](../tools/interop/proof-compare/reader.mjs) checks the declared key, covered fields and body digest on HTTP signatures.
+
+It also checks the protected headers of attached and detached JWS proofs. The project maintains both sides of this comparison.
 
 ```bash
 set -o pipefail
@@ -524,7 +570,7 @@ The generator emits names for nine enums and fourteen field lists. Neither the n
 
 ## Dependencies
 
-CI doesn't run these checks, because their result depends on an external advisory database that changes without any change to this repository. Install [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) with `cargo install --locked cargo-deny`, then run it on the four workspaces with the policy of [`deny.toml`](../deny.toml):
+CI skips these checks because the external advisory database can change independently of this repository. Install [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) with `cargo install --locked cargo-deny`. Run it on all four workspaces with the policy in [`deny.toml`](../deny.toml).
 
 ```bash
 cargo deny check

@@ -17,7 +17,11 @@ Choose the reader by `schema`. Check the producer, command and requested scenari
 
 Read `profile.access` as the number of rights and `wait` as seconds. The `proof` and `alg` strings name the requested method and algorithm. The `resource` and `rotate_key` flags describe requests even when a step never runs.
 
-A check that meets its expectation reports `passed`. A deviation reports `failed`. An undecided check reports `inconclusive`. A missing prerequisite can lead to `skipped`. A check outside the scenario reports `not_applicable`. For unreached steps, `c1` and `c2` use `inconclusive`, while `lifecycle` uses `skipped`.
+A check that meets its expectation reports `passed`. A deviation reports `failed`. An undecided check reports `inconclusive`. A missing prerequisite can lead to `skipped`. A check outside the scenario reports `not_applicable`.
+
+For unreached steps, `c1` and `c2` use `inconclusive`. The `lifecycle` command uses `skipped` for its fixed steps. Conditional findings such as `interaction-outcome` and `grant-revocation` can be absent.
+
+In 0.24.0, an initial HTTP 200 with only `{}` makes `grant-request` fail. In 0.23.0 it was inconclusive. An explicit GNAP refusal still leaves this check inconclusive. Check the grant at the server before retrying.
 
 Any `failed` finding gives exit 1. Otherwise, an inconclusive finding or zero passes gives 2. Other reports give 0. [Usage and output errors](../crates/gnap-conformance/README.md#read-the-report) can also give 2 without a usable report. Require a result for the operation you need even when the command exits successfully.
 

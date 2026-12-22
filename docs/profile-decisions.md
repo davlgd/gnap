@@ -1,6 +1,6 @@
 # Review the nine GNAP profile choices
 
-Use this guide to decide whether your clients and servers can work with the [documented divergences](../conformance/integration/divergences.tsv). The proposals below keep the current behavior for 0.23.0. They change no RFC requirement, SDK contract or deployment setting. The maintainer decides which guarantees, if any, to adopt for 1.0.
+Check whether your clients and servers can work with the [documented divergences](../conformance/integration/divergences.tsv). The [0.24 review](releasing.md#evidence-for-the-0240-decision) carries forward the nine choices proposed for 0.23.0. They change no RFC requirement, SDK contract or deployment setting. The maintainer decides which guarantees to adopt for 1.0.
 
 Each entry names the responsible authorization server (AS) or resource server (RS), configuration and RFC occurrence. Follow its role link to the original decision. The [scope review](../conformance/integration/scope.md) keeps these nine assignments separate from the 468 selected pairs, 76 integration contracts, 51 exclusions and 16 design duties.
 

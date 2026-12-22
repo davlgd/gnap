@@ -117,7 +117,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             WrongFile | Expired => (Err(Error::Denied), None),
             Retired => (Err(Error::Denied), Some(LiveDecision::Denied)),
         };
-        assert_eq!((result, observed), outcome, "{name}");
+        if (result, observed) != outcome {
+            return Err(decision_mismatch(name, result, observed).into());
+        }
         let consumed = nonces.borrow().len() - before;
         assert_eq!(
             consumed,
@@ -134,6 +136,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("PASS {now} {name} {decision}");
     }
     Ok(())
+}
+
+// Keep the refusal distinct from the optional live decision. The driver
+// accepts only these fixed labels for the next expected local case.
+fn decision_mismatch(name: &str, result: Result<(), Error>, live: Option<LiveDecision>) -> String {
+    let decision = match result {
+        Ok(()) => "allowed",
+        Err(Error::Denied) => "denied",
+        Err(Error::Unavailable) => "unavailable",
+        Err(Error::Crypto) => "verification-error",
+        Err(Error::Profile) => "profile-error",
+    };
+    let observation = match live {
+        Some(LiveDecision::Allowed) => "live-allowed",
+        Some(LiveDecision::Denied) => "live-denied",
+        Some(LiveDecision::Unavailable) => "live-unavailable",
+        None => "no-live",
+    };
+    format!("policy mismatch {name} {decision} {observation}")
 }
 
 // Emit the inputs of this run so the comparison driver can check the

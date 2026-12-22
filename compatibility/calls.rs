@@ -117,6 +117,70 @@ mod roles {
         }
     }
 
+    #[cfg(feature = "session-calls")]
+    #[test]
+    fn a_partial_grant_sends_only_the_named_read() {
+        use std::time::Duration;
+
+        let signer = Ed25519Signer::generate("reader").unwrap();
+        let sent = Cell::new(0);
+        let transport = Local {
+            sent: &sent,
+            respond: &|http| {
+                if http.url == GRANT {
+                    assert_eq!(http.method, "POST");
+                    return Some(response(
+                        200,
+                        json!({
+                            "access_token":[{"label":"notes","access":["read"],"value":"example","expires_in":10}],
+                            "continue":{"uri":"https://as.example/next","access_token":{"value":"next"},"wait":5}
+                        }),
+                    ));
+                }
+                assert_eq!(http.method, "GET");
+                assert_eq!(http.url, "https://files.example/notes");
+                assert_eq!(http.header_value("Authorization"), Some("GNAP example"));
+                assert!(http.header_value("Signature").is_some());
+                Some(response(200, json!({"note":"hello"})))
+            },
+        };
+        let request = serde_json::from_value(json!({
+            "client":"reader", "access_token":[
+                {"label":"draft","access":["write"]},
+                {"label":"notes","access":["read"]}
+            ]
+        }))
+        .unwrap();
+        let mut session =
+            Session::new(&transport, &signer, GRANT).with_continuation_clock(|| Duration::ZERO);
+        assert!(matches!(session.start(&request, 0), Ok(Step::Approved(_))));
+        let direct: &gnap_client::Session<_, _> = &session;
+        assert_eq!(
+            direct.continuation_wait_remaining().unwrap(),
+            Some(Duration::from_secs(5))
+        );
+        let read = |label, now| {
+            let token = session.usable_token(Some(label), now)?;
+            assert!(std::ptr::eq(
+                token,
+                gnap_client::Session::usable_token(direct, Some(label), now).unwrap()
+            ));
+            assert_eq!(
+                token.access.as_deref()?,
+                [AccessItem::Reference("read".into())]
+            );
+            let key = direct.signer_for(Some(label)).unwrap();
+            let get = HttpRequest::new("GET", "https://files.example/notes");
+            let signed = gnap::client::sign_request(get, key, Some(&token.value), now).unwrap();
+            transport.send(signed).ok()
+        };
+        assert!(read("draft", 0).is_none());
+        assert_eq!(sent.get(), 1);
+        assert_eq!(read("notes", 9).unwrap().status, 200);
+        assert!(read("notes", 10).is_none());
+        assert_eq!(sent.get(), 2);
+    }
+
     #[test]
     fn client_distinguishes_local_error_from_server_refusal() {
         let client = Ed25519Signer::generate("reader").unwrap();

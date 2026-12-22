@@ -296,6 +296,12 @@ impl InteractCallback {
     ///
     /// Fails when the content is not the JSON object §4.2.2 describes.
     pub fn from_push(body: &[u8]) -> Result<Self, CallbackError> {
+        // Serde can also read a struct from an array in declaration order.
+        // A push carries named fields. Keep the typed decoder so duplicate
+        // fields still fail and unknown extensions remain acceptable.
+        if !body.trim_ascii_start().starts_with(b"{") {
+            return Err(CallbackError::Malformed("expected a JSON object".into()));
+        }
         serde_json::from_slice(body).map_err(|e| CallbackError::Malformed(e.to_string()))
     }
 }

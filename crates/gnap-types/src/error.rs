@@ -66,6 +66,85 @@ impl Serialize for GnapError {
     }
 }
 
+// Reject unexpected JSON types without quoting the value. Let syntax errors
+// and incomplete strings reach the caller with their original location.
+enum ErrorField {
+    Code,
+    Description,
+}
+
+impl ErrorField {
+    fn wrong_type<E: de::Error>(&self) -> E {
+        E::custom(match self {
+            Self::Code => "error.code must be a string (RFC 9635 §3.6)",
+            Self::Description => "error.description must be a string when set (RFC 9635 §3.6)",
+        })
+    }
+}
+
+impl<'de> de::DeserializeSeed<'de> for ErrorField {
+    type Value = Option<String>;
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ErrorField {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a GNAP error string")
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(Some(value.to_owned()))
+    }
+
+    fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
+        Ok(Some(value))
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        match self {
+            Self::Description => Ok(None),
+            Self::Code => Err(self.wrong_type()),
+        }
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Err(self.wrong_type())
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Err(self.wrong_type())
+    }
+
+    fn visit_i128<E: de::Error>(self, _: i128) -> Result<Self::Value, E> {
+        Err(self.wrong_type())
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Err(self.wrong_type())
+    }
+
+    fn visit_u128<E: de::Error>(self, _: u128) -> Result<Self::Value, E> {
+        Err(self.wrong_type())
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Err(self.wrong_type())
+    }
+
+    fn visit_seq<S: de::SeqAccess<'de>>(self, _: S) -> Result<Self::Value, S::Error> {
+        Err(self.wrong_type())
+    }
+
+    fn visit_map<M: MapAccess<'de>>(self, _: M) -> Result<Self::Value, M::Error> {
+        Err(self.wrong_type())
+    }
+}
+
 impl<'de> Deserialize<'de> for GnapError {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         struct V;
@@ -80,22 +159,33 @@ impl<'de> Deserialize<'de> for GnapError {
                 Ok(GnapError::new(ErrorCode::from(v)))
             }
 
-            fn visit_map<M: MapAccess<'de>>(self, m: M) -> Result<GnapError, M::Error> {
-                #[derive(Deserialize)]
-                struct Raw {
-                    code: ErrorCode,
-                    #[serde(default)]
-                    description: Option<String>,
+            fn visit_map<M: MapAccess<'de>>(self, mut m: M) -> Result<GnapError, M::Error> {
+                let mut code = None;
+                let mut description = None;
+                while let Some(field) = m.next_key::<String>()? {
+                    match field.as_str() {
+                        "code" if code.is_some() => return Err(de::Error::duplicate_field("code")),
+                        "code" => {
+                            code = m.next_value_seed(ErrorField::Code)?.map(ErrorCode::from);
+                        }
+                        "description" if description.is_some() => {
+                            return Err(de::Error::duplicate_field("description"));
+                        }
+                        "description" => {
+                            // Keep an explicit null distinct from an absent field until
+                            // we have checked for duplicates.
+                            description = Some(m.next_value_seed(ErrorField::Description)?);
+                        }
+                        _ => {
+                            m.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
                 }
-                let r: Raw = Deserialize::deserialize(de::value::MapAccessDeserializer::new(m))
-                    .map_err(|e| {
-                        de::Error::custom(format!(
-                            "error: {e} — the `code` field is required (RFC 9635 §3.6)"
-                        ))
-                    })?;
                 Ok(GnapError {
-                    code: r.code,
-                    description: r.description,
+                    code: code.ok_or_else(|| {
+                        de::Error::custom("error.code is required (RFC 9635 §3.6)")
+                    })?,
+                    description: description.flatten(),
                 })
             }
         }

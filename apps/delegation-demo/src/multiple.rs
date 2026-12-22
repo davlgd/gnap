@@ -243,7 +243,7 @@ pub(super) struct Retired {
 
 /// The label a management or resource action targets in this session's flow:
 /// the single flow's only token carries no label; a lot names its tokens.
-pub(super) fn label_for(mode: Mode, purpose: &'static str) -> Option<&'static str> {
+pub(super) fn label_for(mode: Mode, purpose: &str) -> Option<&str> {
     match mode {
         Mode::Single => None,
         Mode::Multiple => Some(purpose),
@@ -253,19 +253,16 @@ pub(super) fn label_for(mode: Mode, purpose: &'static str) -> Option<&'static st
 /// The live token an action uses, chosen by label, never by position. A lot
 /// approved in part has no `documents` token: actions on it are refused
 /// locally rather than falling back to the other token.
-pub(super) fn held<'t>(
-    tokens: &'t [&'t gnap_types::token::AccessToken],
+pub(super) fn held_value(
+    client: &LabClient<'_>,
     mode: Mode,
     purpose: &str,
-) -> Result<&'t gnap_types::token::AccessToken, String> {
+) -> Result<TokenValue, String> {
     match mode {
-        Mode::Single if purpose == DOCUMENTS => tokens.first().copied(),
-        Mode::Single => None,
-        Mode::Multiple => tokens
-            .iter()
-            .copied()
-            .find(|token| token.label.as_deref() == Some(purpose)),
+        Mode::Single if purpose != DOCUMENTS => None,
+        _ => client.usable_token(label_for(mode, purpose), now()),
     }
+    .map(|token| token.value.clone())
     .ok_or_else(|| format!("No live {purpose} token in this grant"))
 }
 
@@ -287,13 +284,10 @@ pub(super) fn view(tokens: Option<&Vec<&gnap_types::token::AccessToken>>) -> Vec
 /// The token the browser flow treats as "the" token before a change: the
 /// `documents` token of a lot, the only token of the single flow. A lot with
 /// no `documents` token has none, so nothing is retired in its name.
-pub(super) fn primary(
-    tokens: Option<Vec<&gnap_types::token::AccessToken>>,
-    mode: Mode,
-) -> Option<Retired> {
-    let tokens = tokens?;
-    held(&tokens, mode, DOCUMENTS).ok().map(|token| Retired {
+pub(super) fn primary(client: &LabClient<'_>, mode: Mode) -> Option<Retired> {
+    let label = label_for(mode, DOCUMENTS);
+    client.usable_token(label, now()).map(|token| Retired {
         value: token.value.clone(),
-        label: label_for(mode, DOCUMENTS).map(str::to_owned),
+        label: label.map(str::to_owned),
     })
 }

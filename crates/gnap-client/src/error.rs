@@ -16,10 +16,8 @@ pub enum ClientError {
     Parse(String),
     /// The AS answered with a GNAP error (§3.6).
     Server(GnapError),
-    /// The response breaks a rule the client has to enforce.
-    ///
-    /// This is the interesting variant: the AS sent something the RFC forbids,
-    /// and the client noticed rather than going along with it.
+    /// The response breaks a rule the client enforces or leaves the client
+    /// without a usable grant outcome. Check the server state before retrying.
     Protocol(String),
 
     /// An interaction callback could not be trusted.

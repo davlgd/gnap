@@ -27,7 +27,8 @@ Commands:
 
 Options:
   --json                 print the report as JSON (schema gnap-conformance/1)
-  --allow-loopback-http  accept an http://localhost, 127.0.0.1 or [::1] endpoint
+  --allow-loopback-http  send HTTP to localhost, 127.0.0.1 or [::1] for local tests
+                         discovery still checks for an HTTPS endpoint
   -h, --help             print this help
   -V, --version          print the version
 
@@ -58,16 +59,22 @@ fn main() -> ExitCode {
         .map(|argument| argument.into_string().ok())
         .collect();
     let Some(arguments) = arguments else {
-        diagnostic(&format!("an argument isn't valid Unicode\n\n{USAGE}"));
+        usage_error("an argument isn't valid Unicode");
         return ExitCode::from(2);
     };
     match run(arguments) {
         Ok(code) => ExitCode::from(code),
         Err(message) => {
-            diagnostic(&format!("{message}\n\n{USAGE}"));
+            usage_error(&message);
             ExitCode::from(2)
         }
     }
+}
+
+fn usage_error(message: &str) {
+    diagnostic(&format!(
+        "{message}\nRun gnap-conformance --help for usage."
+    ));
 }
 
 fn diagnostic(message: &str) {
@@ -197,7 +204,7 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
         return Err("a scenario option requires lifecycle".into());
     }
     net::endpoint(endpoint, local)
-        .map_err(|reason| format!("the endpoint is refused: {reason}"))?;
+        .map_err(|reason| format!("{command} refused the endpoint. {reason}"))?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
@@ -338,11 +345,11 @@ fn lifecycle(endpoint: &str, options: &Lifecycle, local: bool, json: bool) -> Re
     )?;
     if let Some(resource) = &plan.resource {
         net::endpoint(resource, local)
-            .map_err(|reason| format!("the resource is refused: {reason}"))?;
+            .map_err(|reason| format!("lifecycle refused the resource. {reason}"))?;
     }
     let admitted = Arc::new(
         Admitted::new(endpoint, local)
-            .map_err(|reason| format!("the endpoint is refused: {reason}"))?,
+            .map_err(|reason| format!("lifecycle refused the endpoint. {reason}"))?,
     );
     admitted.allow("POST", endpoint);
     if plan.rotate_key {

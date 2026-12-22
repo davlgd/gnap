@@ -142,7 +142,14 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     pub fn accept_push(&mut self, body: &[u8], now: u64) -> Result<(), ClientError> {
         let callback = InteractCallback::from_push(body)
             .map_err(|e| ClientError::Interaction(e.to_string()))?;
-        self.accept_callback(&callback, now)
+        // A missing or retired offer prevents validation. A push endpoint
+        // still owes the sender an unknown_interaction response (§4.2.2).
+        self.accept_callback(&callback, now).map_err(|e| match e {
+            ClientError::Usage(_) => ClientError::Interaction(
+                "no interaction is waiting for this push (RFC 9635 §4.2.2)".into(),
+            ),
+            other => other,
+        })
     }
 
     /// Validates an interaction callback and holds on to its reference (§4.2).
@@ -245,6 +252,20 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
                      never indicated; the AS MUST NOT respond with a mode the client did \
                      not offer (RFC 9635 §3.3)"
                 )));
+            }
+        }
+        // A finish requires a callback before the next poll (§3.3.5).
+        // Both nonces must work with that callback (§4.2.3).
+        if let Some(nonce) = &interact.finish {
+            if self.protocol.client_nonce.is_none() {
+                return Err(ClientError::Protocol(
+                    "the response includes interact.finish without a requested callback (RFC 9635 §3.3.5)".into(),
+                ));
+            }
+            if nonce.is_empty() || !nonce.is_ascii() || nonce.contains('\n') {
+                return Err(ClientError::Protocol(
+                    "interact.finish must be a non-empty ASCII nonce without a newline (RFC 9635 §3.3.5, §4.2.3)".into(),
+                ));
             }
         }
         Ok(())

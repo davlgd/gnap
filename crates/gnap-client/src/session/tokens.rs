@@ -195,6 +195,22 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         self.adopt_rotated(index, &previous_value, rotated, Some(replacement), now)
     }
 
+    /// Borrow one unexpired token at Unix time `now` in seconds.
+    ///
+    /// `Some(label)` requires an exact match. As for [`Self::signer_for`],
+    /// `None` selects the only token held, even if labelled. Two held tokens
+    /// still need a label when only one remains unexpired.
+    ///
+    /// Returns `None` if the token is missing, ambiguous, expired or recorded
+    /// after `now`. This local lookup doesn't check rights, remote revocation
+    /// or key binding.
+    #[must_use]
+    pub fn usable_token(&self, label: Option<&str>, now: u64) -> Option<&AccessToken> {
+        let tokens = self.protocol.issued.as_deref()?;
+        let index = selected(tokens, label)?;
+        Self::unexpired(&tokens[index], now)
+    }
+
     /// The signer that presents a held token: the key it was rotated to, or
     /// the session's key. The application signs its resource requests with it.
     /// A token does not need a management API to be presented to a resource.
@@ -370,23 +386,18 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         let tokens = self.protocol.issued.as_ref().ok_or_else(|| {
             ClientError::Usage("no access token has been issued to this session".into())
         })?;
-        let index = match label {
-            Some(wanted) => tokens
-                .iter()
-                .position(|(_, t)| t.label.as_deref() == Some(wanted))
-                .ok_or_else(|| {
-                    ClientError::Usage(format!("no access token is labelled {wanted:?}"))
-                })?,
-            None if tokens.len() == 1 => 0,
-            None => {
-                return Err(ClientError::Usage(format!(
-                    "{} access tokens are held; select one by its label \
-                     (RFC 9635 §3.2.2)",
-                    tokens.len()
-                )));
-            }
-        };
-        Ok(index)
+        selected(tokens, label).ok_or_else(|| {
+            ClientError::Usage(label.map_or_else(
+                || {
+                    format!(
+                        "{} access tokens are held; select one by its label \
+                         (RFC 9635 §3.2.2)",
+                        tokens.len()
+                    )
+                },
+                |wanted| format!("no access token is labelled {wanted:?}"),
+            ))
+        })
     }
 
     /// Finds the selected token's optional management API (§3.2.1).
@@ -426,6 +437,15 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         )?;
         self.round_trip(http)
     }
+}
+
+fn selected(tokens: &[(u64, AccessToken)], label: Option<&str>) -> Option<usize> {
+    let Some(wanted) = label else {
+        return (tokens.len() == 1).then_some(0);
+    };
+    tokens
+        .iter()
+        .position(|(_, t)| t.label.as_deref() == Some(wanted))
 }
 
 /// The checks a rotation answer has to pass before either kind of rotation

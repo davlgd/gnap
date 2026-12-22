@@ -71,6 +71,10 @@ The [Rust control](../apps/biscuit-files/examples/policy_peer.rs) emits its reci
 
 Compare the [seven decisions](peer-controls.md#biscuit-file-policy), including the refused photo and the exclusive deadline. The Go adapter translates the two file rights and time checks. The HTTP proof, issuer, audience and live retirement checks stay on the Rust side. This comparison cannot establish token format compatibility or live status interoperability.
 
+Run `python3 -B tools/check_peer_inputs.py` to check both Rust senders without starting Go or SUNET. The file sender checks eight decisions, including `retired-notes`. The [comparison driver](../tools/compare_upstream.py) starts the Go receiver only after the recipe and all eight decisions match.
+
+Save stderr separately for each attempt. A process failure names the stage and distinguishes a timeout from an unsuccessful exit. For example, `expected original-notes` identifies the next missing result. Only a matching sender diagnostic can report `original-notes denied no-live`. That means the local check denied access without a live decision. It doesn't establish why.
+
 ## Execute and verify
 
 Keep the same checkout and tool versions. Save both reports and check each exit code. Both receivers run locally.

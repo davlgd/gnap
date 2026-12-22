@@ -154,7 +154,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         } else {
             if response.error.is_some() {
                 self.protocol.grant.finalize_on_error();
-                self.protocol.validated_ref = None;
+                self.protocol.retire_interaction();
             } else {
                 self.protocol.grant.withhold_continuation();
             }
@@ -167,6 +167,10 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             self.protocol.interaction_window = interaction_window;
             self.protocol.interaction_finished = false;
             self.protocol.validated_ref = None;
+        } else if self.protocol.grant.state() == State::Approved {
+            // A later modification can return to pending without asking
+            // for a new callback. The approved interaction is over.
+            self.protocol.retire_interaction();
         }
 
         // A newly issued lot binds its tokens to the grant request's key
@@ -176,12 +180,19 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             self.rotated.clear();
         }
 
-        Ok(match (&response.error, self.protocol.grant.state()) {
-            (Some(e), _) if response.r#continue.is_none() => Err(ClientError::Server(e.clone()))?,
-            (Some(_), _) => Step::Recoverable(Box::new(response)),
-            (None, State::Approved) => Step::Approved(Box::new(response)),
-            (None, _) => Step::Pending(Box::new(response)),
-        })
+        // An approved poll may close continuation without issuing anything.
+        // A fresh decision needs an outcome the client can act on.
+        match (&response.error, self.protocol.grant.state()) {
+            (Some(e), _) if response.r#continue.is_none() => Err(ClientError::Server(e.clone())),
+            (Some(_), _) => Ok(Step::Recoverable(Box::new(response))),
+            (None, State::Approved) => Ok(Step::Approved(Box::new(response))),
+            (None, State::Pending) if response.r#continue.is_some() => {
+                Ok(Step::Pending(Box::new(response)))
+            }
+            (None, _) => Err(ClientError::Protocol(
+                "the response gives no grant outcome or continuation".into(),
+            )),
+        }
     }
 }
 

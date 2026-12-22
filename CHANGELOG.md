@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Try your first grant
+
+The [first read](starters/read/README.md) shows how a client asks for access and uses a token. The [delegation lab](apps/delegation-demo/README.md) guides you through consent, a protected read and changes to your grant.
+
+The [workbench](apps/conformance-web/README.md) identifies the target of each report. [Biscuit files](apps/biscuit-files/README.md) shows what happened to the selected token and which credential the next request will use.
+
+### Upgrade a client
+
+In `gnap-client`, `Step::Pending` now requires a validated continuation. After a start, a return from interaction or a modification, a response with no approval, continuation or GNAP error gives `ClientError::Protocol`. The session keeps its previous local state. A poll on an approved grant can still close continuation without replacing your tokens.
+
+The client refuses an unrequested `interact.finish` or an unusable nonce. Approval or a new interaction retires the old callback. An unchanged pending interaction keeps its [unused reference](docs/contract-decisions.md#upgrade-from-0230) for the next POST.
+
+After a decision such as `user_denied`, the next POST omits the spent reference. The SDK treats `too_fast` as a refusal before processing and retains the reference for that retry.
+
+Late callbacks after approval or a final refusal can now give `ClientError::Usage` on a direct call or redirect. `accept_push` still gives the endpoint an [error to send back](docs/contract-decisions.md#upgrade-from-0230). `InteractCallback::from_push` now requires a JSON object.
+
+Use `Session::usable_token(Some(label), now)` for an exact match. Pass `None` for a single token. Both `usable_token` and `usable_tokens` skip expired tokens and those recorded after `now`.
+
+With `Session::with_continuation_clock`, `Session::continuation_wait_remaining()` reports the [wait since receipt](docs/getting-started.md#run-a-grant). No offer gives `Ok(None)`. An offer without a clock gives `ClientError::Usage`. At zero, Unix time and callback checks still apply.
+
+### Understand a refusal
+
+The [JSON linter](crates/gnap-types/README.md#inspect-a-message-from-the-command-line) explains which fields it checks. It detects conflicting names even when a value is null. The `gnap-types` decoder identifies a missing error code or a wrong type in a code or description.
+
+The [CLI](crates/gnap-conformance/README.md) gives a short explanation when it refuses an endpoint. The JSON format and exit rules stay the same. An initial HTTP 200 with an empty JSON object now [fails the lifecycle profile](docs/cli-compatibility.md). The command exits with 1 where 0.23.0 returned 2.
+
+The [Biscuit comparison](docs/upstream-comparisons.md) now reports which process or local decision stopped the check. It filters child output and keeps the eight local decisions separate from the seven shared with Go.
+
 ## 0.23.0
 
 The public SDK API is unchanged from 0.22.0. Review the [compatibility decisions for each crate](docs/contract-decisions.md) and the [nine profile choices](docs/profile-decisions.md) before upgrading. These decisions cover 0.23.x. Guarantees for 1.0 remain open.

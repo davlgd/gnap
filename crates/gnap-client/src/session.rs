@@ -28,6 +28,15 @@
 //! grant in a new `Session`. Valid GNAP errors are absorbed, including a
 //! replacement continuation.
 //!
+//! After a start, return from interaction or modification, a response
+//! with no approval, continuation or GNAP error gives
+//! [`ClientError::Protocol`]. An approved poll can close continuation
+//! without issuing another token.
+//!
+//! A returned `interact.finish` needs a requested callback and a usable
+//! server nonce. A successful modification that replaces `interact` also
+//! retires the previous callback, even when the response only offers polling.
+//!
 //! On these exchanges, a response must carry exactly one `Content-Type` field
 //! naming `application/json`; this is not a complete MIME validator.
 
@@ -52,8 +61,8 @@ pub enum Step {
     /// The grant is approved; the response may carry tokens and subject
     /// information.
     Approved(Box<GrantResponse>),
-    /// The grant is pending; the response carries what is needed to interact
-    /// and to continue.
+    /// The grant is pending. The response includes a validated continuation
+    /// and may ask the user to interact.
     Pending(Box<GrantResponse>),
     /// The AS returned an error but left the grant continuable (§3.6).
     Recoverable(Box<GrantResponse>),
@@ -190,6 +199,17 @@ struct SessionState {
     key: Option<KeyObject>,
 }
 
+impl SessionState {
+    // End the AS offer. The client's nonce and hash method still belong to
+    // its request and can be used to verify a subject or a later offer.
+    fn retire_interaction(&mut self) {
+        self.as_nonce = None;
+        self.interaction_window = None;
+        self.interaction_finished = false;
+        self.validated_ref = None;
+    }
+}
+
 /// The proof method of the session's key (§7.3): the one its `client.key`
 /// declares, and `httpsig` for a key named by reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,23 +289,50 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         self
     }
 
+    /// Time left on the current continuation offer, measured from receipt
+    /// by [`Self::with_continuation_clock`]. This sends no request.
+    ///
+    /// Returns `Ok(None)` without an offer. `Ok(Some(Duration::ZERO))`
+    /// means the receipt wait has elapsed. The Unix time check and any
+    /// required callback still apply. A replacement offer starts a new wait.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Usage`] if the session has an offer but no
+    /// receipt clock. In that case you must time the wait yourself.
+    pub fn continuation_wait_remaining(&self) -> Result<Option<Duration>, ClientError> {
+        let Some(offer) = self.continuation() else {
+            return Ok(None);
+        };
+        let (Some(clock), Some(received)) = (
+            &self.continuation_clock,
+            self.protocol.continuation_received,
+        ) else {
+            return Err(ClientError::Usage(
+                "install a continuation clock to measure the wait since receipt".into(),
+            ));
+        };
+        // A clock before receipt shows no elapsed time. Subtracting elapsed
+        // time avoids overflowing a deadline even for a wait of u64::MAX.
+        let elapsed = clock().saturating_sub(received);
+        Ok(Some(
+            Duration::from_secs(offer.effective_wait()).saturating_sub(elapsed),
+        ))
+    }
+
     fn continuation_attempt(&self, event: Event, now: u64) -> Result<Grant, ClientError> {
         let mut attempt = self.protocol.grant.clone();
         attempt
             .apply(event, now)
             .map_err(|e| ClientError::Usage(e.to_string()))?;
-        if let (Some(clock), Some(received), Some(offer)) = (
-            &self.continuation_clock,
-            self.protocol.continuation_received,
-            &self.protocol.continuation,
-        ) {
-            // Subtract before comparing. A wait of u64::MAX must not wrap
-            // and a clock reading before receipt gives no elapsed time.
-            if clock().saturating_sub(received) < Duration::from_secs(offer.effective_wait()) {
-                return Err(ClientError::Usage(
-                    "the continuation wait since receipt has not elapsed (RFC 9635 §3.1)".into(),
-                ));
-            }
+        if self.continuation_clock.is_some()
+            && self
+                .continuation_wait_remaining()?
+                .is_some_and(|left| !left.is_zero())
+        {
+            return Err(ClientError::Usage(
+                "the continuation wait since receipt has not elapsed (RFC 9635 §3.1)".into(),
+            ));
         }
         Ok(attempt)
     }
@@ -343,8 +390,8 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// token out, and the reason this accessor takes `now` rather than letting
     /// a caller read the value and forget.
     ///
-    /// Returns `None` once every issued token has expired, and otherwise only
-    /// those that have not.
+    /// Skip tokens recorded after `now` and tokens that have expired.
+    /// Return `None` when no token remains.
     ///
     /// `now` is the current time in seconds since the Unix epoch; see
     /// [`unix_now`](gnap_types::unix_now).
@@ -355,13 +402,19 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             .issued
             .as_ref()?
             .iter()
-            .filter(|(issued_at, t)| {
-                t.expires_in
-                    .is_none_or(|seconds| now < issued_at.saturating_add(seconds))
-            })
-            .map(|(_, t)| t)
+            .filter_map(|held| Self::unexpired(held, now))
             .collect();
         (!live.is_empty()).then_some(live)
+    }
+
+    fn unexpired((issued_at, token): &(u64, AccessToken), now: u64) -> Option<&AccessToken> {
+        if now < *issued_at {
+            return None;
+        }
+        token
+            .expires_in
+            .is_none_or(|seconds| now < issued_at.saturating_add(seconds))
+            .then_some(token)
     }
 
     /// Names the interaction start modes this client can actually drive (§2.5).
@@ -534,6 +587,8 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// or wait [`Continue::effective_wait`] seconds after receipt yourself. An AS
     /// that still finds the call too early answers `too_fast`. With a new
     /// continuation, this returns [`Step::Recoverable`] on a pending grant.
+    /// The SDK treats `too_fast` as a refusal before processing. Other
+    /// definitive replies spend the reference, even if negotiation stays open.
     /// On an approved grant, §3.6 forbids that continuation. The call returns
     /// [`ClientError::Protocol`] and the session retains its previous continuation,
     /// which the AS may already have replaced.
@@ -614,24 +669,28 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         self.protocol.grant = attempt;
         let step = self.absorb(response::grant_response(&response)?, now)?;
 
-        if matches!(step, Step::Recoverable(_)) {
-            self.rewind(before, now);
+        if let Step::Recoverable(reply) = &step {
+            if reply
+                .error
+                .as_ref()
+                .is_some_and(|e| e.code == gnap_registry::ErrorCode::TooFast)
+            {
+                // In this profile the wait check precedes processing.
+                self.rewind(before, now);
+            } else if matches!(event, Event::ContinueWithInteractRef(_)) {
+                // A decision such as user_denied can offer more negotiation
+                // (§5.1). Keep the new wait and the grant's spent references.
+                self.protocol.retire_interaction();
+            }
         } else {
-            // The call went through, so the reference is spent: §4.2 makes it
-            // one-time-use.
+            // A successful POST consumes the reference even if still pending.
             self.protocol.validated_ref = None;
         }
         Ok(step)
     }
 
-    /// Undoes a continuation call the AS refused but let the client retry.
-    ///
-    /// §5-M11 — an error the grant survives comes back with a new continuation.
-    /// From the grant's point of view the call did not happen: the state is
-    /// what it was, an interaction reference that was not accepted is still
-    /// good, and the wait period starts again from the response the AS just
-    /// sent. Leaving the transition applied would strand the session a step
-    /// ahead of the AS.
+    /// Restore the previous grant after an early POST or a refused PATCH
+    /// on a pending grant. Keep the replacement continuation and its wait.
     fn rewind(&mut self, before: Grant, now: u64) {
         self.protocol.grant = before;
         if let Some(wait) = self.protocol.continuation.as_ref().map(|c| c.wait) {
@@ -744,8 +803,11 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             } else {
                 self.protocol.grant = inferred_grant;
             }
-        } else {
-            self.protocol.validated_ref = None;
+        } else if changes.interact.is_some() && step.response().interact.is_none() {
+            // PATCH replaces the interaction request as a whole (§5.3).
+            // Otherwise a pending, unchanged offer keeps its reference
+            // until the next POST (§5.1). absorb handles new offers.
+            self.protocol.retire_interaction();
         }
         Ok(step)
     }
@@ -809,12 +871,9 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         self.protocol.continuation_received = None;
         self.protocol.issued = None;
         self.protocol.subject = None;
-        self.protocol.as_nonce = None;
+        self.protocol.retire_interaction();
         self.protocol.client_nonce = None;
         self.protocol.hash_method = None;
-        self.protocol.validated_ref = None;
-        self.protocol.interaction_window = None;
-        self.protocol.interaction_finished = false;
         Ok(())
     }
 

@@ -173,7 +173,15 @@ fn replacement_after_refusal_restarts_only_the_continuation_wait() {
             )),
         }
         assert_eq!(transport.seen.borrow()[1].method, method);
+        assert_eq!(
+            session.continuation_wait_remaining().unwrap(),
+            Some(Duration::from_secs(2))
+        );
         millis.store(7000, Ordering::Relaxed);
+        assert_eq!(
+            session.continuation_wait_remaining().unwrap(),
+            Some(Duration::from_secs(1))
+        );
         refused(&session.revoke_grant(7));
         assert_eq!(transport.seen.borrow().len(), 2);
         millis.store(8000, Ordering::Relaxed);
@@ -183,6 +191,7 @@ fn replacement_after_refusal_restarts_only_the_continuation_wait() {
             Some("GNAP new-cont")
         );
         assert!(session.continuation().is_none());
+        assert_eq!(session.continuation_wait_remaining().unwrap(), None);
     }
 }
 #[test]
@@ -200,7 +209,15 @@ fn the_longest_wait_never_wraps() {
     let mut session = Session::new(&transport, &key, ENDPOINT)
         .with_continuation_clock(move || Duration::from_secs(clock.load(Ordering::Relaxed)));
     session.start(&request(), 0).unwrap();
+    assert_eq!(
+        session.continuation_wait_remaining().unwrap(),
+        Some(Duration::from_secs(u64::MAX))
+    );
     high.store(u64::MAX, Ordering::Relaxed);
+    assert_eq!(
+        session.continuation_wait_remaining().unwrap(),
+        Some(Duration::from_secs(1))
+    );
     refused(&session.revoke_grant(u64::MAX));
     assert_eq!(transport.seen.borrow().len(), 1);
 }
@@ -216,6 +233,10 @@ fn a_new_clock_starts_a_full_wait_without_extending_an_issued_token() {
     let clock = time.clone();
     let mut session =
         session.with_continuation_clock(move || Duration::from_secs(clock.load(Ordering::Relaxed)));
+    assert_eq!(
+        session.continuation_wait_remaining().unwrap(),
+        Some(Duration::from_secs(5))
+    );
     time.store(19, Ordering::Relaxed);
     refused(&session.revoke_grant(19));
     assert!(session.usable_tokens(19).is_some());
@@ -226,6 +247,10 @@ fn a_new_clock_starts_a_full_wait_without_extending_an_issued_token() {
     let clock = second.clone();
     let mut session =
         session.with_continuation_clock(move || Duration::from_secs(clock.load(Ordering::Relaxed)));
+    assert_eq!(
+        session.continuation_wait_remaining().unwrap(),
+        Some(Duration::from_secs(5))
+    );
     refused(&session.revoke_grant(20));
     second.store(54, Ordering::Relaxed);
     refused(&session.revoke_grant(24));
@@ -259,6 +284,10 @@ fn each_method_can_use_the_offer_at_and_after_the_receipt_deadline() {
                 });
             session.start(&request(), 0).unwrap();
             millis.store(3_000 + elapsed, Ordering::Relaxed);
+            assert_eq!(
+                session.continuation_wait_remaining().unwrap(),
+                Some(Duration::ZERO)
+            );
             match method {
                 "POST" => assert!(matches!(session.continue_grant(8), Ok(Step::Approved(_)))),
                 "PATCH" => assert!(matches!(
@@ -271,6 +300,104 @@ fn each_method_can_use_the_offer_at_and_after_the_receipt_deadline() {
             assert_eq!(sent.len(), 2);
             assert_eq!(sent[1].method, method);
             assert_eq!(sent[1].header_value("authorization"), Some("GNAP old-cont"));
+        }
+    }
+}
+
+#[test]
+fn reading_the_wait_distinguishes_no_offer_no_clock_and_zero() {
+    let key = signer();
+    let transport = Script::new(vec![
+        Ok(response(200, PENDING)),
+        Ok(response(200, APPROVED)),
+    ]);
+    let mut session = Session::new(&transport, &key, ENDPOINT);
+    assert_eq!(session.continuation_wait_remaining().unwrap(), None);
+    session.start(&request(), 100).unwrap();
+    assert!(matches!(session.continuation_wait_remaining(),
+        Err(ClientError::Usage(reason)) if reason.contains("clock")));
+    let mut session = session.with_continuation_clock(|| Duration::ZERO);
+    let before = session.protocol.clone();
+    assert_eq!(
+        session.continuation_wait_remaining().unwrap(),
+        Some(Duration::ZERO)
+    );
+    let result = session.continue_grant(100);
+    assert!(
+        matches!(&result, Err(ClientError::Usage(msg)) if msg.contains("callback")),
+        "{result:?}"
+    );
+    assert_eq!(session.protocol, before);
+    session.accept_callback(&callback(), 101).unwrap();
+    let result = session.continue_grant(99);
+    assert!(
+        matches!(&result, Err(ClientError::Usage(msg)) if msg.contains("wait period")),
+        "{result:?}"
+    );
+    assert_eq!(transport.seen.borrow().len(), 1);
+    assert!(matches!(session.continue_grant(101), Ok(Step::Approved(_))));
+    assert_eq!(transport.seen.borrow().len(), 2);
+}
+
+#[test]
+fn a_lost_reply_keeps_the_elapsed_wait_without_retrying() {
+    let key = signer();
+    let transport = Script::new(vec![Ok(response(200, OFFER)), Err("lost reply".into())]);
+    let millis = Arc::new(AtomicU64::new(0));
+    let clock = millis.clone();
+    let mut session = Session::new(&transport, &key, ENDPOINT)
+        .with_continuation_clock(move || Duration::from_millis(clock.load(Ordering::Relaxed)));
+    session.start(&request(), 100).unwrap();
+    millis.store(5_000, Ordering::Relaxed);
+    let before = session.protocol.clone();
+    assert!(matches!(
+        session.continue_grant(105),
+        Err(ClientError::Transport(_))
+    ));
+    assert_eq!(session.protocol, before);
+    assert_eq!(
+        session.continuation_wait_remaining().unwrap(),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(transport.seen.borrow().len(), 2);
+}
+
+#[test]
+fn reading_the_remaining_wait_uses_receipt_even_after_a_slow_offer() {
+    let key = signer();
+    let omitted = OFFER.replace(r#","wait":5"#, "");
+    for offer in [OFFER, omitted.as_str()] {
+        let transport = Script::new(vec![Ok(response(200, offer))]);
+        let millis = Arc::new(AtomicU64::new(0));
+        let timed = Timed {
+            script: &transport,
+            millis: millis.clone(),
+            delay: 3750,
+        };
+        let clock = millis.clone();
+        let mut session = Session::new(timed, &key, ENDPOINT)
+            .with_continuation_clock(move || Duration::from_millis(clock.load(Ordering::Relaxed)));
+        session.start(&request(), 0).unwrap();
+        assert_eq!(millis.load(Ordering::Relaxed), 3750);
+        let before = session.protocol.clone();
+        // The reply arrived at 3.750 s. Going back before receipt restores
+        // the full wait, even though the previous read showed less time.
+        for (time, left) in [
+            (3750, 5000),
+            (7000, 1750),
+            (1000, 5000),
+            (8749, 1),
+            (8750, 0),
+            (8751, 0),
+        ] {
+            millis.store(time, Ordering::Relaxed);
+            assert_eq!(
+                session.continuation_wait_remaining().unwrap(),
+                Some(Duration::from_millis(left)),
+                "wait at {time} ms"
+            );
+            assert_eq!(session.protocol, before);
+            assert_eq!(transport.seen.borrow().len(), 1);
         }
     }
 }

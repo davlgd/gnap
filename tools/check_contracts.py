@@ -29,6 +29,7 @@ ROLE_CALLS = (
     "roles::stale_grant_write_preserves_the_committed_extension",
     "roles::resource_distinguishes_outage_denial_and_authorized_content",
 )
+SESSION_CALLS = ("roles::a_partial_grant_sends_only_the_named_read",)
 
 
 def consumers(published):
@@ -36,6 +37,8 @@ def consumers(published):
     calls = BASE_CALLS
     if published is None or tuple(map(int, published.split("."))) >= (0, 18, 0):
         calls += ROLE_CALLS
+    if published is None or tuple(map(int, published.split("."))) >= (0, 24, 0):
+        calls += SESSION_CALLS
     return {"wire": WIRE, "calls": calls}
 
 
@@ -70,7 +73,7 @@ prost = "0.14"
 biscuit-auth = { version = "=7.0.0", default-features = false, features = ["regex-full", "datalog-macro", "unsafe-protobuf-access"] }
 """
     # This feature belongs to the temporary consumer. It changes no SDK dependency.
-    project(path, dependencies, "role-calls = []\n")
+    project(path, dependencies, 'role-calls = []\nsession-calls = ["role-calls"]\n')
     resolved(path, published, SDK)
     digest = hashlib.sha256((path / "Cargo.lock").read_bytes()).hexdigest()
     print(f"{published or 'workspace'} consumer Cargo.lock SHA-256 {digest}", flush=True)
@@ -88,7 +91,12 @@ biscuit-auth = { version = "=7.0.0", default-features = false, features = ["rege
 
 
 def run(path, target, cases, show_failures=False):
-    features = ["--features", "role-calls"] if target == "calls" and set(cases) & set(ROLE_CALLS) else []
+    features = []
+    if target == "calls":
+        if set(cases).intersection(SESSION_CALLS):
+            features = ["--features", "session-calls"]
+        elif set(cases).intersection(ROLE_CALLS):
+            features = ["--features", "role-calls"]
     result = subprocess.run(
         [*CARGO, "test", "--locked", *features, "--test", target, "--", "--test-threads=1", "--exact", *cases],
         cwd=path, text=True, stdout=subprocess.PIPE,

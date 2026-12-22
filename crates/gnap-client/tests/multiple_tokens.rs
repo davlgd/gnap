@@ -139,6 +139,77 @@ fn a_partial_lot_is_held_under_the_labels_that_were_asked_for() {
     assert_eq!(held[1].value.as_str(), REPORTS);
 }
 
+#[test]
+fn a_named_lookup_tracks_the_token_across_expiry_rotation_and_revocation() {
+    let sk = signer();
+    // Approve two of three labels, in reverse order.
+    let reversed = format!(
+        r#"{{"access_token":[{},{}]}}"#,
+        issued(Some("reports"), REPORTS, "reports:read", Some("R")),
+        issued(Some("documents"), DOCUMENTS, "documents:read", Some("D")),
+    );
+    let rotated = format!(
+        r#"{{"access_token":{}}}"#,
+        issued(None, ROTATED, "reports:read", Some("R2"))
+    );
+    let transport = FakeAs::with(vec![&reversed, &rotated, ""]);
+    let mut session = Session::new(&transport, &sk, ENDPOINT);
+    let reports = Some("reports");
+    let documents = Some("documents");
+    assert!(session.usable_token(reports, 1_000).is_none());
+    session.start(&three(), 1_000).unwrap();
+    let held = session.usable_tokens(1_000).unwrap();
+    assert!(std::ptr::eq(
+        session.usable_token(reports, 1_000).unwrap(),
+        held[0]
+    ));
+    assert!(std::ptr::eq(
+        session.usable_token(documents, 1_000).unwrap(),
+        held[1]
+    ));
+    for missing in [None, Some("calendar"), Some("Reports"), Some("reports ")] {
+        assert!(
+            session.usable_token(missing, 1_000).is_none(),
+            "{missing:?}"
+        );
+    }
+    assert_eq!(transport.sent(), 1);
+
+    session.rotate_token(reports, 1_050).unwrap();
+    assert_eq!(
+        session
+            .usable_token(documents, 1_099)
+            .unwrap()
+            .value
+            .as_str(),
+        DOCUMENTS
+    );
+    assert!(session.usable_token(documents, 1_100).is_none());
+    assert_eq!(
+        session.usable_tokens(1_100).as_ref().map(Vec::len),
+        Some(1),
+        "only the rotated token remains live"
+    );
+    assert!(
+        session.usable_token(None, 1_100).is_none(),
+        "two tokens still held"
+    );
+    assert!(matches!(
+        session.signer_for(None),
+        Err(ClientError::Usage(_))
+    ));
+    assert_eq!(
+        session.usable_token(reports, 1_100).unwrap().value.as_str(),
+        ROTATED
+    );
+    assert!(session.usable_token(reports, 1_150).is_none());
+    assert_eq!(transport.sent(), 2);
+
+    session.revoke_token(reports, 1_101).unwrap();
+    assert!(session.usable_token(reports, 1_101).is_none());
+    assert_eq!(transport.sent(), 3);
+}
+
 /// GNAP-9635-§3.2.2-M01 — "Each object MUST have a unique label field,
 /// corresponding to the token labels chosen by the client instance in the
 /// request for multiple access tokens."
@@ -196,6 +267,21 @@ fn a_label_that_was_never_requested_or_repeats_is_refused_without_adoption() {
 fn a_single_token_echoes_a_requested_label_and_may_carry_an_unrequested_one() {
     let sk = signer();
 
+    let unlabelled = format!(
+        r#"{{"access_token":{}}}"#,
+        issued(None, DOCUMENTS, "documents:read", None)
+    );
+    let as_ = FakeAs::with(vec![&unlabelled]);
+    let mut s = Session::new(&as_, &sk, ENDPOINT);
+    s.start(&single(None), 1_000).unwrap();
+    assert_eq!(
+        s.usable_token(None, 1_000).unwrap().value.as_str(),
+        DOCUMENTS
+    );
+    assert!(s.usable_token(Some("documents"), 1_000).is_none());
+    assert!(s.usable_token(None, 1_100).is_none());
+    assert_eq!(as_.sent(), 1);
+
     // Requested with a label: it has to come back, and come back unchanged.
     for (body, expected) in [
         (
@@ -237,6 +323,16 @@ fn a_single_token_echoes_a_requested_label_and_may_carry_an_unrequested_one() {
     let mut s = Session::new(&as_, &sk, ENDPOINT);
     s.start(&single(None), 1_000).unwrap();
     assert_eq!(labels(&s, 1_000), vec![Some("volunteered".to_owned())]);
+    assert_eq!(
+        s.usable_token(None, 1_000),
+        s.usable_token(Some("volunteered"), 1_000)
+    );
+    assert_eq!(
+        s.usable_token(None, 1_000).unwrap().value.as_str(),
+        DOCUMENTS
+    );
+    assert!(s.usable_token(Some("other"), 1_000).is_none());
+    assert_eq!(as_.sent(), 1);
     let token = s.rotate_token(None, 1_050).unwrap();
     assert_eq!(token.value.as_str(), ROTATED);
     assert_eq!(token.label.as_deref(), Some("volunteered"));

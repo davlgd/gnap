@@ -8,9 +8,9 @@ Publishing is a separate decision of the maintainer. Don't upload a package, cre
 
 Review the combined changes on `main` against the issues selected for the release. Ask an independent reviewer to challenge interactions between changes, including failure paths outside the individual diffs. For each additional fix, follow the [reporting and review process](../CONTRIBUTING.md#open-a-pull-request) and the [merge rules](../CONTRIBUTING.md#review-and-merge).
 
-Run the [integrated operational review](verification.md#integrated-operational-review) on the proposed revision. Check the report for cleanup and recovery, then keep it with the other local results.
+Run the [integrated operational review](verification.md#integrated-operational-review) on the proposed revision. Check the report for cleanup and recovery. Keep the report and any failed attempts with the other local results.
 
-Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval of that revision and confirm who will push the release commit.
+Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, results and limits. Wait for explicit approval of that revision and confirm who will push the release commit.
 
 Create the release commit directly on the approved `main` revision. If `main` advances before you can do so, repeat the combined review and obtain approval of the new revision.
 
@@ -24,7 +24,22 @@ Run `mise run lint:commits` while the release commit is ahead of `origin/main` a
 
 Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
-For 0.10 through 0.23, use the [proposed compatibility policy](compatibility.md). Repeat the checks on each integrated revision and report any change in scope. Record the results and exact commit on the release review issue in the corresponding [milestone](https://github.com/davlgd/gnap/milestones).
+For 0.10 through 0.24, use the [proposed compatibility policy](compatibility.md). Repeat the checks on each integrated revision and report any change in scope. Record the results and exact commit on the release review issue in the corresponding [milestone](https://github.com/davlgd/gnap/milestones).
+
+### Evidence for the 0.24.0 decision
+
+Use one merged revision for the [integrated review](https://github.com/davlgd/gnap/issues/393). Compare the actual checkout with the [published 0.23.0 baseline](https://github.com/davlgd/gnap/issues/368#issuecomment-7934562147). Keep [public starters](verification.md#run-the-introductory-examples) on published dependencies. Record the resolved versions separately from the checkout revision.
+
+| Area | Evidence to compare |
+| --- | --- |
+| First integration | Replay the first read, follow-up, local HTTPS and [installed CLI](verification.md#installed-cli-and-automation). Match cases by name, result and output. Explain additions, omissions and refusals. |
+| Guides and applications | [Read the rendered guides](../CONTRIBUTING.md#write-documentation). Try all [three applications](verification.md#applications) at 320, 390, 768 and 1,440 px. Check labels and warnings. Look for a clear result and next step after each action, including refusals. |
+| Rust callers | Compare the [twelve crate decisions](contract-decisions.md#check-the-twelve-crates), declarations and deprecations. Check Rust 1.95, every feature combination, [dependency types](contract-decisions.md#compare-types-before-you-upgrade) and all nine [exhaustive matches](support-matrix.md#upgrade-a-registry-enum). |
+| Behavior and migration | Replay [client outcomes](contract-decisions.md#upgrade-from-0230) and check [saved requests and checkpoints](upgrading.md#keep-the-lockfile-and-previous-data). Compare [CLI reports](cli-compatibility.md) separately from workbench advice. Identify each reader and writer. |
+
+Separate the [published upgrade results](upgrading.md#rehearse-the-upgrade) from workspace checks. This review uses the actual SDK and applications without staging a private release candidate. Record the revision for each local result, independent review and CI run.
+
+Recommend whether to proceed with 0.24.0. Hold if required evidence is missing, CI fails or a review finding remains unresolved. The maintainer decides whether to release. This review leaves 1.0 open.
 
 ### Evidence for the 0.9.0 decision
 
@@ -67,9 +82,11 @@ An unchanged index can hide a change to an associated constant or to the type be
 
 The index can miss the loss of an auto trait such as `Send` or `Sync` because rustdoc lists those implementations in the omitted synthetic section. Alongside the 131 successful import checks, the runner requests every disabled facade module and checks each primary import diagnostic. The 128 subsets and default together require 455 such diagnostics. A transitive crate can still be present.
 
-The [contract runner](../tools/check_contracts.py) builds [external calls](../compatibility/calls.rs). The compiler checks the generic adapters, the JSON extension accessor and the `Send + Sync` bounds on owned grant messages. The binary exercises typed errors. From 0.18 it also checks a borrowed transport, competing writes and a resource decision. Run all eight binaries with each toolchain and review the [decisions for each crate](contract-decisions.md).
+The [contract runner](../tools/check_contracts.py) builds [external calls](../compatibility/calls.rs). The compiler checks the generic adapters, the JSON extension accessor and the `Send + Sync` bounds on owned grant messages. The binary exercises typed errors. From 0.18 it also checks a borrowed transport, competing writes and a resource decision. The workspace adds a labelled read after partial approval.
 
-Use `--toolchain 1.98.0` for the second run. Expect 18 passing cases on the workspace and published versions from 0.18, and 15 on releases from 0.7.0 through 0.17.0. Check the names and assertions against the [support matrix](support-matrix.md) before relying on the counts.
+Run all eight binaries with each toolchain and review the [decisions for each crate](contract-decisions.md). Use `--toolchain 1.98.0` for the second run. Expect 19 cases on the workspace, 18 from 0.18 through 0.23 and 15 from 0.7 through 0.17.
+
+Check which calls and assertions ran against the [support matrix](support-matrix.md) before relying on these counts.
 
 ### Changes since 0.3.0
 
@@ -78,13 +95,18 @@ Use `--toolchain 1.98.0` for the second run. Expect 18 passing cases on the work
 | 0.3.0 | Baseline of 2,004 distinct records across twelve crates. |
 | 0.4.0 to 0.6.0 | 2,005 records. The additional `gnap_conformance::cli::c2` also appears under `gnap::conformance`. Both Appendix C checks inspect issued tokens. |
 | 0.7.0 to 0.9.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
-| 0.10.0 through 0.23.0 and workspace | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
+| 0.10.0 through 0.23.0 | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
+| Workspace | 2,014 records. `Session::usable_token` selects an unexpired token. `Session::continuation_wait_remaining` reads the [wait since receipt](getting-started.md#run-a-grant). |
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
 On macOS arm64, we matched 72 archive checksums for 0.3.0 through 0.8.0 to Cargo's crates.io resolutions and their source revisions to six release tags. On the same platform, the [publication check](../tools/check_published.py) matched twelve archives each to [0.9.0](https://github.com/davlgd/gnap/commit/e8ba9dbd6c6047428472801e0159ecf5ddcd9e84), [0.10.0](https://github.com/davlgd/gnap/commit/202760835cc52a1d77d42e605c4704c4f39204ac) and [0.11.0](https://github.com/davlgd/gnap/commit/5f395693d1d7677179e6225d1e51c1b61fa11a72). The workspace and post-publication checks compare features and compiler floors with the inventory.
 
-Both checks inspect the SDK versions and sources Cargo resolves with all features defined by each temporary consumer enabled. Before each pin, the runner compares the names, versions and sources of every locked SDK package with Cargo's graph. A difference stops the check. The workspace check uses paths to the local crates. The published check pins direct and transitive SDK packages in each temporary lockfile, including for the installation examples. The mixed upgrade case keeps two SDK versions. Each `--locked` import check uses that consumer’s lockfile. Third-party dependencies resolve afresh and can change the result on the same SDK commit.
+Both checks enable every feature of each temporary consumer. Before each pin, the runner compares the names, versions and sources of every locked SDK package with Cargo's graph. A difference stops the check.
+
+The workspace check uses paths to the local crates. The published check pins direct and transitive SDK packages in each temporary lockfile, including for the installation examples. The mixed upgrade case keeps two SDK versions.
+
+Each `--locked` import check uses that consumer's lockfile. Cargo resolves third-party dependencies afresh for each new consumer, so results can change on the same SDK commit.
 
 ```bash
 python3 -B tools/check_consumers.py --published 0.3.0
@@ -104,9 +126,11 @@ cargo package --workspace --locked
 
 The asset check verifies each crate's README, documentation URL, inherited SPDX license, embedded-file paths, and its exact copies of the canonical licenses and test fixtures. It doesn't inspect every build input, nor scan for secrets. The copies are listed in [`package-assets.json`](../tools/package-assets.json): update a canonical file and its copies together.
 
-Review the actual file list, tests and examples included, rather than assuming that the ignore rules of Git make a complete publication policy. The RFC-derived test keys are public fixtures that keep their provenance notices, and must never become deployment credentials.
+Check the actual list of files, tests and examples. Git ignore rules alone don't define what to publish. Keep the provenance notices for the public RFC test keys. Never use those keys as deployment credentials.
 
-Cargo writes the archives under `target/package`. In a workspace, it verifies the new versions together through a temporary local registry, without uploading anything; see [`cargo package`](https://doc.rust-lang.org/cargo/commands/cargo-package.html). This verification compiles the libraries, but doesn't run their tests and examples: run those from the unpacked archives, without the sibling source directories, so that a stray reference to another crate's files can't succeed.
+Cargo writes the archives under `target/package`. In a workspace, [`cargo package`](https://doc.rust-lang.org/cargo/commands/cargo-package.html) verifies the new versions together through a temporary local registry without uploading anything.
+
+This check compiles the libraries but skips their tests and examples. Run those from the unpacked archives without sibling source directories, so a stray reference to another crate's files can't succeed.
 
 ### Rerun after a change of code
 
@@ -126,9 +150,11 @@ Compare the archives with the file lists and the staged sources. Check each orig
 
 To test without a checkout supplying missing files, give each archive its own directory outside the clone. Use another clean Cargo home and target directory. One way to provide the unpublished siblings is a Cargo directory source.
 
-1. Run `cargo vendor --locked --versioned-dirs` in the staged workspace with a new destination. Save the source replacement configuration Cargo prints in the new Cargo home's `config.toml`. Use an absolute destination.
-2. Add a separate extraction of each SDK archive to the vendor directory. Give each a `.cargo-checksum.json` with the archive's SHA-256 in `package` and a `files` map from each extracted relative path to its SHA-256. Keep the originals intact.
-3. In each original extraction run the following commands offline. Run the example tests only for packages that have examples.
+Run `cargo vendor --locked --versioned-dirs` in the staged workspace with a new, absolute destination. Save the source replacement configuration Cargo prints in the new Cargo home's `config.toml`.
+
+Add a separate extraction of each SDK archive to the vendor directory. Give each a `.cargo-checksum.json` with the archive's SHA-256 in `package` and a `files` map from each extracted relative path to its SHA-256. Keep the originals intact.
+
+In each original extraction run the following commands offline. Run the example tests only for packages that have examples.
 
 ```bash
 cargo test --offline --locked --all-features
@@ -136,13 +162,15 @@ cargo test --offline --locked --all-features --examples
 RUSTDOCFLAGS="-D warnings" cargo doc --offline --locked --all-features --no-deps
 ```
 
-Run the [six examples](verification.md#rust-lint-tests-and-documentation) with `CARGO_NET_OFFLINE=true` and `--locked` from each owning package. Give `lint` a valid request such as `{"client":"example-client"}`.
+Run each of the [six examples](verification.md#rust-lint-tests-and-documentation) from the package that owns it. Set `CARGO_NET_OFFLINE=true` and pass `--locked` to Cargo. Give `lint` a valid request such as `{"client":"example-client"}`.
 
 Require `cargo test --offline --locked --test specification` to pass in the intact `gnap-core` extraction. Repeat it in three disposable copies. Give every invocation its own empty `CARGO_TARGET_DIR` and disable any shared Cargo build directory. Otherwise Cargo can reuse a test executable from another copy.
 
-1. Remove `tests/fixtures/state-machine.json` in the first copy. Compilation must fail on that file. This shows that the test uses the packaged fixture.
-2. Put the second copy beside the intact extraction under the same parent. In `tests/specification.rs`, change the `include_str!` argument to `../../../vectors/state-machine.json`. Confirm that this resolves to the same location from both test directories. Compilation must fail on that path. This checks that specific route back to the workspace.
-3. Copy the edited package to `crates/gnap-core` under a separate temporary directory. Put the canonical file at `vectors/state-machine.json` under that directory. The five tests must now pass. Check that the compiler's `.d` file lists the redirected path and that the intact build lists the packaged fixture.
+In the first copy, remove `tests/fixtures/state-machine.json`. Check that compilation fails on the missing file. That failure confirms the test uses the fixture in the package.
+
+Put the second copy beside the intact extraction under the same parent. In `tests/specification.rs`, change the `include_str!` argument to `../../../vectors/state-machine.json`. Confirm that this resolves to the same location from both test directories. Compilation must fail on that path. This checks that specific route back to the workspace.
+
+For the third copy, put the edited package in `crates/gnap-core` under a separate temporary directory. Put the canonical file at `vectors/state-machine.json` under that directory. The five tests must now pass. Check that the compiler's `.d` file lists the redirected path and that the intact build lists the packaged fixture.
 
 Install the [CLI](verification.md#installed-cli-and-automation) in a fresh directory from the unpacked `gnap-conformance` package.
 
@@ -151,13 +179,17 @@ prefix=$(mktemp -d)
 cargo install --locked --offline --debug --root "$prefix" --path .
 ```
 
-Run the staged checker against `"$prefix/bin/gnap-conformance"` from outside the clone. Record its exit status and C.1 capture separately from the historical example check. Restore normal Cargo settings before running the [dependency checks](verification.md#dependencies) in all four workspaces and the [dry run](#rehearse-the-release).
+Run the staged checker against `"$prefix/bin/gnap-conformance"` from outside the clone. Record its exit status and C.1 capture separately from the historical example check.
+
+Restore normal Cargo settings before running the [dependency checks](verification.md#dependencies) in all four workspaces and the [dry run](#rehearse-the-release).
 
 ### Test the starters before publication
 
 First [run the introductory examples](verification.md#run-the-introductory-examples) against the published SDK. Keep those results. When the [migration runner](../tools/check_migration.py) has a private candidate, repeat the same cases against the staged packages.
 
-Use the [migration rehearsal](upgrading.md#rehearse-a-private-candidate) to prepare the archive inventory, directory source and full revision. Work on a separate copy of the stage. Include the third-party dependencies of the [HTTPS starter](../starters/https/Cargo.toml) in the directory source. You can use Cargo's `vendor --locked --versioned-dirs` in a fresh copy of the published starter after generating its lockfile. Copy only missing third-party versions. Match the directory checksums to that lockfile. Keep the staged SDK packages intact.
+Use the [migration rehearsal](upgrading.md#rehearse-a-private-candidate) to prepare the archive inventory, directory source and full revision. Work on a separate copy of the stage. Include the third-party dependencies of the [HTTPS starter](../starters/https/Cargo.toml) in the directory source.
+
+You can use Cargo's `vendor --locked --versioned-dirs` in a fresh copy of the published starter after generating its lockfile. Copy only missing third-party versions. Match the directory checksums to that lockfile. Keep the staged SDK packages intact.
 
 Set `stage` to the prepared directory outside the checkout and `revision` to the commit in all twelve archives.
 
@@ -201,7 +233,9 @@ Before any upload, confirm that the [release review](#review-the-release), CI, [
 
 Before the first upload and each retry, repeat the [dependency checks](verification.md#dependencies) with current advisory data. Verify the result for each of the four workspaces. Stop and review any new finding before uploading.
 
-Immediately before publishing, including on each retry, check that `git rev-parse HEAD` matches that identifier and `git status --porcelain` prints nothing. On any mismatch, stop and restore the reviewed checkout. Once all checks pass, the maintainer runs the following task for the initial publication.
+Immediately before publishing, including on each retry, check that `git rev-parse HEAD` matches that identifier and `git status --porcelain` prints nothing. On any mismatch, stop and restore the reviewed checkout.
+
+Once all checks pass, the maintainer runs the following task for the initial publication.
 
 ```bash
 mise run publish
@@ -213,22 +247,24 @@ Workspace publication isn't atomic. If an upload or index wait fails, check whic
 
 If the sources must change after any crate was uploaded, stop. Record the incomplete version and uploaded crates in the [changelog](../CHANGELOG.md) for the next revision. The maintainer decides whether to yank those versions. Leave the incomplete release untagged and start a new [release review](#review-the-release) for a new workspace version and release commit.
 
-To publish by hand or to recover, use an order in which each crate's dependencies, development ones included, come first:
+To publish by hand or to recover, use an order in which each crate's dependencies, development ones included, come first.
 
-1. `gnap-registry` and `gnap-net`
-2. `gnap-types`
-3. `gnap-core` and `gnap-crypto`
-4. `gnap-subject`
-5. `gnap-client`
-6. `gnap-as`, `gnap-rs`, and `gnap-biscuit`
-7. `gnap-conformance`, with `gnap-as` and `gnap-subject` at runtime and `gnap-rs` in tests
-8. `gnap`, which re-exports all the others
+| Order | Crates |
+| --- | --- |
+| 1 | `gnap-registry` and `gnap-net` |
+| 2 | `gnap-types` |
+| 3 | `gnap-core` and `gnap-crypto` |
+| 4 | `gnap-subject` |
+| 5 | `gnap-client` |
+| 6 | `gnap-as`, `gnap-rs`, and `gnap-biscuit` |
+| 7 | `gnap-conformance`, with `gnap-as` and `gnap-subject` at runtime and `gnap-rs` in tests |
+| 8 | `gnap`, which re-exports all the others |
 
 Recompute this order when the dependencies change, and check that each dependency is visible on the registry before you publish a crate that needs it.
 
 Once all twelve crates are published, verify their versions, package contents and docs.rs builds. With the maintainer's approval, tag the exact commit used for all uploads and confirm who will push the tag. Publish the release notes for that tag.
 
-After publication and tagging, add the release to `PUBLISHED` in version order in the [consumer runner](../tools/check_consumers.py). Keep earlier patch versions in the list. For a new patch, keep the same minor version in all six installation forms. Pass the full patch version and commit to the publication check.
+After publication and tagging, add the release to `PUBLISHED` in version order in the [consumer runner](../tools/check_consumers.py). Keep all earlier patch versions. For a new patch, keep the same minor version in all six installation forms. Pass the full patch version and commit to the publication check.
 
 Also append the version and the full commit ID of the tagged release to `RELEASES` in the [migration runner](../tools/check_migration.py). Set `CANDIDATE` to the next version chosen for a private rehearsal, or to `None` if none is planned. The [migration tests](../tools/tests/test_migration_lock.py) check that the published versions match `PUBLISHED` from 0.9.0 onward and that any candidate is newer.
 
@@ -245,4 +281,4 @@ python3 -B tools/check_upgrade.py
 
 The [publication check](../tools/check_published.py) compares the twelve archives with Cargo’s crates.io checksums, checks their recorded source revision and path, and reads each versioned docs.rs page. It validates the direct and facade manifests for all three roles. It compiles two sets of client imports in separate projects. Only the direct import check includes `serde_json`.
 
-Use Cargo 1.95.0’s standard crates.io cache without source replacements. The runner checks the exact sparse or Git index directory name for that Cargo version. This comparison checks the published metadata and files. It cannot authenticate the author or reproduce a build.
+Use Cargo 1.95.0’s standard crates.io cache without source replacements. The runner checks the exact sparse or Git index directory name for that Cargo version. It checks the published files and metadata but can't authenticate the author or reproduce a build.

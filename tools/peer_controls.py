@@ -20,6 +20,17 @@ FILES = ("files discovery and registration", "files read 200 active", "files wri
          "files read 403 missing right", "files read 503 offline")
 RECOVER = "files recover 200 active"
 RETIRED = "files retired 401 inactive"
+# The Rust sender also checks retirement locally. Go sees only seven cases.
+BISCUIT_CASES = {
+    "original-notes": "1700000000 original notes proof allow live",
+    "original-photo": "1700000000 original photo proof allow live",
+    "restricted-notes": "1700000000 restricted notes proof allow live",
+    "restricted-photo": "1700000000 restricted photo proof deny no-live",
+    "before-cutoff": "1700000119 before cutoff proof allow live",
+    "at-cutoff": "1700000120 at cutoff expired before proof no-live",
+    "no-shorter-deadline": "1700000120 no shorter deadline proof allow live",
+    "retired-notes": "1700000120 retired notes proof allow retired",
+}
 EXPECTED = {
     "c2": tuple(f"{mode} push {result}" for mode in ("user_code", "user_code_uri")
                 for result in ("identity", "user_denied")),
@@ -28,16 +39,7 @@ EXPECTED = {
     "jose": tuple(f"{method} {alg} {case}" for method in ("jws", "jwsd")
                   for alg in ("RS256", "ES256", "EdDSA")
                   for case in ("ordinary", "linked rotation", "replacement alone refused")),
-    "biscuit": (
-        "1700000000 original notes proof allow live",
-        "1700000000 original photo proof allow live",
-        "1700000000 restricted notes proof allow live",
-        "1700000000 restricted photo proof deny no-live",
-        "1700000119 before cutoff proof allow live",
-        "1700000120 at cutoff expired before proof no-live",
-        "1700000120 no shorter deadline proof allow live",
-        "1700000120 retired notes proof allow retired",
-    ),
+    "biscuit": tuple(BISCUIT_CASES.values()),
 }
 DEMO = ("cargo", "run", "--quiet", "--locked", "--manifest-path", "apps/delegation-demo/Cargo.toml", "--example")
 COMMANDS = {
@@ -54,6 +56,47 @@ STAGE = (rb"(?:alg|algorithm and key type|ath|compact|created|encoding|fields|fi
          rb"htm|inner compact|kid|missing pair|pair|payload|placement|replacement payload|replay|"
          rb"reservation count|signature|typ|unexpected or repeated pair|uri)")
 JOSE_ERROR = re.compile(rb"JOSE peer: (?:expected (?:refusal at |" + STAGE + rb", refused at ))?" + STAGE + rb"\n")
+
+
+def rust_progress(transcript, diagnostic=None):
+    """Identify the first unconfirmed case. A partial transcript alone doesn't explain why it stopped."""
+    total = len(BISCUIT_CASES)
+    for index, (case, line) in enumerate(BISCUIT_CASES.items()):
+        expected = f"PASS {line}\n".encode()
+        if transcript.startswith(expected):
+            transcript = transcript[len(expected):]
+            continue
+        prefix = f"Rust decisions ({index}/{total} matched)"
+        if not transcript and diagnostic:
+            for result in ("allowed", "denied", "unavailable", "verification-error", "profile-error"):
+                for live in ("live-allowed", "live-denied", "live-unavailable", "no-live"):
+                    marker = f'Error: "policy mismatch {case.replace("-", " ")} {result} {live}"\n'
+                    if diagnostic == marker.encode():
+                        return f"{prefix}, {case} {result} {live}"
+        return f"{prefix}, expected {case}"
+    return f"Rust decisions ({total}/{total} matched)" + (", extra output" if transcript else "")
+
+
+def process_outcome(error):
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "process timeout"
+    if isinstance(error, subprocess.CalledProcessError):
+        return "signal" if error.returncode < 0 else "nonzero exit"
+    return "process unavailable"
+
+
+def biscuit_control(command, env):
+    """The standalone control writes eight decisions without a recipe."""
+    try:
+        job = peers.run_process(command, cwd=peers.ROOT, env=env, stderr=subprocess.PIPE,
+                                timeout=peers.COMPARISON_TIMEOUT_SECONDS)
+        job.check_returncode()
+        return job
+    except (OSError, subprocess.SubprocessError) as error:
+        output = getattr(error, "output", None) or b""
+        diagnostic = error.stderr if isinstance(error, subprocess.CalledProcessError) else None
+        progress = rust_progress(output, diagnostic)
+        raise peers.EvidenceError(f"{progress}: {process_outcome(error)}") from None
 
 
 def transcript(name, output):
@@ -106,7 +149,8 @@ def run():
                    TMPDIR=target, TEMP=target, TMP=target)
         for name, command in COMMANDS.items():
             print(f"Checking {name}", file=sys.stderr, flush=True)
-            result = peers.run_comparison(command, env=env)
+            result = (biscuit_control(command, env) if name == "biscuit"
+                      else peers.run_comparison(command, env=env))
             result.check_returncode()
             commands = [command]
             if name == "jose":
