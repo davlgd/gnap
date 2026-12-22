@@ -10,6 +10,28 @@ let redirectDeadline;
 let redirectOffer;
 const ownerDecisions = ['approve', 'approve-reports', 'deny'];
 
+// Back should return to the lab. A consent address stops working once
+// the owner decides or a new request replaces the offer.
+function onConsentPage() {
+  return location.pathname?.startsWith('/interact/');
+}
+function follow(url) {
+  if (onConsentPage()) location.replace(url);
+  else location.assign(url);
+}
+if (onConsentPage()) {
+  // Even a jump to a section can leave another copy in browser history.
+  for (const link of document.querySelectorAll('a[href^="#"], a[href="/"]')) {
+    link.addEventListener('click', event => {
+      if (!onConsentPage() || event.defaultPrevented || event.button !== 0 ||
+          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+          link.target || link.hasAttribute('download')) return;
+      event.preventDefault();
+      location.replace(link.href);
+    });
+  }
+}
+
 function closeRedirect() {
   redirectDeadline = 0;
   for (const action of ownerDecisions) {
@@ -171,7 +193,7 @@ function render(data, requestedAt = Date.now()) {
   lastView = data;
   const exhausted = data.actions_exhausted === true;
   // Only an active consent page can be reloaded, and doing so costs an action.
-  if (location.pathname?.startsWith('/interact/') &&
+  if (onConsentPage() &&
       (exhausted || data.interaction_uri !== location.origin + location.pathname)) {
     history.replaceState(null, '', '/');
   }
@@ -423,7 +445,7 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
       if (target.origin !== location.origin) return failed();
       // Following the callback also costs one action. Status at / is free.
       if (exhausted) location.replace('/');
-      else location.assign(target.href);
+      else follow(target.href);
       return;
     }
     if (typeof data.state !== 'string' || !data.state) return failed();
@@ -432,7 +454,7 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
     if (interaction && !exhausted) {
       const target = new URL(data.interaction_uri);
       if (target.origin !== location.origin) return failed();
-      location.assign(target.href);
+      follow(target.href);
       return;
     }
     if (!interaction && !confirmsChange(action, data)) return failed();

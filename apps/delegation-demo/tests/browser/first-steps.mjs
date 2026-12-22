@@ -130,6 +130,7 @@ async function lab(choice) {
   check(await page.locator('#requested-rights').innerText() === 'No request yet.', 'initial rights');
   const code = choice === 'code';
   const start = code ? 'start-code' : 'start';
+  let consent;
   await post(page, '/api/' + start, action(page, start));
   stage = 'owner review';
   await page.locator('#consent-title:focus').waitFor();
@@ -154,10 +155,31 @@ async function lab(choice) {
     await owner.close();
   } else {
     await visible(action(page, choice));
+    consent = page.url();
+    check(new URL(consent).pathname.startsWith('/interact/'), 'decision at the consent address');
+    if (choice === 'deny') {
+      await enter(page.locator('nav a[href="#grant"]'));
+      await page.waitForURL(consent + '#grant');
+    }
+    const navigations = [];
+    page.on('response', response => {
+      if (response.request().isNavigationRequest()) {
+        const path = new URL(response.url()).pathname;
+        const name = path === '/callback' ? 'callback' : path === '/' ? 'lab' : 'other';
+        navigations.push(name + ' ' + response.status());
+      }
+    });
     await post(page, '/api/' + choice, action(page, choice));
     stage = 'callback';
     await page.locator('#next-step', { hasText: 'Callback verified' }).waitFor();
     await visible(page.locator('#consent-title:focus'));
+    for (const move of ['goBack', 'goForward']) {
+      const result = await page[move]();
+      check(result?.status() === 200 && page.url() === origin + '/', move + ' shows the lab after ' + choice);
+      await page.locator('#state[data-state="ready"]').waitFor();
+      check(await action(page, 'approve').isHidden() && await action(page, 'deny').isHidden(), 'decision stays closed');
+    }
+    check(navigations.join(', ') === 'callback 303, lab 200, lab 200, lab 200', 'one callback and no return to consent');
   }
   stage = 'waiting for explicit continuation';
   await page.locator('[data-action="continue"]:enabled').waitFor();
@@ -217,6 +239,10 @@ async function lab(choice) {
         'polling cannot restore a revoked token');
     }
   }
+  if (consent) {
+    const expired = await page.goto(consent);
+    check(expired.status() === 404, 'the retired consent address still refuses direct visits');
+  }
   await page.close();
 }
 
@@ -229,6 +255,12 @@ async function partialApproval() {
   const requested = page.locator('#requested-rights');
   const initial = await requested.innerText();
   check(initial.includes('documents:') && initial.includes('reports:'), 'both labels requested');
+  await enter(page.locator('a.wordmark'));
+  await page.waitForURL(origin + '/');
+  await page.locator('[data-action="approve-reports"]:enabled').waitFor();
+  const back = await page.goBack();
+  check(back?.status() === 200 && page.url() === origin + '/', 'the lab title leaves no earlier consent entry');
+  await page.locator('[data-action="approve-reports"]:enabled').waitFor();
   await post(page, '/api/approve-reports', action(page, 'approve-reports'));
   await page.locator('[data-action="continue"]:enabled').waitFor();
   const partial = await post(page, '/api/continue', action(page, 'continue'));

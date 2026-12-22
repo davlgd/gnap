@@ -21,6 +21,7 @@ function element(tag) {
 function render(trace) {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const context = {
+    location: { pathname: '/' },
     document: {
       querySelector(selector) {
         assert.ok(nodes.has(selector), `unknown selector: ${selector}`);
@@ -104,6 +105,7 @@ test('an absent or malformed trace renders an empty list', () => {
 test('a refresh keeps the rows shown, appends new attempts, and a new trace replaces them', () => {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const context = {
+    location: { pathname: '/' },
     document: { querySelector: selector => nodes.get(selector), querySelectorAll: () => [], createElement: element },
     fetch: () => new Promise(() => {}), setTimeout: () => {},
   };
@@ -130,7 +132,7 @@ test('a refresh keeps the rows shown, appends new attempts, and a new trace repl
 
 /// The page with its buttons, a fetch whose answers the test gives, and the
 /// timers it schedules.
-function page(clock = Date) {
+function page(clock = Date, pathname = '/') {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const buttons = [...html.matchAll(/data-action="([^"]+)"/g)].map(([, action]) => {
     const button = element('button');
@@ -143,24 +145,29 @@ function page(clock = Date) {
     return button;
   });
   const requests = [];
+  const link = { ...element('a'), href: 'https://demo.example' + pathname + '#grant', hasAttribute: () => false };
+  const visits = [];
   const timers = [];
   const cleared = new Set();
   const context = {
     document: {
       querySelector: selector => nodes.get(selector),
-      querySelectorAll: () => buttons,
+      querySelectorAll: selector => selector === '[data-action]' ? buttons : [link],
       createElement: element,
     },
     fetch: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
     setTimeout: (callback, delay) => { timers.push(Object.assign(callback, { delay })); return timers.length; },
     clearTimeout: id => cleared.add(id),
-    location: { origin: 'https://demo.example', assign() {} }, URL, Date: clock,
+    location: {
+      origin: 'https://demo.example', pathname,
+      assign: url => visits.push(['assign', url]), replace: url => visits.push(['replace', url]),
+    }, URL, Date: clock,
     history: { replaceState(_state, _title, path) { context.location.pathname = path; } },
   };
   runInNewContext(script, context, { timeout: 1000 });
   const answer = (index, data, status = 200) => requests[index].resolve({ status, json: async () => data });
   const routes = () => text(nodes.get('#trace'));
-  return { nodes, requests, timers, cleared, answer, routes, document: context.document, location: context.location };
+  return { nodes, requests, timers, cleared, answer, routes, document: context.document, location: context.location, link, visits };
 }
 
 const attempt = route => ({ ...known, request: { ...known.request, route } });
@@ -862,6 +869,53 @@ for (const status of [200, 502]) test(`a callback without state requires a succe
   assert.equal(lab.requests.length, status === 200 ? 2 : 3);
 });
 
+test('only the consent page is replaced by a callback or a fresh offer', async () => {
+  const offer = '/interact/current';
+  const current = { ...awaitingRedirect, interaction_uri: 'https://demo.example' + offer };
+  for (const [action, response, destination] of [
+    ['approve', {redirect: 'https://demo.example/callback'}, 'https://demo.example/callback'],
+    ['start', expanding, expanding.interaction_uri],
+  ]) {
+    for (const [path, method] of [['/', 'assign'], [offer, 'replace']]) {
+      for (const status of [200, 502]) {
+        const lab = page(Date, path);
+        lab.answer(0, current);
+        await settle();
+        const button = lab.nodes.get(`[data-action="${action}"]`);
+        assert.equal(button.disabled, false);
+        const run = button.click();
+        lab.answer(1, response, status);
+        await run;
+        assert.deepEqual(lab.visits, status === 200 ? [[method, destination]] : [], action);
+        assert.equal(lab.requests.length, status === 200 ? 2 : 3);
+      }
+    }
+  }
+});
+
+test('only ordinary same-tab links replace the current consent entry', async () => {
+  const lab = page(Date, '/interact/current');
+  const { link, visits } = lab;
+  const native = options => link.click?.({ button: 0, preventDefault: () => assert.fail('keep native navigation'), ...options });
+  for (const key of ['defaultPrevented', 'metaKey', 'ctrlKey', 'shiftKey', 'altKey']) native({[key]: true});
+  native({button: 1});
+  link.target = '_blank';
+  native({});
+  link.target = '';
+  link.hasAttribute = name => name === 'download';
+  native({});
+  link.hasAttribute = () => false;
+  assert.deepEqual(visits, []);
+  let prevented = false;
+  link.click?.({ button: 0, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(visits, [['replace', link.href]]);
+  lab.answer(0, {state: 'grant_revoked'});
+  await settle();
+  assert.equal(lab.location.pathname, '/');
+  native({});
+  assert.equal(visits.length, 1);
+});
 
 test('checking a retired token leaves the previous read under its own heading', async () => {
   const lab = page();
@@ -1119,14 +1173,12 @@ test('a change spending the last action leaves approval pending without opening 
 
 test('a final decision returns to status without trying to send the callback', async () => {
   const lab = page();
-  const destinations = [];
-  lab.location.assign = lab.location.replace = path => destinations.push(path);
   lab.answer(0, awaitingRedirect);
   await settle();
   const approve = lab.nodes.get('[data-action="approve"]').click();
   lab.answer(1, {redirect: 'https://demo.example/callback', actions_exhausted: true});
   await approve;
-  assert.deepEqual(destinations, ['/']);
+  assert.deepEqual(lab.visits, [['replace', '/']]);
   assert.equal(lab.requests.length, 2);
 });
 
