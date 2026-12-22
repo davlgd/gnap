@@ -227,7 +227,7 @@ Both profiles always leave these checks `not_tested`.
 | `derivation-grant-exchange` | State, matching, interaction, continuation, errors, keys, formats and extensions |
 | `derivation-token-value-encoding` | Token68 encoding and token contents |
 
-The lab's subset and cascading revocation policies don't apply to every §4 exchange. Additional fields such as `type_token` receive no format negotiation semantics.
+Other §4 exchanges may use different rules for subsets and cascading revocation. The analyzer leaves format negotiation open for fields such as `type_token`.
 
 These imports reject comparison context and never ask for a private key. The analyzer checks only the shape of the key, so keep private material out of your sample.
 
@@ -257,11 +257,11 @@ The [RS](tests/rs_imports.rs), [registration](tests/resource_registration_import
 
 ## Comparing requested and issued token labels
 
-The `token_exchange` kind uses profile `gnap-token-exchange-import-v1`. Its `body` is a local diagnostic envelope containing `request` and `response` objects. This pair is **not a GNAP wire message**, and the tool can't establish that the two objects came from the same exchange.
+The `token_exchange` kind uses profile `gnap-token-exchange-import-v1`. Its `body` groups the `request` and `response` objects for local comparison. This pair is **not a GNAP wire message**. Their common origin remains unverified.
 
 The JSON comparison checks each `access_token` shape, unique string labels in arrays, cardinality and correspondence. Partial approval and reordering are allowed. Even one token issued for an array request stays in an array.
 
-For a singleton request, the response must repeat a supplied label. Otherwise the AS may add one. Reports omit labels and token values.
+A singleton repeats the requested label. If none was requested, the AS may add one. Reports omit labels and values.
 
 Absent fields and empty arrays can't prove issuance. Empty arrays have no labels to compare. Invalid labels get a separate finding and prevent a correspondence check. Duplicate members and parser limits leave results inconclusive.
 
@@ -282,7 +282,7 @@ GNAP_TEST_TARGETS='["https://your-owned-test-as.example/gnap"]' \
   cargo run --manifest-path apps/conformance-web/Cargo.toml --locked
 ```
 
-Choose an index from `GET /api/targets` and explicitly consent. The server assigns the role (`as` or `rs`). The caller can't change it or supply a URL.
+Consent to a target by index from `GET /api/targets`. Only the server sets the role (`as` or `rs`) and URL.
 
 ```json
 {"target_id":0,"consent":true}
@@ -298,7 +298,9 @@ For an AS discovery probe, send this body instead.
 {"target_id":0,"consent":true,"operation":"as_discovery"}
 ```
 
-The workbench sends one OPTIONS to the exact grant endpoint without body, authorization, cookies, proof or Origin. Middleware denial, an unsupported method or a redirect fails the status check. The workbench never follows or echoes redirects or raw server values.
+The workbench sends one OPTIONS to the exact grant endpoint without body, authorization, cookies, proof or Origin.
+
+Denial by middleware, an unsupported method or a redirect fails the status check. The workbench neither follows redirects nor copies raw server values into reports.
 
 The probe uses the same discovery assertions as an import, with the actual status, headers and configured URL. Selecting `as_discovery` for an RS fails before DNS or network access.
 
@@ -334,7 +336,9 @@ For a linked app, set `APP_FOLDER=apps/conformance-web`, `CC_RUST_BIN=gnap-confo
 
 Submit only synthetic data. Imports reach the workbench server. The app has no database, request or body logging, analytics, storage API or persistence. Hosting logs, backups, crash dumps and browser form retention remain outside that guarantee.
 
-Reports omit raw parser messages because SDK errors can include submitted secrets. The page renders text with `textContent` and uses embedded assets, a restrictive content security policy and `no-store`. Clearing fields and reports doesn't erase browser or hosting history.
+SDK errors can contain submitted secrets, so reports omit raw parser messages. The page uses `textContent`, embedded assets, a restrictive content security policy and `no-store`.
+
+Clearing fields and reports leaves browser and hosting history intact.
 
 | Input | Limit |
 | --- | --- |

@@ -1,8 +1,8 @@
 # Upgrade the GNAP libraries
 
-Start with the [changelog](../CHANGELOG.md) for your version. Compare the public API, saved requests and CLI reports before updating a working deployment.
+Start with the [changelog](../CHANGELOG.md) for your version. Before you update a running application, compare its public API calls, saved requests and command-line reports with the new release.
 
-Use [the published examples](#rehearse-the-upgrade) to check direct and facade imports. To test saved records across releases, [upgrade one application in place](#keep-the-lockfile-and-previous-data).
+Use [the published examples](#rehearse-the-upgrade) to check direct and facade imports. Then [upgrade one application in place](#keep-the-lockfile-and-previous-data) to check whether the new version can read your saved records.
 
 ## Upgrade from 0.3.0 or later
 
@@ -10,7 +10,9 @@ Update the facade and every direct SDK requirement together. Check `cargo tree -
 
 Keep the old lockfile for comparison. Resolve the new requirements, review the lockfile changes and run your tests with `--locked`.
 
-For an incremental upgrade, repeat those steps at each minor release. The seven role features and `full` remain available. The [API comparison](releasing.md#changes-since-030) covers the additions. If you parse CLI reports, check the command and finding IDs. The C.2 command first appeared in 0.4.0.
+Repeat these steps at each minor release. The seven role features and `full` remain available. The [API comparison](releasing.md#changes-since-030) covers the additions.
+
+If you parse CLI reports, check the command and finding IDs. The C.2 command first appeared in 0.4.0.
 
 ### Migrate a detailed start at 0.7.0
 
@@ -24,7 +26,7 @@ Coordinate the switch with peers. A peer still on 0.6.0 or earlier can't read th
 
 Drain pending work and stop the old version. Back up stored requests, migrate only known start objects and then start the new version.
 
-Rolling back the binary alone leaves it unable to read the new objects. During recovery, preserve revocations and other decisions made since the backup.
+The old binary cannot read the new objects. Preserve revocations and other decisions made since the backup.
 
 ## Rehearse the upgrade
 
@@ -37,7 +39,7 @@ cargo +1.95.0 run --locked -p gnap-conformance -- c1 --json
 
 The [runner](../tools/check_upgrade.py) checks 22 consumers across 0.3.0 through 0.23.0 and the workspace. Each consumer resolves third-party dependencies afresh. Its own lockfile pins the direct and transitive SDK packages.
 
-On newer versions both Serde calls must fail without the trait. A separate project mixes the 0.8.0 facade with `gnap-types` 0.3.0 and must fail at the assignment.
+In newer versions both Serde calls must fail without the trait. A separate project combines the 0.8.0 facade with `gnap-types` 0.3.0. That build must fail at the assignment.
 
 Check that `c1-deny-as-decision` and `c1-deny-client-decision` pass in the local CLI report. The server returns `user_denied`. The client keeps neither access nor a continuation.
 

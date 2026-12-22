@@ -115,7 +115,7 @@ Every response carries `no-store`. The RS caches no positive decision. An operat
 
 Revocation covers the whole authority. Every descendant inherits its status. The lab can't revoke an individual restriction. The AS receives no token, descendant identifier, file content or requested path.
 
-This application channel combines live revocation with a one-use reservation. It implements neither GNAP introspection nor the full set of RFC 9767 mechanisms.
+Live revocation uses a one-use reservation. The channel omits GNAP introspection and other RFC 9767 mechanisms.
 
 ## Deployment boundaries
 
@@ -125,7 +125,7 @@ Incoming Host and URI authority must match the role's origin. Aliases receive 42
 
 Set the advertised origins with `AS_ORIGIN`, `RS_ORIGIN` and `CLIENT_ORIGIN`. Omit the default port and use a nonzero value for any explicit port. Set the listening port separately with `PORT`.
 
-With HTTP, `localhost` and `127.0.0.1` bind only to IPv4 loopback. `[::1]` binds only to IPv6 loopback. Prefer the explicit address to avoid relying on fallback from IPv6. A local proxy must connect over loopback. Neither DNS nor environment overrides select another interface.
+Over HTTP, `localhost` and `127.0.0.1` use IPv4 loopback. `[::1]` uses IPv6. Prefer an explicit address. A local proxy must also use loopback. DNS and environment overrides cannot select another interface.
 
 An HTTPS origin binds `0.0.0.0`, so Clever Cloud's TLS-terminating proxy can reach the backend. The application itself still serves HTTP: the proxy and deployment firewall must prevent untrusted direct access to that backend. The Host/authority guard isn't a network-access boundary and doesn't turn cleartext backend traffic into TLS.
 
@@ -139,7 +139,9 @@ Use a private directory set by `KEY_DIRECTORY` for each process. Give it only th
 | RS | `rs.pem`, `root.pub` |
 | Client | `client.pem`, `root.pub` |
 
-The shared directory is convenient for local trials. No role loads another role's private key. Certificate validation stays enabled. The example rotates presentation keys per token. Your deployment handles key custody, registered client, root and RS key changes, and durable storage.
+Only the directory is shared for local trials. Each role reads its own private key. The example verifies certificates and rotates the key used to present each token.
+
+Your deployment must protect keys, manage changes to the registered client, root and RS keys, and provide durable storage.
 
 On Clever Cloud, set `KEY_SOURCE=environment`, omit `KEY_DIRECTORY` and supply the three public HTTPS origins. Give each application only the variables for its role.
 
@@ -245,7 +247,9 @@ Lifecycle tests also track nonce history across a key cycle with matching `kid` 
 
 The [direct file test](../../docs/support-matrix.md#biscuit-file-decisions) starts only the AS and RS. It reads each status from the file service, checks that refused writes preserve the notes and verifies retirement of both the parent and its restricted descendant.
 
-Other tests cover canonical authorities, cancellation and worker admission, configuration lookups and redacted JSON errors. Storage tests cover rotation during a suspended decision, stale writes after removal or revocation, capacity enforcement and unavailable storage.
+Other tests cover canonical authorities, cancellation, worker admission, configuration lookups and redacted JSON errors.
+
+Storage tests cover rotation during a suspended decision, stale writes after removal or revocation, capacity limits and outages.
 
 A signed empty PUT with `Content-Digest` clears a writable file. A zero Content-Length alone doesn't turn a bodyless management request into one with content.
 

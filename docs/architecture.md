@@ -141,7 +141,7 @@ Every case must reach `issued` equal to `[1, 2, 1]` for grant ID, revision and t
 
 After rollback, `before` issues a new token at the same poll time. Only `after` recovers a previously committed token. Both results must match the normal run’s `issued_at` and `read_only` observations.
 
-Two modified copies change the stored time or remove the right before the `after` interruption. Each must fail the corresponding comparison on reopening.
+One copy changes the stored time and another removes the right before the `after` interruption. Reopen each copy and check that the corresponding comparison fails.
 
 A third copy commits the grant row before updating its indexes. The supervisor interrupts the second transaction at the usual `before` marker. On reopening, the revision check must catch revision 2 where rollback should have left revision 1.
 

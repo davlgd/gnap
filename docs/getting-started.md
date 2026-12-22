@@ -22,7 +22,7 @@ If port 8080 is busy, run the command below and open <http://127.0.0.1:8081> ins
 PORT=8081 cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked
 ```
 
-Use only synthetic data. The [diagnostic workbench](../apps/conformance-web/README.md#run-and-test) checks sample messages. [Biscuit files](../apps/biscuit-files/README.md#run-locally) shows how a client can restrict its own access.
+Use only synthetic data. Inspect a message in the [diagnostic workbench](../apps/conformance-web/README.md#run-and-test). In [Biscuit files](../apps/biscuit-files/README.md#run-locally), restrict the client's access and try the same operation again to see what the server refuses.
 
 ## Run a grant
 

@@ -10,7 +10,7 @@ Add it with `cargo add gnap-as`. Its [API documentation](https://docs.rs/gnap-as
 
 Create an `AuthorizationServer` with an authorization `Policy`, trusted `KeyResolver`, transactional `Storage`, nonce generator and endpoint URIs. Your HTTP adapter passes the request to the corresponding handler then sends the response back, without changing the signed request bytes along the way.
 
-The [constructor example](https://docs.rs/gnap-as/#assembling-a-server) checks a refusal. Its key resolver recognizes no clients, so the server returns `invalid_client` before it evaluates the deny-all policy.
+The [constructor example](https://docs.rs/gnap-as/#assembling-a-server) shows a refusal. Its key resolver recognizes no clients. The server returns `invalid_client` before the deny-all policy can evaluate the request.
 
 Policy supplies the decisions GNAP leaves to a deployment: owner authentication, consent, approved rights, lifetimes and trust. The included in-memory storage doesn't supply persistence or a production identity system.
 

@@ -50,9 +50,9 @@ Run the [direction inventory](direction-inventory.md) to compare the SDK with Tw
 
 The [router](router-comparison.md) answers AS discovery. The Rust resource authorizer gets a 404 and stops before introspection. The [interaction models](interaction-comparison.md) leave C.1 and C.2 decisions open.
 
-The [file receiver](biscuit-comparison.md) checks Rust tokens and policy. JOSE rotation and the full file exchange with live status still need independent comparisons.
+The [file receiver](biscuit-comparison.md) checks Rust tokens and policy. We still need independent comparisons for JOSE rotation and for the complete file exchange with live status checks.
 
-Run the [comparison controls](peer-controls.md) for a Rust C.2 client, Rust Files, JOSE rotation and Biscuit policy. Each profile lists its recipe and the observations to collect.
+Run the [comparison controls](peer-controls.md) for a Rust C.2 client, Rust Files, JOSE rotation and Biscuit policy. Follow the recipe for your profile and record each observation it calls for.
 
 ### Check an independent comparison offline
 
@@ -79,7 +79,7 @@ Before running the adapter, agree on a `gnap-peer-plan/1` and keep it outside th
 
 Write repositories as lowercase `host/owner/project`. For `github.com/davlgd/gnap`, the plan uses only the middle segment `davlgd` as `owner`. The local `gnap-peer/1` record uses `davlgd/gnap`.
 
-Check that the adapter revision exists in its repository and that the commands use its code. The offline verifier checks recorded values without fetching sources.
+Find the adapter revision in its repository. Check that the commands use that code. The offline verifier checks recorded values but never downloads the sources.
 
 Use full, nonzero Git object IDs with 40 or 64 lowercase hexadecimal digits for all revisions. Review the plan separately and retain its exact SHA-256 digest in a trusted review record. Use that digest for verification. A digest supplied by the adapter would allow the adapter to choose its own criteria.
 

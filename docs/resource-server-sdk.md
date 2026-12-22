@@ -113,9 +113,13 @@ The [discovery checks](../apps/delegation-demo/examples/resource_servers/discove
 
 Each RS checks the advertised profile before a signed POST on `/check` and `/register`. For a resource read, the SDK also checks the configured endpoints with `TrustedAs`.
 
-With [registration](../apps/delegation-demo/examples/resource_servers/registration.rs) enabled, Files registers `documents:read` and Metadata registers `metadata:read`. On `/retry`, the application hides the first successful response from each caller. It signs a second POST with a fresh proof and checks that the owner gets the same reference.
+With [registration](../apps/delegation-demo/examples/resource_servers/registration.rs) enabled, Files registers `documents:read` and Metadata registers `metadata:read`.
 
-The AS refuses a named token format, an attempt by Metadata to register the right of Files and a simulated loss of introspection eligibility for Files. After simulated consent, an unknown reference is refused and both original references yield exactly their registered rights.
+On `/retry`, the application hides the first success from each caller. It signs a second POST with a fresh proof and checks that the owner gets the same reference.
+
+Expect the AS to refuse a named token format and an attempt by Metadata to register the right of Files. It also refuses Files when the test removes its eligibility for introspection.
+
+After simulated consent, the AS refuses an unknown reference. Both original references yield exactly their registered rights.
 
 The [resource checks](../apps/delegation-demo/examples/resource_servers/access.rs) pair each HTTPS result with a fresh observation from the AS. This fixture adds the intended RS origin as `aud` to active responses and uses `AudiencePolicy::Exact`. Files verifies the request proof and requires `documents:read`. With that right removed, the answer stays active and Files returns HTTP 403. An incompatible issuer, malformed answer or simulated outage gives HTTP 503. At expiry the AS reports inactivity and Files returns HTTP 401.
 

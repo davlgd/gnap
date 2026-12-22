@@ -2,7 +2,7 @@
 
 Check opaque GNAP access tokens on a resource server. `gnap-rs` asks a trusted authorization server about the token through authenticated introspection ([RFC 9767](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3)), then verifies the client's proof on the actual resource request. It needs neither an authorization-server store nor a particular HTTP framework.
 
-[Authorize a read and refuse a write](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) with a policy based on rights. The [helper that also checks a subject](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#build-a-resource-server) uses the `client` and `rs` features on `gnap`.
+[Authorize a read and refuse a write](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) with a policy based on rights. To [check the subject as well](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#build-a-resource-server), enable the `client` and `rs` features on `gnap` and use the subject helper.
 
 Add it with `cargo add gnap-rs`. Its [API documentation](https://docs.rs/gnap-rs) is on docs.rs.
 

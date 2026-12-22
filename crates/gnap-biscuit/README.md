@@ -96,7 +96,9 @@ Local attenuation preserves the original client key. In [RFC 9767 downstream tok
 | Deadline | Exactly three operations |
 | Datalog | 128 facts, 10 iterations, 1,000 steps and 20 ms |
 
-Only the expected scalar terms pass. The profile rejects nested terms, closures, external calls and arbitrary expressions. The protobuf recursion limit stays on. Byte limits apply before parsing. Count and term checks follow decoding and precede conversion and evaluation.
+Only the expected scalar terms pass. The profile rejects nested terms, closures, external calls and arbitrary expressions.
+
+The protobuf recursion limit stays on. Byte limits apply before parsing. After decoding, the reader checks counts and terms before it converts the data and evaluates the policy.
 
 The Datalog engine checks its own deadline. A response timeout can't stop CPU work. Bound ingress, queue length and worker count. Hold each worker permit until execution ends.
 

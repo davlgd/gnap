@@ -422,7 +422,7 @@ node apps/delegation-demo/tests/browser/first-steps.mjs deny
 
 Chromium follows the link in the same browser profile. The form must send the lab origin with no interaction path in the referrer. The callback must return without a referrer. Check for 19 passing observations on approval and seven on denial.
 
-Both ports use the same host. Cookies can cross ports, so this test covers navigation between origins and leaves isolation between sites untested.
+The two origins share one host. Cookies can cross ports, so isolation between sites remains untested.
 
 The [HTTP driver](../tools/smoke_lifecycle.py) uses a separate owner cookie jar. It checks that a stranger cannot use the callback and that a second visit fails.
 

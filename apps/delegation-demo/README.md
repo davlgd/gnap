@@ -18,7 +18,7 @@ Open <http://127.0.0.1:8080>. If the port is busy, [use another port](../../docs
 
 Choose **Start** under **Consent in this browser**. Review the two rights and choose **Allow this exact request**.
 
-When the client returns and the wait ends, choose **Continue after the callback**. Under **Try the access**, choose **Read the folder** to see the synthetic documents.
+Wait for **Continue after the callback** to become available, then select it. Under **Try the access**, choose **Read the folder**. The client should show the synthetic documents.
 
 Choose **Try the archive**. After that read succeeds, select **Keep the folder only** and try both reads again. The folder still opens. The archive is now off limits. Even a fresh signature can't make the previous token work for the folder.
 
@@ -160,7 +160,7 @@ The AS generates a dedicated in-memory assertion key, separate from every HTTP p
 
 The client calls `Session::verify_subject` to check signature, audience, session nonce, time and issuer/subject consistency. By local convention the audience is the RFC 7638 thumbprint of the client proof key. The nonce comes from the interaction finish.
 
-Only verified claims reach the page. The assertion, nonce and key stay private. An ID Token conveys identity and grants no resource access.
+The page shows only verified claims. The assertion, nonce and key stay private. An ID Token conveys identity. You still need an access token to read a resource.
 
 Every visitor shares one client key. The redirect scenario uses River. Code consent also lets you choose Sky. Each fictional owner has a random identifier that changes on restart. The client checks that the opaque value matches the signed subject under this local convention. The SDK's signature check alone can't establish that link.
 
@@ -239,7 +239,9 @@ The app reconstructs signed target URIs from the configured origin and actual re
 
 API and protocol handlers require a matching Host or HTTP/2 authority. The app rejects malformed or conflicting authorities. For platform probes, `/health` stays available independently of Host.
 
-Navigation to `/`, `/interact/{handle}` or `/callback` on another hostname receives a 307 redirect to the configured origin. It keeps the path and query without using a session. Other known routes return 421 without redirecting signed requests or forwarding credentials.
+On another hostname, navigation to `/`, `/interact/{handle}` or `/callback` gets a 307 to the configured origin. It keeps the path and query without using a session.
+
+Other known routes return 421 without redirecting signed requests or forwarding credentials.
 
 A reverse proxy must preserve the original authority. Its backend connection may use HTTP even when the public origin is HTTPS, including HTTP/2 cleartext (h2c) after TLS termination. The app accepts either HTTP scheme on incoming requests, but always derives signed URIs, redirects and the cookie's Secure attribute from `APP_ORIGIN`; forwarded headers don't override that configuration.
 
@@ -257,11 +259,15 @@ python3 tools/smoke_ecosystem.py --demo https://demo.example --demo-alias https:
 
 ### Follow the resource checks
 
-One application runs the client, AS and three resource servers. They share administration but exchange real HTTP requests through `gnap_client::Session` and `gnap_as::AuthorizationServer`. The metadata action adds token derivation. No server enrolls itself or manages existing sets.
+One application runs the client, AS and three resource servers. They share administration but exchange real HTTP requests through `gnap_client::Session` and `gnap_as::AuthorizationServer`.
+
+The metadata action adds token derivation. No server enrolls itself or manages existing sets.
 
 For each eligible request the RS fetches `/.well-known/gnap-as-rs` from the configured AS. It then signs a POST to `/introspect` with its own registered key. No RS reads the token store.
 
-The AS returns the presenting client's key for a parent and RS1's key for a child. The receiving server verifies the exact request with `gnap_rs::Authorizer`. The application supplies the HTTP adapter, replay memory and resource policies. See the [RS SDK guide](../../docs/resource-server-sdk.md) for reuse.
+The AS returns the presenting client's key for a parent token and RS1's key for a child token. The receiving server uses `gnap_rs::Authorizer` to verify the exact request.
+
+Follow the [RS SDK guide](../../docs/resource-server-sdk.md) to supply the HTTP adapter, replay memory and resource policies.
 
 ### Limit outbound requests
 

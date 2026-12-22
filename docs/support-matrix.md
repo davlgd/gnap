@@ -162,7 +162,9 @@ The [AS tests](../crates/gnap-as/tests/interop.rs) check that authentication com
 
 A refusal can leave a grant pending with a replacement continuation. [Compare refusal and revocation](../crates/gnap-as/tests/ongoing.rs) in the grant lifecycle tests to see which credentials remain usable.
 
-This SDK reads [§3.6](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6) together with [§5](https://www.rfc-editor.org/rfc/rfc9635.html#section-5). On an approved grant an early call gives `too_fast`. Once the wait ends, a continuation POST with an interaction reference gives [`too_many_attempts`](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1-3). Both errors close negotiation. Existing tokens keep their rights until replacement, revocation or expiry.
+This SDK reads [§3.6](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6) together with [§5](https://www.rfc-editor.org/rfc/rfc9635.html#section-5). An early call on an approved grant gives `too_fast`. After the wait, a continuation POST with an interaction reference gives [`too_many_attempts`](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1-3).
+
+Both errors close negotiation. Live tokens keep their rights until replacement, revocation or expiry.
 
 The SDK rejects empty token arrays as a profile choice. The [issuance tests](../crates/gnap-as/tests/multiple_tokens.rs) cover signed malformed requests and partial approval with a single labelled array entry.
 
@@ -212,7 +214,7 @@ Changing the challenge origin or resource path stops the client before the POST.
 
 Configure the resource URI and trusted grant endpoint together. Authenticate TLS and disable redirects and ambient credentials.
 
-Enforce response limits as you read from the network. The SDK checks its 8,192-byte discovery body and challenge field limits only after the transport returns.
+Limit the response while reading from the network. The SDK can check the 8,192-byte limits on the discovery body and challenge field only once the transport has returned.
 
 Parse the 401 response with `ResourceChallenge::parse`. The [parser](../crates/gnap-client/tests/challenge.rs) accepts one GNAP challenge in one `WWW-Authenticate` field, with any subset of `as_uri`, `referrer` and `access`. Unknown, empty or repeated parameters fail. A bare challenge uses the caller's configured destination and rights. A conflicting URI ends the exchange.
 
