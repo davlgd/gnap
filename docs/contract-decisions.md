@@ -12,9 +12,13 @@ When the server returns `interact.finish`, the SDK must be able to verify a call
 
 Approval ends the current interaction. A successful modification that replaces `interact` also retires the previous callback. If a later modification returns just a continuation, you can poll after the wait.
 
-If neither side replaces the interaction and the grant stays pending, the next POST still sends any unused callback reference. The PATCH never carries that reference.
+A PATCH never carries a callback reference. If the interaction stays pending and neither side replaces it, the client saves any unused reference for the next POST.
 
-On a well-formed callback without a current offer, `accept_callback` and `accept_redirect` return `ClientError::Usage`. This includes late arrivals after approval. Use `accept_push` for a push endpoint. It returns `ClientError::Interaction` so `as_callback_error()` can supply `unknown_interaction` even after approval.
+After that POST, a decision such as `user_denied` spends the reference even if negotiation stays open. Wait before you use the new continuation. This SDK treats `too_fast` as a [timing refusal before processing](getting-started.md#run-a-grant) and keeps the reference for that retry.
+
+On a well-formed callback without a current offer, `accept_callback` and `accept_redirect` return `ClientError::Usage`. That includes arrivals after approval or a final refusal. Use `accept_push` for a push endpoint. It returns `ClientError::Interaction` so `as_callback_error()` can supply `unknown_interaction` even after approval.
+
+Send a JSON object with `hash` and `interact_ref` to a push endpoint. [The push reader](../crates/gnap-types/tests/push_object.rs) accepts extra fields. It rejects duplicate required fields and arrays, even if both values are present.
 
 The workspace adds two `Session` methods. Both run locally. Existing calls stay available without deprecation. If your own trait defines the same method name, qualify the trait call explicitly.
 
@@ -22,6 +26,8 @@ The workspace adds two `Session` methods. Both run locally. Existing calls stay 
 | --- | --- | --- |
 | [`usable_token(label, now)`](../crates/gnap-client/tests/multiple_tokens.rs) | Borrow an unexpired token by exact label. With two tokens held, you still need a label when one expires. | Rights, revocation and the signer for that label. |
 | [`continuation_wait_remaining()`](../crates/gnap-client/src/session/tests/receipt.rs) | Read the wait since receipt. No offer gives `Ok(None)`. An offer without a receipt clock gives `ClientError::Usage`. | Even at zero, Unix time and callback checks still apply. |
+
+Both token lookups skip tokens recorded after the time you supply. Use the same Unix clock for the grant and the lookup. A token with [zero lifetime](../crates/gnap-client/src/session/tests/token_time.rs) is never usable.
 
 [Error objects](../crates/gnap-types/tests/error_diagnostics.rs) still need a string code. A null description still counts as absent. Match the code instead of parsing diagnostics. Serde errors can include submitted data, so keep them out of shared logs.
 
