@@ -67,9 +67,17 @@ function feedback(panel, message) {
   byId(panel + '-feedback').textContent = message;
   byId('summary').textContent = message;
 }
+// Both actions share a single result panel. Clearing it discards a late
+// result but does not stop a request or restore a consumed probe slot.
+let busy = false;
+function setBusy(value) {
+  busy = value;
+  byId('analyze').disabled = busy;
+  byId('probe').disabled = busy || byId('target').disabled;
+}
 function unlock(id, panel, generation) {
+  setBusy(false);
   const button = byId(id);
-  button.disabled = false;
   if (generation !== reportGeneration || document.activeElement !== document.body) return;
   button.focus({preventScroll: true});
   byId(panel + '-feedback').scrollIntoView({block: 'nearest'});
@@ -102,9 +110,10 @@ function renderReport(report, panel) {
   byId('download').disabled = false;
 }
 byId('analyze').addEventListener('click', async () => {
+  if (busy) return;
   clearReport();
   const generation = reportGeneration;
-  byId('analyze').disabled = true;
+  setBusy(true);
   try {
     const body = byId('body').value;
     if (new TextEncoder().encode(body).length > 32768) throw new FeedbackError('Body exceeds 32 KiB.');
@@ -143,15 +152,17 @@ async function loadTargets() {
     }
     byId('target').replaceChildren();
     for (const target of targets) { const option = document.createElement('option'); option.value = String(target.id); option.dataset.role = target.role; option.textContent = `${target.role.toUpperCase()} — ${target.url}`; byId('target').append(option); }
-    byId('target').disabled = false; byId('probe').disabled = false;
+    byId('target').disabled = false;
+    byId('probe').disabled = busy;
   } catch { byId('target-info').textContent = 'The target list is unavailable. You can still inspect a message.'; }
 }
 byId('probe').addEventListener('click', async () => {
+  if (busy || byId('target').disabled) return;
   clearReport();
   const generation = reportGeneration;
   if (!byId('consent').checked) { feedback('probe', 'Explicit consent is required.'); return; }
   if (byId('operation').value === 'as_discovery' && byId('target').selectedOptions[0]?.dataset.role !== 'as') { feedback('probe', 'Choose an authorization server for discovery.'); return; }
-  byId('probe').disabled = true;
+  setBusy(true);
   try {
     const response = await fetch('/api/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', credentials: 'omit', body: JSON.stringify({ target_id: Number(byId('target').value), consent: true, operation: byId('operation').value }), signal: AbortSignal.timeout(10000) });
     if (!response.ok) throw new FeedbackError(response.status === 429 ? 'Global cooldown: wait 60 seconds before retrying.' : 'Probe inconclusive or unavailable. No protocol verdict; check target configuration, public DNS, TLS, deadline and size limits.');

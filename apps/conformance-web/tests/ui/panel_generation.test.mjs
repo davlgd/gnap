@@ -132,11 +132,11 @@ const response = (status, body) => ({ ok: status >= 200 && status < 300, status,
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej; }); return { promise, resolve, reject }; };
 
-async function loadApp() {
+async function loadApp(targets = null) {
   const document = buildDocument();
   const pending = [];
   const fetch = (url, options) => {
-    if (url === '/api/targets') return Promise.resolve(response(200, [{ id: 0, role: 'as', url: 'https://as.example/gnap' }]));
+    if (url === '/api/targets') return targets || Promise.resolve(response(200, [{ id: 0, role: 'as', url: 'https://as.example/gnap' }]));
     return new Promise((resolve, reject) => pending.push({ url, options, resolve, reject }));
   };
   // app.js declares only top-level const/let/function; evaluating it inside a
@@ -144,15 +144,17 @@ async function loadApp() {
   new Function('document', 'fetch', script)(document, fetch);
   await flush(); // let loadTargets() settle
   const el = id => document.getElementById(id);
-  assert.equal(el('probe').disabled, false, 'targets loaded');
-  assert.equal(el('target').value, '0', 'first loaded target is selected');
+  if (!targets) {
+    assert.equal(el('probe').disabled, false, 'targets loaded');
+    assert.equal(el('target').value, '0', 'first loaded target is selected');
+  }
   const take = expectedUrl => {
     const request = pending.shift();
     assert.ok(request, `no in-flight request to ${expectedUrl}`);
     assert.equal(request.url, expectedUrl);
     return request;
   };
-  return { el, take };
+  return { el, take, pending };
 }
 
 function assertPanelCleared(el, button) {
@@ -363,5 +365,49 @@ for (const [command, panel] of [['analyze', 'analysis'], ['probe', 'probe']]) {
     assert.equal(el('summary').textContent, message);
     assert.equal(el('download').disabled, true);
     assert.equal(el('report').children.length, 0);
+  });
+}
+
+for (const [first, second] of [['probe', 'analyze'], ['analyze', 'probe']]) {
+  test(`${first} keeps the whole panel busy until its report arrives`, async () => {
+    const { el, take, pending } = await loadApp();
+    const inFlight = BUTTONS[first].start(el);
+    const delivery = take(BUTTONS[first].url);
+    assert.equal(el(first).disabled, true);
+    assert.equal(el(second).disabled, true);
+    // Deliver an already queued click even though the buttons are disabled.
+    const queued = BUTTONS[second].start(el);
+    assert.equal(pending.length, 0);
+    await queued;
+    delivery.resolve(response(200, report));
+    await inFlight;
+    assert.equal(el('report').children.length, 1);
+    assert.match(el('summary').textContent, first === 'probe' ? /^Endpoint probe/ : /^Message inspection/);
+    assert.equal(el(first).disabled, false);
+    assert.equal(el(second).disabled, false);
+    const next = BUTTONS[second].start(el);
+    take(BUTTONS[second].url).resolve(response(400, null));
+    await next;
+    assert.equal(el(first).disabled, false);
+    assert.equal(el(second).disabled, false);
+  });
+}
+
+for (const present of [true, false]) {
+  test(`late targets respect an ongoing analysis (configured: ${present})`, async () => {
+    const loader = deferred();
+    const { el, take } = await loadApp(loader.promise);
+    const inFlight = BUTTONS.analyze.start(el);
+    const delivery = take('/api/analyze');
+    loader.resolve(response(200, present ? [{id: 0, role: 'as', url: 'https://as.example/gnap'}] : []));
+    await flush();
+    assert.equal(el('probe').disabled, true);
+    await el('clear').emit('click');
+    assert.equal(el('analyze').disabled, true);
+    assert.equal(el('probe').disabled, true);
+    delivery.resolve(response(200, report));
+    await inFlight;
+    assert.equal(el('probe').disabled, !present);
+    assertPanelCleared(el, 'analyze');
   });
 }
