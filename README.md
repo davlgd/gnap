@@ -72,7 +72,7 @@ Find the [crates on crates.io](https://crates.io/crates/gnap) and the [full API 
 cargo doc --workspace --all-features --no-deps --locked
 ```
 
-Open `target/doc/gnap/index.html`. This page links to the other eleven crate indexes.
+Open `target/doc/gnap/index.html`. Use the sidebar to reach the other eleven crate indexes.
 
 To see the default facade, omit `--all-features`. Only `types`, `registry`, `crypto` and `core` appear there. [Choose a role](docs/getting-started.md#add-the-libraries-to-your-application) to enable its module in your own project.
 

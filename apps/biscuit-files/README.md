@@ -212,6 +212,8 @@ Restart the AS and have **every client obtain a fresh grant**. Recovery never cl
 
 ### Restart a service
 
+The [client](tests/processes.rs) loses its sessions on restart. If a check returns HTTP 401, choose **Start a session**.
+
 All state and file contents live in memory. Restarting the AS makes existing authorities unknown. Restarting an RS removes its local replay history but leaves the AS reservations in place. Two RS instances at the same origin share that check.
 
 Run a single AS. Independent instances wouldn't share token records or reservations. File contents aren't replicated. A concurrent revocation can race a file operation after its live check. Each authorization applies immediately to that one request only.
