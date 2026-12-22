@@ -38,7 +38,11 @@ Consent can approve both requested tokens or only `reports`. The browser keeps i
 
 The client session retains the requested labels and rejects unknown or contradictory response labels. It accepts partial and reordered responses. Management by label selects a held token; omitting the label is allowed only when exactly one token is held, labelled or not.
 
-During rotation the session preserves an omitted label and compares flags as an unordered set. It refuses a new resource token whose value repeats either the previous resource value or the credential used for that management call; the latter comparison is explicitly required by RFC 9635 §6.1. Its key-binding comparison is conservative: both key fields must be absent or both must contain the same explicit representation. The session can't establish equivalence between an implicit client key and an explicit key, or resolve two key references. A matching `kid` isn't enough: different keys can share that identifier. A representation change may therefore be refused even when an external resolver could establish the same key. This is a documented session limitation, not a new GNAP requirement.
+During rotation the session preserves an omitted label and compares flags as an unordered set. It refuses to reuse the previous resource token's value. As RFC 9635 §6.1 requires, it also refuses a value equal to the credential used for this management call.
+
+Both key fields must be absent or both must contain the same explicit representation. A matching `kid` can't identify a key on its own. Different keys can share that identifier.
+
+The session can't equate an implicit client key with an explicit one or resolve two key references. An external resolver might recognize the same key across representations. The stricter comparison is a limitation of this session.
 
 All tokens in a selected batch use the requesting client's key and the common lifetime returned by the policy. This path doesn't issue bearer or durable tokens, select different keys for individual tokens, or infer resource-server audiences from labels. The deployment still has to authorize each token's rights and enforce its intended audience.
 
