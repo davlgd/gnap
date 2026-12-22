@@ -448,7 +448,9 @@ node apps/delegation-demo/tests/browser/first-steps.mjs files
 
 Test approval, denial and code entry on port 18081. At 320 px, check that each right fits on one line on both screens. After the decision, the lab waits for you to continue before it requests the result.
 
-Read the folder, then check a retired token. The 401 belongs to the retired token. The response below it belongs to the folder read. Revoke the last token and poll the grant. Polling should leave the client without access.
+After approval, choose **Keep the folder only** to retire the first token. Read the folder again and test the retired token. The 401 belongs to that test. The response below it belongs to the folder read.
+
+Rotate the current token, revoke its replacement and poll the grant. Polling should leave the client without access.
 
 Approve only the reports in a [two-token request](../apps/delegation-demo/README.md#request-two-tokens). Reload the page, then ask for the folder only. You must decide again. After approval, read the folder and check that the client no longer holds the reports token.
 
