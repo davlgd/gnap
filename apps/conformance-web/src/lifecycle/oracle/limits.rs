@@ -363,3 +363,47 @@ fn each_phase_requires_an_object_even_after_a_reader_limit() {
         expect(&checks, &[(id, Fail)]);
     }
 }
+
+#[test]
+fn signed_and_discovery_checks_agree_on_json_objects() {
+    fn outcome(checks: &[Check], id: &str) -> (crate::Status, bool) {
+        let mut matches = checks.iter().filter(|check| check.id == id);
+        let check = matches.next().unwrap_or_else(|| panic!("missing {id}"));
+        assert!(matches.next().is_none(), "duplicate {id}");
+        (check.status, check.undecided)
+    }
+
+    // Exercise both readers on the same bytes. With one JSON media type,
+    // the signed check and discovery must agree even if serde_json changes.
+    let deep = format!("{}0{}", "[".repeat(150), "]".repeat(150));
+    let nested = format!(" \r\n{{\"x\":{deep}}}");
+    for (body, expected) in [
+        (b"{}".as_slice(), Pass),
+        (br#"{"x":42}"#, Pass),
+        (b" \t{\"x\":1e309}\r\n", NotTested),
+        (nested.as_bytes(), NotTested),
+        (b"[42]", Fail),
+        (br#"[{"x":1e309}]"#, Fail),
+        (deep.as_bytes(), Fail),
+        (b"1e309", Fail),
+        (br#"{"x":1e309"#, Fail),
+        (br#"{"x":1e309}null"#, Fail),
+        (b"{\"x\":1e309,\"y\":\"\xff\"}", Fail),
+        (nested.trim_end_matches('}').as_bytes(), Fail),
+    ] {
+        let mut response = reply(200, "");
+        response.body = body.to_vec();
+        let discovery = crate::discovery::checks(
+            &response.body,
+            Some(&response.headers),
+            Some(response.status),
+            None,
+        );
+        let mut signed = vec![];
+        headers(&response, &mut signed, Phase::Pending);
+        let object = outcome(&discovery, "discovery-json-object");
+        let pending = outcome(&signed, "lifecycle-pending-json");
+        assert_eq!(pending, object, "readers disagree on {body:?}");
+        assert_eq!(object, (expected, expected == NotTested), "{body:?}");
+    }
+}
