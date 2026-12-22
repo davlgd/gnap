@@ -28,7 +28,9 @@ With `Session::with_continuation_clock`, `Session::continuation_wait_remaining()
 
 ### Understand a refusal
 
-The [JSON linter](crates/gnap-types/README.md#inspect-a-message-from-the-command-line) explains which fields it checks. It detects conflicting names even when a value is null. The `gnap-types` decoder identifies a missing error code or a wrong type in a code or description.
+The [JSON linter](crates/gnap-types/README.md#inspect-a-message-from-the-command-line) detects conflicting names even when a value is null. It now exits with 1 if `manage` on an issued token or `interact.user_code_uri` is present without a JSON object.
+
+The `gnap-types` decoder identifies a missing error code or a wrong type in a code or description.
 
 The [CLI](crates/gnap-conformance/README.md) gives a short explanation when it refuses an endpoint. The JSON format and exit rules stay the same. An initial HTTP 200 with an empty JSON object now [fails the lifecycle profile](docs/cli-compatibility.md). The command exits with 1 where 0.23.0 returned 2.
 
