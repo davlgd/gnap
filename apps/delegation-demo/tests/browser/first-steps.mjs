@@ -1,5 +1,6 @@
 // Drive the actual local applications used by CI. Keep callback URLs, codes,
 // file data and Playwright's exception messages out of test output.
+import { createHash } from 'node:crypto';
 import { chromium } from 'playwright-core';
 
 const consentOrigin = 'http://127.0.0.1:18083';
@@ -262,6 +263,33 @@ async function partialApproval() {
   await page.close();
 }
 
+async function compareLineEndings(page) {
+  stage = 'checking the bytes behind Content-Digest';
+  const original = '{\r\n  "client": "sample"\r\n}';
+  const normalized = original.replaceAll('\r\n', '\n');
+  const digest = page.locator('#digest');
+  const body = page.locator('#body');
+  const help = page.locator('#digest-help');
+  check(await digest.getAttribute('aria-describedby') === 'digest-help' && await help.isVisible()
+    && /LF.*CRLF.*\/api\/analyze/.test(await help.innerText()), 'line ending advice on the digest field');
+  await body.fill(original);
+  check(await body.inputValue() === normalized, 'the form uses LF');
+  const verdict = report => report.checks.find(c => c.id === 'content-digest').status;
+  for (const bytes of [original, normalized]) {
+    const value = 'sha-256=:' + createHash('sha256').update(bytes).digest('base64') + ':';
+    await digest.fill(value);
+    const fromForm = await post(page, '/api/analyze', page.locator('#analyze'));
+    const direct = await page.evaluate(async envelope => {
+      const response = await fetch('/api/analyze', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(envelope),
+      });
+      return response.json();
+    }, {kind: 'grant_request', body: original, content_digest: value});
+    check(verdict(fromForm) === (bytes === normalized ? 'pass' : 'fail') &&
+      verdict(direct) === (bytes === original ? 'pass' : 'fail'), 'each digest matches only the intended bytes');
+  }
+}
+
 async function workbench() {
   const page = await open();
   stage = 'inspection';
@@ -314,6 +342,7 @@ async function workbench() {
       'one targeted failure for ' + id);
     await visible(page.locator('#analysis-feedback', { hasText: failures[0].remediation }));
   }
+  await compareLineEndings(page);
   await enter(page.locator('#clear'));
   await page.locator('#headers').fill('{');
   await enter(page.locator('#analyze'));
