@@ -79,7 +79,7 @@ async function lab(choice) {
     check(await action(page, id).isDisabled(), 'identity needs HTTPS');
   }
   check(await action(page, 'start-push').isEnabled(), 'direct callback on loopback');
-  check(await page.locator('#requested-rights').innerText() === 'Start a request to choose rights.', 'initial rights');
+  check(await page.locator('#requested-rights').innerText() === 'No request yet.', 'initial rights');
   const code = choice === 'code';
   const start = code ? 'start-code' : 'start';
   await post(page, '/api/' + start, action(page, start));
@@ -87,7 +87,12 @@ async function lab(choice) {
   await page.locator('#consent-title:focus').waitFor();
   await visible(page.locator('#consent-title'));
   const rights = await page.locator('#requested-rights').innerText();
-  check(rights.includes('synthetic-folder:read') && rights.includes('synthetic-archive:read'), 'both requested rights');
+  const lines = rights.split('\n').sort();
+  check(lines.length === 2 && lines[0] === 'synthetic-archive:read' && lines[1] === 'synthetic-folder:read',
+    'one requested right per line');
+  for (const id of ['read-reports', 'rotate-reports', 'revoke-reports']) {
+    check(await action(page, id).isHidden(), 'no reports token in this scenario');
+  }
   if (code) {
     await visible(page.locator('#device-code'));
     const owner = await open('/code');
@@ -251,6 +256,14 @@ async function files() {
     const focus = command === 'revoke' ? feedback : action(page, command);
     check(await focus.evaluate(e => e === document.activeElement), 'focus after ' + command);
     if (command === 'read') check(answer.status === 200, 'allowed read');
+    if (command === 'write') {
+      check(await page.locator('#initial-rights').isHidden() &&
+        (await page.locator('#access-guide').innerText()).includes('restricted to the notes'),
+      'the current restriction replaces the starting rights');
+      const events = await page.locator('#events > li').allTextContents();
+      check(events.includes('Read the notes — HTTP 200 (accepted)') &&
+        events.includes('Write the draft — HTTP ' + answer.status + ' (refused)'), 'file decisions in history');
+    }
     if (words === 'refused') check([401, 403].includes(answer.status), 'file refusal');
     if (command === 'revoke') {
       check((await page.locator('#next').innerText()) === 'No token to present'
