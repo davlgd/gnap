@@ -84,6 +84,38 @@ fn denial_is_independent_of_the_client_and_of_cache_headers() {
 }
 
 #[test]
+fn only_a_standalone_no_store_directive_counts() {
+    for (fields, status) in [
+        (&["no-store=1"][..], Fail),
+        (&["\u{a0}no-store\u{a0}"], Fail),
+        (&[r#"private="A,no-store,B""#], Fail),
+        (&[r#"x="a\",no-store,b""#], Fail),
+        (&[r#"private="A"#, "no-store", "B\""], Fail),
+        (&[r#"private="A,no-store,B", No-Store"#], Pass),
+        (&[r#"private="A"#, "no-store", "B\"", "No-Store"], Pass),
+        (&["max-age=0", "\tNo-Store "], Pass),
+    ] {
+        let mut response = reply(400, r#"{"error":"user_denied"}"#);
+        response.headers.truncate(1);
+        response.headers.extend(
+            fields
+                .iter()
+                .map(|value| ("cache-control".into(), (*value).into())),
+        );
+        let mut checks = vec![];
+        denied(&response, &mut checks).unwrap();
+        expect(
+            &checks,
+            &[
+                ("lifecycle-denial-no-store", status),
+                ("lifecycle-denial-json", Pass),
+                ("lifecycle-owner-denial-no-token", Pass),
+            ],
+        );
+    }
+}
+
+#[test]
 fn invalid_json_and_wrong_media_types_still_fail() {
     let mut broken = vec![];
     assert!(denied(&reply(400, r#"{"error":]"#), &mut broken).is_err());

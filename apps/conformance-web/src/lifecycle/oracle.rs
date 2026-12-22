@@ -143,6 +143,36 @@ enum Phase {
     Denied,
 }
 
+// Read the HTTP fields independently of the SDK's no-store check. A comma
+// ends a directive only outside a quoted argument, even across field lines.
+fn standalone_no_store(response: &HttpResponse) -> bool {
+    let field = response
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("cache-control"))
+        .map(|(_, value)| value.trim_matches([' ', '\t']))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut quoted = false;
+    let mut escaped = false;
+    field
+        .split(|c| {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' if quoted => escaped = true,
+                '"' => quoted = !quoted,
+                ',' if !quoted => return true,
+                _ => {}
+            }
+            false
+        })
+        .any(|directive| {
+            directive
+                .trim_matches([' ', '\t'])
+                .eq_ignore_ascii_case("no-store")
+        })
+}
+
 fn headers(response: &HttpResponse, checks: &mut Vec<Check>, phase: Phase) -> Json {
     let (cache_id, json_id) = match phase {
         Phase::Pending => ("lifecycle-pending-no-store", "lifecycle-pending-json"),
@@ -150,16 +180,10 @@ fn headers(response: &HttpResponse, checks: &mut Vec<Check>, phase: Phase) -> Js
         Phase::Rotated => ("lifecycle-rotated-no-store", "lifecycle-rotated-json"),
         Phase::Denied => ("lifecycle-denial-no-store", "lifecycle-denial-json"),
     };
-    let no_store = response
-        .headers
-        .iter()
-        .filter(|(n, _)| n.eq_ignore_ascii_case("cache-control"))
-        .flat_map(|(_, v)| v.split(','))
-        .any(|v| v.trim().eq_ignore_ascii_case("no-store"));
     checks.push(assertion(
         cache_id,
-        no_store,
-        "The workbench checks the Cache-Control header for no-store.",
+        standalone_no_store(response),
+        "Look for a separate no-store directive without an argument in Cache-Control.",
     ));
     let body = Json::capture(response);
     checks.push(body.check(
