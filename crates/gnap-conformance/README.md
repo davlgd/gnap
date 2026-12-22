@@ -8,13 +8,13 @@ Install the command with `cargo install gnap-conformance`, or add the library wi
 
 ## Exercise Web redirection locally
 
-The `c1` command checks the client and authorization server in memory. Version 0.2.2 and earlier lack this command. From the repository root, run
+Run `c1` from the repository root to check the client and authorization server in memory.
 
 ```bash
 cargo run --locked -p gnap-conformance -- c1 --json
 ```
 
-With a binary that includes the command, run `gnap-conformance c1 --json`. Omit `--json` for text. The command accepts no endpoint or network options. Two sessions simulate approval and denial with a virtual clock and direct callbacks.
+With a binary newer than 0.2.2 that includes `c1`, run `gnap-conformance c1 --json`. Omit `--json` for text. The command accepts no endpoint or network options. Two sessions simulate approval and denial with a virtual clock and direct callbacks.
 
 Each ID names the case (`allow` or `deny`), role (`client` or `as`) and check. Both roles report the eight [Appendix C.1](https://www.rfc-editor.org/rfc/rfc9635.html#appendix-C.1) features and a decision. Missing observations stay inconclusive.
 
@@ -41,6 +41,26 @@ Four in-memory sessions cover approval and denial for each [Appendix C.2](https:
 The two starts use different client keys and issuers. They share the Web redirection scenario's PS256 proof, single public JWK, SHA-256, token and identity checks. Each approval must bind the opaque identifier and verified ID Token to the synthetic owner. Refusal must withhold access and identity.
 
 The report contains 72 checks. Each ID names the start, decision, role and check, as in `c2-user_code_uri-allow-client-id-token`. The target is `local-sdk-in-memory`. Consent is simulated. The command exercises no browser, HTTP delivery, owner authentication, physical device or independent peer.
+
+## Try the commands on loopback
+
+Start [the delegation lab](https://github.com/davlgd/gnap/blob/main/apps/delegation-demo/README.md#run) on your machine. In another terminal, run each command separately from the repository root.
+
+```bash
+endpoint=http://127.0.0.1:8080/gnap
+cargo run -q --locked -p gnap-conformance -- discover "$endpoint" --allow-loopback-http
+cargo run -q --locked -p gnap-conformance -- probe "$endpoint" --allow-loopback-http --json
+cargo run -q --locked -p gnap-conformance -- lifecycle "$endpoint" --allow-loopback-http \
+  --access synthetic-folder:read --wait 0
+```
+
+Without `--allow-loopback-http`, each command refuses this address before sending a request. The option permits HTTP to `localhost`, `127.0.0.1` or `[::1]` for local tests. It doesn't change the discovery checks.
+
+An endpoint URL can take up to 2,048 bytes. A refusal names the command and explains what to change. Run `gnap-conformance --help` for all commands and options.
+
+- `discover` exits with 1. HTTP 200 and the URL match pass, but `discovery-endpoint` requires HTTPS.
+- `probe` exits with 0. The lab refuses the malformed grant. Five checks pass and one is skipped.
+- `lifecycle` exits with 2. The lab restricts external clients. The signed grant check stays inconclusive.
 
 ## Check a server from the command line
 
@@ -73,7 +93,7 @@ With `--rotate-key`, the scenario tries to change the token's key before revocat
 
 With `--resource`, the scenario tries a GET after issuance, just before revocation and again after confirmed revocation. Each request uses a fresh proof. A requested read stays inconclusive if the client has no presentation key for the token. In that case the scenario sends no GET.
 
-For a bearer token, the client can use its own key to rotate the token's value and revoke it. A bearer token has no presentation key to change. Even if the AS announces key rotation, `--rotate-key` sends no key rotation request for that token and the check stays inconclusive.
+The client can use its own key to rotate and revoke a bearer token. A bearer token has no presentation key. Even if the AS supports key rotation, `--rotate-key` sends no request to change that key. The check stays inconclusive.
 
 If the AS supplies an explicit token key the session can't resolve, the scenario sends neither a rotation request nor a token DELETE. The token may remain active. The scenario still tries to revoke the grant if it has a usable continuation.
 
@@ -93,13 +113,28 @@ The scenario contacts only the destinations you supply and the exact continuatio
 
 ## Read the report
 
-For network commands, use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. For local tests, `--allow-loopback-http` admits HTTP on `localhost`, `127.0.0.1` or `[::1]`.
+For network commands, use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. The report names this endpoint. Keep sensitive data out of its path.
 
-Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Use `--json` for the `gnap-conformance/1` schema. The lifecycle profile records the proof, algorithm, number of rights, wait and requested checks. It omits the rights themselves and the resource URI. A step that `lifecycle` never reaches appears as `skipped`. A step that `c1` or `c2` never reaches appears as `inconclusive`.
+Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Unreached steps in `c1` and `c2` appear as `inconclusive`.
 
-If a check fails, the command exits with 1. If none fails, it exits with 2 when any check is inconclusive or none passed. Otherwise it exits with 0. Usage and output errors also give 2. Passing selected checks doesn't establish conformance.
+The `lifecycle` command marks unreached token and resource checks as `skipped`. Some findings depend on reaching an interaction or holding a grant. They can be absent.
 
-Its HTTPS requests go through rustls, which loads the certificate authorities of the system on Linux and fails if it finds none. Building it needs a C compiler, for the AWS-LC cryptographic backend.
+An initial HTTP 200 with an empty JSON object fails this client profile. So does a callback nonce the client never requested. Check the grant status at the server before retrying.
+
+Use `--json` for the `gnap-conformance/1` schema. The lifecycle profile records the proof, algorithm, number of rights, wait and requested checks. It omits the rights themselves and the resource URI.
+
+Save stdout, stderr and the exit code separately. Use the [report guide](https://github.com/davlgd/gnap/blob/main/docs/cli-compatibility.md) when automating these checks.
+
+| Exit | What to do next |
+| --- | --- |
+| 0 | Read the scope and skipped checks before relying on a pass. |
+| 1 | At least one check failed. Compare its detail and reference with the server behavior. |
+| 2 with a report | No check failed, but a check was inconclusive or none passed. Check reachability and server policy. |
+| 2 without a usable report | Read stderr. Correct the arguments or output destination before retrying. |
+
+After an interrupted lifecycle, check the grant at the AS before starting again. Passing selected checks doesn't establish conformance.
+
+The CLI uses rustls for HTTPS. On Linux, rustls loads the system's certificate authorities and fails if it finds none. Building the AWS-LC cryptographic backend requires a C compiler.
 
 ## Use the library
 

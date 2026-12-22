@@ -1,12 +1,14 @@
 # Plan an SDK upgrade
 
-This proposed compatibility policy covers the releases from [0.10](https://github.com/davlgd/gnap/milestone/7) through [0.23](https://github.com/davlgd/gnap/milestone/20). The maintainer decides which guarantees to adopt for 1.0. Keep all GNAP dependencies on the same release and read the [migration notes](../CHANGELOG.md) before changing a requirement.
+This proposal covers SDK releases from [0.10](https://github.com/davlgd/gnap/milestone/7) through [0.23](https://github.com/davlgd/gnap/milestone/20) and the [0.24 review](releasing.md#evidence-for-the-0240-decision). Keep all GNAP dependencies on the same release. Read the [migration notes](../CHANGELOG.md) before changing a requirement.
 
 ## What a compatible upgrade preserves
 
-Before upgrading to 0.23, review the [decisions for each crate](contract-decisions.md), the [report reader](cli-compatibility.md) and the [nine profile choices](profile-decisions.md). Check that each reader you intend to deploy can read the data your application has already saved.
+For [the upgrade from 0.23.0](contract-decisions.md#upgrade-from-0230), review how your client handles a success response without a grant outcome. Check whether each reader you plan to deploy can read the requests, reports and grant checkpoints your application has saved.
 
-Within a 0.x minor, expect patch updates to preserve the following contracts. The proposal extends that rule across the 1.x series. Review the [public declarations](releasing.md#compare-the-sdk) and [downstream examples](architecture.md#external-adapters) together. The examples exercise a sample of the public interface.
+Within one 0.x minor, expect patches to preserve the contracts below. The maintainer decides which guarantees to adopt for 1.0.
+
+Review the [decisions for each crate](contract-decisions.md), [public declarations](releasing.md#compare-the-sdk) and [downstream examples](architecture.md#external-adapters) together. The examples exercise a sample of the interface. Check the [report reader](cli-compatibility.md) and [nine profile choices](profile-decisions.md) separately.
 
 | Crate | Contract to preserve | What the application chooses |
 | --- | --- | --- |
@@ -15,7 +17,7 @@ Within a 0.x minor, expect patch updates to preserve the following contracts. Th
 | `gnap-types` | Public message types, extension data and [JSON forms](support-matrix.md#rust-and-json-compatibility) | Which rights to request |
 | `gnap-core` | Grant transitions, wait arithmetic, response constraints and [checkpoint methods](architecture.md#store-recovery) | Time source, storage budget and migration of version 1 records |
 | `gnap-crypto` | Public signing and verification interfaces for supported methods | Key custody and method policy |
-| `gnap-client` | Session steps and the blocking transport contract | Transport and callback handling |
+| `gnap-client` | Session steps, token selection, continuation timing and the blocking transport contract | Transport and callback handling |
 | `gnap-as` | Policy and storage traits, revision checks and grant outcomes | Owner identity and durable transactions |
 | `gnap-rs` | Authorization results, including denial versus unavailability | Audience and resource policy |
 | `gnap-subject` | Assertion interfaces and their typed outcomes | Trusted issuers and disclosure |

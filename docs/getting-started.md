@@ -29,7 +29,7 @@ Use only synthetic data. Inspect a message in the [diagnostic workbench](../apps
 Run `flow` from the repository root to trace the client's conversation with the authorization server (AS). The example simulates transport, policy and owner decisions. It stops before the client calls a resource server (RS).
 
 ```console
-$ cargo run -p gnap-as --example flow
+$ cargo run -p gnap-as --example flow --locked
 
 1. The client asks for access (§2)
    It signs the request with its own key; there is no client secret.
@@ -46,26 +46,31 @@ $ cargo run -p gnap-as --example flow
    Hash validated; the client will pass the reference on.
    A forged one is refused: untrusted interaction callback: the interaction hash does not validate; the client MUST NOT send the interaction reference to the AS (RFC 9635 §4.2.1)
 
-3. The client continues, and gets its token (§5)
-   It must wait out the `wait` period first; calling early earns
-   a too_fast error from the AS.
+3. The client continues after two refusals (§5)
+   The client stops with 1 s left and sends 0 requests.
+   The client counts 5 s since receipt. The AS counts only 4 s.
   --> POST https://as.example/continue
       Authorization: GNAP value0003
+  <-- 400 continue, error
+   The AS returns too_fast after 1 request.
+   The client waits 5 s on the new offer, then tries again.
+  --> POST https://as.example/continue
+      Authorization: GNAP value0005
   <-- 200 access_token
 
    State: approved. Token issued, good for:
      - Reference("dolphin-metadata")
 
 4. The client manages the token it was issued (§6)
-   Management URI: https://as.example/token/value0006
-  --> POST https://as.example/token/value0006
-      Authorization: GNAP value0007
+   Management URI: https://as.example/token/value0007
+  --> POST https://as.example/token/value0007
+      Authorization: GNAP value0008
   <-- 200 access_token
    Rotated: a new value, the same rights (§6.1-M05)
      - Reference("dolphin-metadata")
-   And a new management URI to carry on with (§6.1-M04): https://as.example/token/value0010
-  --> DELETE https://as.example/token/value0010
-      Authorization: GNAP value0009
+   And a new management URI to carry on with (§6.1-M04): https://as.example/token/value0011
+  --> DELETE https://as.example/token/value0011
+      Authorization: GNAP value0010
   <-- 204 (no body)
    Revoked: the AS answered 204, the token is gone (§6.2)
 
@@ -73,7 +78,11 @@ Before revoking it, the client could have called a resource server with
 that token (§7.2). This in-memory example does not call a resource server.
 ```
 
-Read [the example's source](../crates/gnap-as/examples/flow.rs) from top to bottom to see what each protocol message looks like.
+[The example](../crates/gnap-as/examples/flow.rs) advances the two clocks independently. The first call stops locally with `ClientError::Usage`. The next one reaches the authorization server (AS) too early. The AS returns `too_fast` with a replacement offer. The client gets `Step::Recoverable` and keeps the validated interaction reference.
+
+Install a monotonic clock with `Session::with_continuation_clock`. Then `session.continuation_wait_remaining()?` gives you the time left since receipt, or `None` if there's no offer. An offer without a clock gives `ClientError::Usage`.
+
+Even at zero, Unix time and callback checks still apply. You decide whether to try again. A lost reply can leave the client holding a credential the AS has already replaced.
 
 ## Try smaller examples
 

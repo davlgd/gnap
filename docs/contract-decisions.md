@@ -1,10 +1,33 @@
-# Review an SDK change for 0.23
+# Review an SDK change for 0.24
 
-Review 0.23.x patches against these decisions. The applications and comparison runners inform this update to the [compatibility proposal](compatibility.md). Treat each later 0.x minor as a separate upgrade. The maintainer decides whether to release a patch and what to guarantee for 1.0.
+Use these [proposed contracts](compatibility.md) to review the step from 0.23.0 to 0.24.0 and each patch in 0.24.x. The maintainer decides whether to release 0.24.0 and which guarantees to adopt for 1.0.
+
+## Upgrade from 0.23.0
+
+Check how you handle an HTTP 200 response with an empty JSON object. On a start, a return from interaction or a grant modification, 0.23.0 can return `Step::Pending` without a continuation. The [updated client](../crates/gnap-client/src/session/tests.rs) returns `ClientError::Protocol` and preserves local state.
+
+Check the outcome with the authorization server before retrying. It may have acted on the request. A poll on an already approved grant can still close continuation without issuing another token.
+
+When the server returns `interact.finish`, the SDK must be able to verify a callback. It refuses an unrequested finish and requires a nonempty ASCII nonce without a newline. A push callback still works with an empty list of start modes.
+
+A successful modification that replaces `interact` retires the previous callback. If the server responds with just a continuation, you can poll after the wait.
+
+If neither side replaces the interaction and the grant stays pending, the next POST still sends any unused callback reference. The PATCH never carries that reference.
+
+The workspace adds two `Session` methods. Both run locally. Existing calls stay available without deprecation. If your own trait defines the same method name, qualify the trait call explicitly.
+
+| Method | When to use it | What to check separately |
+| --- | --- | --- |
+| [`usable_token(label, now)`](../crates/gnap-client/tests/multiple_tokens.rs) | Borrow an unexpired token by exact label. With two tokens held, you still need a label when one expires. | Rights, revocation and the signer for that label. |
+| [`continuation_wait_remaining()`](../crates/gnap-client/src/session/tests/receipt.rs) | Read the wait since receipt. No offer gives `Ok(None)`. An offer without a receipt clock gives `ClientError::Usage`. | Even at zero, Unix time and callback checks still apply. |
+
+[Error objects](../crates/gnap-types/tests/error_diagnostics.rs) still need a string code. A null description still counts as absent. Match the code instead of parsing diagnostics. Serde errors can include submitted data, so keep them out of shared logs.
+
+Use [`gnap-conformance/1`](cli-compatibility.md) for CLI automation. The [import analyzer](../crates/gnap-conformance/tests/import.rs) gives more specific advice in a separate report with `schema_version` 1. The [`lint` example](../crates/gnap-types/README.md#inspect-a-message-from-the-command-line) checks selected message fields and has its own exit codes.
 
 ## Check the twelve crates
 
-Keep all SDK crates at the same resolved version. Preserve public paths, constructors, fields, variants, implementations, ownership, bounds and associated types. Check that callers can still use trait objects and borrowed adapters. The [declaration comparison](releasing.md#compare-the-sdk) misses some of those constraints. Each row links a caller and a sample check.
+Keep all SDK crates at the same resolved version. Preserve public paths, constructors, fields, variants, implementations, ownership, bounds and associated types. Check that callers can still use trait objects and borrowed adapters.
 
 | Crate | Keep in a patch | Outside the contract | Caller | Check |
 | --- | --- | --- | --- | --- |
@@ -13,7 +36,7 @@ Keep all SDK crates at the same resolved version. Preserve public paths, constru
 | [`gnap-types`](../crates/gnap-types) | Message forms, codes, extension maps and `Send + Sync` for owned `GrantRequest` and `GrantResponse` | JSON spacing, key order and memory layout | [Reader](../compatibility/wire.rs) | [Auto traits](../crates/gnap-types/tests/compatibility.rs) |
 | [`gnap-core`](../crates/gnap-core) | `State` transitions, waits, error codes, response constraints and version 1 checkpoint recovery | Storage budget and record migration | [Recovery](../compatibility/recovery.rs) | [Transitions](../crates/gnap-core/tests/specification.rs) |
 | [`gnap-crypto`](../crates/gnap-crypto) | Signing, verification, replay callbacks, JWK exchange and `ProofError` categories | Key custody and method selection | [Lab signer](../apps/delegation-demo/src/lab.rs) | [Key types](../crates/gnap-crypto/tests/key_types.rs) |
-| [`gnap-client`](../crates/gnap-client) | Session steps, blocking transport and the `ClientError` distinction between transport failure and server refusal | HTTP client, callback routing and local state | [Transport](../compatibility/calls.rs) | [Sessions](../crates/gnap-client/tests/flow.rs) |
+| [`gnap-client`](../crates/gnap-client) | Session steps, token lookup, wait since receipt, blocking transport and distinct `ClientError` cases for transport failure and server refusal | HTTP client, callback routing and local state | [Transport](../compatibility/calls.rs) | [Sessions](../crates/gnap-client/tests/flow.rs) |
 | [`gnap-as`](../crates/gnap-as) | Policy and storage traits, grant outcomes and atomic revision checks, including conflicts in `MemoryStorage` | Owner identity, durable transactions and backups | [First read](../starters/read/src/main.rs) | [Store](../crates/gnap-as/tests/storage.rs) |
 | [`gnap-rs`](../crates/gnap-rs) | Authorized content and the two `AuthorizationError` outcomes, `Denied` and `Unavailable` | Audience, local rights and HTTP status mapping | [Authorizer](../compatibility/calls.rs) | [Decisions](../crates/gnap-rs/tests/authorize.rs) |
 | [`gnap-subject`](../crates/gnap-subject) | Assertion issuance, verification, identity accessors and `AssertionError` cases such as recipient and nonce mismatch | Trusted issuers and disclosure policy | [Session](../crates/gnap-client/src/session.rs) | [ID token](../crates/gnap-subject/tests/id_token.rs) |
@@ -21,13 +44,15 @@ Keep all SDK crates at the same resolved version. Preserve public paths, constru
 | [`gnap-net`](../crates/gnap-net) | The `public_ip` classification of a `std::net::IpAddr` and its Boolean result | Destination policy and connection handling | [Workbench](../apps/conformance-web/src/probe.rs) | [Addresses](../crates/gnap-net/src/lib.rs) |
 | [`gnap-conformance`](../crates/gnap-conformance) | Public library types, `cli::Report`, commands, options, exit codes, required fields, finding IDs and their meaning | Human output and which profiles you require | [CLI](../crates/gnap-conformance/src/main.rs) | [Reports](../crates/gnap-conformance/tests/cli.rs) |
 
-The [inventory check](../tools/check_contract_decisions.py) matches each decision to the consumer matrix. Keep the [0.3.0 baseline](../compatibility/0.3.0.txt) fixed and review the [delta](../compatibility/changes.txt). Run the [downstream tests](../tools/check_contracts.py) separately. From 0.18, four cases in `calls.rs` check owned messages, a borrowed transport error, a stale grant write and the content returned after authorization.
+The [inventory check](../tools/check_contract_decisions.py) matches each decision to the consumer matrix. Keep the [0.3.0 baseline](../compatibility/0.3.0.txt) fixed and review the [delta](../compatibility/changes.txt). The [declaration comparison](releasing.md#compare-the-sdk) misses some caller constraints.
+
+Run the [downstream tests](../tools/check_contracts.py) separately. From 0.18, four cases in `calls.rs` check owned messages, a borrowed transport error, a stale grant write and the content returned after authorization. The workspace adds a fifth case for a labelled read after partial approval.
 
 ## Compare types before you upgrade
 
 Keep the Rust 1.95 minimum for all twelve crates. Only [the facade](../crates/gnap/README.md) declares Cargo features. Default and minimal builds expose `core`, `crypto`, `registry` and `types`. Preserve all 128 subsets of the seven role features and the `full` shorthand. The `server` feature exposes `gnap-as`. A transitive dependency alone doesn't enable a facade module.
 
-Review dependency types wherever callers pass values or implement traits. The [lockfile](../Cargo.lock) records one resolution. Check which versions Cargo actually resolves in your application.
+Preserve the types that callers exchange with the SDK. A second version can give a key or URL a different type, even if its name stays the same. Compare your resolved versions with the [workspace lockfile](../Cargo.lock).
 
 - `gnap-registry`, `gnap-types` and `gnap-conformance` implement Serde 1's `Serialize` and `Deserialize`.
 - `gnap-types`, `gnap-crypto` and `gnap-biscuit` expose `serde_json` 1 types `Map` and `Value`.
@@ -36,7 +61,9 @@ Review dependency types wherever callers pass values or implement traits. The [l
 
 Preserve SDK types across crates too. The client re-exports HTTP messages from `gnap-types`. Its sessions use `gnap-core` state, `gnap-crypto` signers and `gnap-subject` trust. The AS accepts a core grant in a store record. The RS takes client transport and proof callbacks. Two copies of a crate can give those types different identities.
 
-Match typed errors and GNAP codes. Diagnostic strings and debug formatting can change. Keep a fallback for the five `#[non_exhaustive]` enums. These are `ClientError` in the client and `ProofError`, `PublicKey`, `DigestAlgorithm` and `HashMethod` in `gnap-crypto`. Adding a variant to any other public enum breaks exhaustive matches. Check [JSON forms](support-matrix.md#rust-and-json-compatibility) separately.
+Match typed errors and GNAP codes. Keep a fallback for the five `#[non_exhaustive]` enums. These are `ClientError` in the client and `ProofError`, `PublicKey`, `DigestAlgorithm` and `HashMethod` in `gnap-crypto`.
+
+Adding a variant to any other public enum breaks exhaustive matches. For the [nine registry enums](../compatibility/registry.rs), a saved name can also stop matching `Unregistered` even when its JSON stays identical. [Review promotions](support-matrix.md#upgrade-a-registry-enum) before switching readers.
 
 ## Decide what to copy
 
@@ -46,7 +73,9 @@ The [HTTPS adapter](../starters/https/README.md#reuse-the-outgoing-client) serve
 
 Retain the blocking API. Consider an additional native async API when an application measures missed deadlines or worker saturation despite bounded admission. Require a reproducible workload and a caller that demonstrates cancellation, backpressure and recovery. Keep the existing trait usable without a runtime.
 
-Verifier processes and [two HTTP routes](durable-consumers.md#reopen-the-store-on-two-routes) reuse the [SQLite reservation code](durable-consumers.md#reuse-the-transaction). You choose the database, schema, retention, capacity, lock timeout and disk budget. Keep the grant, revision and indexes in a [separate transaction](architecture.md#store-recovery). Before switching readers, test your saved checkpoints and replay your application's decisions after a lost response.
+Verifier processes and [two HTTP routes](durable-consumers.md#reopen-the-store-on-two-routes) reuse the [SQLite reservation code](durable-consumers.md#reuse-the-transaction). You choose the database, schema, retention, capacity, lock timeout and disk budget. Keep the grant, revision and indexes in a [separate transaction](architecture.md#store-recovery).
+
+Before switching readers, replay [saved requests and reports](upgrading.md#keep-the-lockfile-and-previous-data). Restore version 1 grant checkpoints and check the next decision after a lost response. Back up the surrounding records separately. The [example export](upgrading.md#check-the-restored-grant) belongs to its application.
 
 Track fixes in each copy of a starter or adapter. These sources carry no compatibility guarantee. Pin private fixtures, runner commands, intermediate files, comparison plans and operator forms to the same revision. Write automation against the [CLI report](cli-compatibility.md). Accept extra fields and review new findings before relying on them.
 
@@ -54,14 +83,20 @@ The [six comparisons](direction-inventory.md) constrain what you can claim. For 
 
 ## Plan a change
 
-Record the affected callers, replacement, support window and migration in the [changelog](../CHANGELOG.md). Keep a deprecated 0.23 API through every 0.23.x patch. Reserve breaking changes for 0.24.0 or a later minor. This sets a compatibility window without promising a date, maintenance period or backports. Rehearse the [upgrade](upgrading.md#rehearse-the-upgrade) from the preceding published version.
+Record affected callers, replacements, support windows and migrations in the [changelog](../CHANGELOG.md). Keep deprecated APIs through every 0.24.x patch. Reserve breaking changes for a later minor. This proposal sets no release date, maintenance period or backport policy.
 
-| Change | Release and remaining support | Your action |
+[Rehearse the upgrade](upgrading.md#rehearse-the-upgrade) from the preceding published version and compare the behavior of existing callers.
+
+| Change | What to preserve through 0.24.x | Your action |
 | --- | --- | --- |
-| Add a helper such as [checkpoint recovery](../CHANGELOG.md#0100) | A patch can add it without deprecation. Test existing calls through 0.23.x. | Adopt it when useful. |
-| Replace a constructor or rename a [feature](../crates/gnap/README.md#choose-the-features) | Add the replacement and deprecate the old path through 0.23.x. | Switch imports or Cargo features before removal. |
-| Raise the [Rust floor](releasing.md#choose-the-toolchain) or replace an exposed type | Announce the change for a later minor. Keep compatible types and Rust 1.95 through 0.23.x. | Upgrade the compiler or align dependencies first. |
-| Add a [transport bound](../compatibility/calls.rs) or a required trait method | Offer a separate opt-in adapter. Keep the old trait through 0.23.x. | Implement the new contract before switching. |
-| Promote a registry name or add an exhaustive variant | Announce a breaking minor. Keep the old variants through 0.23.x. | [Update matches](support-matrix.md#upgrade-a-registry-enum) and compare saved wire names. |
-| Change [accepted JSON](../CHANGELOG.md#070), an error outcome or a checkpoint reader | Document the change even with identical signatures. Keep old behavior through 0.23.x. Offer new behavior separately. | Replay stored values and refusals. Migrate records with the old reader. |
-| Rename a [finding](cli-compatibility.md) or change its meaning | Introduce a new schema. Keep the old default and IDs through 0.23.x. | Accept both schemas before changing producers. |
+| Add a helper such as [checkpoint recovery](../CHANGELOG.md#0100) | Test existing calls without the helper. | Adopt it when useful. |
+| Replace a constructor or rename a [feature](../crates/gnap/README.md#choose-the-features) | Offer the replacement and deprecate the old path. | Switch imports or Cargo features before removal. |
+| Raise the [Rust floor](releasing.md#choose-the-toolchain) or replace an exposed type | Keep Rust 1.95 and compatible types. Announce the change for a later minor. | Upgrade the compiler or align dependencies first. |
+| Add a [transport bound](../compatibility/calls.rs) or a required trait method | Keep the old trait and offer a separate opt-in adapter. | Implement the new contract before switching. |
+| Promote a registry name or add an exhaustive variant | Keep the old variants. Announce a breaking minor. | [Update matches](support-matrix.md#upgrade-a-registry-enum) and compare saved wire names. |
+| Change [accepted JSON](../CHANGELOG.md#070), an error outcome or a checkpoint reader | Keep the old behavior. Offer new behavior separately, even with identical signatures. | Replay stored values and refusals. Migrate records with the old reader. |
+| Rename a [finding](cli-compatibility.md) or change its meaning | Keep the old default and IDs. Introduce a new schema for the change. | Accept both schemas before changing producers. |
+
+## Review an SDK change for 0.23
+
+Use the [0.23.x decisions](https://github.com/davlgd/gnap/blob/ae93e68e6d17ddef85444595bee19cfb2f063222/docs/contract-decisions.md) for a patch to that series. Compare callers with the [published 0.23.0 baseline](https://github.com/davlgd/gnap/issues/368#issuecomment-7934562147). Keep the two new session methods out of examples that use 0.23.

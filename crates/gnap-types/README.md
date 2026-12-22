@@ -21,18 +21,29 @@ fn main() {
 }
 ```
 
-The parser handles objects, references, single values and lists. Errors identify the field and the rule.
+Some diagnostics name the field and the RFC rule. Others come from Serde. A missing client key gives a missing-field error without an RFC reference. Parser errors can include submitted values. Keep them out of shared logs.
 
-Message shape isn't authorization. Signature verification, grant-state rules and application-specific rights checks belong to other layers.
+An extra `x-project` member on a grant request survives in `GrantRequest::extra`. Inside an error object, `GnapError` drops the same member. A code without a description serializes as a string.
 
 ## Inspect a message from the command line
 
-From a source checkout, or an unpacked package:
+Run `lint` from a source checkout or an unpacked package. Pipe in one JSON message or give a file name after `request` or `response`.
 
 ```bash
 echo '{"client":"my-client"}' | cargo run -q -p gnap-types --example lint --locked -- request
+echo '{"error":"user_denied"}' | cargo run -q -p gnap-types --example lint --locked -- response
 cargo test -p gnap-types --locked
 ```
+
+For requests, the example checks the JSON shape, inline key format, display URIs and interaction finish fields. An unknown finish method can omit its URI. Check that the server supports the method before using it.
+
+For responses, it checks issued token fields, the continuation URI and conflicting field names. Omit unused standard fields at the top level. Writing `null` still includes the name.
+
+For example, `access_token` cannot appear with `error` or `interact`. Only a pending grant can combine `error` with `continue`. A single response cannot tell the linter whether that grant is pending.
+
+Exit 0 means the selected checks passed. Exit 1 means a shape check failed. Exit 2 means the example couldn't read the input, use the arguments or write its result.
+
+Use [the import analyzer](https://docs.rs/gnap-conformance/latest/gnap_conformance/fn.analyze.html) for a captured message and its HTTP headers. Use [a client session](https://docs.rs/gnap-client/latest/gnap_client/session/struct.Session.html) to match replies to requests and track grant state. The linter checks neither signatures nor authorization.
 
 See the [integration guide](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md) for the client, AS and RS roles built on these types.
 

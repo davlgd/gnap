@@ -8,9 +8,9 @@ Publishing is a separate decision of the maintainer. Don't upload a package, cre
 
 Review the combined changes on `main` against the issues selected for the release. Ask an independent reviewer to challenge interactions between changes, including failure paths outside the individual diffs. For each additional fix, follow the [reporting and review process](../CONTRIBUTING.md#open-a-pull-request) and the [merge rules](../CONTRIBUTING.md#review-and-merge).
 
-Run the [integrated operational review](verification.md#integrated-operational-review) on the proposed revision. Check the report for cleanup and recovery, then keep it with the other local results.
+Run the [integrated operational review](verification.md#integrated-operational-review) on the proposed revision. Check the report for cleanup and recovery. Keep the report and any failed attempts with the other local results.
 
-Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, the verification results and any remaining limits. Wait for explicit approval of that revision and confirm who will push the release commit.
+Check that the release issues are closed, CI passed on the exact `main` revision and every review finding has a recorded resolution. Give the maintainer the revision, results and limits. Wait for explicit approval of that revision and confirm who will push the release commit.
 
 Create the release commit directly on the approved `main` revision. If `main` advances before you can do so, repeat the combined review and obtain approval of the new revision.
 
@@ -24,7 +24,22 @@ Run `mise run lint:commits` while the release commit is ahead of `origin/main` a
 
 Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
-For 0.10 through 0.23, use the [proposed compatibility policy](compatibility.md). Repeat the checks on each integrated revision and report any change in scope. Record the results and exact commit on the release review issue in the corresponding [milestone](https://github.com/davlgd/gnap/milestones).
+For 0.10 through 0.24, use the [proposed compatibility policy](compatibility.md). Repeat the checks on each integrated revision and report any change in scope. Record the results and exact commit on the release review issue in the corresponding [milestone](https://github.com/davlgd/gnap/milestones).
+
+### Evidence for the 0.24.0 decision
+
+Use one merged revision for the [integrated review](https://github.com/davlgd/gnap/issues/393). Compare the actual checkout with the [published 0.23.0 baseline](https://github.com/davlgd/gnap/issues/368#issuecomment-7934562147). Keep [public starters](verification.md#run-the-introductory-examples) on published dependencies. Record the resolved versions separately from the checkout revision.
+
+| Area | Evidence to compare |
+| --- | --- |
+| First integration | Replay the first read, follow-up, local HTTPS and [installed CLI](verification.md#installed-cli-and-automation). Match cases by name, result and output. Explain additions, omissions and refusals. |
+| Guides and applications | [Read the rendered guides](../CONTRIBUTING.md#write-documentation). Try all [three applications](verification.md#applications) at 320, 390, 768 and 1,440 px. Check labels and warnings. Look for a clear result and next step after each action, including refusals. |
+| Rust callers | Compare the [twelve crate decisions](contract-decisions.md#check-the-twelve-crates), declarations and deprecations. Check Rust 1.95, every feature combination, [dependency types](contract-decisions.md#compare-types-before-you-upgrade) and all nine [exhaustive matches](support-matrix.md#upgrade-a-registry-enum). |
+| Behavior and migration | Replay [client outcomes](contract-decisions.md#upgrade-from-0230) and check [saved requests and checkpoints](upgrading.md#keep-the-lockfile-and-previous-data). Compare [CLI reports](cli-compatibility.md) separately from workbench advice. Identify each reader and writer. |
+
+Separate the [published upgrade results](upgrading.md#rehearse-the-upgrade) from workspace checks. This review uses the actual SDK and applications without staging a private release candidate. Record the revision for each local result, independent review and CI run.
+
+Recommend whether to proceed with 0.24.0. Hold if required evidence is missing, CI fails or a review finding remains unresolved. The maintainer decides whether to release. This review leaves 1.0 open.
 
 ### Evidence for the 0.9.0 decision
 
@@ -67,9 +82,11 @@ An unchanged index can hide a change to an associated constant or to the type be
 
 The index can miss the loss of an auto trait such as `Send` or `Sync` because rustdoc lists those implementations in the omitted synthetic section. Alongside the 131 successful import checks, the runner requests every disabled facade module and checks each primary import diagnostic. The 128 subsets and default together require 455 such diagnostics. A transitive crate can still be present.
 
-The [contract runner](../tools/check_contracts.py) builds [external calls](../compatibility/calls.rs). The compiler checks the generic adapters, the JSON extension accessor and the `Send + Sync` bounds on owned grant messages. The binary exercises typed errors. From 0.18 it also checks a borrowed transport, competing writes and a resource decision. Run all eight binaries with each toolchain and review the [decisions for each crate](contract-decisions.md).
+The [contract runner](../tools/check_contracts.py) builds [external calls](../compatibility/calls.rs). The compiler checks the generic adapters, the JSON extension accessor and the `Send + Sync` bounds on owned grant messages. The binary exercises typed errors. From 0.18 it also checks a borrowed transport, competing writes and a resource decision. The workspace adds a labelled read after partial approval.
 
-Use `--toolchain 1.98.0` for the second run. Expect 18 passing cases on the workspace and published versions from 0.18, and 15 on releases from 0.7.0 through 0.17.0. Check the names and assertions against the [support matrix](support-matrix.md) before relying on the counts.
+Run all eight binaries with each toolchain and review the [decisions for each crate](contract-decisions.md). Use `--toolchain 1.98.0` for the second run. Expect 19 cases on the workspace, 18 from 0.18 through 0.23 and 15 from 0.7 through 0.17.
+
+Check which calls and assertions ran against the [support matrix](support-matrix.md) before relying on these counts.
 
 ### Changes since 0.3.0
 
@@ -78,13 +95,18 @@ Use `--toolchain 1.98.0` for the second run. Expect 18 passing cases on the work
 | 0.3.0 | Baseline of 2,004 distinct records across twelve crates. |
 | 0.4.0 to 0.6.0 | 2,005 records. The additional `gnap_conformance::cli::c2` also appears under `gnap::conformance`. Both Appendix C checks inspect issued tokens. |
 | 0.7.0 to 0.9.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
-| 0.10.0 through 0.23.0 and workspace | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
+| 0.10.0 through 0.23.0 | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
+| Workspace | 2,014 records. `Session::usable_token` selects an unexpired token. `Session::continuation_wait_remaining` reads the [wait since receipt](getting-started.md#run-a-grant). |
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
 On macOS arm64, we matched 72 archive checksums for 0.3.0 through 0.8.0 to Cargo's crates.io resolutions and their source revisions to six release tags. On the same platform, the [publication check](../tools/check_published.py) matched twelve archives each to [0.9.0](https://github.com/davlgd/gnap/commit/e8ba9dbd6c6047428472801e0159ecf5ddcd9e84), [0.10.0](https://github.com/davlgd/gnap/commit/202760835cc52a1d77d42e605c4704c4f39204ac) and [0.11.0](https://github.com/davlgd/gnap/commit/5f395693d1d7677179e6225d1e51c1b61fa11a72). The workspace and post-publication checks compare features and compiler floors with the inventory.
 
-Both checks inspect the SDK versions and sources Cargo resolves with all features defined by each temporary consumer enabled. Before each pin, the runner compares the names, versions and sources of every locked SDK package with Cargo's graph. A difference stops the check. The workspace check uses paths to the local crates. The published check pins direct and transitive SDK packages in each temporary lockfile, including for the installation examples. The mixed upgrade case keeps two SDK versions. Each `--locked` import check uses that consumer’s lockfile. Third-party dependencies resolve afresh and can change the result on the same SDK commit.
+Both checks enable every feature of each temporary consumer. Before each pin, the runner compares the names, versions and sources of every locked SDK package with Cargo's graph. A difference stops the check.
+
+The workspace check uses paths to the local crates. The published check pins direct and transitive SDK packages in each temporary lockfile, including for the installation examples. The mixed upgrade case keeps two SDK versions.
+
+Each `--locked` import check uses that consumer's lockfile. Cargo resolves third-party dependencies afresh for each new consumer, so results can change on the same SDK commit.
 
 ```bash
 python3 -B tools/check_consumers.py --published 0.3.0

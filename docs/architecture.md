@@ -55,13 +55,13 @@ The [comparison since 0.3.0](releasing.md#changes-since-030) found no change to 
 
 ## Messages and extensibility
 
-`gnap-types` represents GNAP's object/reference and single/multiple forms with dedicated types. Its diagnostics name the field and the RFC rule. Checking a message's shape is distinct from verifying its signature, matching a response to its request, and authorizing it.
+`gnap-types` distinguishes objects from references and single tokens from arrays. Some diagnostics name a field and an RFC section. Others come from Serde and may include submitted values. The [offline linter](../crates/gnap-types/README.md#inspect-a-message-from-the-command-line) checks selected fields without verifying signatures, matching replies to requests or authorizing access.
 
 Continuation and management credentials use a separate `BoundToken` type that refuses bearer, management and explicit-key fields. The SDK checks token cardinality and labels when reading and writing messages. The client also checks the returned tokens against the request and validates interaction hashes before using the returned reference.
 
 The client counts the continuation wait from the time supplied with the request. Install a monotonic clock with `Session::with_continuation_clock` to enforce the full wait from receipt as well. This check applies to POST, PATCH and DELETE. Without that clock the caller must wait the full period after the response arrives.
 
-Messages with an `extra` map retain extension data. Registry enums preserve unregistered strings. Carrying an extension doesn't implement its meaning or authorize its use. The selected handler and application policy determine acceptance. The code of the [23 IANA registries](../registries) is generated from vendored CSV files, so that each change can be reproduced and reviewed.
+Check [what survives a round trip](support-matrix.md#rust-and-json-compatibility). A grant request keeps `x-project`. `GnapError` drops it but keeps unregistered codes. You choose which extensions to support. Vendored CSV files supply the [23 IANA registries](../registries).
 
 ## Grants, tokens and storage
 
