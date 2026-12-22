@@ -27,9 +27,15 @@ Any `failed` finding gives exit 1. Otherwise, an inconclusive finding or zero pa
 
 In 0.24.0, an initial HTTP 200 with only `{}` makes the `lifecycle` finding `grant-request` fail. In 0.23.0 it was inconclusive. An explicit GNAP refusal still leaves this check inconclusive. Check the grant at the server before retrying.
 
-For `probe`, a large number such as `1e309` in an ignored error field no longer turns a valid refusal into a failure. A continuation alongside the error must have a value. Sending `"continue": null` now fails the check.
+For `probe`, a large number such as `1e309` in an ignored error field no longer turns a valid refusal into a failure. The same number in place of the error code or description fails the check. Both fields take strings.
 
-Both `probe` and `discover` can reach a number or nesting limit in data they need to read. Look for an `inconclusive` finding. For an otherwise valid discovery reply, this changes exit 1 to 2. A syntax error later in the body or a wrong HTTP status still gives 1.
+A continuation alongside an error must be an object. Sending `"continue": null` now fails the check. If an extension exceeds a reader limit, the probe still checks the error, required continuation fields, token value and flags.
+
+When the JSON reader can't represent a number in `wait`, `probe` can't tell whether it gives a valid delay. This can lead to an `inconclusive` result, as can an unreadable extension that the SDK keeps.
+
+An extra field beside `error` and `continue` always fails the refusal check. After a reader limit, the probe skips the contents of these extra fields. The separate JSON finding can remain inconclusive.
+
+For `discover`, a number or nesting limit alone changes exit 1 to 2. A syntax error later in the body or a wrong HTTP status still gives 1.
 
 When checking `Cache-Control`, send `no-store` on its own or as a separate directive in a list. A quoted argument containing those words won't count. A directive with its own argument such as `no-store=1` now fails to satisfy this check.
 
