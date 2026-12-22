@@ -188,14 +188,6 @@ async function lab(choice) {
     await visible(action(page, choice));
     consent = page.url();
     check(new URL(consent).pathname.startsWith('/interact/'), 'decision at the consent address');
-    if (choice === 'deny') {
-      await enter(page.locator('nav a[href="#grant"]'));
-      await page.waitForURL(consent + '#grant');
-      // Control+Enter can stay here or open another tab, depending on the platform.
-      const entries = await page.evaluate(() => history.length);
-      await page.locator('nav a[href="#consent"]').press('Control+Enter');
-      check(await page.evaluate(() => history.length) === entries, 'no extra consent entry after Control+Enter');
-    }
     const navigations = [];
     page.on('response', response => {
       if (response.request().isNavigationRequest()) {
@@ -204,6 +196,23 @@ async function lab(choice) {
         navigations.push(name + ' ' + response.status());
       }
     });
+    if (choice === 'deny') {
+      // Chromium can open another tab for Control+Enter outside macOS.
+      const entries = await page.evaluate(() => history.length);
+      await enter(page.locator('nav a[href="#grant"]'));
+      await page.waitForURL(consent + '#grant');
+      stage = 'jumping to the consent section by keyboard';
+      const key = process.platform === 'darwin' ? 'Control+Enter' : 'Enter';
+      await page.locator('nav a[href="#consent"]').press(key);
+      await page.waitForURL(consent + '#consent');
+      check(page.context().pages().length === 1 && await page.evaluate(() => history.length) === entries,
+        'the keyboard stays on the same consent entry');
+      // Exercise a push without a click on every platform.
+      stage = 'changing the consent fragment from script';
+      await page.evaluate(() => { location.hash = 'grant'; });
+      await page.waitForURL(consent + '#grant');
+      check(await page.evaluate(() => history.length) === entries, 'the hash change replaces the consent entry');
+    }
     await post(page, '/api/' + choice, action(page, choice));
     stage = 'callback';
     await page.locator('#next-step', { hasText: 'Callback verified' }).waitFor();
