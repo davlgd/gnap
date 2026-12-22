@@ -63,7 +63,7 @@ async function post(page, path, control) {
   check(delivery.status() === 200 && delivery.request().method() === 'POST', 'local action');
   // A full navigation can discard the response body after its headers
   // arrive. For redirects the next page is the observation we need.
-  if (['/api/start', '/api/start-multiple', '/api/approve', '/api/approve-reports', '/api/deny', '/api/downscope'].includes(path)) return;
+  if (['/api/start', '/api/start-multiple', '/api/approve', '/api/approve-reports', '/api/deny', '/api/downscope', '/api/expand'].includes(path)) return;
   return delivery.json();
 }
 
@@ -336,7 +336,40 @@ async function partialApproval() {
     'approval replaces reports with documents');
   const read = await post(page, '/api/read', action(page, 'read'));
   check(read.last_resource_status === 200, 'the new token reads the folder');
+  await restartAfterBack(page);
   await page.close();
+}
+
+async function restartAfterBack(page) {
+  stage = 'requesting both tokens again';
+  await page.locator('[data-action="expand"]:enabled').waitFor();
+  await post(page, '/api/expand', action(page, 'expand'));
+  await page.locator('[data-action="approve-reports"]:enabled').waitFor();
+  await page.locator('[data-action="revoke-grant"]:enabled').waitFor();
+  // Return without a copy of the previous offer in memory.
+  await page.route(origin + '/api/status', route =>
+    route.fulfill({status: 503, json: {error: 'Status unavailable'}}), {times: 1});
+  await page.goBack();
+  await page.locator('#startup', {hasText: 'current grant is unavailable'}).waitFor();
+  check(page.url() === origin + '/' && await action(page, 'start').isEnabled() &&
+    await action(page, 'approve').isDisabled() && await page.evaluate(() => navigation.canGoForward),
+    'Forward leads to the new consent page');
+  // Let the new request succeed, then truncate the reply after its headers.
+  await page.route(origin + '/api/start', async route => {
+    const response = await route.fetch({maxRedirects: 0});
+    await route.fulfill({response, body: '{'});
+  }, {times: 1});
+  await post(page, '/api/start', action(page, 'start'));
+  stage = 'recovering the new request from status';
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  await page.locator('#state[data-state="pending"]').waitFor();
+  await page.locator('#error', {hasText: 'could not confirm'}).waitFor();
+  await page.locator('#tokens', {hasText: 'None'}).waitFor();
+  check(await action(page, 'approve-reports').isHidden() && !await page.evaluate(() => navigation.canGoForward),
+    'the recovered offer retires the earlier consent page');
+  await page.reload();
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  check(!await page.evaluate(() => navigation.canGoForward), 'the replacement survives a reload');
 }
 
 async function compareLineEndings(page) {

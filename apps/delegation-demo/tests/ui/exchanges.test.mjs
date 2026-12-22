@@ -132,7 +132,7 @@ test('a refresh keeps the rows shown, appends new attempts, and a new trace repl
 
 /// The page with its buttons, a fetch whose answers the test gives, and the
 /// timers it schedules.
-function page(clock = Date, pathname = '/', navigation) {
+function page(clock = Date, pathname = '/', navigation, marker) {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const buttons = [...html.matchAll(/data-action="([^"]+)"/g)].map(([, action]) => {
     const button = element('button');
@@ -152,6 +152,7 @@ function page(clock = Date, pathname = '/', navigation) {
   const context = {
     navigation,
     document: {
+      body: marker ? {dataset: {offerMarker: marker}} : undefined,
       querySelector: selector => nodes.get(selector),
       querySelectorAll: selector => selector === '[data-action]' ? buttons : [link],
       createElement: element,
@@ -945,7 +946,7 @@ test('Forward loses a retired offer even past another lab section', async () => 
     [{ ...awaitingRedirect, user_code: 'ABCD2345' }, true, true, true],
   ]) {
     const nav = {
-      currentEntry: { index: 1 }, canGoForward: forward,
+      currentEntry: { index: 1, getState: () => ({labOffer: false}) }, canGoForward: forward,
       entries: () => [
         { index: 0, getState: () => ({ labOffer: true }) },
         { index: 1, getState: () => ({ labOffer: true }) },
@@ -959,6 +960,113 @@ test('Forward loses a retired offer even past another lab section', async () => 
     await settle();
     assert.deepEqual(lab.visits, drop ? [['push', null, '', address]] : []);
     assert.equal(lab.requests.length, 1, 'only a status read');
+  }
+});
+
+test('consent marks the offer before the first status read can finish', () => {
+  const nav = element('navigation');
+  const marked = [];
+  nav.updateCurrentEntry = entry => marked.push(JSON.stringify(entry));
+  page(Date, '/interact/current', nav, 'first');
+  assert.deepEqual(marked, ['{"state":{"labOffer":true,"marker":"first"}}']);
+});
+
+test('only opening consent marks the departure from the lab', async () => {
+  for (const [action, response, opens] of [
+    ['start', expanding, true],
+    ['approve', {redirect: 'https://demo.example/callback'}, false],
+    ['start', {error: 'Try again later'}, false],
+  ]) {
+    const marked = [];
+    const nav = {
+      currentEntry: {getState: () => undefined},
+      updateCurrentEntry: entry => marked.push(JSON.stringify(entry.state)),
+    };
+    const lab = page(Date, '/', nav);
+    lab.answer(0, awaitingRedirect);
+    await settle();
+    assert.deepEqual(marked, ['{"labOffer":false}']);
+    const sent = lab.nodes.get(`[data-action="${action}"]`).click();
+    lab.answer(1, response, response.error ? 429 : 200);
+    await sent;
+    assert.deepEqual(marked.slice(1), opens ? ['{"opensConsent":true}'] : []);
+  }
+});
+
+test('Back before the script loads keeps other pages and retires only a changed offer', async () => {
+  const address = 'https://demo.example/';
+  const closed = {state: 'grant_revoked'};
+  const changed = {...expanding, interaction_uri: address + 'interact/next'};
+  for (const [opens, sameDocument, state, initial, next, drop] of [
+    [true, false, undefined, expanding, closed, true],
+    [true, false, undefined, expanding, changed, true],
+    [true, false, undefined, expanding, expanding, false],
+    [true, false, undefined, expanding, {...expanding, actions_exhausted: true}, true],
+    [true, true, undefined, expanding, closed, false],
+    [true, false, {labOffer: false}, expanding, closed, false],
+    [false, false, undefined, expanding, closed, false],
+    ['yes', false, undefined, expanding, closed, false],
+    [true, false, undefined, {state: 'new'}, closed, false],
+  ]) {
+    const currentEntry = {index: 0, getState: () => ({opensConsent: opens})};
+    const nav = {
+      currentEntry, canGoForward: true,
+      entries: () => [currentEntry, {index: 1, sameDocument, getState: () => state}],
+    };
+    const lab = page(Date, '/', nav);
+    lab.location.href = address;
+    lab.answer(0, initial);
+    await settle();
+    assert.deepEqual(lab.visits, []);
+    const sent = lab.nodes.get('[data-action="start"]').click();
+    lab.answer(1, {}, 502);
+    await sent;
+    lab.answer(2, next);
+    await settle();
+    assert.deepEqual(lab.visits, drop ? [['push', null, '', address]] : []);
+  }
+});
+
+test('Forward keeps the same offer and drops a replacement after an unreadable start', async () => {
+  const address = 'https://demo.example/#grant';
+  const offer = (name, marker) => ({
+    ...awaitingRedirect, interaction_uri: 'https://demo.example/interact/' + name, offer_marker: marker,
+  });
+  const first = offer('a', 'first');
+  const second = offer('b', 'second');
+  for (const [initial, marker, recovered, drop, refused] of [
+    [first, 'first', first, false, true],
+    [first, 'first', first, false],
+    [first, 'first', second, true],
+    [null, 'first', first, false],
+    [null, 'first', second, true],
+    [first, undefined, first, false],
+    [first, undefined, second, true],
+    [first, 'first', offer('a', null), false],
+    [first, 'first', offer('b', null), true],
+  ]) {
+    const nav = {
+      currentEntry: {index: 0, getState: () => ({labOffer: false})}, canGoForward: true,
+      entries: () => [{index: 1, getState: () => ({labOffer: true, marker})}],
+    };
+    const lab = page(Date, '/', nav);
+    lab.location.href = address;
+    lab.answer(0, initial, initial ? 200 : 503);
+    await settle();
+    const start = lab.nodes.get('[data-action="start"]');
+    assert.equal(start.disabled, false);
+    const sent = start.click();
+    if (refused) lab.answer(1, {error: 'Try again later'}, 429);
+    else lab.requests[1].resolve({status: 200, json: async () => { throw new SyntaxError(); }});
+    await sent;
+    assert.deepEqual(lab.visits, [], 'an unreadable reply alone does not retire the offer');
+    lab.answer(2, recovered);
+    await settle();
+    assert.deepEqual(lab.visits, drop ? [['push', null, '', address]] : []);
+    assert.equal(lab.nodes.get('#state').textContent, 'pending');
+    assert.match(lab.nodes.get('#error').textContent, refused ? /Try again later/ : /could not confirm/);
+    assert.deepEqual(lab.requests.map(r => [r.options.method || 'GET', r.url]),
+      [['GET', '/api/status'], ['POST', '/api/start'], ['GET', '/api/status']]);
   }
 });
 

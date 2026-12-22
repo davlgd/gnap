@@ -520,6 +520,63 @@ async fn approved_poll_reports_whether_continuation_remains_open() {
     }
 }
 
+#[test]
+fn only_the_lab_label_alphabet_reaches_the_consent_page() {
+    let plain = include_str!("../static/index.html");
+    for marker in [None, Some(""), Some("a/"), Some("a\""), Some("é")] {
+        assert_eq!(consent_page(marker).0, plain);
+    }
+    let page = consent_page(Some("Az1-_")).0;
+    assert_eq!(page.replace(" data-offer-marker=\"Az1-_\"", ""), plain);
+    assert_eq!(page.matches("data-offer-marker").count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_marks_only_the_current_consent_page() {
+    let (_app, router, origin) = lab(SESSION_LIFETIME).await;
+    let mut previous = None;
+    for action in ["start", "start", "start-push"] {
+        let id = start_with(&router, &origin, action).await;
+        let view = status(&router, &origin, Some(&id)).await;
+        let marker = view["offer_marker"].as_str().expect("missing offer marker");
+        let uri = view["interaction_uri"].as_str().unwrap();
+        assert!(!marker.is_empty() && !uri.contains(marker) && marker != id);
+        assert!(
+            previous.as_deref() != Some(marker),
+            "new start reused the marker"
+        );
+        previous = Some(marker.to_owned());
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri.strip_prefix(&origin).unwrap())
+                    .header("host", origin.strip_prefix("http://").unwrap())
+                    .header("cookie", format!("gnap_demo={id}"))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let page = std::str::from_utf8(&body).unwrap();
+        assert!(page.contains(&format!("data-offer-marker=\"{marker}\"")));
+        assert!(!page.contains(&id) && !page.contains(uri.rsplit('/').next().unwrap()));
+        let reloaded = status(&router, &origin, Some(&id)).await;
+        assert!(
+            reloaded["offer_marker"] == marker,
+            "visiting the page changed the marker"
+        );
+    }
+    let id = start_with(&router, &origin, "start-code").await;
+    let code = status(&router, &origin, Some(&id)).await;
+    assert!(code["user_code_uri"].is_object());
+    assert!(code["offer_marker"].is_null());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn renewed_consent_reports_only_access_left_after_revocation() {
     let (app, router, origin) = lab(SESSION_LIFETIME).await;
@@ -534,11 +591,14 @@ async fn renewed_consent_reports_only_access_left_after_revocation() {
         ),
     ] {
         let id = start_with(&router, &origin, "start-multiple").await;
+        let initial = status(&router, &origin, Some(&id)).await;
+        assert!(initial["offer_marker"].is_string());
         approve_and_callback(&app, &id).await;
         tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
         let (code, approved) = post(&router, &origin, &id, "continue").await;
         assert_eq!(code, StatusCode::OK);
         assert_eq!(approved["tokens"].as_array().unwrap().len(), 2);
+        assert!(approved["offer_marker"].is_null());
         let (code, partial) = post(&router, &origin, &id, "revoke").await;
         assert_eq!(code, StatusCode::OK);
         assert_eq!(partial["state"], "approved");
@@ -554,6 +614,11 @@ async fn renewed_consent_reports_only_access_left_after_revocation() {
         let (code, pending) = post(&router, &origin, &id, "expand").await;
         assert_eq!(code, StatusCode::OK);
         assert_eq!(pending["state"], "pending");
+        assert!(pending["offer_marker"].is_string());
+        assert!(
+            pending["offer_marker"] != initial["offer_marker"],
+            "renewed consent reused its marker"
+        );
         assert_eq!(pending["token_present"], keep_reports);
         assert_eq!(pending["events"].as_array().unwrap().last().unwrap(), event);
     }

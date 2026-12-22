@@ -795,6 +795,9 @@ struct BrowserSession<'a> {
     trace: trace::SharedTrace,
     grant_id: GrantId,
     handle: String,
+    /// An independent label for browser history. The lab never accepts it as
+    /// an interaction handle or a session cookie.
+    offer_marker: Option<String>,
     code: Option<secondary_device::Offer>,
     finish_window: FinishWindow,
     born: Instant,
@@ -884,11 +887,11 @@ impl<'a> BrowserSession<'a> {
             && let Some(uri) = &interaction.redirect
         {
             self.finish_window = FinishWindow::new(requested_at, interaction.expires_in);
-            self.handle = uri
-                .rsplit('/')
-                .next()
-                .ok_or("Missing interaction handle")?
-                .into();
+            let handle = uri.rsplit('/').next().ok_or("Missing interaction handle")?;
+            if self.handle != handle {
+                self.handle = handle.into();
+                self.offer_marker = fresh_nonce().ok();
+            }
             self.state = "pending";
         } else if self.code.is_some() && response.access_token.is_none() && self.state == "pending"
         {
@@ -1027,9 +1030,9 @@ fn browser_view(
         .continuation_wait_remaining()
         .map_err(|_| "Continuation clock unavailable")?;
     let open = wait.is_some();
+    let consent = open && session.state == "pending" && session.code.is_none();
     let redirect_finish_remaining_seconds =
-        (open && session.state == "pending" && session.push.is_none() && session.code.is_none())
-            .then(|| session.finish_window.remaining(viewed_at));
+        (consent && session.push.is_none()).then(|| session.finish_window.remaining(viewed_at));
     let hide_push_code = session.push.is_some()
         && (push_finish["expired"] == true || push_finish["delivery"] != "waiting_for_consent");
     let code_expires_in = session
@@ -1076,7 +1079,8 @@ fn browser_view(
         "last_resource_status": session.last_resource_status,
         "user_code": user_code,
         "user_code_uri": user_code_uri,
-        "interaction_uri": (open && session.state == "pending" && session.code.is_none()).then(|| format!("{origin}/interact/{}", session.handle)),
+        "interaction_uri": consent.then(|| format!("{origin}/interact/{}", session.handle)),
+        "offer_marker": consent.then_some(&session.offer_marker),
         "code_expires_in": code_expires_in,
         "continuation_open": open,
         "continuation_wait_seconds": wait.map_or(0, countdown),
@@ -1329,6 +1333,8 @@ fn run_worker(
                         trace,
                         grant_id,
                         handle,
+                        // Without a label the page can still compare offers in memory.
+                        offer_marker: fresh_nonce().ok(),
                         code,
                         finish_window: FinishWindow::new(requested_at, interaction.expires_in),
                         born,
@@ -2085,9 +2091,27 @@ async fn interaction(
         return StatusCode::UNAUTHORIZED.into_response();
     };
     match dispatch(&app, session, format!("interaction:{handle}")).await {
-        Ok(_) => Html(include_str!("../static/index.html")).into_response(),
+        Ok(view) => consent_page(view["offer_marker"].as_str()).into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+// Mark the entry on arrival, even if the owner goes back before the first
+// status read. Only the lab's own base64url label belongs in the attribute.
+fn consent_page(marker: Option<&str>) -> Html<String> {
+    let page = include_str!("../static/index.html");
+    let Some(marker) = marker.filter(|s| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    }) else {
+        return Html(page.to_owned());
+    };
+    Html(page.replacen(
+        "<body>",
+        &format!(r#"<body data-offer-marker="{marker}">"#),
+        1,
+    ))
 }
 
 async fn protocol(
