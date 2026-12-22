@@ -66,6 +66,32 @@ async function post(page, path, control) {
   return delivery.json();
 }
 
+// A newline in the source doesn't guarantee a line break on the page.
+// Check each identifier occupies a single, distinct line on the small screen.
+async function checkRights(page, selector, expected) {
+  await page.setViewportSize({width: 320, height: 844});
+  const intact = await page.locator(selector).evaluate((element, names) => {
+    const text = element.firstChild;
+    if (text?.nodeType !== Node.TEXT_NODE || document.documentElement.scrollWidth > innerWidth) return false;
+    const lines = element.innerText.split('\n');
+    const tops = new Set();
+    const range = document.createRange();
+    for (const name of names) {
+      if (!lines.includes(name)) return false;
+      const start = text.data.indexOf(name);
+      if (start < 0) return false;
+      range.setStart(text, start);
+      range.setEnd(text, start + name.length);
+      const boxes = range.getClientRects();
+      if (boxes.length !== 1 || boxes[0].left < 0 || boxes[0].right > innerWidth) return false;
+      tops.add(boxes[0].top);
+    }
+    return tops.size === names.length;
+  }, expected);
+  check(intact, 'whole rights on separate lines in ' + selector + ' at 320 px');
+  await page.setViewportSize({width: 390, height: 844});
+}
+
 async function lab(choice) {
   stage = 'opening the lab for ' + choice;
   const page = await open();
@@ -94,11 +120,13 @@ async function lab(choice) {
     check(await action(page, id).isHidden(), 'no reports token in this scenario');
   }
   if (code) {
+    await checkRights(page, '#requested-rights', lines);
     await visible(page.locator('#device-code'));
     const owner = await open('/code');
     await owner.locator('#code').fill(await page.locator('#user-code').innerText());
     await post(owner, '/code/lookup', owner.locator('#lookup button'));
     await owner.locator('#request-title:focus').waitFor();
+    await checkRights(owner, '#rights li', lines);
     await post(owner, '/code/consent', owner.locator('[data-choice="allow"]'));
     await owner.locator('#result:focus').waitFor();
     await owner.close();
@@ -128,17 +156,33 @@ async function lab(choice) {
     check(result.last_resource_status === 200 && (await page.locator('#use-feedback').innerText()).includes('200')
       && await page.locator('#trace > li').count() >= 3, 'read and trace');
     if (choice === 'approve') {
+      await checkRights(page, '#current-rights', lines);
       await page.locator('[data-action="downscope"]:enabled').waitFor();
       check(await action(page, 'downscope').innerText() === 'Keep the folder only', 'keep the granted folder');
       check((await page.locator('#use-feedback').innerText()).includes('200'), 'read survives the countdown');
       for (const [command, panel, words] of [
         ['downscope', 'change', 'Access narrowed'],
+        ['read', 'use', 'HTTP 200'],
+        ['check-retired', 'use', 'HTTP 401'],
         ['rotate', 'use', 'Token rotated'],
         ['revoke', 'use', 'Token revoked'],
         ['check-retired', 'use', 'HTTP 401'],
       ]) {
-        await post(page, '/api/' + command, action(page, command));
+        const previous = await page.locator('#resource').innerText();
+        const answer = await post(page, '/api/' + command, action(page, command));
         await visible(page.locator('#' + panel + '-feedback:focus', {hasText: words}));
+        if (command === 'read') {
+          check(answer.last_resource_status === 200 && answer.folder &&
+            await page.locator('#resource').innerText() === JSON.stringify(answer.folder, null, 2),
+            'display the successful read before checking the retired token');
+        }
+        if (command === 'check-retired') {
+          const retained = Boolean(answer.folder);
+          check(answer.last_resource_status === 401 &&
+            (await page.locator('#use-feedback').innerText()).includes('previous read') === retained &&
+            await page.locator('#resource-title').innerText() === 'Last resource read' &&
+            await page.locator('#resource').innerText() === previous, 'retired check and read stay separate');
+        }
       }
     }
   }
@@ -160,6 +204,7 @@ async function partialApproval() {
   await page.locator('#use-title:focus').waitFor();
   check(partial.state === 'approved' && partial.tokens.length === 1 && partial.tokens[0].label === 'reports',
     'reports approved alone');
+  await checkRights(page, '#tokens', ['synthetic-reports:read']);
   check(await action(page, 'read').isDisabled() && await action(page, 'read-reports').isEnabled(),
     'only reports may be read');
   await page.reload();
@@ -226,6 +271,24 @@ async function workbench() {
   await page.locator('#headers').fill('{');
   await enter(page.locator('#analyze'));
   await visible(page.locator('#analysis-feedback', { hasText: 'Headers must be valid' }));
+  await enter(page.locator('#discovery-fixture'));
+  const status = page.locator('#http-status');
+  check(await status.inputValue() === '200', 'discovery fixture status');
+  await status.press('End');
+  await status.press('e');
+  check(await status.evaluate(el => el.validity.badInput && !el.value), 'unfinished number');
+  const sent = [];
+  page.on('request', request => {
+    if (request.url() === origin + '/api/analyze') sent.push(request.postDataJSON().http_status);
+  });
+  await enter(page.locator('#analyze'));
+  await visible(page.locator('#analysis-feedback', { hasText: 'integer from 100 to 599' }));
+  check(!sent.length && await page.locator('#download').isDisabled(), 'stop before sending an invalid status');
+  await status.fill('');
+  const skipped = await post(page, '/api/analyze', page.locator('#analyze'));
+  check(sent.length === 1 && sent[0] === null &&
+    skipped.checks.some(c => c.id === 'discovery-http-200' && c.status === 'not_tested'),
+    'a missing status skips the status check');
   await page.goto(origin + '/lifecycle');
   await visible(page.locator('#lifecycle-availability', { hasText: 'No approved targets' }));
   check(await page.locator('#lifecycle-start').isDisabled(), 'no approved lifecycle');
@@ -319,6 +382,24 @@ async function files() {
         'no key rotation after reloading the session');
     }
   }
+  // Use a well-formed synthetic cookie unknown to this local test client.
+  await page.context().addCookies([{
+    url: origin, name: 'biscuit_session', value: 'x'.repeat(22), httpOnly: true, sameSite: 'Strict',
+  }]);
+  const [lost] = await Promise.all([
+    page.waitForResponse(origin + '/action/status'), enter(action(page, 'status')),
+  ]);
+  check(lost.status() === 401 && (await lost.json()).error === 'session missing or expired', 'lost client session');
+  await page.locator('#access-feedback', {hasText: 'Start a session'}).waitFor();
+  await page.reload();
+  await page.locator('#access-feedback', {hasText: 'Start a session'}).waitFor();
+  check(await page.locator('#state').innerText() === 'No session' &&
+    await page.locator('button[data-action]:enabled').count() === 2 &&
+    await action(page, 'start').isEnabled() && await action(page, 'status').isEnabled(), 'only restart and status');
+  await post(page, '/action/start', action(page, 'start'));
+  await page.locator('[data-action="read"]:enabled').waitFor();
+  const fresh = await post(page, '/action/read', action(page, 'read'));
+  check(fresh.status === 200, 'a new session restores the read');
   await page.close();
 }
 
