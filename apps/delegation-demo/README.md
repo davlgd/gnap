@@ -128,6 +128,8 @@ Reloading preserves the deadline and budget. A wrong origin or a body over 1 KiB
 
 Save one submission for the decision. You can approve or deny on the fifth attempt. If you spend it looking up the code, wait for the owner session to expire and reload. Check the first screen for a current code.
 
+If the page cannot confirm a submission, check the first screen. Reload the form to get the current ticket and attempt count without spending another attempt.
+
 If a submission returns HTTP 429 with `Retry-After: 60`, wait one minute for the shared limit. If the rights are still visible, choose again on that page. You keep the attempt. A 429 without that header means this owner has used all five attempts.
 
 An older tab can spend an attempt with a stale form. After a 403, reload to check the remaining count before entering another code.
@@ -136,7 +138,7 @@ The lab never evicts sessions. All 64 slots can stay occupied for ten minutes. B
 
 Consent covers the displayed request and interaction window. An ordinary poll changes the continuation revision while keeping consent valid. The worker coordinates completion and publication so a later poll can't see a finished interaction without its decision.
 
-If polling and completion use the same snapshot, one write can lose the race and fail atomically. The lab never retries it automatically. Check the first screen. If the code is live and you have attempts left, submit it again. A lost reply leaves the outcome uncertain.
+If polling and completion use the same snapshot, one write can lose the race and fail atomically. The lab never retries it automatically. Check the first screen. If the code is live and you have attempts left, submit it again.
 
 The lab worker looks up the grant behind a code for cleanup and event displays. A separate client has no access to that lookup. With polling, it signs a continuation request once the wait ends. With push, it also needs a callback receiver. It must validate the callback and include the interaction reference in the signed continuation.
 
