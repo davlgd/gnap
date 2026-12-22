@@ -32,6 +32,7 @@ use std::{
 };
 
 const MAX_SESSIONS: usize = 64;
+const MAX_SESSION_ACTIONS: usize = 40;
 const SESSION_GONE: &str = "Session missing or expired; start again";
 const QUEUE_FULL: &str = "Demo queue full; retry shortly";
 const MAX_GRANTS: usize = 256;
@@ -728,7 +729,21 @@ struct Command {
     action: String,
     /// The proof method a start chose; ignored by other actions.
     proof: lab::ProofChoice,
-    reply: tokio::sync::oneshot::Sender<Result<Value, String>>,
+    reply: tokio::sync::oneshot::Sender<Result<Value, ActionError>>,
+}
+#[derive(Debug, serde::Serialize)]
+struct ActionError {
+    error: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    actions_exhausted: bool,
+}
+impl From<String> for ActionError {
+    fn from(error: String) -> Self {
+        Self {
+            error,
+            actions_exhausted: false,
+        }
+    }
 }
 enum WorkerCommand {
     Browser(Command),
@@ -839,6 +854,10 @@ const WAIT_MESSAGE: &str =
     "The continuation wait since receipt has not elapsed. The client sent no request.";
 
 impl<'a> BrowserSession<'a> {
+    fn actions_exhausted(&self) -> bool {
+        self.operations >= MAX_SESSION_ACTIONS
+    }
+
     fn call_continuation<T>(
         &mut self,
         call: impl FnOnce(&mut LabClient<'a>) -> Result<T, ClientError>,
@@ -1040,6 +1059,7 @@ fn browser_view(
         "identity_requested": session.identity.is_some(),
         "identity": identity::view(session, now()),
         "state": state,
+        "actions_exhausted": session.actions_exhausted(),
         "mode": session.mode.name(),
         "events": session.events,
         "proof": {"method": session.proof.name(), "alg": gnap_crypto::proof::Signer::algorithm(&session.key)},
@@ -1334,10 +1354,12 @@ fn run_worker(
             }
             let session = sessions.get_mut(&command.session).ok_or(SESSION_GONE)?;
             if command.action != "status" && !multiple::is_start(&command.action) {
-                session.operations += 1;
-                if session.operations > 40 {
-                    return Err("Demo limit: 40 actions per session".into());
+                if session.actions_exhausted() {
+                    return Err(format!(
+                        "Demo limit: {MAX_SESSION_ACTIONS} actions per session"
+                    ));
                 }
+                session.operations += 1;
             }
             match command.action.as_str() {
                 "approve" | "deny" | "approve-reports" => {
@@ -1393,7 +1415,9 @@ fn run_worker(
                         command.action
                     ));
                     session.state = "awaiting_callback";
-                    return Ok(json!({"redirect": uri}));
+                    return Ok(
+                        json!({"redirect": uri, "actions_exhausted":session.actions_exhausted()}),
+                    );
                 }
                 action if action.starts_with("callback:") => {
                     if session.state != "awaiting_callback" {
@@ -1668,7 +1692,16 @@ fn run_worker(
                 .push
                 .remove_client(&command.session);
         }
-        let _ = command.reply.send(result);
+        // A refused action can spend the last slot. Report this even if the
+        // browser's recovery read of the full grant fails.
+        let _ = command.reply.send(result.map_err(|error| {
+            ActionError {
+                error,
+                actions_exhausted: sessions
+                    .get(&command.session)
+                    .is_some_and(BrowserSession::actions_exhausted),
+            }
+        }));
     }
 }
 
@@ -1827,14 +1860,16 @@ async fn resource(
     }
 }
 async fn dispatch(app: &App, session: String, action: String) -> Result<Value, String> {
-    dispatch_with(app, session, action, lab::ProofChoice::default()).await
+    dispatch_with(app, session, action, lab::ProofChoice::default())
+        .await
+        .map_err(|failure| failure.error)
 }
 async fn dispatch_with(
     app: &App,
     session: String,
     action: String,
     proof: lab::ProofChoice,
-) -> Result<Value, String> {
+) -> Result<Value, ActionError> {
     let (reply, receiver) = tokio::sync::oneshot::channel();
     app.commands
         .try_send(WorkerCommand::Browser(Command {
@@ -1959,7 +1994,7 @@ async fn action(
     let result = dispatch_with(&app, session.clone(), action.into(), proof).await;
     let mut response = match result {
         Ok(v) => Json(v).into_response(),
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error":e}))).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(e)).into_response(),
     };
     if multiple::is_start(action) && response.status().is_success() {
         let secure = if app.origin.starts_with("https:") {

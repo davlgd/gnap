@@ -369,12 +369,19 @@ async fn early_polls_spend_the_action_budget_but_status_reads_do_not() {
     let id = &screen.session;
     for attempt in 1..=40 {
         let view = status(&router, &app.origin, Some(id)).await;
+        assert_eq!(view["actions_exhausted"], false, "before poll {attempt}");
         assert_eq!(view["continuation_open"], true);
         assert!(view["continuation_wait_seconds"].as_u64().unwrap() > 0);
         let (http, reply) = post(&router, &app.origin, id, "continue").await;
         assert_eq!(http, StatusCode::BAD_REQUEST);
         assert_eq!(reply["error"], WAIT_MESSAGE, "early poll {attempt}");
+        assert_eq!(
+            reply.get("actions_exhausted"),
+            (attempt == 40).then_some(&Value::Bool(true))
+        );
     }
+    let last = status(&router, &app.origin, Some(id)).await;
+    assert_eq!(last["actions_exhausted"], true);
     for action in ["continue", "revoke-grant"] {
         let (http, reply) = post(&router, &app.origin, id, action).await;
         assert_eq!(http, StatusCode::BAD_REQUEST);
@@ -383,6 +390,8 @@ async fn early_polls_spend_the_action_budget_but_status_reads_do_not() {
             "{action}"
         );
         let view = status(&router, &app.origin, Some(id)).await;
+        assert_eq!(reply["actions_exhausted"], true);
+        assert_eq!(view["actions_exhausted"], true);
         assert_eq!(view["continuation_open"], true);
         assert_eq!(view["user_code"], screen.code);
         assert_eq!(crate::trace_session_tests::routes(&view), ["grant"]);

@@ -92,10 +92,11 @@ export async function secondaryDevice(browser, origin, helpers) {
     check(cookies.some(c => c.name === 'gnap_owner' && c.secure && c.httpOnly && c.sameSite === 'Strict')
       && !cookies.some(c => c.name === 'gnap_demo'), 'owner cookie isolation');
     if (!valid) {
-      await owner.locator('#error').waitFor();
-      check(!await owner.locator('#consent').isVisible()
+      const error = owner.locator('#error');
+      await owner.locator('#remaining', {hasText: new RegExp('^' + reply.remaining + ' ')}).waitFor();
+      check(await error.isVisible() && !await owner.locator('#consent').isVisible()
         && reply.error === 'The code or request is unavailable. Check the first screen and try again.'
-        && await owner.locator('#error').innerText() === reply.error
+        && (reply.remaining === 0 || await error.innerText() === reply.error)
         && Object.keys(reply).every(key => ['error', 'remaining', 'ticket'].includes(key)),
         'generic refusal without grant details');
       return reply;
@@ -224,18 +225,36 @@ export async function secondaryDevice(browser, origin, helpers) {
         'remaining owner attempts after each lookup');
       ticket = reply.ticket;
     }
+    async function locked() {
+      const error = owner.locator('#error');
+      const message = await error.innerText();
+      check(await error.isVisible() && /No attempts remain.*expire.*reload/.test(message) && !/try again/i.test(message)
+        && await owner.locator('#lookup').isHidden() && await owner.locator('#lookup button').isDisabled()
+        && await owner.locator('#consent').isHidden(), 'no more owner submissions or retry advice');
+    }
+    await locked();
     await reloadOwner(owner);
+    await locked();
     check(await remaining.isVisible() && (await remaining.innerText()).startsWith('0 of five attempts remain'),
       'reloading preserves the exhausted owner budget');
-    await owner.locator('#code').fill(client.code);
-    const { reply, sent, retry } = await send(owner, '/code/lookup', owner.locator('#lookup button'), 429);
-    check(ticket && sent.ticket === ticket && sent.code === client.code && retry === undefined,
+    // The form is unavailable. Exercise server enforcement separately with
+    // the same browser cookie and the ticket the reload actually supplied.
+    const [response] = await Promise.all([
+      owner.waitForResponse(origin + '/code/lookup'),
+      owner.evaluate(async code => {
+        await fetch('/code/lookup', {
+          method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'},
+          body: JSON.stringify({ticket: document.body.dataset.ticket, code}),
+        });
+      }, client.code),
+    ]);
+    const sent = response.request().postDataJSON();
+    const reply = await response.json();
+    check(response.request().method() === 'POST' && response.status() === 429 && !response.headers().location
+      && ticket && sent.ticket === ticket && sent.code === client.code && response.headers()['retry-after'] === undefined,
       'owner limit on the next lookup without shared retry advice');
-    await owner.locator('#lookup button:enabled').waitFor();
     check(reply.error === "This owner's five attempts are exhausted. Wait for the session to expire."
-      && Object.keys(reply).length === 1 && await owner.locator('#error').isVisible()
-      && await owner.locator('#error').innerText() === reply.error && !await owner.locator('#consent').isVisible(),
-      'visible owner exhaustion message');
+      && Object.keys(reply).length === 1, 'owner exhaustion without grant details');
     await owner.context().close();
   }
   await exhausted(first);

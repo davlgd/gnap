@@ -1,32 +1,44 @@
 'use strict';
 let ticket = document.body.dataset.ticket;
 let busy = false;
-let exhausted = false;
+let decided = false;
+let exhausted = document.body.dataset.remaining === '0';
 const consent = document.querySelector('#consent');
+const lookup = document.querySelector('#lookup');
 const failureMessage = 'The request could not be completed. Reload before trying again.';
+const noAttempts = 'No attempts remain. Wait for this ten-minute owner session to expire, then reload.';
+function lockForm() {
+  for (const button of document.querySelectorAll('button')) button.disabled = busy || exhausted;
+  document.querySelector('#code').disabled = exhausted;
+  lookup.hidden = exhausted || decided;
+}
+if (exhausted) document.querySelector('#error').textContent = noAttempts;
+lockForm();
 function focusStep(selector) {
   if (document.activeElement === document.body || document.activeElement === document.querySelector('#code')) {
     document.querySelector(selector).focus();
   }
 }
 async function submit(path, payload) {
-  if (busy || (exhausted && path === '/code/consent')) return;
+  if (busy || exhausted || decided) return;
   busy = true;
   document.querySelector('#error').textContent = '';
-  for (const button of document.querySelectorAll('button')) button.disabled = true;
+  lockForm();
   try {
     const response = await fetch(path, {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}, body: JSON.stringify({ticket, ...payload})});
     const data = await response.json().catch(() => null);
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(failureMessage);
     if (data.ticket) ticket = data.ticket;
-    if (Number.isInteger(data.remaining)) {
-      exhausted = data.remaining === 0;
-      const count = data.remaining === 1 ? '1 attempt remains.' : `${data.remaining} attempts remain.`;
+    // Another tab can use the last attempt. Only the shared limit sends Retry-After.
+    const remaining = response.status === 429 && !response.headers.has('retry-after') ? 0 : data.remaining;
+    if (Number.isInteger(remaining)) {
+      exhausted = remaining === 0;
+      const count = remaining === 1 ? '1 attempt remains.' : `${remaining} attempts remain.`;
       document.querySelector('#remaining').textContent = count + ' Invalid submissions and decisions count too.';
     }
     if (!response.ok) {
       consent.hidden = true;
-      throw new Error(data.error || failureMessage);
+      throw new Error(exhausted ? noAttempts : data.error || failureMessage);
     }
     if (path === '/code/lookup') {
       // Lookup and decision each cost one attempt. A decision can succeed
@@ -52,18 +64,18 @@ async function submit(path, payload) {
       focusStep('#request-title');
     } else {
       if (data.complete !== true || data.rights) throw new Error(failureMessage);
+      decided = true;
       consent.hidden = true;
-      document.querySelector('#lookup').hidden = true;
       document.querySelector('#result').textContent = data.push ? 'Your decision is recorded. Wait for the callback on the first screen.' : 'Your decision is recorded. Return to the first screen and poll for the result.';
       focusStep('#result');
     }
   } catch (e) { consent.hidden = true; document.querySelector('#error').textContent = e.message; focusStep('#error'); }
   finally {
     busy = false;
-    for (const button of document.querySelectorAll('button')) button.disabled = exhausted && Boolean(button.dataset.choice);
+    lockForm();
   }
 }
-document.querySelector('#lookup').addEventListener('submit', event => {
+lookup.addEventListener('submit', event => {
   event.preventDefault();
   const code = document.querySelector('#code').value;
   document.querySelector('#code').value = '';

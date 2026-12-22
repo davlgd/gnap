@@ -462,6 +462,7 @@ async fn entry_rejects_client_cookies_csrf_replays_and_excess_attempts() {
     let set_cookie = headers["set-cookie"].to_str().unwrap();
     assert!(set_cookie.contains("HttpOnly; SameSite=Strict"));
     assert!(set_cookie.contains("Secure"));
+    assert!(page.contains(r#"data-remaining="5""#));
     let cookie = set_cookie.split(';').next().unwrap();
     assert!(!page.contains(code));
     assert_eq!(
@@ -527,6 +528,7 @@ async fn entry_rejects_client_cookies_csrf_replays_and_excess_attempts() {
     }
     let (_, _, reloaded) = router_call(&router, "GET", "/code", cookie, Value::Null).await;
     assert!(reloaded.contains("0 of five attempts"));
+    assert!(reloaded.contains(r#"data-remaining="0""#));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

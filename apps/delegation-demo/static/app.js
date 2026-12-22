@@ -29,6 +29,7 @@ function closeRedirect() {
 // supersedes a refusal or a warning that an operation was not confirmed.
 let actionError = '';
 let outcomeView = null;
+let lastView;
 let busy = false;
 let generation = 0;
 function scheduleStatus() {
@@ -167,9 +168,14 @@ function requestedRights(data) {
 
 function render(data, requestedAt = Date.now()) {
   if (data.error) { error.textContent = data.error; return; }
+  lastView = data;
+  const exhausted = data.actions_exhausted === true;
+  // Reloading the interaction itself would spend another action.
+  if (exhausted && location.pathname?.startsWith('/interact/')) history.replaceState(null, '', '/');
   error.textContent = actionError;
   if (outcomeView !== null && outcomeView !== resultContext(data)) clearOutcome();
-  document.querySelector('#startup').textContent = '';
+  document.querySelector('#startup').textContent = exhausted ? 'Session action limit reached. Start a new request.' : '';
+  for (const id of ['#consent-timing', '#change-wait', '#push-hint']) document.querySelector(id).hidden = exhausted;
   // Expiry callbacks belong to the displayed view, even across slow reads.
   const mine = ++renderedView;
   if (identityExpiryTimer !== undefined) clearTimeout(identityExpiryTimer);
@@ -178,7 +184,7 @@ function render(data, requestedAt = Date.now()) {
   const continuationClosed = data.continuation_open === false;
   const awaitingCallback = ['pending', 'awaiting_push'].includes(data.state);
   const retired = continuationClosed && awaitingCallback;
-  const push = closed || retired ? null : data.push_finish;
+  const push = closed || retired || (exhausted && !data.push_finish?.received) ? null : data.push_finish;
   document.querySelector('#push-finish').hidden = !push;
   document.querySelector('#push-status').textContent = !push ? '' : push.received
     ? `The client validated the HTTP callback. Sender delivery status: ${push.delivery}.`
@@ -188,9 +194,9 @@ function render(data, requestedAt = Date.now()) {
   document.querySelector('#state').textContent = data.state || 'unknown';
   document.querySelector('#state').dataset.state = data.state || 'unknown';
   document.querySelector('#identity-consent').hidden =
-    !data.identity_requested || !data.continuation_open || Boolean(push?.expired);
+    exhausted || !data.identity_requested || !data.continuation_open || Boolean(push?.expired);
   document.querySelector('#identity-approved').hidden =
-    !(data.identity_requested && continuationClosed && data.state === 'approved');
+    exhausted || !(data.identity_requested && continuationClosed && data.state === 'approved');
   const identityLive = data.identity?.status === 'verified' && data.identity.expires_at * 1000 > Date.now();
   document.querySelector('#identity').textContent = identityLive
     ? `Fictional identity ${['River', 'Sky'].includes(data.identity.owner) ? data.identity.owner + ' · ' : ''}${data.identity.subject}, stated by ${data.identity.issuer} through ${data.identity.as_endpoint}. Assertion expires at ${new Date(data.identity.expires_at * 1000).toISOString()}. Not a login or a resource token.`
@@ -207,8 +213,9 @@ function render(data, requestedAt = Date.now()) {
   for (const event of data.events || []) { const item = document.createElement('li'); item.textContent = event; events.append(item); }
   renderTrace(data.trace);
   document.querySelector('#resource').textContent = data.folder ? JSON.stringify(data.folder, null, 2) : 'No resource has been read with the current token.';
-  const codes = Boolean(data.user_code_uri || data.user_code);
-  displayCode(data.user_code_uri?.code || data.user_code || '',
+  const codes = !exhausted && Boolean(data.user_code_uri || data.user_code);
+  if (!codes) displayCode('', '');
+  else displayCode(data.user_code_uri?.code || data.user_code || '',
     data.user_code_uri?.uri || (data.user_code ? location.origin + '/code' : ''));
   if (codeExpiryTimer !== undefined) clearTimeout(codeExpiryTimer);
   if (codes && data.code_expires_in > 0) {
@@ -227,7 +234,7 @@ function render(data, requestedAt = Date.now()) {
     : continuable && wait > 0 ? `Continue in ${wait}s`
     : pollGrant ? 'Poll without reissuing tokens'
     : pollCode ? 'Poll for the owner’s decision' : 'Continue after the callback';
-  document.querySelector('[data-action="continue"]').hidden = !continuable && !continuationClosed;
+  document.querySelector('[data-action="continue"]').hidden = exhausted || (!continuable && !continuationClosed);
   const changeable = pollGrant && data.continuation_open && wait === 0;
   // Cancellation also applies before approval; unlike changing rights, it only needs live continuation and an elapsed wait.
   const lot = data.mode === 'multiple';
@@ -244,22 +251,29 @@ function render(data, requestedAt = Date.now()) {
   const folderHeld = documents && documentRights?.includes('synthetic-folder:read');
   document.querySelector('[data-action="downscope"]').textContent = folderHeld
     ? 'Keep the folder only' : 'Ask for the folder only';
-  document.querySelector('#change-guide').textContent = changeGuide(continuationClosed, documents, reports);
-  const decision = decisionSummary(data, documents, reports);
+  document.querySelector('#change-guide').textContent = exhausted
+    ? 'No actions remain in this session. Starting a new request does not revoke this grant.'
+    : changeGuide(continuationClosed, documents, reports);
+  const decision = exhausted ? 'Session action limit reached. You can still review the grant and exchanges.'
+    : decisionSummary(data, documents, reports);
   document.querySelector('#decision').textContent = decision;
   const complete = (!lot || (documents && reports)) && (data.rights || []).includes('synthetic-archive:read');
   const startable = !['starting', 'failed'].includes(data.state);
-  const canDecide = Boolean(request) && data.continuation_open === true && data.state === 'pending' && !codes;
+  const canDecide = !exhausted && Boolean(request) && data.continuation_open === true && data.state === 'pending' && !codes;
   const canApproveReports = canDecide && lot && data.requested_tokens.some(t => t.label === 'reports');
   const next = document.querySelector('#next-step');
-  const message = nextStep(data, {push, codes, wait, canDecide, continuable, decision});
+  const message = exhausted ? 'Session action limit reached. Start a new request in step 1.'
+    : nextStep(data, {push, codes, wait, canDecide, continuable, decision});
   if (next.textContent !== message) next.textContent = message;
   for (const action of ownerDecisions) {
     document.querySelector(`[data-action="${action}"]`).hidden =
       !canDecide || Boolean(push?.expired) || (action === 'approve-reports' && !canApproveReports);
   }
   const enabled = {start: startable, 'start-identity': startable, 'start-multiple': startable, 'start-code': startable, approve: canDecide, 'approve-reports': canApproveReports, deny: canDecide, continue: continuable && wait === 0, read: documents, 'read-archive': documents, 'read-metadata': documents, 'read-reports': reports, rotate: documents, revoke: documents, 'rotate-reports': reports, 'revoke-reports': reports, 'revoke-grant': data.continuation_open && wait === 0, downscope: changeable && (lot ? (reports || (data.rights || []).includes('synthetic-archive:read')) : (data.rights || []).length > 1), expand: changeable && !complete, 'check-retired':data.retired_token_present};
-  for (const button of document.querySelectorAll('[data-action]')) button.disabled = !enabled[button.dataset.action];
+  for (const button of actionButtons) {
+    const action = button.dataset.action;
+    button.disabled = !enabled[action] || (exhausted && !action.startsWith('start'));
+  }
   document.querySelector('[data-action="start-push"]').disabled = !startable;
   lastStartable = startable;
   lockHttpsigOnly();
@@ -294,27 +308,27 @@ function render(data, requestedAt = Date.now()) {
     document.querySelector('#identity').textContent = 'The displayed assertion has expired. Refresh the status to verify again.';
   }, data.identity.expires_at * 1000 - Date.now());
   // This refreshes only this client's view. It never polls GNAP continuation.
-  const waiting = data.state === 'starting' || (data.continuation_open && wait > 0)
-    || (push && !push.expired && (awaitingCallback || push.delivery === 'queued'));
+  const waiting = !exhausted && (data.state === 'starting' || (data.continuation_open && wait > 0)
+    || (push && !push.expired && (awaitingCallback || push.delivery === 'queued')));
   refreshState = waiting ? 'waiting' : 'idle';
   if (waiting) scheduleStatus();
 }
 // A managed token and the last read are different observations. Only a
 // successful action can claim a new outcome, never a timer or a recovery.
 const actionsTaken = {
-  rotate: 'Token rotated. Check that the retired token is refused.',
-  'rotate-reports': 'Reports token rotated. Check the retired token.',
-  revoke: 'Token revoked. Check that the server refuses it.',
-  'revoke-reports': 'Reports token revoked. Check that the server refuses it.',
-  'check-retired': 'The resource server refused the retired token (HTTP 401).',
-  downscope: 'Access narrowed. Try reading the folder and the archive.',
-  expand: 'Access updated. Check the live rights in Grant state.',
-  'revoke-grant': 'Grant revoked. All its tokens have been retired.',
+  rotate: ['Token rotated.', ' Check that the retired token is refused.'],
+  'rotate-reports': ['Reports token rotated.', ' Check the retired token.'],
+  revoke: ['Token revoked.', ' Check that the server refuses it.'],
+  'revoke-reports': ['Reports token revoked.', ' Check that the server refuses it.'],
+  'check-retired': ['The resource server refused the retired token (HTTP 401).'],
+  downscope: ['Access narrowed.', ' Try reading the folder and the archive.'],
+  expand: ['Access updated. Check the live rights in Grant state.'],
+  'revoke-grant': ['Grant revoked. All its tokens have been retired.'],
 };
 // Bind feedback to the displayed grant and answer, excluding countdowns.
 function resultContext(data) {
   return JSON.stringify([data.state, data.mode, data.events, data.rights, data.tokens, data.trace,
-    data.retired_token_present, data.retired_token_label, data.folder, data.last_resource_status]);
+    data.retired_token_present, data.retired_token_label, data.folder, data.last_resource_status, data.actions_exhausted]);
 }
 function clearOutcome() {
   outcomeView = null;
@@ -345,7 +359,8 @@ function showOutcome(action, data) {
       : data.last_resource_status === 401 ? 'Read refused (HTTP 401). Check the live rights.'
       : 'Check the resource response in Exchanges.';
   } else if (Object.hasOwn(actionsTaken, action)) {
-    document.querySelector(panel).textContent = actionsTaken[action];
+    const [result, advice = ''] = actionsTaken[action];
+    document.querySelector(panel).textContent = result + (data.actions_exhausted ? '' : advice);
     if (action === 'check-retired' && data.folder) {
       document.querySelector(panel).textContent += ' The response below is from the previous read.';
     }
@@ -357,7 +372,8 @@ function showOutcome(action, data) {
 }
 const actionButtons = [...document.querySelectorAll('[data-action]')];
 for (const button of actionButtons) button.addEventListener('click', async () => {
-  if (busy) return;
+  const start = button.dataset.action.startsWith('start');
+  if (busy || (lastView?.actions_exhausted === true && !start)) return;
   if (ownerDecisions.includes(button.dataset.action) && redirectDeadline !== undefined && Date.now() >= redirectDeadline) {
     closeRedirect();
     return;
@@ -374,59 +390,65 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
     if (redirectDeadline === 0) closeRedirect();
   };
   // A new grant starts a new record.
-  if (button.dataset.action.startsWith('start')) { shownAttempts = []; document.querySelector('#trace').replaceChildren(); }
-  const failed = message => {
+  if (start) { shownAttempts = []; document.querySelector('#trace').replaceChildren(); }
+  let exhausted = false;
+  const failed = (message = exhausted
+    ? 'The lab could not confirm the action. Review the grant and exchanges.'
+    : 'The lab could not confirm the action. Check the grant state before trying again.') => {
     busy = false;
     generation += 1;
-    unlock();
+    if (exhausted) render({...lastView, actions_exhausted: true});
+    else unlock();
     error.textContent = message;
     showStep('#error');
     recover(message);
   };
-  const unknown = 'The lab could not confirm the action. Check the grant state before trying again.';
   try {
     // A start carries the proof method chosen for its grant.
-    const start = button.dataset.action.startsWith('start');
     const requestedAt = Date.now();
     const response = await fetch(`/api/${button.dataset.action}`, start
       ? {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}, body: JSON.stringify({proof: chosenProof()})}
       : {method: 'POST', credentials: 'same-origin'});
     const data = await response.json();
+    exhausted = data?.actions_exhausted === true;
     if (typeof data?.error === 'string' && data.error) return failed(data.error);
-    if (response.status !== 200 || !data || Object.hasOwn(data, 'error')) return failed(unknown);
+    if (response.status !== 200 || !data || Object.hasOwn(data, 'error')) return failed();
     const action = button.dataset.action;
     const decision = ownerDecisions.includes(action);
     // Only the owner's decision may return a callback instead of a view.
     if (data.redirect) {
-      if (!decision) return failed(unknown);
+      if (!decision) return failed();
       const target = new URL(data.redirect);
-      if (target.origin !== location.origin) return failed(unknown);
-      location.assign(target.href);
+      if (target.origin !== location.origin) return failed();
+      // Following the callback also costs one action. Status at / is free.
+      if (exhausted) location.replace('/');
+      else location.assign(target.href);
       return;
     }
-    if (typeof data.state !== 'string' || !data.state) return failed(unknown);
-    if (['start', 'start-identity', 'start-push', 'start-multiple', 'expand', 'downscope'].includes(action) &&
-        data.state === 'pending' && data.interaction_uri) {
+    if (typeof data.state !== 'string' || !data.state) return failed();
+    const interaction = ['start', 'start-identity', 'start-push', 'start-multiple', 'expand', 'downscope'].includes(action) &&
+      data.state === 'pending' && data.interaction_uri;
+    if (interaction && !exhausted) {
       const target = new URL(data.interaction_uri);
-      if (target.origin !== location.origin) return failed(unknown);
+      if (target.origin !== location.origin) return failed();
       location.assign(target.href);
       return;
     }
-    if (!confirmsChange(action, data)) return failed(unknown);
+    if (!interaction && !confirmsChange(action, data)) return failed();
     busy = false;
     generation += 1;
     render(data, requestedAt);
-    if (start || action === 'continue' || decision) {
+    if (start || action === 'continue' || decision || interaction) {
       showStep(['approved', 'denied'].includes(data.state) ? '#use-title' : '#consent-title');
     } else {
       showOutcome(action, data);
     }
   } catch {
-    failed(unknown);
+    failed();
   }
 });
-// A failed action answers with its error only, and the status read it may
-// have overlapped was dropped: read the whole state again, without sending
+// A failed action omits the grant, and the status read it may have
+// overlapped was dropped: read the whole state again, without sending
 // the action twice, so the attempt it made shows and a countdown it stopped
 // starts again. The action's error stays shown.
 function recover(message) {

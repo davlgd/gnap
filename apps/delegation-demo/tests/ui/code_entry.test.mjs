@@ -9,14 +9,15 @@ const html = readFileSync(new URL('../../static/code.html', import.meta.url), 'u
 const script = readFileSync(new URL('../../static/code.js', import.meta.url), 'utf8');
 const failure = 'The request could not be completed. Reload before trying again.';
 
-function entry(responses) {
+function entry(responses, remaining = 5) {
   const element = () => ({
     textContent: '', hidden: false, dataset: {}, children: [],
     replaceChildren() { this.children = []; },
     append(child) { this.children.push(child); },
     addEventListener() {},
   });
-  const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element()]));
+  const nodes = new Map([...html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)].map(([tag, id]) =>
+    [`#${id}`, {...element(), hidden: tag.includes(' hidden')}]));
   const buttons = [...html.matchAll(/<button\b[^>]*>/g)].map(([tag]) => {
     const button = element();
     const choice = tag.match(/data-choice="([^"]+)"/)?.[1];
@@ -30,7 +31,7 @@ function entry(responses) {
   const requests = [];
   const context = {
     document: {
-      body: { dataset: { ticket: 'first-ticket' } },
+      body: { dataset: { ticket: 'first-ticket', remaining: String(remaining) } },
       querySelector(selector) {
         assert.ok(nodes.has(selector), `unknown selector: ${selector}`);
         return nodes.get(selector);
@@ -109,6 +110,8 @@ test('valid lookup, JSON refusal and consent preserve ticket rotation and comple
   assert.match(ui.nodes.get('#result').textContent, /decision is recorded/);
   assert.match(ui.nodes.get('#remaining').textContent, /^2 attempts remain/);
   assert.ok(ui.buttons.every(button => !button.disabled));
+  await ui.submit('/code/lookup', {code: 'bad'});
+  assert.equal(ui.requests.length, 3, 'a completed form stays closed');
 });
 
 test('the consent choices follow the latest code offer', async () => {
@@ -145,6 +148,58 @@ for (const [label, answer] of [
   assert.doesNotMatch(ui.nodes.get('#result').textContent, /recorded/);
 });
 
+async function checkLocked(ui) {
+  assert.equal(ui.nodes.get('#lookup').hidden, true);
+  assert.equal(ui.nodes.get('#consent').hidden, true);
+  assert.equal(ui.nodes.get('#code').disabled, true);
+  assert.ok(ui.buttons.every(button => button.disabled));
+  const sent = ui.requests.length;
+  await ui.submit('/code/lookup', {code: 'ABCD2345'});
+  await ui.submit('/code/consent', {choice: 'allow'});
+  assert.equal(ui.requests.length, sent);
+}
+
+for (const path of ['/code/lookup', '/code/consent']) {
+  test(`a refusal on the last ${path} attempt retires the form until the owner session expires`, async () => {
+    const ui = entry([{ok: false, status: 400, json: async () => ({
+      remaining: 0, error: 'The code or request is unavailable. Check the first screen and try again.',
+    })}], 1);
+    assert.equal(ui.nodes.get('#lookup').hidden, false);
+    assert.equal(ui.buttons[0].disabled, false);
+    await ui.submit(path, path.endsWith('lookup') ? {code: 'bad'} : {choice: 'deny'});
+    assert.equal(ui.requests.length, 1);
+    assert.match(ui.nodes.get('#remaining').textContent, /^0 attempts remain/);
+    assert.match(ui.nodes.get('#error').textContent, /No attempts remain.*ten-minute.*expire.*reload/);
+    assert.doesNotMatch(ui.nodes.get('#error').textContent, /try again/i);
+    await checkLocked(ui);
+  });
+}
+
+test('a reload respects the remaining owner attempts supplied by the page', async () => {
+  const ui = entry([], 0);
+  assert.match(ui.nodes.get('#error').textContent, /No attempts remain.*expire.*reload/);
+  await checkLocked(ui);
+  assert.equal(ui.requests.length, 0);
+});
+
+test('only the shared limit permits a retry after HTTP 429', async () => {
+  const limit = shared => ({
+    ok: false, status: 429, headers: new Headers(shared ? {'retry-after': '60'} : {}),
+    json: async () => ({error: shared ? 'Wait one minute.' : 'Owner limit reached.'}),
+  });
+  const ui = entry([limit(true), limit(false)]);
+  await ui.submit('/code/lookup', {code: 'bad'});
+  assert.equal(ui.nodes.get('#error').textContent, 'Wait one minute.');
+  assert.equal(ui.nodes.get('#lookup').hidden, false);
+  assert.equal(ui.buttons[0].disabled, false);
+  await ui.submit('/code/lookup', {code: 'bad'});
+  assert.equal(ui.requests.length, 2);
+  assert.equal(ui.requests[1].body.ticket, ui.requests[0].body.ticket);
+  assert.match(ui.nodes.get('#remaining').textContent, /^0 attempts remain/);
+  assert.match(ui.nodes.get('#error').textContent, /No attempts remain.*expire/);
+  await checkLocked(ui);
+});
+
 test('finding the right code on the last attempt leaves no decision to submit', async () => {
   const ui = entry([
     {ok: true, json: async () => ({remaining: 1, rights: [{rights: ['folder:read']}]})},
@@ -156,9 +211,8 @@ test('finding the right code on the last attempt leaves no decision to submit', 
   assert.equal(ui.nodes.get('[data-choice="deny"]').disabled, false);
   await ui.submit('/code/lookup', {code: 'ABCD2345'});
   assert.equal(ui.nodes.get('#consent').hidden, true);
-  assert.match(ui.nodes.get('#error').textContent, /No attempts remain.*expire/);
-  assert.ok(ui.buttons.slice(1).every(button => button.disabled));
-  await ui.submit('/code/consent', {choice: 'allow'});
+  assert.match(ui.nodes.get('#error').textContent, /No attempts remain.*record a decision.*expire/);
+  await checkLocked(ui);
   assert.equal(ui.requests.length, 2);
 });
 
@@ -173,4 +227,5 @@ test('recording a decision on the last attempt still confirms it', async () => {
   assert.equal(ui.nodes.get('#error').textContent, '');
   assert.equal(ui.nodes.get('#consent').hidden, true);
   assert.equal(ui.nodes.get('#lookup').hidden, true);
+  await checkLocked(ui);
 });
