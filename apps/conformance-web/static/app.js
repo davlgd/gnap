@@ -82,7 +82,7 @@ function unlock(id, panel, generation) {
   button.focus({preventScroll: true});
   byId(panel + '-feedback').scrollIntoView({block: 'nearest'});
 }
-function renderReport(report, panel) {
+function renderReport(report, panel, probeSource = '') {
   // Do not install a partial report if a malformed response cannot render.
   const provenance = report.observation;
   const when = new Date(provenance.observed_at_unix_seconds_utc * 1000).toISOString();
@@ -106,7 +106,7 @@ function renderReport(report, panel) {
     : counts.not_tested ? 'See the report for what could not be tested.'
     : total ? 'Review the checks before drawing conclusions.' : 'Check the input and try again.';
   feedback(panel, `${title} · ${tally} ${next}`);
-  byId('source').textContent = `${provenance.source} · v${provenance.harness_version} · ${provenance.revision} · ${when}. No overall conformance verdict.`;
+  byId('source').textContent = `${probeSource}${provenance.source} · v${provenance.harness_version} · ${provenance.revision} · ${when}. No overall conformance verdict.`;
   byId('download').disabled = false;
 }
 byId('analyze').addEventListener('click', async () => {
@@ -141,17 +141,32 @@ byId('analyze').addEventListener('click', async () => {
   } catch (error) { if (generation === reportGeneration) feedback('analysis', failure('analysis', error)); }
   finally { unlock('analyze', 'analysis', generation); }
 });
+const probeTargets = new Map();
+const probeRoles = { as: 'AS', rs: 'RS' };
+const probeOperations = { rejection: 'Rejection', as_discovery: 'AS discovery (OPTIONS)' };
 async function loadTargets() {
   try {
     const response = await fetch('/api/targets', { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(10000) });
     if (!response.ok) throw new Error();
     const targets = await response.json();
+    if (!Array.isArray(targets)) throw new Error();
     if (!targets.length) {
       byId('target-info').textContent = 'No approved targets are configured. You can still inspect a message.';
       return;
     }
+    for (const target of targets) {
+      if (!Number.isSafeInteger(target?.id) || target.id < 0 || probeTargets.has(String(target.id)) ||
+          typeof target.role !== 'string' || !Object.hasOwn(probeRoles, target.role) ||
+          typeof target.url !== 'string' || !target.url.trim()) throw new Error();
+      probeTargets.set(String(target.id), target);
+    }
     byId('target').replaceChildren();
-    for (const target of targets) { const option = document.createElement('option'); option.value = String(target.id); option.dataset.role = target.role; option.textContent = `${target.role.toUpperCase()} — ${target.url}`; byId('target').append(option); }
+    for (const [id, target] of probeTargets) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = `${probeRoles[target.role]} — ${target.url}`;
+      byId('target').append(option);
+    }
     byId('target').disabled = false;
     byId('probe').disabled = busy;
   } catch { byId('target-info').textContent = 'The target list is unavailable. You can still inspect a message.'; }
@@ -161,13 +176,22 @@ byId('probe').addEventListener('click', async () => {
   clearReport();
   const generation = reportGeneration;
   if (!byId('consent').checked) { feedback('probe', 'Explicit consent is required.'); return; }
-  if (byId('operation').value === 'as_discovery' && byId('target').selectedOptions[0]?.dataset.role !== 'as') { feedback('probe', 'Choose an authorization server for discovery.'); return; }
+  // Both selectors can change while the request is in flight.
+  const target = probeTargets.get(byId('target').value);
+  const operation = byId('operation').value;
+  if (!target) { feedback('probe', 'Choose an approved target.'); return; }
+  if (!Object.hasOwn(probeOperations, operation)) { feedback('probe', 'Choose a probe operation.'); return; }
+  if (operation === 'as_discovery' && target.role !== 'as') { feedback('probe', 'Choose an authorization server for discovery.'); return; }
   setBusy(true);
   try {
-    const response = await fetch('/api/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', credentials: 'omit', body: JSON.stringify({ target_id: Number(byId('target').value), consent: true, operation: byId('operation').value }), signal: AbortSignal.timeout(10000) });
+    const response = await fetch('/api/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', credentials: 'omit', body: JSON.stringify({ target_id: target.id, consent: true, operation }), signal: AbortSignal.timeout(10000) });
     if (!response.ok) throw new FeedbackError(response.status === 429 ? 'Global cooldown: wait 60 seconds before retrying.' : 'Probe inconclusive or unavailable. No protocol verdict; check target configuration, public DNS, TLS, deadline and size limits.');
     const report = await response.json();
-    if (generation === reportGeneration) renderReport(report, 'probe');
+    if (generation !== reportGeneration) return;
+    if (report.target_id !== target.id || report.role !== target.role ||
+        report.operation !== operation || report.observation?.source !== 'live') throw new Error();
+    const source = `Target ${report.target_id} · ${probeRoles[report.role]} · ${probeOperations[report.operation]} · ${target.url} · `;
+    renderReport(report, 'probe', source);
   } catch (error) { if (generation === reportGeneration) feedback('probe', failure('probe', error)); }
   finally { unlock('probe', 'probe', generation); byId('consent').checked = false; }
 });

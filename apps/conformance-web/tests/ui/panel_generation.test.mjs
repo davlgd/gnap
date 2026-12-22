@@ -128,6 +128,11 @@ const report = {
   checks: [{ id: 'message-shape', status: 'pass', detail: 'synthetic', reference: 'https://www.rfc-editor.org/rfc/rfc9635.html#section-2', remediation: null }],
   observation: { source: 'import', harness_version: '0.0.0-test', revision: 'unknown', observed_at_unix_seconds_utc: 0 },
 };
+const probeReport = {
+  ...report, observation: { ...report.observation, source: 'live' },
+  target_id: 0, role: 'as', operation: 'rejection',
+};
+const liveSource = 'live · v0.0.0-test · unknown · 1970-01-01T00:00:00.000Z. No overall conformance verdict.';
 const response = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej; }); return { promise, resolve, reject }; };
@@ -182,12 +187,12 @@ const INTERRUPTIONS = {
 // fetch() first, then interrupts while response.json() is still pending: a
 // guard placed only before the second await would miss it.
 const SETTLEMENTS = {
-  'HTTP 200 report': { settle: request => request.resolve(response(200, report)) },
+  'HTTP 200 report': { settle: (request, result) => request.resolve(response(200, result)) },
   'HTTP 400': { settle: request => request.resolve(response(400, null)) },
   'TimeoutError': { settle: request => request.reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' })) },
   'late json': {
     prepare: request => { const body = deferred(); request.resolve({ ok: true, status: 200, json: () => body.promise }); return body; },
-    settle: body => body.resolve(report),
+    settle: (body, result) => body.resolve(result),
   },
 };
 
@@ -200,7 +205,7 @@ for (const [button, { url, start }] of Object.entries(BUTTONS)) {
         let handle = take(url);
         if (prepare) { handle = prepare(handle); await flush(); }
         await interrupt(el);
-        settle(handle);
+        settle(handle, button === 'probe' ? probeReport : report);
         await inFlight;
         assertPanelCleared(el, button);
         if (button === 'probe') assert.equal(el('consent').checked, false, 'consent is single-use');
@@ -223,13 +228,133 @@ test('an uninterrupted analysis and probe still render normally', async () => {
 
   el('consent').checked = true;
   inFlight = el('probe').emit('click');
-  take('/api/probe').resolve(response(200, report));
+  take('/api/probe').resolve(response(200, probeReport));
   await inFlight;
   assert.equal(el('report').children.length, 1, 'a new run replaces the previous report');
   assert.equal(el('download').disabled, false);
   assert.equal(el('consent').checked, false);
   assert.equal(el('analysis-feedback').textContent, '');
   assert.match(el('probe-feedback').textContent, /^Endpoint probe · 1 check\./);
+});
+
+const resources = [
+  { id: 0, role: 'rs', url: 'https://alpha.example/resource/folder' },
+  { id: 1, role: 'rs', url: 'https://beta.example/<b>folder</b>' },
+];
+
+for (const timing of ['before', 'after']) {
+  test(`the probe names the original RS when the selection changes ${timing} delivery`, async () => {
+    const { el, take } = await loadApp(Promise.resolve(response(200, resources)));
+    const run = BUTTONS.probe.start(el);
+    const first = take('/api/probe');
+    assert.deepEqual(JSON.parse(first.options.body), { target_id: 0, consent: true, operation: 'rejection' });
+    const move = () => { el('target').value = '1'; el('operation').value = 'as_discovery'; };
+    if (timing === 'before') move();
+    first.resolve(response(200, { ...probeReport, role: 'rs' }));
+    await run;
+    if (timing === 'after') move();
+    assert.equal(el('target').value, '1');
+    assert.equal(el('operation').value, 'as_discovery');
+    assert.equal(el('source').textContent, `Target 0 · RS · Rejection · ${resources[0].url} · ${liveSource}`);
+    assert.equal(el('download').disabled, false);
+    assert.equal(el('consent').checked, false);
+
+    el('operation').value = 'rejection';
+    const next = BUTTONS.probe.start(el);
+    assert.equal(el('source').textContent, '');
+    const second = take('/api/probe');
+    assert.deepEqual(JSON.parse(second.options.body), { target_id: 1, consent: true, operation: 'rejection' });
+    second.resolve(response(200, { ...probeReport, role: 'rs', target_id: 1 }));
+    await next;
+    assert.equal(el('source').textContent, `Target 1 · RS · Rejection · ${resources[1].url} · ${liveSource}`);
+    assert.equal(el('source').children.length, 0);
+    await el('clear').emit('click');
+    assertPanelCleared(el, 'probe');
+  });
+}
+
+test('discovery identifies the AS and the sent operation without changing import provenance', async () => {
+  const { el, take } = await loadApp();
+  el('operation').value = 'as_discovery';
+  const run = BUTTONS.probe.start(el);
+  const request = take('/api/probe');
+  assert.equal(JSON.parse(request.options.body).operation, 'as_discovery');
+  el('operation').value = 'rejection';
+  request.resolve(response(200, { ...probeReport, operation: 'as_discovery' }));
+  await run;
+  assert.equal(el('source').textContent, 'Target 0 · AS · AS discovery (OPTIONS) · https://as.example/gnap · ' + liveSource);
+  const analysis = BUTTONS.analyze.start(el);
+  take('/api/analyze').resolve(response(200, report));
+  await analysis;
+  assert.equal(el('source').textContent, liveSource.replace('live', 'import'));
+});
+
+for (const [description, changed] of [
+  ['another listed target', { target_id: 1 }],
+  ['an unknown target', { target_id: 9 }],
+  ['a string ID', { target_id: '0' }],
+  ['a missing ID', { target_id: undefined }],
+  ['a different role', { role: 'as' }],
+  ['a missing role', { role: undefined }],
+  ['a different operation', { operation: 'as_discovery' }],
+  ['a missing operation', { operation: undefined }],
+  ['an import', { observation: report.observation }],
+  ['a missing observation', { observation: undefined }],
+  ['invalid checks', { checks: null }],
+]) {
+  test(`a probe report with ${description} leaves no target or downloadable result`, async () => {
+    const { el, take } = await loadApp(Promise.resolve(response(200, resources)));
+    const run = BUTTONS.probe.start(el);
+    const request = take('/api/probe');
+    el('target').value = '1';
+    request.resolve(response(200, { ...probeReport, role: 'rs', ...changed }));
+    await run;
+    assert.match(el('probe-feedback').textContent, /no usable report/);
+    assert.equal(el('source').textContent, '');
+    assert.equal(el('report').children.length, 0);
+    assert.equal(el('tally').children.length, 0);
+    assert.equal(el('download').disabled, true);
+    assert.equal(el('consent').checked, false);
+    assert.equal(el('probe').disabled, false);
+  });
+}
+
+for (const [description, targets] of [
+  ['a non-list reply', {}],
+  ['a duplicate ID', [resources[0], { ...resources[1], id: 0 }]],
+  ['a string ID', [{ ...resources[0], id: '0' }]],
+  ['a negative ID', [{ ...resources[0], id: -1 }]],
+  ['an unsafe ID', [{ ...resources[0], id: Number.MAX_SAFE_INTEGER + 1 }]],
+  ['an inherited role', [{ ...resources[0], role: 'constructor' }]],
+  ['a non-string role', [{ ...resources[0], role: ['rs'] }]],
+  ['an empty address', [{ ...resources[0], url: ' ' }]],
+  ['a missing address', [{ ...resources[0], url: undefined }]],
+]) {
+  test(`the probe leaves targets unavailable with ${description}`, async () => {
+    const { el, pending } = await loadApp(Promise.resolve(response(200, targets)));
+    assert.match(el('target-info').textContent, /unavailable/);
+    assert.equal(el('target').disabled, true);
+    assert.equal(el('probe').disabled, true);
+    await BUTTONS.probe.start(el);
+    assert.equal(pending.length, 0);
+    assert.equal(el('analyze').disabled, false);
+  });
+}
+
+test('a missing selection cannot send a probe to target zero or start discovery at an RS', async () => {
+  const { el, pending } = await loadApp(Promise.resolve(response(200, resources)));
+  for (const [id, operation, reason] of [
+    ['absent', 'rejection', /target/],
+    ['0', 'absent', /operation/],
+    ['0', 'as_discovery', /authorization server/],
+  ]) {
+    el('target').value = id;
+    el('operation').value = operation;
+    const run = BUTTONS.probe.start(el);
+    assert.equal(pending.length, 0);
+    await run;
+    assert.match(el('probe-feedback').textContent, reason);
+  }
 });
 
 test('a rejected request after a completed one keeps the panel consistent', async () => {
@@ -379,7 +504,7 @@ for (const [first, second] of [['probe', 'analyze'], ['analyze', 'probe']]) {
     const queued = BUTTONS[second].start(el);
     assert.equal(pending.length, 0);
     await queued;
-    delivery.resolve(response(200, report));
+    delivery.resolve(response(200, first === 'probe' ? probeReport : report));
     await inFlight;
     assert.equal(el('report').children.length, 1);
     assert.match(el('summary').textContent, first === 'probe' ? /^Endpoint probe/ : /^Message inspection/);
