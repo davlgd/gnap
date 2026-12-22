@@ -325,6 +325,9 @@ function showOutcome(action, data) {
       : 'Check the resource response in Exchanges.';
   } else if (Object.hasOwn(actionsTaken, action)) {
     document.querySelector(panel).textContent = actionsTaken[action];
+    if (action === 'check-retired' && data.folder) {
+      document.querySelector(panel).textContent += ' The response below is from the previous read.';
+    }
   } else {
     return;
   }

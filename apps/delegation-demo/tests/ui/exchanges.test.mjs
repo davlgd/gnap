@@ -862,6 +862,24 @@ for (const status of [200, 502]) test(`a callback without state requires a succe
 });
 
 
+test('checking a retired token leaves the previous read under its own heading', async () => {
+  const lab = page();
+  const view = {state: 'approved', token_present: true, retired_token_present: true};
+  lab.answer(0, view);
+  await settle();
+  const read = lab.nodes.get('[data-action="read"]').click();
+  const response = {...view, folder: {name: 'synthetic'}, last_resource_status: 200};
+  lab.answer(1, response);
+  await read;
+  assert.match(lab.nodes.get('#use-feedback').textContent, /Read accepted \(HTTP 200\)/);
+  const retired = lab.nodes.get('[data-action="check-retired"]').click();
+  lab.answer(2, {...response, last_resource_status: 401});
+  await retired;
+  assert.match(lab.nodes.get('#use-feedback').textContent, /retired token \(HTTP 401\).*previous read/i);
+  assert.match(html, /<h3 id="resource-title">Last resource read<\/h3>\s*<pre id="resource" aria-labelledby="resource-title"/);
+  assert.deepEqual(JSON.parse(lab.nodes.get('#resource').textContent), response.folder);
+});
+
 for (const status of [200, 401, 503]) test(`a retired token needs a confirmed HTTP 401 (observed ${status})`, async () => {
   const lab = page();
   const view = {state: 'approved', retired_token_present: true, token_present: true};
@@ -873,6 +891,7 @@ for (const status of [200, 401, 503]) test(`a retired token needs a confirmed HT
   lab.answer(1, {...view, last_resource_status: status});
   await started;
   assert.equal(lab.nodes.get('#use-feedback').textContent.includes('HTTP 401'), status === 401);
+  assert.doesNotMatch(lab.nodes.get('#use-feedback').textContent, /previous read/i);
   assert.equal(lab.requests.length, status === 401 ? 2 : 3);
 });
 
