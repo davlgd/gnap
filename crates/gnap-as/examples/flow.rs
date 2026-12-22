@@ -1,11 +1,11 @@
 //! A complete GNAP grant, narrated.
 //!
 //! Runs a real client against a real authorization server and prints what
-//! happens at each step. Nothing is mocked and nothing touches the network: the
-//! transport hands each request straight to the server.
+//! happens at each step. The example advances two clocks by hand and hands
+//! each request straight to the server without using the network.
 //!
 //! ```console
-//! cargo run -p gnap-as --example flow
+//! cargo run -p gnap-as --example flow --locked
 //! ```
 //!
 //! Read it top to bottom to see what the protocol actually looks like: what a
@@ -14,7 +14,7 @@
 use gnap_as::{
     AuthorizationServer, Decision, Endpoints, Finish, KeyResolver, MemoryStorage, Nonces, Policy,
 };
-use gnap_client::{HttpRequest, HttpResponse, HttpTransport, Session, Step};
+use gnap_client::{ClientError, HttpRequest, HttpResponse, HttpTransport, Session, Step};
 use gnap_crypto::proof::Verifier;
 use gnap_crypto::ps256::{Ps256Signer, Ps256Verifier};
 use gnap_types::access::AccessItem;
@@ -22,6 +22,11 @@ use gnap_types::client::Client;
 use gnap_types::interact::InteractCallback;
 use gnap_types::message::GrantRequest;
 use std::cell::Cell;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+use std::time::Duration;
 
 const GRANT_ENDPOINT: &str = "https://as.example/gnap";
 
@@ -88,12 +93,14 @@ type Server = AuthorizationServer<AskTheResourceOwner, KnownKey, MemoryStorage, 
 struct Wire<'a> {
     server: &'a Server,
     now: Cell<u64>,
+    sent: Cell<u32>,
 }
 
 impl HttpTransport for Wire<'_> {
     type Error = String;
 
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, String> {
+        self.sent.set(self.sent.get() + 1);
         println!("  --> {} {}", request.method, request.url);
         if let Some(a) = request.header_value("authorization") {
             println!("      Authorization: {a}");
@@ -147,8 +154,12 @@ fn main() {
     let wire = Wire {
         server: &server,
         now: Cell::new(1_000),
+        sent: Cell::new(0),
     };
-    let mut client = Session::new(&wire, &signer, GRANT_ENDPOINT);
+    let elapsed = Arc::new(AtomicU64::new(0));
+    let clock = elapsed.clone();
+    let mut client = Session::new(&wire, &signer, GRANT_ENDPOINT)
+        .with_continuation_clock(move || Duration::from_secs(clock.load(Ordering::Relaxed)));
 
     // -----------------------------------------------------------------------
     println!("\n1. The client asks for access (§2)");
@@ -186,7 +197,7 @@ fn main() {
     );
 
     let callback = the_resource_owner_answers(&server, &interact);
-    match client.accept_callback(&callback, 1_005) {
+    match client.accept_callback(&callback, 1_002) {
         Ok(()) => println!("   Hash validated; the client will pass the reference on."),
         Err(e) => panic!("the callback should validate: {e}"),
     }
@@ -196,20 +207,13 @@ fn main() {
         hash: "not-the-right-hash".into(),
         interact_ref: "stolen".into(),
     };
-    match client.accept_callback(&forged, 1_005) {
+    match client.accept_callback(&forged, 1_002) {
         Ok(()) => panic!("a forged callback must not be accepted"),
         Err(e) => println!("   A forged one is refused: {e}"),
     }
 
     // -----------------------------------------------------------------------
-    println!("\n3. The client continues, and gets its token (§5)");
-    println!("   It must wait out the `wait` period first; calling early earns");
-    println!("   a too_fast error from the AS.");
-
-    wire.now.set(1_010);
-    let step = client
-        .continue_grant(1_010)
-        .expect("the AS should now approve");
+    let step = continue_after_wait(&wire, &mut client, &elapsed);
     let Step::Approved(approved) = &step else {
         panic!("expected approval, got {step:?}");
     };
@@ -224,6 +228,59 @@ fn main() {
 
     println!("\nBefore revoking it, the client could have called a resource server with");
     println!("that token (§7.2). This in-memory example does not call a resource server.");
+}
+
+/// Step 3: both sides enforce the wait. The clocks advance independently.
+fn continue_after_wait(
+    wire: &Wire<'_>,
+    client: &mut Session<&Wire<'_>, &Ps256Signer>,
+    elapsed: &AtomicU64,
+) -> Step {
+    println!("\n3. The client continues after two refusals (§5)");
+    let before = wire.sent.get();
+    elapsed.store(4, Ordering::Relaxed);
+    let remaining = |client: &Session<&Wire<'_>, &Ps256Signer>| {
+        client
+            .continuation_wait_remaining()
+            .expect("the client has a receipt clock")
+            .expect("the AS offered continuation")
+    };
+    let left = remaining(client);
+    assert_eq!(left, Duration::from_secs(1));
+    assert!(matches!(
+        client.continue_grant(1_005),
+        Err(ClientError::Usage(reason)) if reason.contains("since receipt")
+    ));
+    let sent = wire.sent.get() - before;
+    assert_eq!(sent, 0);
+    println!(
+        "   The client stops with {} s left and sends {sent} requests.",
+        left.as_secs()
+    );
+
+    println!("   The client counts 5 s since receipt. The AS counts only 4 s.");
+    elapsed.store(5, Ordering::Relaxed);
+    wire.now.set(1_004);
+    let Step::Recoverable(refusal) = client.continue_grant(1_005).unwrap() else {
+        panic!("the AS should refuse the early call and let the client try again");
+    };
+    let error = refusal.error.expect("a recoverable error");
+    assert_eq!(error.code, gnap_registry::ErrorCode::TooFast);
+    let sent = wire.sent.get() - before;
+    assert_eq!(sent, 1);
+    let left = remaining(client);
+    assert_eq!(left, Duration::from_secs(5));
+    println!("   The AS returns {} after {sent} request.", error.code);
+    println!(
+        "   The client waits {} s on the new offer, then tries again.",
+        left.as_secs()
+    );
+
+    elapsed.store(5 + left.as_secs(), Ordering::Relaxed);
+    wire.now.set(1_004 + left.as_secs());
+    client
+        .continue_grant(1_005 + left.as_secs())
+        .expect("the AS should now approve")
 }
 
 /// Step 4: what §6 lets the client do with the token it now holds.
@@ -285,7 +342,7 @@ fn the_resource_owner_answers(
         .expect("the AS offered a redirect");
 
     let Finish::Redirect { uri } = server
-        .complete_interaction(handle, 1_005)
+        .complete_interaction(handle, 1_002)
         .expect("the interaction should complete")
     else {
         panic!("the client asked for the redirect finish method");

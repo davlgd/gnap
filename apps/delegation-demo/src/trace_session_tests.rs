@@ -325,9 +325,18 @@ async fn a_too_fast_continuation_is_an_error_not_an_approval() {
     assert!(view["continuation_wait_seconds"].as_u64().unwrap() > 0);
 
     tokio::time::sleep(wait(view)).await;
+    let elapsed = status(&router, &origin, Some(&id)).await;
+    assert_eq!(elapsed["continuation_wait_seconds"], 0);
+    assert_eq!(elapsed["state"], "ready");
+    assert_eq!(
+        routes(&elapsed),
+        ["grant", "continue"],
+        "no automatic retry"
+    );
     let (code, approved) = post(&router, &origin, &id, "continue").await;
     assert_eq!(code, StatusCode::OK, "{approved}");
     assert_eq!(approved["token_present"], true, "{approved}");
+    assert_eq!(routes(&approved), ["grant", "continue", "continue"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -338,6 +347,11 @@ async fn a_local_refusal_does_not_restart_the_continuation_wait() {
 
     // The missing callback still prevents polling after the wait expires.
     // This avoids racing the deadline to provoke a local refusal.
+    let elapsed = status(&router, &origin, Some(&id)).await;
+    assert_eq!(elapsed["continuation_wait_seconds"], 0);
+    assert_eq!(elapsed["state"], "pending");
+    assert_eq!(routes(&elapsed), ["grant"]);
+    assert!(app.decisions.lock().unwrap().grants.is_empty());
     let (code, refused) = post(&router, &origin, &id, "continue").await;
     assert_eq!(code, StatusCode::BAD_REQUEST, "{refused}");
     let view = status(&router, &origin, Some(&id)).await;

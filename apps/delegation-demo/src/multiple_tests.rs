@@ -670,6 +670,7 @@ async fn browser_flow_selects_tokens_by_label_over_http() {
         "the refusal did not touch consent"
     );
     assert_eq!(view["mode"], "single");
+    consent(&app, &single, "approve").await;
 
     // A two-token request approved for the reports token only.
     let lot = start("start-multiple").await;
@@ -687,6 +688,9 @@ async fn browser_flow_selects_tokens_by_label_over_http() {
     );
     consent(&app, &lot, "approve-reports").await;
     let view = settle(&app, &lot).await;
+    let approved = settle(&app, &single).await;
+    assert_eq!(approved["state"], "approved");
+    assert_eq!(labels(&approved), vec![""]);
     assert_eq!(view["state"], "approved");
     assert_eq!(labels(&view), vec![multiple::REPORTS]);
     assert_eq!(view["rights"], json!([multiple::REPORTS_READ]));
@@ -694,18 +698,39 @@ async fn browser_flow_selects_tokens_by_label_over_http() {
         view["retired_token_present"], false,
         "nothing was retired: the lot had no documents token before"
     );
-    for documents_only in ["read", "read-archive", "read-metadata", "rotate", "revoke"] {
-        let refused = dispatch(&app, lot.clone(), documents_only.into())
-            .await
-            .unwrap_err();
-        assert!(
-            refused.contains("No live documents token"),
-            "{documents_only}: {refused}"
+    for (id, missing, actions) in [
+        (
+            &single,
+            "No live reports token",
+            &["read-reports", "rotate-reports", "revoke-reports"][..],
+        ),
+        (
+            &lot,
+            "No live documents token",
+            &["read", "read-archive", "read-metadata", "rotate", "revoke"][..],
+        ),
+    ] {
+        for action in actions {
+            let (status, refused) = trace_session_tests::post(&router, &origin, id, action).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{action}: {refused}");
+            assert!(
+                refused["error"].as_str().unwrap().contains(missing),
+                "{action}: {refused}"
+            );
+        }
+        let unchanged = trace_session_tests::status(&router, &origin, Some(id)).await;
+        assert_eq!(
+            trace_session_tests::routes(&unchanged),
+            ["grant", "continue"]
         );
     }
     let view = dispatch(&app, lot.clone(), "read-reports".into())
         .await
         .unwrap();
+    assert_eq!(
+        trace_session_tests::routes(&view),
+        ["grant", "continue", "reports"]
+    );
     assert_eq!(view["last_resource_status"], 200);
     assert_eq!(view["folder"]["reports"], "synthetic-quarterly-summary");
     let view = dispatch(&app, lot.clone(), "rotate-reports".into())

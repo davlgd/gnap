@@ -19,7 +19,7 @@ use gnap_types::{
     access::AccessItem,
     client::Client,
     interact::InteractCallback,
-    message::{Continue, ContinueRequest, GrantRequest},
+    message::{ContinueRequest, GrantRequest},
     token::TokenValue,
 };
 use serde_json::{Value, json};
@@ -734,10 +734,10 @@ enum WorkerCommand {
     Browser(Command),
     Push(push_finish::Incoming),
 }
-/// Subtract whole elapsed seconds so a positive fraction always rounds up.
-/// The browser and the worker use the same receipt time for all three verbs.
-fn continuation_wait(offer: Option<&Continue>, elapsed: Duration) -> Option<u64> {
-    offer.map(|c| c.effective_wait().saturating_sub(elapsed.as_secs()))
+/// Keep the countdown positive through the last fraction of a second.
+fn countdown(wait: Duration) -> u64 {
+    wait.as_secs()
+        .saturating_add(u64::from(wait.subsec_nanos() != 0))
 }
 
 type LabClient<'a> = Session<trace::Recording<&'a Network>, lab::LabSigner<'a>>;
@@ -789,8 +789,6 @@ struct BrowserSession<'a> {
     /// The token retired last, with the label it was managed under.
     retired: Option<multiple::Retired>,
     folder: Option<Value>,
-    /// Monotonic receipt time of the last committed grant response.
-    continuation_received: Instant,
     requested_rights: Vec<AccessItem>,
     /// What the current request asks for, slot by slot, as consent shows it.
     requested: Vec<multiple::Slot>,
@@ -841,27 +839,19 @@ const WAIT_MESSAGE: &str =
     "The continuation wait since receipt has not elapsed. The client sent no request.";
 
 impl<'a> BrowserSession<'a> {
-    fn remaining_wait(&self) -> Option<u64> {
-        continuation_wait(
-            self.client.continuation(),
-            self.continuation_received.elapsed(),
-        )
-    }
-
     fn call_continuation<T>(
         &mut self,
         call: impl FnOnce(&mut LabClient<'a>) -> Result<T, ClientError>,
     ) -> Result<T, ContinuationFailure> {
-        if self.remaining_wait().is_some_and(|seconds| seconds > 0) {
+        if self
+            .client
+            .continuation_wait_remaining()
+            .map_err(ContinuationFailure::Client)?
+            .is_some_and(|left| !left.is_zero())
+        {
             return Err(ContinuationFailure::Waiting);
         }
-        let result = call(&mut self.client);
-        // The SDK commits valid GNAP refusals as well as successes. Other
-        // failures preserve the previous offer and must not restart its wait.
-        if matches!(result, Ok(_) | Err(ClientError::Server(_))) {
-            self.continuation_received = Instant::now();
-        }
-        result.map_err(ContinuationFailure::Client)
+        call(&mut self.client).map_err(ContinuationFailure::Client)
     }
 
     fn received(
@@ -1007,9 +997,17 @@ fn fresh_second(last: u64, clock: impl Fn() -> u64, budget: Duration) -> Option<
     }
 }
 
-fn browser_view(session: &BrowserSession<'_>, origin: &str, viewed_at: u64) -> Value {
+fn browser_view(
+    session: &BrowserSession<'_>,
+    origin: &str,
+    viewed_at: u64,
+) -> Result<Value, String> {
     let (push_finish, push_remaining) = push_finish::view(session.push.as_ref());
-    let open = session.client.continuation().is_some();
+    let wait = session
+        .client
+        .continuation_wait_remaining()
+        .map_err(|_| "Continuation clock unavailable")?;
+    let open = wait.is_some();
     let redirect_finish_remaining_seconds =
         (open && session.state == "pending" && session.push.is_none() && session.code.is_none())
             .then(|| session.finish_window.remaining(viewed_at));
@@ -1036,7 +1034,7 @@ fn browser_view(session: &BrowserSession<'_>, origin: &str, viewed_at: u64) -> V
         .flatten()
         .flat_map(|t| t.access.iter().flatten())
         .collect();
-    json!({
+    Ok(json!({
         "push_finish": push_finish,
         "redirect_finish_remaining_seconds": redirect_finish_remaining_seconds,
         "identity_requested": session.identity.is_some(),
@@ -1061,8 +1059,8 @@ fn browser_view(session: &BrowserSession<'_>, origin: &str, viewed_at: u64) -> V
         "interaction_uri": (open && session.state == "pending" && session.code.is_none()).then(|| format!("{origin}/interact/{}", session.handle)),
         "code_expires_in": code_expires_in,
         "continuation_open": open,
-        "continuation_wait_seconds": session.remaining_wait().unwrap_or(0),
-    })
+        "continuation_wait_seconds": wait.map_or(0, countdown),
+    }))
 }
 
 fn client_session<'a>(
@@ -1070,7 +1068,9 @@ fn client_session<'a>(
     signer: lab::LabSigner<'a>,
     origin: &str,
 ) -> LabClient<'a> {
+    let origin_time = Instant::now();
     Session::new(transport, signer, format!("{origin}/gnap"))
+        .with_continuation_clock(move || origin_time.elapsed())
         .supporting(&["redirect"])
         .with_finish_timeout(FINISH_TIMEOUT)
 }
@@ -1263,7 +1263,7 @@ fn run_worker(
                 let step = client
                     .start(&grant, requested_at)
                     .map_err(|e| e.to_string())?;
-                let continuation_received = Instant::now();
+                let code_received = Instant::now();
                 let interaction = step
                     .response()
                     .interact
@@ -1271,11 +1271,7 @@ fn run_worker(
                     .ok_or("AS did not request consent")?;
                 let code = code_mode
                     .map(|start| {
-                        secondary_device::Offer::from_response(
-                            start,
-                            interaction,
-                            continuation_received,
-                        )
+                        secondary_device::Offer::from_response(start, interaction, code_received)
                     })
                     .transpose()?;
                 let handle = if let Some(code) = &code {
@@ -1333,7 +1329,6 @@ fn run_worker(
                         requested: multiple::requested(mode, true),
                         last_resource_status: None,
                         mode,
-                        continuation_received,
                     },
                 );
             }
@@ -1382,7 +1377,7 @@ fn run_worker(
                         )?;
                         session.state = "awaiting_push";
                         session.events.push("Resource owner completed consent. The AS will attempt one HTTP push; its delivery does not change the recorded decision.".into());
-                        return Ok(browser_view(session, &origin, view_time()));
+                        return browser_view(session, &origin, view_time());
                     }
                     let uri = consent_finish_choice(
                         &server,
@@ -1414,8 +1409,7 @@ fn run_worker(
                     session.events.push("Client validated the interaction callback hash. Continue once the AS wait has elapsed.".into());
                 }
                 "continue" => {
-                    let before =
-                        multiple::primary(session.client.usable_tokens(now()), session.mode);
+                    let before = multiple::primary(&session.client, session.mode);
                     let requested_at = now();
                     let step = match session
                         .call_continuation(|client| client.continue_grant(requested_at))
@@ -1427,7 +1421,7 @@ fn run_worker(
                             session.state = "denied";
                             session.code = None;
                             session.events.push("AS refused the request and closed continuation. Any previously issued tokens keep their own lifecycle; refusal is not revocation.".into());
-                            return Ok(browser_view(session, &origin, view_time()));
+                            return browser_view(session, &origin, view_time());
                         }
                         Err(error) => return Err(error.grant_action("continuation")),
                     };
@@ -1462,8 +1456,7 @@ fn run_worker(
                         multiple::Mode::Multiple => multiple::lot(&references, both),
                     };
                     let changes: ContinueRequest = serde_json::from_value(json!({"access_token":access_token, "interact":{"start":["redirect"],"finish":{"method":"redirect","uri":format!("{origin}/callback"),"nonce":fresh_nonce().map_err(|_| "Interaction randomness unavailable")?}}})).map_err(|_| "Modification encoding failed")?;
-                    let before =
-                        multiple::primary(session.client.usable_tokens(now()), session.mode);
+                    let before = multiple::primary(&session.client, session.mode);
                     let requested_at = interaction_time();
                     let step = session
                         .call_continuation(|client| client.modify_grant(&changes, requested_at))
@@ -1488,8 +1481,7 @@ fn run_worker(
                     } else {
                         multiple::DOCUMENTS
                     };
-                    let held = session.client.usable_tokens(now()).unwrap_or_default();
-                    let before = multiple::held(&held, session.mode, purpose)?.value.clone();
+                    let before = multiple::held_value(&session.client, session.mode, purpose)?;
                     let label = multiple::label_for(session.mode, purpose);
                     let token = session
                         .client
@@ -1514,8 +1506,7 @@ fn run_worker(
                     } else {
                         multiple::DOCUMENTS
                     };
-                    let held = session.client.usable_tokens(now()).unwrap_or_default();
-                    let retiring = multiple::held(&held, session.mode, purpose)?.value.clone();
+                    let retiring = multiple::held_value(&session.client, session.mode, purpose)?;
                     let label = multiple::label_for(session.mode, purpose);
                     session
                         .client
@@ -1537,8 +1528,7 @@ fn run_worker(
                     });
                 }
                 "revoke-grant" => {
-                    let retiring =
-                        multiple::primary(session.client.usable_tokens(now()), session.mode);
+                    let retiring = multiple::primary(&session.client, session.mode);
                     session
                         .call_continuation(|client| client.revoke_grant(now()))
                         .map_err(|error| error.grant_action("revocation"))?;
@@ -1564,8 +1554,7 @@ fn run_worker(
                             .map(|retired| retired.value)
                             .ok_or("Rotate or revoke a token first")?
                     } else {
-                        let held = session.client.usable_tokens(now()).unwrap_or_default();
-                        multiple::held(&held, session.mode, purpose)?.value.clone()
+                        multiple::held_value(&session.client, session.mode, purpose)?
                     };
                     let path = if command.action == "read-metadata" {
                         derivation::RS1_PATH
@@ -1638,7 +1627,7 @@ fn run_worker(
                 }
                 _ => return Err("Unknown action".into()),
             }
-            Ok(browser_view(session, &origin, view_time()))
+            browser_view(session, &origin, view_time())
         })();
         if result.is_err()
             && multiple::is_start(&command.action)
@@ -2478,38 +2467,12 @@ mod tests {
     }
 
     #[test]
-    fn an_absent_continuation_wait_is_five_seconds() {
-        let remaining = |body: Value, elapsed: Duration| {
-            let response =
-                serde_json::from_value::<gnap_types::message::GrantResponse>(body).unwrap();
-            continuation_wait(response.r#continue.as_ref(), elapsed)
-        };
-        let offered = |wait: Value, elapsed: Duration| {
-            let mut continuation =
-                json!({"uri": "https://demo.example/continue", "access_token": {"value": "c"}});
-            if !wait.is_null() {
-                continuation["wait"] = wait;
-            }
-            remaining(json!({"continue": continuation}), elapsed)
-        };
-        assert_eq!(offered(Value::Null, Duration::ZERO), Some(5));
-        assert_eq!(offered(json!(30), Duration::ZERO), Some(30));
-        assert_eq!(offered(json!(0), Duration::ZERO), Some(0));
-        assert_eq!(remaining(json!({}), Duration::ZERO), None);
-        let deadline = Duration::from_secs(5);
-        assert_eq!(
-            offered(Value::Null, deadline - Duration::from_nanos(1)),
-            Some(1)
-        );
-        assert_eq!(offered(Value::Null, deadline), Some(0));
-        assert_eq!(
-            offered(Value::Null, deadline + Duration::from_secs(1)),
-            Some(0)
-        );
-        assert_eq!(
-            offered(json!(u64::MAX), Duration::from_secs(1)),
-            Some(u64::MAX - 1)
-        );
+    fn the_countdown_rounds_up_only_positive_fractions() {
+        assert_eq!(countdown(Duration::ZERO), 0);
+        assert_eq!(countdown(Duration::from_nanos(1)), 1);
+        assert_eq!(countdown(Duration::from_secs(30)), 30);
+        assert_eq!(countdown(Duration::from_millis(4_999)), 5);
+        assert_eq!(countdown(Duration::from_secs(u64::MAX)), u64::MAX);
     }
 
     #[test]
