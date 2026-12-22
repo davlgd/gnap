@@ -232,6 +232,8 @@ pub async fn dispatch(
 
 #[path = "../../response.rs"]
 mod response;
+#[cfg(test)]
+pub(crate) use response::fixture::cache_reply;
 const RESPONSE_WAIT: Duration = Duration::from_secs(2);
 const RESPONSE_BUDGET: Duration = Duration::from_secs(4);
 
