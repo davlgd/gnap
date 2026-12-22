@@ -105,6 +105,7 @@ function nextStep(data, {push, codes, wait, canDecide, continuable, decision}) {
     return push ? 'Decide on the other screen. Wait here for the callback.'
       : 'Decide on the other screen. Then poll here for the result.';
   }
+  if (data.state === 'pending' && data.continuation_open && !canDecide) return 'Reload to check the requested rights before deciding.';
   if (canDecide) return 'As the owner, allow or deny read access. Nothing can be written or deleted.';
   if (data.state === 'awaiting_push' && push) return 'The client is waiting for the server’s callback.';
   if (['approved', 'denied'].includes(data.state)) return decision;
@@ -112,6 +113,17 @@ function nextStep(data, {push, codes, wait, canDecide, continuable, decision}) {
   if (data.state === 'starting') return 'Waiting for the server to open the request.';
   if (data.continuation_open === false) return 'This request is closed. Start a new one to ask again.';
   return 'Check the grant state for the latest step.';
+}
+
+function requestedRights(data) {
+  const name = value => typeof value === 'string' && value.trim().length > 0;
+  const readable = rights => Array.isArray(rights) && rights.length > 0 && rights.every(name);
+  const slots = data.requested_tokens;
+  if (data.mode === 'multiple' || slots?.length > 1) {
+    if (!Array.isArray(slots) || !slots.length || !slots.every(t => name(t?.label) && readable(t.rights))) return '';
+    return slots.map(t => `${t.label}: ${t.rights.join(', ')}`).join(' | ');
+  }
+  return readable(data.requested_rights) ? data.requested_rights.join(', ') : '';
 }
 
 function render(data) {
@@ -143,8 +155,9 @@ function render(data) {
   document.querySelector('#identity').textContent = identityLive
     ? `Fictional identity ${['River', 'Sky'].includes(data.identity.owner) ? data.identity.owner + ' · ' : ''}${data.identity.subject}, stated by ${data.identity.issuer} through ${data.identity.as_endpoint}. Assertion expires at ${new Date(data.identity.expires_at * 1000).toISOString()}. Not a login or a resource token.`
     : data.identity_requested ? 'No currently verified identity. Consent, a bound callback and signed continuation are required; expired assertions are not displayed.' : 'Identity was not requested.';
-  const slots = (data.requested_tokens || []).map(t => `${t.label || 'token'}: ${(t.rights || []).join(', ')}`);
-  document.querySelector('#requested-rights').textContent = (data.mode === 'multiple' || slots.length > 1 ? slots.join(' | ') : (data.requested_rights || []).join(', ')) || 'Start a request to choose rights.';
+  const request = requestedRights(data);
+  document.querySelector('#requested-rights').textContent = request ||
+    (data.state === 'pending' ? 'The requested rights are unavailable.' : 'Start a request to choose rights.');
   document.querySelector('[data-action="check-retired"]').textContent = data.retired_token_label ? `Prove the retired ${data.retired_token_label} token is refused` : 'Prove the retired token is refused';
   document.querySelector('#current-rights').textContent = (data.rights || []).join(', ') || 'No live token.';
   document.querySelector('#tokens').textContent = (data.tokens || []).map(t => `${t.label || 'unlabelled'}: ${(t.rights || []).join(', ')}`).join(' | ') || 'None';
@@ -185,7 +198,7 @@ function render(data) {
   document.querySelector('#decision').textContent = decision;
   const complete = lot ? has('documents') && has('reports') && (data.rights || []).includes('synthetic-archive:read') : (data.rights || []).includes('synthetic-archive:read');
   const startable = !['starting', 'failed'].includes(data.state);
-  const canDecide = data.continuation_open && data.state === 'pending' && !codes;
+  const canDecide = Boolean(request) && data.continuation_open === true && data.state === 'pending' && !codes;
   const next = document.querySelector('#next-step');
   const message = nextStep(data, {push, codes, wait, canDecide, continuable, decision});
   if (next.textContent !== message) next.textContent = message;

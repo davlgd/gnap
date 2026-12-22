@@ -75,7 +75,7 @@ async function lab(choice) {
   });
   await page.locator('[data-action="start"]:enabled').waitFor();
   await visible(action(page, 'start'));
-  check(!(await page.locator('#requested-rights').innerText()).endsWith('..'), 'initial rights');
+  check(await page.locator('#requested-rights').innerText() === 'Start a request to choose rights.', 'initial rights');
   const code = choice === 'code';
   const start = code ? 'start-code' : 'start';
   await post(page, '/api/' + start, action(page, start));

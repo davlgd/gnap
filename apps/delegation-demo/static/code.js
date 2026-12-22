@@ -23,17 +23,22 @@ async function submit(path, payload) {
       consent.hidden = true;
       throw new Error(data.error || failureMessage);
     }
-    if (data.rights) {
+    if (path === '/code/lookup') {
+      const readable = slot => Array.isArray(slot?.rights) && slot.rights.length > 0 &&
+        slot.rights.every(right => typeof right === 'string' && right.trim());
+      if (data.complete || !Array.isArray(data.rights) || !data.rights.length || !data.rights.every(readable)) {
+        throw new Error(failureMessage);
+      }
       const list = document.querySelector('#rights'); list.replaceChildren();
-      for (const slot of data.rights) { const item = document.createElement('li'); item.textContent = `${slot.label || 'Access token'}: ${(slot.rights || []).join(', ')}`; list.append(item); }
+      for (const slot of data.rights) { const item = document.createElement('li'); item.textContent = `${slot.label || 'Access token'}: ${slot.rights.join(', ')}`; list.append(item); }
       const identity = data.identity === true;
       document.querySelector('#identity').hidden = !identity;
       for (const choice of ['allow-river', 'allow-sky']) document.querySelector(`[data-choice="${choice}"]`).hidden = !identity;
       document.querySelector('[data-choice="allow"]').hidden = identity;
       consent.hidden = false;
       focusStep('#request-title');
-    }
-    if (data.complete) {
+    } else {
+      if (data.complete !== true || data.rights) throw new Error(failureMessage);
       consent.hidden = true;
       document.querySelector('#lookup').hidden = true;
       document.querySelector('#result').textContent = data.push ? 'Your decision is recorded. Wait for the callback on the first screen.' : 'Your decision is recorded. Return to the first screen and poll for the result.';

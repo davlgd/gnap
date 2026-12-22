@@ -43,7 +43,7 @@ function renderSnapshot(data, timers) {
 }
 
 test('identity is opt-in and consent is explicit without opening grant modification', () => {
-  const nodes = renderSnapshot({state: 'pending', identity_requested: true, continuation_open: true});
+  const nodes = renderSnapshot({state: 'pending', identity_requested: true, continuation_open: true, requested_rights: ['folder:read']});
   assert.equal(nodes.get('#identity-consent').hidden, false);
   assert.equal(nodes.get('[data-action="approve"]').disabled, false);
   assert.equal(nodes.get('[data-action="start-identity"]').disabled, false);
@@ -249,4 +249,22 @@ test('expansion states whether the client also asks for reports', () => {
     assert.ok(expand.textContent.includes('folder') && expand.textContent.includes('archive'));
     assert.equal(expand.textContent.includes('reports'), mode === 'multiple');
   }
+});
+
+for (const [label, request] of [
+  ['no rights', {}],
+  ['empty rights', {requested_rights: []}],
+  ['empty name', {requested_rights: [' ']}],
+  ['invalid list', {requested_rights: 'folder:read'}],
+  ['missing slot', {mode: 'multiple', requested_rights: ['folder:read']}],
+  ['missing label', {mode: 'multiple', requested_tokens: [{rights: ['folder:read']}]}],
+  ['incomplete slot', {mode: 'multiple', requested_tokens: [{label: 'reports', rights: ['reports:read']}, {label: 'documents', rights: []}]}],
+]) test(`an incomplete request hides consent until the rights can be displayed (${label})`, () => {
+  const view = renderSnapshot({state: 'pending', continuation_open: true, ...request});
+  for (const action of ['approve', 'approve-reports', 'deny']) {
+    assert.equal(view.get(`[data-action="${action}"]`).disabled, true, action);
+    assert.equal(view.get(`[data-action="${action}"]`).hidden, true, action);
+  }
+  assert.match(view.get('#requested-rights').textContent, /unavailable/);
+  assert.match(view.get('#next-step').textContent, /Reload/);
 });

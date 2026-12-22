@@ -216,7 +216,7 @@ const awaitingPush = {
 
 test('redirect push follows local status past the wait until consent expires', async () => {
   const lab = page();
-  const pending = { ...awaitingPush, state: 'pending', continuation_wait_seconds: 0 };
+  const pending = { ...awaitingPush, state: 'pending', continuation_wait_seconds: 0, requested_rights: ['folder:read'] };
   lab.answer(0, { ...pending, continuation_wait_seconds: 1 });
   await settle();
   lab.timers[0]();
@@ -790,7 +790,7 @@ test('consent and token actions stay disabled without a grant snapshot', async (
   assert.equal(control('continue').disabled, true);
   assert.equal(lab.requests.length, 1);
   const started = control('start').click();
-  lab.answer(1, {state: 'pending', continuation_open: true});
+  lab.answer(1, {state: 'pending', continuation_open: true, requested_rights: ['folder:read']});
   await started;
   assert.equal(lab.nodes.get('#startup').textContent, '');
   assert.equal(control('approve').disabled, false);
@@ -847,7 +847,7 @@ test('the lab confirms a grant revocation from a successful action with the matc
 
 for (const status of [200, 502]) test(`a callback without state requires a successful decision (HTTP ${status})`, async () => {
   const lab = page();
-  lab.answer(0, {state: 'pending', continuation_open: true});
+  lab.answer(0, {state: 'pending', continuation_open: true, requested_rights: ['folder:read']});
   await settle();
   let navigation;
   lab.location.assign = url => { navigation = url; };

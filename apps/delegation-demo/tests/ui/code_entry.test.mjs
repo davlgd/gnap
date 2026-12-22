@@ -56,6 +56,12 @@ for (const [name, response] of [
   ['empty 503', { ok: false, json: async () => { throw new SyntaxError('private response body'); } }],
   ['HTML 503', { ok: false, json: async () => { throw new SyntaxError('<html>private gateway detail</html>'); } }],
   ['malformed success', { ok: true, json: async () => { throw new SyntaxError('private response body'); } }],
+  ['empty lookup', { ok: true, json: async () => ({}) }],
+  ['empty request', { ok: true, json: async () => ({ rights: [] }) }],
+  ['empty slot', { ok: true, json: async () => ({ rights: [{rights: []}] }) }],
+  ['missing right', { ok: true, json: async () => ({ rights: [{rights: [' ']}] }) }],
+  ['malformed slot', { ok: true, json: async () => ({ rights: [null] }) }],
+  ['wrong step', { ok: true, json: async () => ({ complete: true }) }],
   ['null JSON', { ok: false, json: async () => null }],
   ['array JSON', { ok: false, json: async () => [] }],
 ]) {
@@ -111,4 +117,13 @@ test('the consent choices follow the latest code offer', async () => {
   await ui.submit('/code/consent', {choice: 'allow-sky'});
   assert.match(ui.nodes.get('#result').textContent, /callback/);
   assert.doesNotMatch(ui.nodes.get('#result').textContent, /poll/);
+});
+
+test('a consent response must confirm the decision', async () => {
+  const ui = entry([{ok: true, json: async () => ({ complete: 'yes' })}]);
+  ui.nodes.get('#consent').hidden = false;
+  await ui.submit('/code/consent', { choice: 'allow' });
+  assert.equal(ui.nodes.get('#error').textContent, failure);
+  assert.equal(ui.nodes.get('#consent').hidden, true);
+  assert.doesNotMatch(ui.nodes.get('#result').textContent, /recorded/);
 });
