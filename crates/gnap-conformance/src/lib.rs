@@ -209,9 +209,9 @@ fn check(
 ) -> Check {
     let remediation = (outcome == Some(false)).then_some(match id {
         "message-shape" => "Check the required fields and JSON types for this kind of message.",
-        "key-presentation" => "Supply exactly one key format. A JWK must have string alg and kid, alg must not be none, and kty must not be oct when sent by value.",
+        "key-presentation" => "Use one key format. JWK alg and kid must be strings. Remove private fields. Avoid alg \"none\" and kty \"oct\".",
         "display-uris" | "continuation-uri" => "Replace relative URIs with absolute URIs. Do not paste a production token or private URL into this public tool.",
-        "interaction-finish" => "Check finish method, absolute callback URI without fragment, and a nonempty ASCII nonce without newline.",
+        "interaction-finish" => "Check the callback URI and nonce. Remove fragments and query parameters named hash or interact_ref.",
         "response-no-store" | "error-response-no-store" => "Add Cache-Control: no-store to the AS response, including error responses. If capture is incomplete, omit headers instead of submitting an empty captured list.",
         "content-digest" => "Compute Content-Digest over the original body bytes. Use a sha-256 dictionary member for GNAP HTTP signatures. Keep the JSON bytes unchanged after signing.",
         "user-identifiers" | "subject-identifiers" => "Ensure identifiers from the same issuer do not disagree about the subject; identity and assertion authenticity need separate validation.",
@@ -417,7 +417,7 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
                 "https://www.rfc-editor.org/rfc/rfc9635.html#section-2",
             ) {
                 let client = req.client.as_value();
-                checks.push(check("key-presentation", client.and_then(|c| c.key.as_value()).map(|k| k.validate().is_ok()), "Selected key presentation rules: exactly one format, JWK alg/kid strings, no alg none or symmetric key by value. Not mathematical key validation, certificate validation or private-parameter detection. References are not resolved.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-7.1"));
+                checks.push(check("key-presentation", client.and_then(|c| c.key.as_value()).map(|k| k.validate().is_ok()), "The key check rejects known private JWK fields even when null. It skips key and certificate verification and leaves references unresolved.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-7.1"));
                 checks.push(check("display-uris", client.and_then(|c| c.display.as_ref()).map(|d| d.validate().is_ok()), "When display is present, supplied display URIs must be absolute. No URI is fetched.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-2.3.2"));
                 finish_check(req.interact.as_ref(), &mut checks);
                 checks.push(check("user-identifiers", req.user.as_ref().and_then(|u| u.as_value()).map(|u| u.validate().is_ok()), "Selected same-issuer subject identifier consistency; does not prove real-world identity or validate assertions.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-2.4"));
@@ -481,5 +481,5 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
 }
 
 fn finish_check(interact: Option<&gnap_types::interact::InteractRequest>, checks: &mut Vec<Check>) {
-    checks.push(check("interaction-finish", interact.and_then(|i| i.finish.as_ref()).map(|f| f.validate().is_ok()), "Selected finish URI and nonce shape rules only. Does not test callback execution, entropy or uniqueness.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-2.5.2"));
+    checks.push(check("interaction-finish", interact.and_then(|i| i.finish.as_ref()).map(|f| f.validate().is_ok()), "Redirect and push require a URI. Any supplied URI must be absolute. Use a nonempty ASCII nonce without line feeds. This check skips callback delivery, nonce randomness and uniqueness.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-2.5.2"));
 }

@@ -298,6 +298,23 @@ async function workbench() {
   check(!(await page.locator('#analysis-feedback').innerText()) && await page.locator('#download').isDisabled(), 'clear');
   await page.locator('#target-info', { hasText: 'No approved targets' }).waitFor();
   check(await page.locator('#probe').isDisabled(), 'no approved probe');
+  stage = 'finding the repair next to the inspection button';
+  await page.locator('#kind').selectOption('grant_request');
+  for (const [message, id, remedy] of [
+    [{client: {key: {proof: 'httpsig', jwk: {kid: 'sample', alg: 'PS256', kty: 'RSA', d: null}}}},
+      'key-presentation', 'Remove private fields'],
+    [{client: 'sample', interact: {start: ['redirect'], finish: {
+      method: 'redirect', uri: 'https://client.example/cb?hash=sample', nonce: 'sample',
+    }}}, 'interaction-finish', 'hash or interact_ref'],
+  ]) {
+    await body.fill(JSON.stringify(message));
+    const reply = await post(page, '/api/analyze', page.locator('#analyze'));
+    const failures = reply.checks.filter(row => row.status === 'fail');
+    check(failures.length === 1 && failures[0].id === id && failures[0].remediation.includes(remedy),
+      'one targeted failure for ' + id);
+    await visible(page.locator('#analysis-feedback', { hasText: failures[0].remediation }));
+  }
+  await enter(page.locator('#clear'));
   await page.locator('#headers').fill('{');
   await enter(page.locator('#analyze'));
   await visible(page.locator('#analysis-feedback', { hasText: 'Headers must be valid' }));
