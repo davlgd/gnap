@@ -2092,7 +2092,11 @@ async fn interaction(
     };
     match dispatch(&app, session, format!("interaction:{handle}")).await {
         Ok(view) => consent_page(view["offer_marker"].as_str()).into_response(),
-        Err(_) => StatusCode::NOT_FOUND.into_response(),
+        Err(_) => (
+            StatusCode::NOT_FOUND,
+            Html(include_str!("../static/unavailable.html")),
+        )
+            .into_response(),
     }
 }
 
@@ -2875,6 +2879,7 @@ mod tests {
         let pages = [
             String::from_utf8(body.to_vec()).unwrap(),
             include_str!("../static/code.html").to_owned(),
+            include_str!("../static/unavailable.html").to_owned(),
         ];
         for page in &pages {
             assert!(page.contains("href=\"/assets/gnap.css\""));

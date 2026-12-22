@@ -531,6 +531,51 @@ fn only_the_lab_label_alphabet_reaches_the_consent_page() {
     assert_eq!(page.matches("data-offer-marker").count(), 1);
 }
 
+async fn consent_visit(router: &Router, origin: &str, id: &str, uri: &str) -> Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri.strip_prefix(origin).unwrap())
+                .header("host", origin.strip_prefix("http://").unwrap())
+                .header("cookie", format!("gnap_demo={id}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unavailable_consent_keeps_the_refusal_and_shows_a_way_back() {
+    let (app, router, origin) = lab(SESSION_LIFETIME).await;
+    let id = start(&router, &origin).await;
+    let view = status(&router, &origin, Some(&id)).await;
+    let uri = view["interaction_uri"].as_str().unwrap();
+    assert_eq!(
+        consent_visit(&router, &origin, &id, uri).await.status(),
+        StatusCode::OK
+    );
+    approve_and_callback(&app, &id).await;
+    let response = consent_visit(&router, &origin, &id, uri).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let (parts, body) = response.into_parts();
+    let headers = parts.headers;
+    for header in ["location", "set-cookie", "refresh"] {
+        assert!(!headers.contains_key(header), "{header}");
+    }
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let page = std::str::from_utf8(&body).unwrap();
+    assert!(page.contains(r#"<a href="/">Return to the lab</a>"#));
+    assert!(page == include_str!("../static/unavailable.html"));
+    assert_eq!(headers["content-type"], "text/html; charset=utf-8");
+    assert!(!page.contains("<script") && !page.contains("<form") && !page.contains("http-equiv"));
+    assert!(!page.contains(&id) && !page.contains(uri.rsplit('/').next().unwrap()));
+    assert_eq!(status(&router, &origin, Some(&id)).await["state"], "ready");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn history_marks_only_the_current_consent_page() {
     let (_app, router, origin) = lab(SESSION_LIFETIME).await;
@@ -546,18 +591,7 @@ async fn history_marks_only_the_current_consent_page() {
             "new start reused the marker"
         );
         previous = Some(marker.to_owned());
-        let response = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(uri.strip_prefix(&origin).unwrap())
-                    .header("host", origin.strip_prefix("http://").unwrap())
-                    .header("cookie", format!("gnap_demo={id}"))
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
+        let response = consent_visit(&router, &origin, &id, uri).await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await

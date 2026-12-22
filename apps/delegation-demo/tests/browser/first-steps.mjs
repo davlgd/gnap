@@ -111,6 +111,17 @@ async function reloadAfterRevocation() {
   check(closed.status() === 200, 'reload the revoked grant');
   await page.locator('#state', { hasText: 'grant_revoked' }).waitFor();
   check(await action(page, 'approve').isDisabled(), 'no new decision on the revoked grant');
+  stage = 'returning from an unavailable consent page';
+  let posts = 0;
+  page.on('request', request => { if (request.method() === 'POST') posts++; });
+  const stale = await page.goto(consent);
+  check(stale.status() === 404, 'a retired address still returns 404');
+  const back = page.getByRole('link', {name: 'Return to the lab'});
+  check(await back.isVisible(), 'the unavailable consent page offers a way back');
+  await enter(back);
+  await page.waitForURL(origin + '/');
+  await page.locator('#state[data-state="grant_revoked"]').waitFor();
+  check(posts === 0 && await action(page, 'approve').isDisabled(), 'return without sending a decision');
   await page.close();
 }
 
