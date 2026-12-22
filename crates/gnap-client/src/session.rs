@@ -587,6 +587,8 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// or wait [`Continue::effective_wait`] seconds after receipt yourself. An AS
     /// that still finds the call too early answers `too_fast`. With a new
     /// continuation, this returns [`Step::Recoverable`] on a pending grant.
+    /// The SDK treats `too_fast` as a refusal before processing. Other
+    /// definitive replies spend the reference, even if negotiation stays open.
     /// On an approved grant, §3.6 forbids that continuation. The call returns
     /// [`ClientError::Protocol`] and the session retains its previous continuation,
     /// which the AS may already have replaced.
@@ -667,24 +669,28 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         self.protocol.grant = attempt;
         let step = self.absorb(response::grant_response(&response)?, now)?;
 
-        if matches!(step, Step::Recoverable(_)) {
-            self.rewind(before, now);
+        if let Step::Recoverable(reply) = &step {
+            if reply
+                .error
+                .as_ref()
+                .is_some_and(|e| e.code == gnap_registry::ErrorCode::TooFast)
+            {
+                // In this profile the wait check precedes processing.
+                self.rewind(before, now);
+            } else if matches!(event, Event::ContinueWithInteractRef(_)) {
+                // A decision such as user_denied can offer more negotiation
+                // (§5.1). Keep the new wait and the grant's spent references.
+                self.protocol.retire_interaction();
+            }
         } else {
-            // The call went through, so the reference is spent: §4.2 makes it
-            // one-time-use.
+            // A successful POST consumes the reference even if still pending.
             self.protocol.validated_ref = None;
         }
         Ok(step)
     }
 
-    /// Undoes a continuation call the AS refused but let the client retry.
-    ///
-    /// §5-M11 — an error the grant survives comes back with a new continuation.
-    /// From the grant's point of view the call did not happen: the state is
-    /// what it was, an interaction reference that was not accepted is still
-    /// good, and the wait period starts again from the response the AS just
-    /// sent. Leaving the transition applied would strand the session a step
-    /// ahead of the AS.
+    /// Restore the previous grant after an early POST or a refused PATCH
+    /// on a pending grant. Keep the replacement continuation and its wait.
     fn rewind(&mut self, before: Grant, now: u64) {
         self.protocol.grant = before;
         if let Some(wait) = self.protocol.continuation.as_ref().map(|c| c.wait) {

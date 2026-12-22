@@ -154,7 +154,7 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         } else {
             if response.error.is_some() {
                 self.protocol.grant.finalize_on_error();
-                self.protocol.validated_ref = None;
+                self.protocol.retire_interaction();
             } else {
                 self.protocol.grant.withhold_continuation();
             }
