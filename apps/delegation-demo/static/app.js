@@ -7,6 +7,7 @@ let renderedView = 0;
 let codeExpiryTimer;
 let redirectTimer;
 let redirectDeadline;
+let redirectOffer;
 const ownerDecisions = ['approve', 'approve-reports', 'deny'];
 
 function closeRedirect() {
@@ -60,6 +61,7 @@ async function refreshStatus(initial = false) {
     if (!temporary) refreshState = 'stopped';
     if (refreshState === 'waiting') scheduleStatus();
   };
+  const requestedAt = Date.now();
   let response;
   try {
     response = await fetch('/api/status', {credentials: 'same-origin'});
@@ -86,7 +88,7 @@ async function refreshStatus(initial = false) {
   } else if (response.status !== 200 || view?.error || typeof view?.state !== 'string') {
     failed(view?.error || 'Could not read the session status.', [502, 503, 504].includes(response.status));
   } else {
-    render(view);
+    render(view, requestedAt);
     if (initial && document.body && !location.hash && ['pending', 'ready', 'awaiting_push', 'code_expired'].includes(view.state)) showStep('#consent-title');
   }
 }
@@ -141,7 +143,7 @@ function requestedRights(data) {
   return readable(data.requested_rights) ? data.requested_rights.join(', ') : '';
 }
 
-function render(data) {
+function render(data, requestedAt = Date.now()) {
   if (data.error) { error.textContent = data.error; return; }
   error.textContent = actionError;
   if (outcomeView !== null && outcomeView !== resultContext(data)) clearOutcome();
@@ -233,16 +235,25 @@ function render(data) {
   // Update the invitation without spending a status request. The client
   // checks its own deadline again when the callback actually arrives.
   if (redirectTimer !== undefined) clearTimeout(redirectTimer);
-  redirectDeadline = undefined;
   const seconds = data.redirect_finish_remaining_seconds;
   if (canDecide && !push && Number.isSafeInteger(seconds)) {
-    if (seconds <= 0) closeRedirect();
+    // Count transit time conservatively. Reading with an earlier token can
+    // return the same offer after its timer fired or while the tab slept.
+    const same = data.interaction_uri && data.interaction_uri === redirectOffer;
+    redirectOffer = data.interaction_uri;
+    const deadline = requestedAt + seconds * 1000;
+    redirectDeadline = same ? Math.min(redirectDeadline, deadline) : deadline;
+    const now = Date.now();
+    const remaining = redirectDeadline - now;
+    if (remaining <= 0 || now < requestedAt) closeRedirect();
     else {
-      redirectDeadline = Date.now() + seconds * 1000;
       redirectTimer = setTimeout(() => {
         if (mine === renderedView) closeRedirect();
-      }, seconds * 1000);
+      }, remaining);
     }
+  } else {
+    redirectDeadline = undefined;
+    redirectOffer = undefined;
   }
   if (identityLive) identityExpiryTimer = setTimeout(() => {
     if (mine !== renderedView) return;
@@ -339,6 +350,7 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
   try {
     // A start carries the proof method chosen for its grant.
     const start = button.dataset.action.startsWith('start');
+    const requestedAt = Date.now();
     const response = await fetch(`/api/${button.dataset.action}`, start
       ? {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}, body: JSON.stringify({proof: chosenProof()})}
       : {method: 'POST', credentials: 'same-origin'});
@@ -366,7 +378,7 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
     if (!confirmsChange(action, data)) return failed(unknown);
     busy = false;
     generation += 1;
-    render(data);
+    render(data, requestedAt);
     if (start || action === 'continue' || decision) {
       showStep(['approved', 'denied'].includes(data.state) ? '#use-title' : '#consent-title');
     } else {

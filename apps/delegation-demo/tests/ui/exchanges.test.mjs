@@ -1019,7 +1019,7 @@ function checkExpiredDecision(lab) {
 }
 
 test('the last second of an ordinary consent offer ends without sending a command', async () => {
-  const lab = page();
+  const lab = page({now: () => 1000});
   lab.answer(0, awaitingRedirect);
   await settle();
   const allow = lab.nodes.get('[data-action="approve"]');
@@ -1042,8 +1042,8 @@ test('returning to an expired consent offer never enables a decision', async () 
 });
 
 test('an old expiry cannot close a new decision in the same page', async () => {
-  const lab = page();
-  lab.answer(0, awaitingRedirect);
+  const lab = page({now: () => 1000});
+  lab.answer(0, {...awaitingRedirect, interaction_uri: 'https://demo.example/interact/first'});
   await settle();
   const old = lab.timers[0];
   const replace = lab.nodes.get('[data-action="start"]').click();
@@ -1054,6 +1054,82 @@ test('an old expiry cannot close a new decision in the same page', async () => {
   old();
   assert.equal(lab.nodes.get('[data-action="approve"]').disabled, false);
   assert.doesNotMatch(lab.nodes.get('#next-step').textContent, /expired/);
+});
+
+const expanding = {
+  ...awaitingRedirect, interaction_uri: 'https://demo.example/interact/extra',
+  requested_rights: ['synthetic-folder:read', 'synthetic-archive:read'],
+  token_present: true, rights: ['synthetic-folder:read'],
+};
+
+for (const [label, time, fired] of [
+  ['before the deadline', 1700, false],
+  ['after the timer', 2100, true],
+  ['before a delayed timer', 2000, false],
+]) {
+  test(`a read reply cannot extend a pending expansion ${label}`, async () => {
+    let now = 1000;
+    const lab = page({now: () => now});
+    lab.answer(0, expanding);
+    await settle();
+    const read = lab.nodes.get('[data-action="read"]');
+    assert.equal(read.disabled, false);
+    now = 1500;
+    const reading = read.click();
+    assert.equal(lab.requests[1].url, '/api/read');
+    now = time;
+    if (fired) lab.timers[0]();
+    lab.answer(1, {...expanding, last_resource_status: 200, folder: {content: 'Synthetic folder'}});
+    await reading;
+    assert.equal(lab.requests.length, 2);
+    const allow = lab.nodes.get('[data-action="approve"]');
+    if (time < 2000) {
+      assert.equal(allow.disabled, false);
+      assert.equal(lab.timers.at(-1).delay, 2000 - time);
+      now = 2000;
+      lab.timers.at(-1)();
+    }
+    checkExpiredDecision(lab);
+    await allow.click();
+    assert.equal(lab.requests.length, 2);
+  });
+}
+
+test('a clock rollback during the status read cannot extend consent', async () => {
+  let now = 1000;
+  const lab = page({now: () => now});
+  now -= 1;
+  lab.answer(0, expanding);
+  await settle();
+  checkExpiredDecision(lab);
+  assert.equal(lab.timers.length, 0);
+});
+
+test('a late first status spends the last second of consent in transit', async () => {
+  let now = 1000;
+  const lab = page({now: () => now});
+  now += 1000;
+  lab.answer(0, expanding);
+  await settle();
+  checkExpiredDecision(lab);
+  assert.equal(lab.timers.length, 0);
+});
+
+test('a new interaction returned by a status refresh has its own deadline', async () => {
+  let now = 1000;
+  const lab = page({now: () => now});
+  lab.answer(0, expanding);
+  await settle();
+  const read = lab.nodes.get('[data-action="read"]').click();
+  now += 1000;
+  lab.timers[0]();
+  lab.answer(1, {error: 'No result'}, 400);
+  await read;
+  assert.equal(lab.requests[2].url, '/api/status');
+  lab.answer(2, {...expanding, interaction_uri: 'https://demo.example/interact/next'});
+  await settle();
+  assert.equal(lab.nodes.get('[data-action="approve"]').disabled, false);
+  assert.equal(lab.timers.at(-1).delay, 1000);
 });
 
 
