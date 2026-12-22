@@ -319,7 +319,9 @@ Liveness stays separate from readiness so a proxy can route bootstrap calls whil
 
 ## Security and lifecycle limits
 
-The client accepts interaction callbacks for up to five minutes after each response, or less if the AS announces a shorter lifetime. The AS allows ten minutes for interaction. Browser sessions last twenty minutes.
+The client starts its five-minute callback timer before sending the request. A shorter lifetime from the AS takes precedence. The page counts time in transit against the remaining window, so a late reply cannot extend consent.
+
+The AS allows ten minutes for interaction. Browser sessions last twenty minutes.
 
 A refused callback keeps the validated reference and grant intact. It never triggers a polling fallback. Once the finish window expires, the client must start a fresh request.
 
