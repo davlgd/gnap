@@ -5,6 +5,20 @@ let statusTimer;
 let refreshState = 'idle';
 let renderedView = 0;
 let codeExpiryTimer;
+let redirectTimer;
+let redirectDeadline;
+const ownerDecisions = ['approve', 'approve-reports', 'deny'];
+
+function closeRedirect() {
+  redirectDeadline = 0;
+  for (const action of ownerDecisions) {
+    const button = document.querySelector(`[data-action="${action}"]`);
+    button.disabled = true;
+    button.hidden = true;
+  }
+  document.querySelector('#identity-consent').hidden = true;
+  document.querySelector('#next-step').textContent = 'The callback window expired. Start a new request.';
+}
 // One action runs at a time: the commands are locked until it settles, so two
 // starts can never race their session cookies. A status read, from a timer,
 // the first load or a refused action, applies only while no action runs and
@@ -204,7 +218,7 @@ function render(data) {
   const next = document.querySelector('#next-step');
   const message = nextStep(data, {push, codes, wait, canDecide, continuable, decision});
   if (next.textContent !== message) next.textContent = message;
-  for (const action of ['approve', 'approve-reports', 'deny']) {
+  for (const action of ownerDecisions) {
     document.querySelector(`[data-action="${action}"]`).hidden =
       !canDecide || Boolean(push?.expired) || (action === 'approve-reports' && !lot);
   }
@@ -216,6 +230,20 @@ function render(data) {
   const proof = data.proof && Object.hasOwn(PROOF_NAMES, data.proof.method) ? data.proof : null;
   document.querySelector('#proof').textContent = proof ? `${PROOF_NAMES[proof.method]}, ${Object.hasOwn(PROOF_ALGS, proof.alg) ? PROOF_ALGS[proof.alg] : 'Unknown'}` : 'None yet';
   if (push?.expired) for (const action of ['approve', 'deny']) document.querySelector(`[data-action="${action}"]`).disabled = true;
+  // Update the invitation without spending a status request. The client
+  // checks its own deadline again when the callback actually arrives.
+  if (redirectTimer !== undefined) clearTimeout(redirectTimer);
+  redirectDeadline = undefined;
+  const seconds = data.redirect_finish_remaining_seconds;
+  if (canDecide && !push && Number.isSafeInteger(seconds)) {
+    if (seconds <= 0) closeRedirect();
+    else {
+      redirectDeadline = Date.now() + seconds * 1000;
+      redirectTimer = setTimeout(() => {
+        if (mine === renderedView) closeRedirect();
+      }, seconds * 1000);
+    }
+  }
   if (identityLive) identityExpiryTimer = setTimeout(() => {
     if (mine !== renderedView) return;
     document.querySelector('#identity').textContent = 'The displayed assertion has expired. Refresh the status to verify again.';
@@ -282,6 +310,10 @@ function showOutcome(action, data) {
 const actionButtons = [...document.querySelectorAll('[data-action]')];
 for (const button of actionButtons) button.addEventListener('click', async () => {
   if (busy) return;
+  if (ownerDecisions.includes(button.dataset.action) && redirectDeadline !== undefined && Date.now() >= redirectDeadline) {
+    closeRedirect();
+    return;
+  }
   busy = true;
   actionError = '';
   clearOutcome();
@@ -291,6 +323,7 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
   const unlock = () => {
     actionButtons.forEach((item, i) => { item.disabled = before[i]; });
     lockHttpsigOnly();
+    if (redirectDeadline === 0) closeRedirect();
   };
   // A new grant starts a new record.
   if (button.dataset.action.startsWith('start')) { shownAttempts = []; document.querySelector('#trace').replaceChildren(); }
@@ -313,7 +346,7 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
     if (typeof data?.error === 'string' && data.error) return failed(data.error);
     if (response.status !== 200 || !data || Object.hasOwn(data, 'error')) return failed(unknown);
     const action = button.dataset.action;
-    const decision = ['approve', 'approve-reports', 'deny'].includes(action);
+    const decision = ownerDecisions.includes(action);
     // Only the owner's decision may return a callback instead of a view.
     if (data.redirect) {
       if (!decision) return failed(unknown);

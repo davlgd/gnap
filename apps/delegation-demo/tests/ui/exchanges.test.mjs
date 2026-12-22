@@ -130,7 +130,7 @@ test('a refresh keeps the rows shown, appends new attempts, and a new trace repl
 
 /// The page with its buttons, a fetch whose answers the test gives, and the
 /// timers it schedules.
-function page() {
+function page(clock = Date) {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const buttons = [...html.matchAll(/data-action="([^"]+)"/g)].map(([, action]) => {
     const button = element('button');
@@ -152,7 +152,7 @@ function page() {
     fetch: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
     setTimeout: (callback, delay) => { timers.push(Object.assign(callback, { delay })); return timers.length; },
     clearTimeout: id => cleared.add(id),
-    location: { origin: 'https://demo.example', assign() {} }, URL,
+    location: { origin: 'https://demo.example', assign() {} }, URL, Date: clock,
   };
   runInNewContext(script, context, { timeout: 1000 });
   const answer = (index, data, status = 200) => requests[index].resolve({ status, json: async () => data });
@@ -999,5 +999,89 @@ test('an expansion must yield the additional right or lead to another approval',
     assert.equal(Boolean(lab.nodes.get('#change-feedback').textContent), result === 'approved');
     assert.equal(lab.requests.length, result === 'unchanged' ? 3 : 2);
   }
+});
+
+
+const awaitingRedirect = {
+  state: 'pending', continuation_open: true, requested_rights: ['synthetic-folder:read'],
+  identity_requested: true, redirect_finish_remaining_seconds: 1,
+};
+
+function checkExpiredDecision(lab) {
+  for (const action of ['approve', 'approve-reports', 'deny']) {
+    const button = lab.nodes.get(`[data-action="${action}"]`);
+    assert.equal(button.hidden, true, action);
+    assert.equal(button.disabled, true, action);
+  }
+  assert.equal(lab.nodes.get('#identity-consent').hidden, true);
+  assert.match(lab.nodes.get('#next-step').textContent, /expired.*new request/);
+  assert.equal(lab.nodes.get('[data-action="start"]').disabled, false);
+}
+
+test('the last second of an ordinary consent offer ends without sending a command', async () => {
+  const lab = page();
+  lab.answer(0, awaitingRedirect);
+  await settle();
+  const allow = lab.nodes.get('[data-action="approve"]');
+  assert.equal(allow.disabled, false);
+  assert.equal(lab.nodes.get('#identity-consent').hidden, false);
+  assert.equal(lab.timers.length, 1);
+  assert.equal(lab.timers[0].delay, 1000);
+  lab.timers[0]();
+  checkExpiredDecision(lab);
+  await allow.click();
+  assert.equal(lab.requests.length, 1);
+});
+
+test('returning to an expired consent offer never enables a decision', async () => {
+  const lab = page();
+  lab.answer(0, {...awaitingRedirect, redirect_finish_remaining_seconds: 0});
+  await settle();
+  checkExpiredDecision(lab);
+  assert.equal(lab.timers.length, 0);
+});
+
+test('an old expiry cannot close a new decision in the same page', async () => {
+  const lab = page();
+  lab.answer(0, awaitingRedirect);
+  await settle();
+  const old = lab.timers[0];
+  const replace = lab.nodes.get('[data-action="start"]').click();
+  lab.answer(1, {...awaitingRedirect, redirect_finish_remaining_seconds: 299});
+  await replace;
+  assert.ok(lab.cleared.has(1));
+  assert.equal(lab.timers.at(-1).delay, 299000);
+  old();
+  assert.equal(lab.nodes.get('[data-action="approve"]').disabled, false);
+  assert.doesNotMatch(lab.nodes.get('#next-step').textContent, /expired/);
+});
+
+
+test('a late click cannot beat a delayed timer when the tab wakes', async () => {
+  let now = 1000;
+  const lab = page({now: () => now});
+  lab.answer(0, awaitingRedirect);
+  await settle();
+  const allow = lab.nodes.get('[data-action="approve"]');
+  assert.equal(allow.disabled, false);
+  now = 2000;
+  const click = allow.click();
+  assert.equal(lab.requests.length, 1);
+  await click;
+  checkExpiredDecision(lab);
+});
+
+test('a late reply cannot re-enable a decision when the timer expires during an action', async () => {
+  const lab = page();
+  lab.answer(0, awaitingRedirect);
+  await settle();
+  const allow = lab.nodes.get('[data-action="approve"]');
+  const submit = allow.click();
+  assert.equal(lab.requests[1].url, '/api/approve');
+  lab.timers[0]();
+  lab.answer(1, {error: 'No decision'}, 400);
+  await submit;
+  checkExpiredDecision(lab);
+  assert.equal(lab.requests[2].url, '/api/status');
 });
 

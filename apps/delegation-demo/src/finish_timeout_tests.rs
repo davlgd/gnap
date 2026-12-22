@@ -2,7 +2,7 @@
 //! and again at callback acceptance. They respect the AS's actual continuation
 //! waits without sleeping five minutes for the finish deadline.
 use super::*;
-use crate::trace_session_tests::{post, routes, start, status, timed_lab};
+use crate::trace_session_tests::{post, routes, served_lab, start, start_with, status, timed_lab};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tower::ServiceExt;
 
@@ -101,6 +101,88 @@ pub(super) async fn approve_and_return(router: &Router, origin: &str, id: &str) 
     router.clone().oneshot(request).await.unwrap().status()
 }
 
+const REDIRECT: &str = "redirect_finish_remaining_seconds";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_redirect_decisions_show_the_client_finish_window() {
+    let at = now();
+    let (app, router, origin, _) = timed_lab(SESSION_LIFETIME, None, move || at).await;
+    app.decisions.lock().unwrap().identity =
+        identity::Identity::generate("https://demo.example", &app.signer).unwrap();
+    for action in [
+        "start-multiple",
+        "start-identity",
+        "start-push",
+        "start-code",
+        "start-user-code",
+        "start-push-code",
+        "start-push-user-code",
+    ] {
+        let id = start_with(&router, &origin, action).await;
+        let view = status(&router, &origin, Some(&id)).await;
+        assert_eq!(view["continuation_open"], true);
+        if matches!(action, "start-multiple" | "start-identity") {
+            assert_eq!(view[REDIRECT], 300, "{action}");
+        } else {
+            assert_eq!(view.get(REDIRECT), Some(&Value::Null), "{action}");
+            if action.contains("push") {
+                assert_eq!(view["push_finish"]["expired"], false);
+            }
+            if action.ends_with("code") {
+                assert!(view["code_expires_in"].as_u64().unwrap() > 0);
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shorter_redirect_offer_counts_time_in_transit_and_refuses_clock_reversal() {
+    let at = now();
+    let clock = Arc::new(AtomicU64::new(at));
+    let client = clock.clone();
+    let transit = clock.clone();
+    let (_, router, origin, _) = served_lab(
+        SESSION_LIFETIME,
+        None,
+        move || client.load(Ordering::SeqCst),
+        |router| {
+            router.layer(axum::middleware::from_fn(
+                move |request: Request, next: Next| {
+                    let transit = transit.clone();
+                    async move {
+                        let grant = request.uri().path() == "/gnap";
+                        let response = next.run(request).await;
+                        if !grant {
+                            return response;
+                        }
+                        let (mut parts, body) = response.into_parts();
+                        let bytes = axum::body::to_bytes(body, MAX_LAB_RESPONSE).await.unwrap();
+                        let mut reply: Value = serde_json::from_slice(&bytes).unwrap();
+                        assert!(reply["interact"]["redirect"].is_string());
+                        reply["interact"]["expires_in"] = json!(7);
+                        transit.store(at + 2, Ordering::SeqCst);
+                        parts.headers.remove("content-length");
+                        Response::from_parts(parts, axum::body::Body::from(reply.to_string()))
+                    }
+                },
+            ))
+        },
+    )
+    .await;
+    let id = start(&router, &origin).await;
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(view[REDIRECT], 5);
+    for (time, left) in [(at - 1, 0), (at + 6, 1), (at + 7, 0)] {
+        clock.store(time, Ordering::SeqCst);
+        let view = status(&router, &origin, Some(&id)).await;
+        assert_eq!(view[REDIRECT], left);
+    }
+    assert_eq!(
+        approve_and_return(&router, &origin, &id).await,
+        StatusCode::BAD_REQUEST
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn callback_route_enforces_the_finish_deadline_before_continuation() {
     let clock = Arc::new(AtomicU64::new(now()));
@@ -117,11 +199,16 @@ async fn callback_route_enforces_the_finish_deadline_before_continuation() {
         let started = now() - 10;
         clock.store(started, Ordering::SeqCst);
         let id = start(&router, &origin).await;
+        let initial = status(&router, &origin, Some(&id)).await;
+        assert_eq!(initial[REDIRECT], 300);
         clock.store(started + offset, Ordering::SeqCst);
+        let pending = status(&router, &origin, Some(&id)).await;
+        assert_eq!(pending[REDIRECT], 300 - offset);
         let reply = approve_and_return(&router, &origin, &id).await;
         assert_eq!(reply, expected, "finish after {offset} seconds");
         let view = status(&router, &origin, Some(&id)).await;
         assert_eq!(view["state"], state);
+        assert_eq!(view.get(REDIRECT), Some(&Value::Null));
         assert_eq!(routes(&view), ["grant"]);
     }
 }
@@ -163,11 +250,15 @@ async fn expansion_opens_its_own_redirect_window() {
             assert_eq!(code, StatusCode::OK, "{action}");
             if action != "expand" {
                 assert_eq!(result["state"], "approved");
+                assert_eq!(result.get(REDIRECT), Some(&Value::Null));
                 continue;
             }
             assert_eq!(result["state"], "pending");
             assert_eq!(result["rights"], json!([FOLDER_READ]));
+            assert_eq!(result[REDIRECT], 300);
             clock.store(started + offset, Ordering::SeqCst);
+            let pending = status(&router, &origin, Some(id)).await;
+            assert_eq!(pending[REDIRECT], 300 - offset);
             let reply = approve_and_return(&router, &origin, id).await;
             let valid = offset == 299;
             assert_eq!(
@@ -180,6 +271,7 @@ async fn expansion_opens_its_own_redirect_window() {
                 "expanded finish after {offset} seconds"
             );
             let after = status(&router, &origin, Some(id)).await;
+            assert_eq!(after.get(REDIRECT), Some(&Value::Null));
             assert_eq!(
                 after["state"],
                 if valid { "ready" } else { "awaiting_callback" }

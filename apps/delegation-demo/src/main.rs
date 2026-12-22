@@ -742,6 +742,29 @@ fn continuation_wait(offer: Option<&Continue>, elapsed: Duration) -> Option<u64>
 
 type LabClient<'a> = Session<trace::Recording<&'a Network>, lab::LabSigner<'a>>;
 
+/// Mirror the SDK's callback window for display only. The SDK still decides
+/// whether to accept the callback, using the same clock sample and limits.
+struct FinishWindow {
+    opened_at: u64,
+    lifetime: u64,
+}
+
+impl FinishWindow {
+    fn new(opened_at: u64, expires_in: Option<u64>) -> Self {
+        let limit = FINISH_TIMEOUT.get();
+        Self {
+            opened_at,
+            lifetime: expires_in.unwrap_or(limit).min(limit),
+        }
+    }
+
+    fn remaining(&self, at: u64) -> u64 {
+        // The SDK refuses a clock that precedes the interaction.
+        at.checked_sub(self.opened_at)
+            .map_or(0, |elapsed| self.lifetime.saturating_sub(elapsed))
+    }
+}
+
 struct BrowserSession<'a> {
     push: Option<push_finish::Registration>,
     identity: Option<Arc<identity::Identity>>,
@@ -758,6 +781,7 @@ struct BrowserSession<'a> {
     grant_id: GrantId,
     handle: String,
     code: Option<secondary_device::Offer>,
+    finish_window: FinishWindow,
     born: Instant,
     operations: usize,
     state: &'static str,
@@ -843,10 +867,14 @@ impl<'a> BrowserSession<'a> {
     fn received(
         &mut self,
         step: &gnap_client::Step,
+        requested_at: u64,
         before: Option<multiple::Retired>,
     ) -> Result<(), String> {
         let response = step.response();
-        if let Some(uri) = response.interact.as_ref().and_then(|i| i.redirect.as_ref()) {
+        if let Some(interaction) = &response.interact
+            && let Some(uri) = &interaction.redirect
+        {
+            self.finish_window = FinishWindow::new(requested_at, interaction.expires_in);
             self.handle = uri
                 .rsplit('/')
                 .next()
@@ -979,9 +1007,12 @@ fn fresh_second(last: u64, clock: impl Fn() -> u64, budget: Duration) -> Option<
     }
 }
 
-fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
+fn browser_view(session: &BrowserSession<'_>, origin: &str, viewed_at: u64) -> Value {
     let (push_finish, push_remaining) = push_finish::view(session.push.as_ref());
     let open = session.client.continuation().is_some();
+    let redirect_finish_remaining_seconds =
+        (open && session.state == "pending" && session.push.is_none() && session.code.is_none())
+            .then(|| session.finish_window.remaining(viewed_at));
     let hide_push_code = session.push.is_some()
         && (push_finish["expired"] == true || push_finish["delivery"] != "waiting_for_consent");
     let code_expires_in = session
@@ -1007,6 +1038,7 @@ fn browser_view(session: &BrowserSession<'_>, origin: &str) -> Value {
         .collect();
     json!({
         "push_finish": push_finish,
+        "redirect_finish_remaining_seconds": redirect_finish_remaining_seconds,
         "identity_requested": session.identity.is_some(),
         "identity": identity::view(session, now()),
         "state": state,
@@ -1060,13 +1092,14 @@ struct Worker {
 }
 
 fn client_worker(worker: Worker, receiver: mpsc::Receiver<WorkerCommand>) {
-    run_worker(worker, receiver, reqwest::Client::builder(), now);
+    run_worker(worker, receiver, reqwest::Client::builder(), now, now);
 }
 
 fn run_worker(
     worker: Worker,
     receiver: mpsc::Receiver<WorkerCommand>,
     http: reqwest::ClientBuilder,
+    view_time: impl Fn() -> u64,
     interaction_time: impl Fn() -> u64,
 ) {
     let Worker {
@@ -1226,8 +1259,9 @@ fn run_worker(
                         serde_json::from_value(identity::request()).expect("fixed subject request"),
                     );
                 }
+                let requested_at = interaction_time();
                 let step = client
-                    .start(&grant, interaction_time())
+                    .start(&grant, requested_at)
                     .map_err(|e| e.to_string())?;
                 let continuation_received = Instant::now();
                 let interaction = step
@@ -1280,6 +1314,7 @@ fn run_worker(
                         grant_id,
                         handle,
                         code,
+                        finish_window: FinishWindow::new(requested_at, interaction.expires_in),
                         born,
                         operations: 0,
                         state: if device_push {
@@ -1347,7 +1382,7 @@ fn run_worker(
                         )?;
                         session.state = "awaiting_push";
                         session.events.push("Resource owner completed consent. The AS will attempt one HTTP push; its delivery does not change the recorded decision.".into());
-                        return Ok(browser_view(session, &origin));
+                        return Ok(browser_view(session, &origin, view_time()));
                     }
                     let uri = consent_finish_choice(
                         &server,
@@ -1381,8 +1416,9 @@ fn run_worker(
                 "continue" => {
                     let before =
                         multiple::primary(session.client.usable_tokens(now()), session.mode);
+                    let requested_at = now();
                     let step = match session
-                        .call_continuation(|client| client.continue_grant(now()))
+                        .call_continuation(|client| client.continue_grant(requested_at))
                     {
                         Ok(step) => step,
                         Err(ContinuationFailure::Client(ClientError::Server(error)))
@@ -1391,7 +1427,7 @@ fn run_worker(
                             session.state = "denied";
                             session.code = None;
                             session.events.push("AS refused the request and closed continuation. Any previously issued tokens keep their own lifecycle; refusal is not revocation.".into());
-                            return Ok(browser_view(session, &origin));
+                            return Ok(browser_view(session, &origin, view_time()));
                         }
                         Err(error) => return Err(error.grant_action("continuation")),
                     };
@@ -1407,7 +1443,7 @@ fn run_worker(
                             "AS refused this continuation with {code}; continue again once its new wait has passed"
                         ));
                     }
-                    session.received(&step, before)?;
+                    session.received(&step, requested_at, before)?;
                     session.events.push(if step.response().access_token.is_some() { "Signed continuation approved the requested rights and atomically replaced all earlier tokens." } else { "Signed POST poll renewed continuation without issuing another token or renewing its lifetime." }.into());
                 }
                 "downscope" | "expand" => {
@@ -1428,10 +1464,9 @@ fn run_worker(
                     let changes: ContinueRequest = serde_json::from_value(json!({"access_token":access_token, "interact":{"start":["redirect"],"finish":{"method":"redirect","uri":format!("{origin}/callback"),"nonce":fresh_nonce().map_err(|_| "Interaction randomness unavailable")?}}})).map_err(|_| "Modification encoding failed")?;
                     let before =
                         multiple::primary(session.client.usable_tokens(now()), session.mode);
+                    let requested_at = interaction_time();
                     let step = session
-                        .call_continuation(|client| {
-                            client.modify_grant(&changes, interaction_time())
-                        })
+                        .call_continuation(|client| client.modify_grant(&changes, requested_at))
                         .map_err(|error| error.grant_action("modification"))?;
                     if let gnap_client::Step::Recoverable(response) = &step {
                         let code = response
@@ -1444,7 +1479,7 @@ fn run_worker(
                     }
                     session.requested = multiple::requested(session.mode, both);
                     session.requested_rights = multiple::requested_leaves(&session.requested);
-                    session.received(&step, before)?;
+                    session.received(&step, requested_at, before)?;
                     session.events.push(if session.state == "pending" { "Signed PATCH requested additional rights. A new interaction is required; previous tokens remain live while consent is pending." } else { "Signed PATCH reduced access to a subset of live approved rights. New tokens replaced the entire previous set without another consent prompt." }.into());
                 }
                 "rotate" | "rotate-reports" => {
@@ -1603,7 +1638,7 @@ fn run_worker(
                 }
                 _ => return Err("Unknown action".into()),
             }
-            Ok(browser_view(session, &origin))
+            Ok(browser_view(session, &origin, view_time()))
         })();
         if result.is_err()
             && multiple::is_start(&command.action)
