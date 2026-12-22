@@ -37,6 +37,11 @@ async function refreshStatus(initial = false) {
   const failed = (message, temporary) => {
     if (!current()) return;
     error.textContent = actionError || message;
+    if (initial) {
+      document.querySelector('#startup').textContent =
+        'The current grant is unavailable. Reload to check it, or start a fresh request.';
+      document.querySelector('[data-action="start"]').disabled = false;
+    }
     if (!temporary) refreshState = 'stopped';
     if (refreshState === 'waiting') scheduleStatus();
   };
@@ -112,6 +117,7 @@ function nextStep(data, {push, codes, wait, canDecide, continuable, decision}) {
 function render(data) {
   if (data.error) { error.textContent = data.error; return; }
   error.textContent = actionError;
+  document.querySelector('#startup').textContent = '';
   // Expiry callbacks belong to the displayed view, even across slow reads.
   const mine = ++renderedView;
   if (identityExpiryTimer !== undefined) clearTimeout(identityExpiryTimer);
@@ -169,6 +175,9 @@ function render(data) {
   const changeable = ['approved', 'revoked'].includes(data.state) && data.continuation_open && wait === 0;
   // Cancellation also applies before approval; unlike changing rights, it only needs live continuation and an elapsed wait.
   const lot = data.mode === 'multiple';
+  document.querySelector('[data-action="expand"]').textContent = lot
+    ? 'Ask for the folder, archive and reports'
+    : 'Ask for the folder and the archive';
   const has = label => (data.tokens || []).some(t => t.label === label);
   const documents = lot ? has('documents') : data.token_present;
   const reports = lot && has('reports');

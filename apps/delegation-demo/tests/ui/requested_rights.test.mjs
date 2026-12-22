@@ -239,3 +239,14 @@ test('a callback alone is no decision, and denial can leave earlier rights', () 
   assert.match(reports.get('#decision').textContent, /reading the reports/);
   assert.equal(reports.get('[data-action="read"]').disabled, true);
 });
+
+test('expansion states whether the client also asks for reports', () => {
+  for (const mode of ['single', 'multiple']) {
+    const view = renderSnapshot({state: 'approved', mode, continuation_open: true,
+      token_present: true, tokens: [{label: 'documents'}], rights: ['synthetic-folder:read']});
+    const expand = view.get('[data-action="expand"]');
+    assert.equal(expand.disabled, false);
+    assert.ok(expand.textContent.includes('folder') && expand.textContent.includes('archive'));
+    assert.equal(expand.textContent.includes('reports'), mode === 'multiple');
+  }
+});

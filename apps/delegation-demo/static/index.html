@@ -14,9 +14,10 @@
 <div class="bench-tools">
 <section id="scenario" class="panel step" aria-labelledby="scenario-title">
 <h2 id="scenario-title"><span class="step-number">1</span>Start a request</h2>
+<p id="startup" class="hint" role="status">Checking the current grant…</p>
 <h3>Consent in this browser</h3>
 <p>Start here. Review the request to read the folder and archive before you decide.</p>
-<button data-action="start" aria-label="Start: Consent in this browser" class="primary">Start</button>
+<button data-action="start" disabled aria-label="Start: Consent in this browser" class="primary">Start</button>
 <p class="hint">Each start opens a new grant. The lab covers a limited set of GNAP features and offers no certification.</p>
 
 <fieldset class="proofs">
@@ -29,11 +30,11 @@
 
 <h3 class="subheading">More scenarios</h3>
 <ul class="scenarios">
-<li><div><h3>Consent on a second screen</h3><p>Enter a code in another browser. Come back here to ask for the result.</p></div><button data-action="start-code" aria-label="Start: Consent on a second screen">Start</button></li>
-<li><div><h3>Two tokens in one request</h3><p>Allow both documents and reports, or just the reports.</p></div><button data-action="start-multiple" aria-label="Start: Two tokens in one request">Start</button></li>
-<li><div><h3>Share an identity from a second screen</h3><p>Use a known address or one from the server. Enter the code there, then choose a fictional owner or deny access. Requires HTTPS.</p></div><div class="actions"><button data-action="start-push-user-code" aria-label="Start sharing an identity from a second screen, Known address">Known address</button><button data-action="start-push-code" aria-label="Start sharing an identity from a second screen, Address from server">Address from server</button></div></li>
-<li><div><h3>Disclose a fictional identity</h3><p>Share a signed statement about River with the client. Requires HTTPS.</p></div><button data-action="start-identity" aria-label="Start: Disclose a fictional identity">Start</button></li>
-<li><div><h3>Finish with a server-to-client callback</h3><p>Decide here. The authorization server then contacts the client directly.</p></div><button data-action="start-push" aria-label="Start: Finish with a server-to-client callback">Start</button></li>
+<li><div><h3>Consent on a second screen</h3><p>Enter a code in another browser. Come back here to ask for the result.</p></div><button data-action="start-code" disabled aria-label="Start: Consent on a second screen">Start</button></li>
+<li><div><h3>Two tokens in one request</h3><p>Allow both documents and reports, or just the reports.</p></div><button data-action="start-multiple" disabled aria-label="Start: Two tokens in one request">Start</button></li>
+<li><div><h3>Share an identity from a second screen</h3><p>Use a known address or one from the server. Enter the code there, then choose a fictional owner or deny access. Requires HTTPS.</p></div><div class="actions"><button data-action="start-push-user-code" disabled aria-label="Start sharing an identity from a second screen, Known address">Known address</button><button data-action="start-push-code" disabled aria-label="Start sharing an identity from a second screen, Address from server">Address from server</button></div></li>
+<li><div><h3>Disclose a fictional identity</h3><p>Share a signed statement about River with the client. Requires HTTPS.</p></div><button data-action="start-identity" disabled aria-label="Start: Disclose a fictional identity">Start</button></li>
+<li><div><h3>Finish with a server-to-client callback</h3><p>Decide here. The authorization server then contacts the client directly.</p></div><button data-action="start-push" disabled aria-label="Start: Finish with a server-to-client callback">Start</button></li>
 </ul>
 <a class="to-report" href="#grant">Go to the grant state</a>
 </section>
@@ -48,7 +49,7 @@
 </div>
 <p id="identity-consent" class="hint" hidden>Approval shares the fictional owner’s opaque and issuer-and-subject identifiers and a five-minute ID Token. Denial shares neither identity nor access. Approval ends further grant changes and polls.</p>
 <div id="push-finish" class="note" hidden><p id="push-status"></p><p class="hint">Only local status refreshes here. The server sends the callback once. If it never arrives, start a new request.</p></div>
-<div class="actions"><button data-action="approve" class="primary">Allow this exact request</button><button data-action="approve-reports">Allow the reports token only</button><button data-action="deny">Deny</button><button data-action="continue">Continue after the callback</button><a class="to-report" href="#grant">Go to the grant state</a></div>
+<div class="actions"><button data-action="approve" disabled class="primary">Allow this exact request</button><button data-action="approve-reports" disabled>Allow the reports token only</button><button data-action="deny" disabled>Deny</button><button data-action="continue" disabled>Continue after the callback</button><a class="to-report" href="#grant">Go to the grant state</a></div>
 <details><summary>How long do I have?</summary>
 <p>Allow five minutes for consent and the callback. A validated callback stays usable. For a code with polling alone, decide within ten minutes.</p>
 <p>Wait for the timer, then continue yourself. Polling an approved grant issues no new token.</p>
@@ -59,8 +60,8 @@
 <h2 id="use-title" tabindex="-1"><span class="step-number">3</span>Try the access</h2>
 <p id="decision"></p>
 <p id="identity-approved" class="hint" hidden>Approval closed continuation. You can no longer change or poll this grant. You can still use or revoke the resource token while it remains valid.</p>
-<div class="actions"><button data-action="read" class="primary">Read the folder</button><button data-action="read-archive">Try the archive</button><button data-action="read-metadata">Read metadata through a second server</button><button data-action="read-reports">Read the reports</button></div>
-<div class="actions"><button data-action="rotate">Rotate the token</button><button data-action="revoke">Revoke the token</button><button data-action="rotate-reports">Rotate the reports token</button><button data-action="revoke-reports">Revoke the reports token</button><button data-action="check-retired">Prove the retired token is refused</button><a class="to-report" href="#grant">Go to the grant state</a></div>
+<div class="actions"><button data-action="read" disabled class="primary">Read the folder</button><button data-action="read-archive" disabled>Try the archive</button><button data-action="read-metadata" disabled>Read metadata through a second server</button><button data-action="read-reports" disabled>Read the reports</button></div>
+<div class="actions"><button data-action="rotate" disabled>Rotate the token</button><button data-action="revoke" disabled>Revoke the token</button><button data-action="rotate-reports" disabled>Rotate the reports token</button><button data-action="revoke-reports" disabled>Revoke the reports token</button><button data-action="check-retired" disabled>Prove the retired token is refused</button><a class="to-report" href="#grant">Go to the grant state</a></div>
 <p class="feedback" id="use-feedback" tabindex="-1" role="status"></p>
 <pre id="resource" class="output">No resource has been read yet.</pre>
 <details><summary>What each action does</summary>
@@ -74,7 +75,7 @@
 <section id="change" class="panel step" aria-labelledby="change-title">
 <h2 id="change-title"><span class="step-number">4</span>Change or end the grant</h2>
 <p>Narrow access now or ask for more. Old tokens work while you decide. Approval replaces them. Denial ends changes and keeps those tokens.</p>
-<div class="actions"><button data-action="downscope">Keep the folder only</button><button data-action="expand">Ask for the folder and the archive</button><button data-action="revoke-grant">Revoke the whole grant</button><a class="to-report" href="#grant">Go to the grant state</a></div>
+<div class="actions"><button data-action="downscope" disabled>Keep the folder only</button><button data-action="expand" disabled>Ask for the folder and the archive</button><button data-action="revoke-grant" disabled>Revoke the whole grant</button><a class="to-report" href="#grant">Go to the grant state</a></div>
 <p class="feedback" id="change-feedback" tabindex="-1" role="status"></p>
 <p class="hint">After the wait you can cancel or revoke a grant while its continuation is open.</p>
 </section>

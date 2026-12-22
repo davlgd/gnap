@@ -134,6 +134,7 @@ function page() {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const buttons = [...html.matchAll(/data-action="([^"]+)"/g)].map(([, action]) => {
     const button = element('button');
+    button.disabled = html.split('data-action="' + action + '"')[1].split('>')[0].includes('disabled');
     button.dataset.action = action;
     button.addEventListener = (type, handler) => { button[type] = handler; };
     nodes.set(`[data-action="${action}"]`, button);
@@ -771,5 +772,26 @@ test('return navigation respects a fragment or an early keyboard choice', async 
     await settle();
     assert.equal(moved, false);
   }
+});
+
+
+test('consent and token actions stay disabled without a grant snapshot', async () => {
+  const lab = page();
+  const control = id => lab.nodes.get('[data-action="' + id + '"]');
+  for (const id of ['approve', 'approve-reports', 'deny', 'continue', 'read', 'revoke-grant']) {
+    assert.equal(control(id).disabled, true, id + ' unavailable until the first response');
+  }
+  lab.answer(0, {error: 'unavailable'}, 503);
+  await settle();
+  assert.match(lab.nodes.get('#startup').textContent, /Reload/);
+  assert.equal(control('start').disabled, false);
+  assert.equal(control('approve').disabled, true);
+  assert.equal(control('continue').disabled, true);
+  assert.equal(lab.requests.length, 1);
+  const started = control('start').click();
+  lab.answer(1, {state: 'pending', continuation_open: true});
+  await started;
+  assert.equal(lab.nodes.get('#startup').textContent, '');
+  assert.equal(control('approve').disabled, false);
 });
 
