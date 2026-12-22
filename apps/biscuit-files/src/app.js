@@ -4,7 +4,7 @@
 // from the tables below; the server's own sentences go in as text only, and a
 // file server's answer only goes in the result block.
 
-const STATES = { held: 'Held by the client', none: 'No session', unknown: 'Unknown' };
+const STATES = { held: 'Held by the client', none: 'No session', limited: 'Action limit reached', unknown: 'Unknown' };
 const NEXT = {
   restricted: 'The token with its restrictive blocks',
   issued: 'The token as issued',
@@ -150,11 +150,11 @@ function renderResource(data, asked) {
   node('#result').textContent = JSON.stringify(data.result ?? null, null, 2);
 }
 
-// Starting or checking a session needs no token.
+// Checking a session counts as an action too.
 function unlock() {
   for (const button of buttons) {
     const action = button.dataset.action;
-    button.disabled = !['start', 'status'].includes(action) && !available.has(action);
+    button.disabled = action !== 'start' && (known === 'limited' || (action !== 'status' && !available.has(action)));
   }
 }
 
@@ -177,6 +177,12 @@ function show({ status, data }, action, asked) {
   } else if (status === 401) {
     renderView(null, true);
     node('#error').textContent = 'No session for this browser. Start a session.';
+  } else if (status === 400 && object && data.code === 'session_action_limit') {
+    renderView(null);
+    setState('limited');
+    node('#next').textContent = 'No more requests in this session';
+    node('#access-guide').textContent = 'A session check also uses an action.';
+    node('#error').textContent = 'Action limit reached. Start a session to continue.';
   } else if (status === 400 && object && typeof data.error === 'string') {
     unknown(`The client could not complete this action (${data.error}). Check the session state.`);
   } else {
@@ -312,8 +318,8 @@ unlock();
     const answered = await read(response);
     if (opened !== generation || busy) return;
     show(answered, 'status', 'Session state');
-    // Opening the page without a session isn't an error.
-    if (known === 'none') {
+    // On load, show a way forward beside the start button.
+    if (known === 'none' || known === 'limited') {
       node('#access-feedback').textContent = node('#error').textContent;
       node('#error').textContent = '';
     }

@@ -32,6 +32,9 @@ pub struct Action {
     pub file: Option<String>,
     pub seconds: Option<u64>,
 }
+/// Actions after a browser session starts, including status and failed attempts.
+const MAX_SESSION_ACTIONS: u32 = 80;
+
 struct Command {
     id: String,
     action: String,
@@ -40,6 +43,7 @@ struct Command {
 }
 enum ActionError {
     MissingSession,
+    SessionLimit,
     Failed(String),
 }
 impl From<&str> for ActionError {
@@ -182,10 +186,10 @@ fn worker(
             let s = sessions
                 .get_mut(&command.id)
                 .ok_or(ActionError::MissingSession)?;
-            s.operations += 1;
-            if s.operations > 80 {
-                return Err("session action limit reached; start again".into());
+            if s.operations >= MAX_SESSION_ACTIONS {
+                return Err(ActionError::SessionLimit);
             }
+            s.operations += 1;
             if command.action == "status" {
                 return Ok(
                     json!({"event":"Private session present.","attenuated":s.selected.is_some(),"retired_available":s.retired.is_some(),"key_rotations":s.key_rotations}),
@@ -436,6 +440,10 @@ async fn action(
         Ok(Ok(Err(ActionError::MissingSession))) => {
             http::answer(401, json!({"error": "session missing or expired"}))
         }
+        Ok(Ok(Err(ActionError::SessionLimit))) => http::answer(
+            400,
+            json!({"code": "session_action_limit", "error": "session action limit reached; start again"}),
+        ),
         Ok(Ok(Err(ActionError::Failed(error)))) => http::answer(400, json!({"error": error})),
         _ => http::denied(503),
     };
