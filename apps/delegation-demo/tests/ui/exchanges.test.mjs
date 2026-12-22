@@ -156,7 +156,7 @@ function page() {
   runInNewContext(script, context, { timeout: 1000 });
   const answer = (index, data, status = 200) => requests[index].resolve({ status, json: async () => data });
   const routes = () => text(nodes.get('#trace'));
-  return { nodes, requests, timers, cleared, answer, routes };
+  return { nodes, requests, timers, cleared, answer, routes, document: context.document, location: context.location };
 }
 
 const attempt = route => ({ ...known, request: { ...known.request, route } });
@@ -360,7 +360,7 @@ for (const status of [410, 200]) test(`status ${status} retires the previous ses
   assert.equal(lab.nodes.get('#identity-consent').hidden, true);
   assert.equal(lab.nodes.get('[data-action="start"]').disabled, false);
   assert.equal(lab.nodes.get('[data-action="continue"]').disabled, true);
-  assert.equal(lab.nodes.get('[data-action="continue"]').textContent, 'Continue after callback');
+  assert.equal(lab.nodes.get('[data-action="continue"]').textContent, 'Continue after the callback');
   assert.ok(!lab.routes().includes('/gnap'));
   assert.ok(lab.cleared.has(1) && lab.cleared.has(2));
   for (const queued of lab.timers) queued();
@@ -729,6 +729,47 @@ test('changing the proof while an action runs unlocks nothing, and its end keeps
     lab.answer(index, ending === 'state' ? { state: 'new', trace: { attempts: [], dropped: 0 } } : { error: 'synthetic failure' });
     await started;
     assert.equal(identity.disabled, true, `${ending}: a JOSE choice keeps identity off after the action`);
+  }
+});
+
+
+test('a countdown only reads status and leaves the keyboard where the user moved it', async () => {
+  const lab = page();
+  const heading = lab.nodes.get('#consent-title');
+  lab.document.body = lab.document.activeElement = {};
+  let moves = 0;
+  heading.focus = () => { moves++; lab.document.activeElement = heading; };
+  heading.scrollIntoView = () => {};
+  const view = { state: 'ready', continuation_open: true, continuation_wait_seconds: 1 };
+  lab.answer(0, view);
+  await settle();
+  assert.equal(moves, 1);
+  assert.equal(lab.nodes.get('[data-action="continue"]').disabled, true);
+  assert.equal(lab.timers.length, 1);
+  lab.document.activeElement = lab.nodes.get('#trace');
+  lab.timers[0]();
+  lab.answer(1, { ...view, continuation_wait_seconds: 0 });
+  await settle();
+  assert.equal(lab.nodes.get('[data-action="continue"]').disabled, false);
+  assert.deepEqual(lab.requests.map(r => [r.url, r.options.method || 'GET']),
+    [['/api/status', 'GET'], ['/api/status', 'GET']]);
+  assert.equal(lab.timers.length, 1, 'no repeat at zero');
+  assert.equal(moves, 1);
+  assert.equal(lab.document.activeElement, lab.nodes.get('#trace'));
+});
+
+test('return navigation respects a fragment or an early keyboard choice', async () => {
+  for (const fragment of ['', '#grant']) {
+    const lab = page();
+    lab.location.hash = fragment;
+    lab.document.body = {};
+    lab.document.activeElement = fragment ? lab.document.body : lab.nodes.get('#proof-jws');
+    let moved = false;
+    lab.nodes.get('#consent-title').focus = () => { moved = true; };
+    lab.nodes.get('#consent-title').scrollIntoView = () => { moved = true; };
+    lab.answer(0, { state: 'pending', continuation_open: true });
+    await settle();
+    assert.equal(moved, false);
   }
 });
 

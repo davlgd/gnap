@@ -2,63 +2,81 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GNAP delegation lab</title><link rel="stylesheet" href="/assets/gnap.css"><script src="/app.js" defer></script></head>
 <body>
 <header class="site-header">
-<a class="wordmark" href="/">GNAP delegation lab<small>a client, an authorization server and three resource servers</small></a>
+<a class="wordmark" href="/">GNAP delegation lab</a>
 <nav class="site-nav" aria-label="Lab"><a href="#scenario">Scenario</a><a href="#consent">Consent</a><a href="#use">Use</a><a href="#change">Change</a><a href="#grant">Grant state</a><a href="#exchanges">Exchanges</a></nav>
 </header>
 <main class="wide">
-<h1>Delegate access to a folder, then change your mind</h1>
-<p class="lede">A client asks for read access to a synthetic folder and archive. You decide as the resource owner, then watch what each choice does to the grant and its tokens.</p>
-<div class="note"><p><strong>A public sandbox with synthetic data.</strong> It shows a restricted GNAP profile with HTTP message signatures or JWS proofs, not complete coverage or a certification. The client, the authorization server and the resource servers run in one deployment, but they exchange real signed HTTP requests.</p></div>
+<h1>Who can read your folder?</h1>
+<p class="lede">Play both sides of a GNAP request. Ask for access as an app, then decide as the owner.</p>
+<p class="hint">This public lab uses fictional data. Its servers exchange real signed requests within one deployment.</p>
 
 <div class="bench">
 <div class="bench-tools">
-
 <section id="scenario" class="panel step" aria-labelledby="scenario-title">
-<h2 id="scenario-title"><span class="step-number">1</span>Choose a scenario</h2>
-<p>Every scenario starts a fresh grant request from the client. No client secret or private key reaches your browser.</p>
+<h2 id="scenario-title"><span class="step-number">1</span>Start a request</h2>
+<h3>Consent in this browser</h3>
+<p>Start here. Review the request to read the folder and archive before you decide.</p>
+<button data-action="start" aria-label="Start: Consent in this browser" class="primary">Start</button>
+<p class="hint">Each start opens a new grant. The lab covers a limited set of GNAP features and offers no certification.</p>
+
 <fieldset class="proofs">
 <legend>Proof for the next start</legend>
-<label class="inline"><input type="radio" name="proof" id="proof-httpsig" value="httpsig" checked> HTTP message signatures, with the application's one PS256 key, which every visitor shares</label>
-<label class="inline"><input type="radio" name="proof" id="proof-jwsd" value="jwsd"> Detached JWS, with an EdDSA key the session generates for itself</label>
-<label class="inline"><input type="radio" name="proof" id="proof-jws" value="jws"> JWS in the request body, with an EdDSA key the session generates for itself</label>
-<p class="hint">The method holds for the whole grant: to change it, start again. Identity disclosure and the server-to-client callback use HTTP message signatures in this lab.</p>
+<label class="inline"><input type="radio" name="proof" id="proof-httpsig" value="httpsig" checked> HTTP message signatures with a shared PS256 key</label>
+<label class="inline"><input type="radio" name="proof" id="proof-jwsd" value="jwsd"> Detached JWS with a session EdDSA key</label>
+<label class="inline"><input type="radio" name="proof" id="proof-jws" value="jws"> JWS in the body with a session EdDSA key</label>
+<p class="hint">The client signs requests this way for the entire next grant. Identity and direct callbacks need HTTP message signatures. Private keys stay with the client.</p>
 </fieldset>
+
+<h3 class="subheading">More scenarios</h3>
 <ul class="scenarios">
-<li><div><h3>Consent in this browser</h3><p>The client asks for the folder and the archive, and you decide on the authorization server's page.</p></div><button data-action="start" aria-label="Start: Consent in this browser" class="primary">Start</button></li>
-<li><div><h3>Consent on a second screen</h3><p>You enter a short code in another browser instead of following a redirect, and the client polls for your decision.</p></div><button data-action="start-code" aria-label="Start: Consent on a second screen">Start</button></li>
-<li><div><h3>Two tokens in one request</h3><p>One consent covers a documents token and a reports token, which you can approve together or approve the reports one alone.</p></div><button data-action="start-multiple" aria-label="Start: Two tokens in one request">Start</button></li>
-<li><div><h3>Share an identity from a second screen</h3><p>Enter a code in a separate browser. The client can use a known entry address or display the address returned by the server. Choose a fictional owner or deny access. After the callback, continue on this screen to get the result. HTTPS only.</p></div><div class="actions"><button data-action="start-push-user-code" aria-label="Start sharing an identity from a second screen, Known address">Known address</button><button data-action="start-push-code" aria-label="Start sharing an identity from a second screen, Address from server">Address from server</button></div></li>
-<li><div><h3>Disclose a fictional identity</h3><p>The client also asks who the resource owner is, and receives a signed assertion about the fictional owner River. HTTPS only.</p></div><button data-action="start-identity" aria-label="Start: Disclose a fictional identity">Start</button></li>
-<li><div><h3>Finish with a server-to-client callback</h3><p>Consent happens in this browser, but the authorization server sends the finish notification straight to the client over HTTP.</p></div><button data-action="start-push" aria-label="Start: Finish with a server-to-client callback">Start</button></li>
+<li><div><h3>Consent on a second screen</h3><p>Enter a code in another browser. Come back here to ask for the result.</p></div><button data-action="start-code" aria-label="Start: Consent on a second screen">Start</button></li>
+<li><div><h3>Two tokens in one request</h3><p>Allow both documents and reports, or just the reports.</p></div><button data-action="start-multiple" aria-label="Start: Two tokens in one request">Start</button></li>
+<li><div><h3>Share an identity from a second screen</h3><p>Use a known address or one from the server. Enter the code there, then choose a fictional owner or deny access. Requires HTTPS.</p></div><div class="actions"><button data-action="start-push-user-code" aria-label="Start sharing an identity from a second screen, Known address">Known address</button><button data-action="start-push-code" aria-label="Start sharing an identity from a second screen, Address from server">Address from server</button></div></li>
+<li><div><h3>Disclose a fictional identity</h3><p>Share a signed statement about River with the client. Requires HTTPS.</p></div><button data-action="start-identity" aria-label="Start: Disclose a fictional identity">Start</button></li>
+<li><div><h3>Finish with a server-to-client callback</h3><p>Decide here. The authorization server then contacts the client directly.</p></div><button data-action="start-push" aria-label="Start: Finish with a server-to-client callback">Start</button></li>
 </ul>
-<p><a class="to-report" href="#grant">Go to the grant state</a></p>
-<p id="identity-consent" class="hint" hidden>Allowing this request also discloses the fictional subject to this application, as opaque and issuer-and-subject identifiers and a five-minute ID Token. Denying releases neither the identity nor a token. Approval closes the grant's continuation: its resource token can still be used or revoked, but the grant can't be changed or polled.</p>
-<p id="identity-approved" class="hint" hidden>Approval closed continuation. You can no longer change or poll this grant. You can still use or revoke the resource token while it remains valid.</p>
+<a class="to-report" href="#grant">Go to the grant state</a>
 </section>
 
 <section id="consent" class="panel step" aria-labelledby="consent-title">
-<h2 id="consent-title"><span class="step-number">2</span>Decide as the resource owner</h2>
-<p>Requested rights: <code id="requested-rights">Loading…</code>. None of them writes or deletes anything. This is a consent exercise, not a signed-in account.</p>
+<h2 id="consent-title" tabindex="-1"><span class="step-number">2</span>Review the request</h2>
+<p id="next-step" role="status"></p>
+<p><strong>Requested rights</strong><br><code id="requested-rights">Loading…</code></p>
+<div id="device-code" class="note" hidden>
+<p>Open <strong id="code-uri"></strong> in a private window or another browser profile. For a local lab, stay on this machine.</p>
+<p>Enter <strong id="user-code"></strong> in the form. Keep it out of the address. Decide there, then return here.</p>
+</div>
+<p id="identity-consent" class="hint" hidden>Approval shares the fictional owner’s opaque and issuer-and-subject identifiers and a five-minute ID Token. Denial shares neither identity nor access. Approval ends further grant changes and polls.</p>
+<div id="push-finish" class="note" hidden><p id="push-status"></p><p class="hint">Only local status refreshes here. The server sends the callback once. If it never arrives, start a new request.</p></div>
 <div class="actions"><button data-action="approve" class="primary">Allow this exact request</button><button data-action="approve-reports">Allow the reports token only</button><button data-action="deny">Deny</button><button data-action="continue">Continue after the callback</button><a class="to-report" href="#grant">Go to the grant state</a></div>
-<p class="hint">After a redirect or a push, complete consent and the callback within five minutes, or start a fresh request. A validated callback stays usable. With polling alone, enter the code and decide within ten minutes. The client waits for the authorization server's wait period before continuing, and polling an approved grant issues no other token.</p>
+<details><summary>How long do I have?</summary>
+<p>Allow five minutes for consent and the callback. A validated callback stays usable. For a code with polling alone, decide within ten minutes.</p>
+<p>Wait for the timer, then continue yourself. Polling an approved grant issues no new token.</p>
+</details>
 </section>
 
 <section id="use" class="panel step" aria-labelledby="use-title">
-<h2 id="use-title"><span class="step-number">3</span>Use the access</h2>
-<p>Each resource server asks the authorization server about the token, with its own key (RFC 9767), then checks the caller's signature, the exact right, and the expiry. Neither token values nor private keys ever reach this page.</p>
+<h2 id="use-title" tabindex="-1"><span class="step-number">3</span>Try the access</h2>
+<p id="decision"></p>
+<p id="identity-approved" class="hint" hidden>Approval closed continuation. You can no longer change or poll this grant. You can still use or revoke the resource token while it remains valid.</p>
 <div class="actions"><button data-action="read" class="primary">Read the folder</button><button data-action="read-archive">Try the archive</button><button data-action="read-metadata">Read metadata through a second server</button><button data-action="read-reports">Read the reports</button></div>
 <div class="actions"><button data-action="rotate">Rotate the token</button><button data-action="revoke">Revoke the token</button><button data-action="rotate-reports">Rotate the reports token</button><button data-action="revoke-reports">Revoke the reports token</button><button data-action="check-retired">Prove the retired token is refused</button><a class="to-report" href="#grant">Go to the grant state</a></div>
+<p class="feedback" id="use-feedback" tabindex="-1" role="status"></p>
 <pre id="resource" class="output">No resource has been read yet.</pre>
 <details><summary>What each action does</summary>
-<p class="hint">Two tokens from one request each have their own rights, resource server and management: rotating or revoking one leaves the other alone, and neither works at the other's resource. The metadata read lets the folder server obtain a separate token for a second server, with one read right, bound to the folder server's key, for at most 60 seconds; the folder server tries to revoke it after the call. An exchange that can't complete refuses access for now with 503, which differs from a refused token or proof (401). Parent tokens and browser sessions last at most 20 minutes.</p>
+<p>Each resource server checks the token with the authorization server using its own key (RFC 9767). It checks the signature, right and expiry. Tokens and private keys stay off this page.</p>
+<p>Documents and reports have separate tokens. Rotating or revoking one leaves the other alone. Parent tokens and browser sessions last at most 20 minutes.</p>
+<p>For metadata, the folder server obtains one read right for at most 60 seconds, bound to its key. It tries to revoke that token after the call.</p>
+<p>HTTP 503 means the exchange could not finish. HTTP 401 means the server refused a token or proof.</p>
 </details>
 </section>
 
 <section id="change" class="panel step" aria-labelledby="change-title">
 <h2 id="change-title"><span class="step-number">4</span>Change or end the grant</h2>
-<p>A reduction within the live rights is approved directly; an expansion asks you again, and the earlier tokens keep working until you decide. Approving replaces them all. A denial closes the continuation without revoking those earlier tokens.</p>
+<p>Narrow access now or ask for more. Old tokens work while you decide. Approval replaces them. Denial ends changes and keeps those tokens.</p>
 <div class="actions"><button data-action="downscope">Keep the folder only</button><button data-action="expand">Ask for the folder and the archive</button><button data-action="revoke-grant">Revoke the whole grant</button><a class="to-report" href="#grant">Go to the grant state</a></div>
-<p class="hint">You can cancel a pending request, or revoke an approved grant, while its continuation is open and once the wait period has passed.</p>
+<p class="feedback" id="change-feedback" tabindex="-1" role="status"></p>
+<p class="hint">After the wait you can cancel or revoke a grant while its continuation is open.</p>
 </section>
 
 </div>
@@ -72,11 +90,9 @@
 <dt>Live tokens</dt><dd><code id="tokens">None</code></dd>
 <dt>Identity</dt><dd id="identity">Identity was not requested.</dd>
 </dl>
-<div id="device-code" class="note" hidden><p>Open <strong id="code-uri"></strong> in another browser profile or a private window, and enter <strong id="user-code"></strong> there to decide. Don't add the code to the address. On loopback this only works on this machine. Return here after deciding. With push, wait for the callback. With polling, ask for the result.</p></div>
-<div id="push-finish" class="note" hidden><p id="push-status"></p><p class="hint">This page refreshes the client's own status only. Continuing becomes possible once the client validates the callback and the wait period has passed. Approval closes the continuation after the token is issued: the token still works and can be revoked, but the grant can no longer be changed or polled. There is one delivery attempt, with no retry and no fallback to polling: a lost callback needs a fresh request.</p></div>
-<p id="error" class="error" role="alert"></p>
+<p id="error" tabindex="-1" class="error" role="alert"></p>
 <h3>Recorded steps</h3>
-<p class="hint">The application's record of events, in order: your choices, its local checks, and the exchanges it completed. It isn't an exhaustive trace: a failed exchange may leave no entry, and refreshing this page's status isn't a GNAP poll.</p>
+<p class="hint">These are your choices, local checks and completed exchanges. A failed exchange may leave no entry. Refreshing this page reads local status.</p>
 <ol id="events" class="timeline" data-empty="Nothing has happened yet: choose a scenario."></ol>
 <p class="fine">An in-memory sandbox: a restart ends every session and token. Only this application's own endpoints are called.</p>
 </aside>
@@ -84,11 +100,11 @@
 
 <section id="exchanges" class="panel" aria-labelledby="exchanges-title">
 <h2 id="exchanges-title">Exchanges the client made</h2>
-<p>Each row is a request the client attempted, and what came back. Open a row to see what it announced: these are the fields the request declared, not a verified proof, and no token, signature, nonce or handle is ever shown.</p>
+<p>Open a request to see the fields the client declared and the response. The trace hides tokens, signatures, nonces and handles. It does not verify proofs.</p>
 <div class="lanes" aria-hidden="true"><span>Client</span><span>Authorization server</span><span>Documents server</span><span>Reports server</span></div>
 <ol id="trace" class="exchanges"></ol>
 <p id="trace-dropped" class="hint" hidden></p>
-<p class="hint">Not shown: the calls a resource server makes on its own, to introspect a token or to reach the metadata server behind the documents server, which the client doesn't observe, and the authorization server's push to the client.</p>
+<p class="hint">The client cannot see calls between resource servers or token checks they make. The authorization server’s direct callback is also outside this trace.</p>
 </section>
 </main>
 </body></html>

@@ -3,6 +3,11 @@ let ticket = document.body.dataset.ticket;
 let busy = false;
 const consent = document.querySelector('#consent');
 const failureMessage = 'The request could not be completed. Reload before trying again.';
+function focusStep(selector) {
+  if (document.activeElement === document.body || document.activeElement === document.querySelector('#code')) {
+    document.querySelector(selector).focus();
+  }
+}
 async function submit(path, payload) {
   if (busy) return;
   busy = true;
@@ -26,13 +31,15 @@ async function submit(path, payload) {
       for (const choice of ['allow-river', 'allow-sky']) document.querySelector(`[data-choice="${choice}"]`).hidden = !identity;
       document.querySelector('[data-choice="allow"]').hidden = identity;
       consent.hidden = false;
+      focusStep('#request-title');
     }
     if (data.complete) {
       consent.hidden = true;
       document.querySelector('#lookup').hidden = true;
       document.querySelector('#result').textContent = data.push ? 'Your decision is recorded. Wait for the callback on the first screen.' : 'Your decision is recorded. Return to the first screen and poll for the result.';
+      focusStep('#result');
     }
-  } catch (e) { consent.hidden = true; document.querySelector('#error').textContent = e.message; }
+  } catch (e) { consent.hidden = true; document.querySelector('#error').textContent = e.message; focusStep('#error'); }
   finally { busy = false; for (const button of document.querySelectorAll('button')) button.disabled = false; }
 }
 document.querySelector('#lookup').addEventListener('submit', event => {

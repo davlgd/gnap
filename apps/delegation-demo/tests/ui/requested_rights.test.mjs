@@ -226,3 +226,16 @@ test('a pending redirect without continuation cannot offer consent', () => {
   assert.equal(push.get('#push-finish').hidden, true);
   assert.equal(push.get('#push-status').textContent, '');
 });
+
+test('a callback alone is no decision, and denial can leave earlier rights', () => {
+  const ready = renderSnapshot({state: 'ready', continuation_open: true, continuation_wait_seconds: 3}, []);
+  assert.match(ready.get('#next-step').textContent, /Wait for the timer/);
+  assert.equal(ready.get('[data-action="continue"]').disabled, true);
+  assert.doesNotMatch(ready.get('#decision').textContent, /approved|denied/);
+  const denied = renderSnapshot({state: 'denied', continuation_open: false, token_present: true});
+  assert.match(denied.get('#decision').textContent, /denied the change.*Earlier tokens/);
+  assert.equal(denied.get('[data-action="read"]').disabled, false);
+  const reports = renderSnapshot({state: 'approved', mode: 'multiple', tokens: [{label: 'reports'}]});
+  assert.match(reports.get('#decision').textContent, /reading the reports/);
+  assert.equal(reports.get('[data-action="read"]').disabled, true);
+});
