@@ -24,6 +24,8 @@ Without a current finish offer, `accept_push` returns `ClientError::Interaction`
 
 Use `Session::usable_token(Some(label), now)` for an exact match. Pass `None` for a single token. Both `usable_token` and `usable_tokens` skip expired tokens and those recorded after `now`.
 
+If a custom transport returns HTTP 204 with a body, `Session::revoke_token` now returns `ClientError::Protocol`. It keeps the token and its signer. Check the [server’s decision](docs/contract-decisions.md#upgrade-from-0230) before trying again.
+
 If a token expires beyond `u64::MAX`, it stays usable through the last second the clock can represent.
 
 With `Session::with_continuation_clock`, `Session::continuation_wait_remaining()` reports the [wait since receipt](docs/getting-started.md#run-a-grant). No offer gives `Ok(None)`. An offer without a clock gives `ClientError::Usage`. At zero, Unix time and callback checks still apply.
