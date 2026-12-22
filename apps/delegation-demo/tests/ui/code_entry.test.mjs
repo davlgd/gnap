@@ -131,3 +131,33 @@ for (const [label, answer] of [
   assert.equal(ui.nodes.get('#consent').hidden, true);
   assert.doesNotMatch(ui.nodes.get('#result').textContent, /recorded/);
 });
+
+test('finding the right code on the last attempt leaves no decision to submit', async () => {
+  const ui = entry([
+    {ok: true, json: async () => ({remaining: 1, rights: [{rights: ['folder:read']}]})},
+    {ok: true, json: async () => ({remaining: 0, rights: [{rights: ['folder:read']}]})},
+  ]);
+  await ui.submit('/code/lookup', {code: 'ABCD2345'});
+  assert.equal(ui.nodes.get('#consent').hidden, false);
+  assert.match(ui.nodes.get('#remaining').textContent, /^1 attempt remains\./);
+  assert.equal(ui.nodes.get('[data-choice="deny"]').disabled, false);
+  await ui.submit('/code/lookup', {code: 'ABCD2345'});
+  assert.equal(ui.nodes.get('#consent').hidden, true);
+  assert.match(ui.nodes.get('#error').textContent, /No attempts remain.*expire/);
+  assert.ok(ui.buttons.slice(1).every(button => button.disabled));
+  await ui.submit('/code/consent', {choice: 'allow'});
+  assert.equal(ui.requests.length, 2);
+});
+
+test('recording a decision on the last attempt still confirms it', async () => {
+  const ui = entry([
+    {ok: true, json: async () => ({remaining: 1, rights: [{rights: ['folder:read']}]})},
+    {ok: true, json: async () => ({remaining: 0, complete: true})},
+  ]);
+  await ui.submit('/code/lookup', {code: 'ABCD2345'});
+  await ui.submit('/code/consent', {choice: 'deny'});
+  assert.match(ui.nodes.get('#result').textContent, /decision is recorded/);
+  assert.equal(ui.nodes.get('#error').textContent, '');
+  assert.equal(ui.nodes.get('#consent').hidden, true);
+  assert.equal(ui.nodes.get('#lookup').hidden, true);
+});

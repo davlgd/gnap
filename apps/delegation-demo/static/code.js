@@ -1,6 +1,7 @@
 'use strict';
 let ticket = document.body.dataset.ticket;
 let busy = false;
+let exhausted = false;
 const consent = document.querySelector('#consent');
 const failureMessage = 'The request could not be completed. Reload before trying again.';
 function focusStep(selector) {
@@ -9,7 +10,7 @@ function focusStep(selector) {
   }
 }
 async function submit(path, payload) {
-  if (busy) return;
+  if (busy || (exhausted && path === '/code/consent')) return;
   busy = true;
   document.querySelector('#error').textContent = '';
   for (const button of document.querySelectorAll('button')) button.disabled = true;
@@ -18,12 +19,19 @@ async function submit(path, payload) {
     const data = await response.json().catch(() => null);
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(failureMessage);
     if (data.ticket) ticket = data.ticket;
-    if (Number.isInteger(data.remaining)) document.querySelector('#remaining').textContent = `${data.remaining} attempts remain. Invalid submissions and decisions count too.`;
+    if (Number.isInteger(data.remaining)) {
+      exhausted = data.remaining === 0;
+      const count = data.remaining === 1 ? '1 attempt remains.' : `${data.remaining} attempts remain.`;
+      document.querySelector('#remaining').textContent = count + ' Invalid submissions and decisions count too.';
+    }
     if (!response.ok) {
       consent.hidden = true;
       throw new Error(data.error || failureMessage);
     }
     if (path === '/code/lookup') {
+      // Lookup and decision each cost one attempt. A decision can succeed
+      // on the last one, but finding the request then leaves no way to act.
+      if (exhausted) throw new Error('No attempts remain to record a decision. Wait for this owner session to expire, then reload.');
       const readable = slot => Array.isArray(slot?.rights) && slot.rights.length > 0 &&
         slot.rights.every(right => typeof right === 'string' && right.trim());
       if (data.complete || !Array.isArray(data.rights) || !data.rights.length || !data.rights.every(readable)) {
@@ -45,7 +53,10 @@ async function submit(path, payload) {
       focusStep('#result');
     }
   } catch (e) { consent.hidden = true; document.querySelector('#error').textContent = e.message; focusStep('#error'); }
-  finally { busy = false; for (const button of document.querySelectorAll('button')) button.disabled = false; }
+  finally {
+    busy = false;
+    for (const button of document.querySelectorAll('button')) button.disabled = exhausted && Boolean(button.dataset.choice);
+  }
 }
 document.querySelector('#lookup').addEventListener('submit', event => {
   event.preventDefault();
