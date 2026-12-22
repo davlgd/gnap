@@ -93,6 +93,8 @@ A service that always denies access fails the positive checks. After denial, the
 
 A completed run can include failures. A network error, timeout or unsupported response leaves the run inconclusive. Earlier failures still count. Check counts don't measure RFC coverage.
 
+A large number or deeply nested JSON can exceed the workbench's limits. The report marks checks that need the unreadable body as `not_tested`. You can still see failures such as a missing `no-store` directive.
+
 Each check gives its ID, explanation and status (`pass`, `fail` or `not_tested`). The report gives the target ID, UTC observation time, harness version and revision when available.
 
 Downloads omit tokens, proofs, raw responses, owner tickets, callback references and the pending interaction link. The application logs no request bodies. Browser history and hosting infrastructure can retain data.
