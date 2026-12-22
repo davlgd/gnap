@@ -35,6 +35,8 @@ An empty HTTP 204 confirms revocation for both grants and tokens. In 0.23.0, `re
 
 [Error objects](../crates/gnap-types/tests/error_diagnostics.rs) still need a string code. A null description still counts as absent. Match the code instead of parsing diagnostics. Serde errors can include submitted data, so keep them out of shared logs.
 
+If you check response headers, [`HttpResponse::has_no_store()`](../crates/gnap-types/tests/cache_control.rs) now reads repeated `Cache-Control` fields as one list. Send a separate `no-store` directive without an argument. In the Biscuit demo, a reply with only `no-store=1` now leaves the live decision unavailable.
+
 Use [`gnap-conformance/1`](cli-compatibility.md) for CLI automation. The [import analyzer](../crates/gnap-conformance/tests/import.rs) gives more specific advice in a separate report with `schema_version` 1. The [`lint` example](../crates/gnap-types/README.md#inspect-a-message-from-the-command-line) checks selected message fields and has its own exit codes.
 
 ## Check the twelve crates

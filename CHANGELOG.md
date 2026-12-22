@@ -40,6 +40,10 @@ The `gnap-types` decoder identifies a missing error code or a wrong type in a co
 
 The [CLI](crates/gnap-conformance/README.md) gives a short explanation when it refuses an endpoint. The JSON format and exit rules stay the same. An initial HTTP 200 with an empty JSON object now [fails the lifecycle profile](docs/cli-compatibility.md). The command exits with 1 where 0.23.0 returned 2.
 
+The `probe` command now accepts an error with a large number in an ignored field. It rejects `"continue": null` beside the error. Both `probe` and `discover` can report a [JSON reader limit](docs/cli-compatibility.md#compare-reports-across-the-upgrade) as inconclusive.
+
+In `gnap-types`, `HttpResponse::has_no_store()` now checks the combined header for a separate directive without an argument. Both the SDK and the signed workbench skip `no-store` inside a quoted value.
+
 The [Biscuit comparison](docs/upstream-comparisons.md) now reports which process or local decision stopped the check. It filters child output and keeps the eight local decisions separate from the seven shared with Go.
 
 ## 0.23.0
