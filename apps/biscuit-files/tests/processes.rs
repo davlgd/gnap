@@ -630,6 +630,64 @@ fn call(
     )
 }
 
+#[test]
+fn session_action_limit_allows_the_eightieth_action_then_needs_a_new_session() {
+    let (_processes, _, origins, client) = launch(3);
+    let origin = &origins[2];
+    let (cookie, _) = action(&client, origin, "", "start", json!({}));
+    for _ in 1..80 {
+        let (_, status) = action(&client, origin, &cookie, "status", json!({}));
+        assert_eq!(status["session"]["next_request_uses"], "issued");
+    }
+    let (code, last) = call(&client, origin, &cookie, "read", json!({}));
+    assert_eq!(code, 200, "action 80 must still reach the file server");
+    assert_eq!(last["status"], 200);
+    for name in ["status", "read", "rotate"] {
+        let (code, refusal) = call(&client, origin, &cookie, name, json!({}));
+        assert_eq!(code, 400, "{name}");
+        assert_eq!(refusal["code"], "session_action_limit", "{name}");
+        assert_eq!(
+            refusal["error"],
+            "session action limit reached; start again"
+        );
+        assert!(refusal.get("status").is_none());
+    }
+    let (fresh, _) = action(&client, origin, &cookie, "start", json!({}));
+    assert!(!fresh.is_empty() && fresh != cookie);
+    let (_, read) = action(&client, origin, &fresh, "read", json!({}));
+    assert_eq!(read["status"], 200);
+}
+
+#[test]
+fn restarting_the_client_loses_the_session_but_allows_a_fresh_start() {
+    let (mut processes, ports, origins, client) = launch(3);
+    let origin = &origins[2];
+    let (cookie, _) = action(&client, origin, "", "start", json!({}));
+    let (_, read) = action(&client, origin, &cookie, "read", json!({}));
+    assert_eq!(read["status"], 200);
+
+    let process = &mut processes.children[2];
+    process.kill().unwrap();
+    process.wait().unwrap();
+    *process = start(
+        env!("CARGO_BIN_EXE_client"),
+        ports[2],
+        &origins,
+        &processes.keys,
+    );
+    ready(&client, origin);
+
+    for name in ["status", "read"] {
+        let (code, lost) = call(&client, origin, &cookie, name, json!({}));
+        assert_eq!(code, 401, "{name}: {lost}");
+        assert_eq!(lost, json!({"error": "session missing or expired"}));
+    }
+    let (fresh, _) = action(&client, origin, &cookie, "start", json!({}));
+    assert!(!fresh.is_empty() && fresh != cookie);
+    let (_, read) = action(&client, origin, &fresh, "read", json!({}));
+    assert_eq!(read["status"], 200);
+}
+
 /// The session view of an answer, checked against its closed schema.
 fn view(answer: &Value) -> &Value {
     let view = &answer["session"];

@@ -57,6 +57,8 @@ The session shows which credential the client will use next. It lists the restri
 
 The page checks the session once on opening. After a timeout, choose **Check the session state** to see what the client holds. A status check costs one action and cannot recover a lost file response.
 
+Each session allows 80 actions. When you see **Action limit reached**, choose **Start a session**. The refusal leaves the last file response on the page. Reloading clears it.
+
 ### Rotate or revoke the token
 
 Choose **Rotate the token**. The client keeps its presentation key. The new parent restores the original rights without any local restrictions. Try **Present the retired token**. The server refuses the retired descendant.
@@ -211,6 +213,8 @@ The AS sets a monotonic reference under the reservation lock on the first resour
 Restart the AS and have **every client obtain a fresh grant**. Recovery never clears reservations while leaving authorities active. Keep hosts synchronized. This guard can't cover arbitrary clock faults.
 
 ### Restart a service
+
+The [client](tests/processes.rs) loses its sessions on restart. If a check returns HTTP 401, choose **Start a session**.
 
 All state and file contents live in memory. Restarting the AS makes existing authorities unknown. Restarting an RS removes its local replay history but leaves the AS reservations in place. Two RS instances at the same origin share that check.
 

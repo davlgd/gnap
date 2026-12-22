@@ -134,7 +134,9 @@ function page(clock = Date) {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const buttons = [...html.matchAll(/data-action="([^"]+)"/g)].map(([, action]) => {
     const button = element('button');
-    button.disabled = html.split('data-action="' + action + '"')[1].split('>')[0].includes('disabled');
+    const attributes = html.split('data-action="' + action + '"')[1].split('>')[0];
+    button.disabled = attributes.includes('disabled');
+    button.hidden = attributes.includes('hidden');
     button.dataset.action = action;
     button.addEventListener = (type, handler) => { button[type] = handler; };
     nodes.set(`[data-action="${action}"]`, button);
@@ -860,6 +862,24 @@ for (const status of [200, 502]) test(`a callback without state requires a succe
 });
 
 
+test('checking a retired token leaves the previous read under its own heading', async () => {
+  const lab = page();
+  const view = {state: 'approved', token_present: true, retired_token_present: true};
+  lab.answer(0, view);
+  await settle();
+  const read = lab.nodes.get('[data-action="read"]').click();
+  const response = {...view, folder: {name: 'synthetic'}, last_resource_status: 200};
+  lab.answer(1, response);
+  await read;
+  assert.match(lab.nodes.get('#use-feedback').textContent, /Read accepted \(HTTP 200\)/);
+  const retired = lab.nodes.get('[data-action="check-retired"]').click();
+  lab.answer(2, {...response, last_resource_status: 401});
+  await retired;
+  assert.match(lab.nodes.get('#use-feedback').textContent, /retired token \(HTTP 401\).*previous read/i);
+  assert.match(html, /<h3 id="resource-title">Last resource read<\/h3>\s*<pre id="resource" aria-labelledby="resource-title"/);
+  assert.equal(lab.nodes.get('#resource').textContent, JSON.stringify(response.folder, null, 2));
+});
+
 for (const status of [200, 401, 503]) test(`a retired token needs a confirmed HTTP 401 (observed ${status})`, async () => {
   const lab = page();
   const view = {state: 'approved', retired_token_present: true, token_present: true};
@@ -871,6 +891,7 @@ for (const status of [200, 401, 503]) test(`a retired token needs a confirmed HT
   lab.answer(1, {...view, last_resource_status: status});
   await started;
   assert.equal(lab.nodes.get('#use-feedback').textContent.includes('HTTP 401'), status === 401);
+  assert.doesNotMatch(lab.nodes.get('#use-feedback').textContent, /previous read/i);
   assert.equal(lab.requests.length, status === 401 ? 2 : 3);
 });
 
@@ -908,6 +929,43 @@ const access = {
   retired_token_present: false, rights: ['synthetic-folder:read', 'synthetic-archive:read'],
   trace: {attempts: [attempt('grant')], dropped: 0},
 };
+
+test('polling after revoking the last token leaves access subject to fresh consent', async () => {
+  const lab = page();
+  const control = action => lab.nodes.get('[data-action="' + action + '"]');
+  lab.answer(0, access);
+  await settle();
+  const revoked = {...access, state: 'revoked', token_present: false, rights: [], retired_token_present: true};
+  const revoke = control('revoke').click();
+  lab.answer(1, revoked);
+  await revoke;
+  const check = () => {
+    assert.equal(control('continue').hidden, false);
+    assert.equal(control('continue').disabled, false);
+    assert.equal(control('continue').textContent, 'Poll without reissuing tokens');
+    assert.match(lab.nodes.get('#decision').textContent, /No live token remains\. Polling does not restore access\./);
+    assert.match(lab.nodes.get('#next-step').textContent, /ask for access again in step 4/i);
+    assert.match(lab.nodes.get('#change-guide').textContent, /owner must approve.*new token/);
+    assert.equal(control('read').disabled, true);
+    assert.equal(control('expand').disabled, false);
+    assert.equal(control('revoke-grant').disabled, false);
+  };
+  check();
+  const poll = control('continue').click();
+  assert.equal(lab.requests[2].url, '/api/continue');
+  const polled = {...revoked, state: 'approved'};
+  lab.answer(2, {...polled, continuation_wait_seconds: 1});
+  await poll;
+  assert.equal(control('continue').disabled, true);
+  assert.equal(control('expand').disabled, true);
+  assert.match(lab.nodes.get('#next-step').textContent, /Wait for the timer/);
+  lab.timers.at(-1)();
+  assert.equal(lab.requests[3].url, '/api/status');
+  lab.answer(3, polled);
+  await settle();
+  check();
+});
+
 for (const [label, status, next, kept] of [
   ['countdown', 200, {}, true],
   ['missing session', 410, missing, false],
@@ -959,6 +1017,29 @@ for (const [action, result] of [
 });
 
 
+test('report controls follow the scenario on reload and when switching grants', async () => {
+  const lab = page();
+  const control = action => lab.nodes.get('[data-action="' + action + '"]');
+  const check = (hidden, disabled) => {
+    for (const action of ['read-reports', 'rotate-reports', 'revoke-reports']) {
+      assert.equal(control(action).hidden, hidden, action + ' visibility');
+      assert.equal(control(action).disabled, disabled, action + ' availability');
+    }
+  };
+  check(true, true);
+  lab.answer(0, {state: 'approved', mode: 'multiple', tokens: [{label: 'reports'}]});
+  await settle();
+  check(false, false);
+  const single = control('start-code').click();
+  lab.answer(1, {state: 'pending', mode: 'single', user_code: 'ABCD2345', continuation_open: true});
+  await single;
+  check(true, true);
+  const multiple = control('start-multiple').click();
+  lab.answer(2, {state: 'pending', mode: 'multiple', continuation_open: true, tokens: []});
+  await multiple;
+  check(false, true);
+});
+
 for (const action of ['rotate-reports', 'revoke-reports']) {
   test(`${action} confirms the right sibling and preserves documents`, async () => {
     const documents = {label: 'documents'}, reports = {label: 'reports'};
@@ -981,6 +1062,35 @@ for (const action of ['rotate-reports', 'revoke-reports']) {
     }
   });
 }
+
+test('only a reduction within existing folder rights can skip consent and claim narrower access', async () => {
+  const documents = {label: 'documents', rights: access.rights};
+  const reports = {label: 'reports', rights: ['synthetic-reports:read']};
+  const folder = {label: 'documents', rights: ['synthetic-folder:read']};
+  const uri = 'https://demo.example/interact/offer';
+  for (const tokens of [[reports], [documents, reports], [documents]]) {
+    const lab = page();
+    const current = {...access, mode: 'multiple', tokens, rights: tokens.flatMap(token => token.rights)};
+    lab.answer(0, current);
+    await settle();
+    let navigation;
+    lab.location.assign = url => { navigation = url; };
+    const button = lab.nodes.get('[data-action="downscope"]');
+    const needsConsent = !tokens.includes(documents);
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, needsConsent ? 'Ask for the folder only' : 'Keep the folder only');
+    const started = button.click();
+    assert.equal(lab.requests[1].url, '/api/downscope');
+    lab.answer(1, needsConsent
+      ? {...current, state: 'pending', interaction_uri: uri, requested_tokens: [folder]}
+      : {...current, tokens: [folder], rights: folder.rights, retired_token_present: true});
+    await started;
+    assert.equal(navigation, needsConsent ? uri : undefined);
+    const feedback = lab.nodes.get('#change-feedback').textContent;
+    if (needsConsent) assert.equal(feedback, '');
+    else assert.match(feedback, /Access narrowed/);
+  }
+});
 
 test('an expansion must yield the additional right or lead to another approval', async () => {
   for (const result of ['approved', 'pending', 'unchanged']) {

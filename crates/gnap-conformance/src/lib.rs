@@ -248,36 +248,62 @@ const RFC: &str = "https://www.rfc-editor.org/rfc/rfc9635.html";
 
 // Suggest just one repair. Only a fixed phrase leaves this function. Do not
 // copy a field value or a parser diagnostic into a downloadable report.
-fn shape_advice(input: &Import) -> &'static str {
+fn shape_advice(input: &Import) -> (&'static str, &'static str) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&input.body) else {
-        return "Check the JSON syntax and nesting depth.";
+        return (
+            "The SDK cannot read this body as JSON.",
+            "Check the JSON syntax, nesting depth and number range.",
+        );
     };
+    // Value keeps a single entry per name. Do not select a repair from
+    // its surviving fields when the original has conflicting copies.
+    if !rs_import::unambiguous(&input.body) {
+        return (
+            "Repeated member names make the input ambiguous.",
+            "Use each name only once per JSON object and check the message again.",
+        );
+    }
     let Some(fields) = value.as_object() else {
-        return "Send one JSON object for this message.";
+        return (
+            "This message type requires a JSON object.",
+            "Send one JSON object for this message.",
+        );
     };
     match input.kind {
-        MessageKind::ContinueRequest if fields.contains_key("client") => {
-            "Remove client from the continuation request."
-        }
-        MessageKind::ContinueRequest if fields.contains_key("existing_access_token") => {
-            "Remove existing_access_token. A continuation must not repeat client or carry existing_access_token."
-        }
-        MessageKind::GrantRequest if fields.contains_key("interact_ref") => {
-            "An initial grant request must not carry interact_ref."
-        }
+        MessageKind::ContinueRequest if fields.contains_key("client") => (
+            "The initial request already identifies the client.",
+            "Remove client from the continuation request.",
+        ),
+        MessageKind::ContinueRequest if fields.contains_key("existing_access_token") => (
+            "Only the initial request can present an existing access token this way.",
+            "Remove existing_access_token. A continuation must not repeat client or carry existing_access_token.",
+        ),
+        MessageKind::GrantRequest if fields.contains_key("interact_ref") => (
+            "A reference from an interaction belongs in a continuation.",
+            "An initial grant request must not carry interact_ref.",
+        ),
         MessageKind::GrantResponse
             if fields.get("error").is_some_and(serde_json::Value::is_null) =>
         {
-            "Omit error on success instead of sending null."
+            (
+                "When present, error must name the error that occurred.",
+                "Omit error on success instead of sending null.",
+            )
         }
         _ if fields
             .get("access_token")
             .and_then(serde_json::Value::as_array)
             .is_some_and(Vec::is_empty) =>
         {
-            "Omit access_token when there are no tokens. The SDK profile rejects empty arrays. The cited section does not explicitly forbid them."
+            (
+                "The SDK profile rejects empty access_token arrays. The cited section does not explicitly forbid them.",
+                "Omit access_token when there are no tokens. The SDK profile rejects empty arrays. The cited section does not explicitly forbid them.",
+            )
         }
-        _ => "Check the required fields and JSON types for this kind of message.",
+        _ => (
+            "This JSON does not match the selected message type.",
+            "Check the required fields and JSON types for this kind of message.",
+        ),
     }
 }
 
@@ -292,11 +318,13 @@ fn parse_check<T: serde::de::DeserializeOwned>(
     let mut shape = check(
         "message-shape",
         Some(parsed.is_ok()),
-        "JSON shape only. The SDK profile rejects empty access_token arrays. The cited section does not explicitly forbid them.",
+        "The SDK can read this JSON as the selected message type.",
         reference,
     );
     if parsed.is_err() {
-        shape.remediation = Some(shape_advice(input));
+        let (detail, advice) = shape_advice(input);
+        shape.detail = detail;
+        shape.remediation = Some(advice);
     }
     checks.push(shape);
     parsed.ok()
@@ -439,7 +467,7 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
         check("request-proof", None, "Verifying the signature, covered components, key trust, token binding, time and replay requires request context and state.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-7"),
         check("grant-lifecycle", None, "One message cannot establish consent, wait times, callback validity, token changes, expiry or rights across requests.", RFC),
         check("resource-server", None, "The import skips server authentication, introspection, audience and rights enforcement, discovery and registration.", "https://www.rfc-editor.org/rfc/rfc9767.html"),
-        check("transport-and-interop", None, "An import cannot test live HTTP, TLS, mTLS, JWS or detached JWS behavior or compatibility with another implementation.", RFC),
+        check("transport-and-interop", None, "An import cannot test live HTTP, TLS, mTLS, JWS, detached JWS or interoperability.", RFC),
     ]);
     Ok(Report {
         schema_version: 1,

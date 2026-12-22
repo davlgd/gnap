@@ -438,7 +438,7 @@ The check looks for the literal marker. It makes no claim about transformed valu
 
 ### Try the first steps with a keyboard
 
-The [Chromium journeys](../apps/delegation-demo/tests/browser/first-steps.mjs) use a 390 × 844 viewport. Install the [browser dependencies](../apps/delegation-demo/README.md#test-identity-in-chromium) and use the local services and ports from [CI](../.github/workflows/ci.yml). Keep the workbench targets empty for this exercise.
+The [Chromium journeys](../apps/delegation-demo/tests/browser/first-steps.mjs) start at 390 × 844. Install the [browser dependencies](../apps/delegation-demo/README.md#test-identity-in-chromium) and use the local services and ports from [CI](../.github/workflows/ci.yml). Keep the workbench targets empty for this exercise.
 
 ```bash
 node apps/delegation-demo/tests/browser/first-steps.mjs lab
@@ -446,9 +446,21 @@ node apps/delegation-demo/tests/browser/first-steps.mjs workbench
 node apps/delegation-demo/tests/browser/first-steps.mjs files
 ```
 
-Check approval, denial and code entry on port 18081. The lab should wait for you to continue. On port 18082, inspect the broken continuation, filter its report, download it and clear the inputs. Try an invalid header and check both pages without targets.
+Test approval, denial and code entry on port 18081. At 320 px, check that each right fits on one line on both screens. After the decision, the lab waits for you to continue before it requests the result.
+
+After approval, choose **Keep the folder only** to retire the first token. Read the folder again and test the retired token. The 401 belongs to that test. The response below it belongs to the folder read.
+
+Rotate the current token, revoke its replacement and poll the grant. Polling should leave the client without access.
+
+Approve only the reports in a [two-token request](../apps/delegation-demo/README.md#request-two-tokens). Reload the page, then ask for the folder only. You must decide again. After approval, read the folder and check that the client no longer holds the reports token.
+
+On port 18082, inspect the broken continuation. Filter the report and download it. Replace the body with `{}`. The old report should disappear. Analyze again and check that the shape passes. Some checks still need more information.
+
+Try an invalid header. In the discovery example, type `200e` as the status. The workbench should stop before sending it. Leave the field empty to skip the status check. Without configured targets, both pages should explain why a live run is unavailable.
 
 Use the three Biscuit processes on ports 18085 through 18087. Read the notes, restrict the token and verify that the server refuses a draft write. Rotate, revoke and present the retired token. The last file answer should survive token management.
+
+The browser test then uses a synthetic cookie unknown to the client. A separate [process test](../apps/biscuit-files/tests/processes.rs) restarts the client. In both cases, the old session is gone. Starting a new one should restore the first read.
 
 ### Return from a signed consent form
 

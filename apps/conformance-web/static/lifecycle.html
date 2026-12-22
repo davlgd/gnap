@@ -7,6 +7,7 @@
 </header>
 <main>
 <h1>Run a signed grant</h1>
+<p class="hint" id="lifecycle-availability" role="status"></p>
 <p class="lede">The workbench signs a request for a test resource. You decide at the authorization server.</p>
 <p>Approval lets the workbench read, test replay and a different key, then rotate and revoke the token. Denial tests only the refusal.</p>
 
@@ -16,7 +17,6 @@
 <p>Use synthetic data. Never provide a private key. Closing this page will not cancel an authorized run.</p></div>
 <p class="hint">Runs and probes share one start per minute. Up to four runs can be active. Consent and network activity expire after five minutes.</p>
 <p class="hint">The workbench keeps up to eight reports for ten minutes. An outage may prevent cleanup and leave results inconclusive.</p>
-<p class="hint" id="lifecycle-availability" role="status"></p>
 <label for="lifecycle-target">Authorization server and resource for the next run</label><select id="lifecycle-target" disabled><option>No targets configured</option></select>
 <label class="inline"><input type="checkbox" id="lifecycle-consent"> I authorize this whole synthetic run, including its refused requests, its rotation, and its revocation.</label>
 <div class="actions"><button type="button" id="lifecycle-start" class="primary" disabled>Start, then decide at the authorization server</button></div>

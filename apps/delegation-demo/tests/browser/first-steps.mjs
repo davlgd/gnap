@@ -62,8 +62,34 @@ async function post(page, path, control) {
   check(delivery.status() === 200 && delivery.request().method() === 'POST', 'local action');
   // A full navigation can discard the response body after its headers
   // arrive. For redirects the next page is the observation we need.
-  if (['/api/start', '/api/approve', '/api/deny'].includes(path)) return;
+  if (['/api/start', '/api/start-multiple', '/api/approve', '/api/approve-reports', '/api/deny', '/api/downscope'].includes(path)) return;
   return delivery.json();
+}
+
+// A newline in the source doesn't guarantee a line break on the page.
+// Check each identifier occupies a single, distinct line on the small screen.
+async function checkRights(page, selector, expected) {
+  await page.setViewportSize({width: 320, height: 844});
+  const intact = await page.locator(selector).evaluate((element, names) => {
+    const text = element.firstChild;
+    if (text?.nodeType !== Node.TEXT_NODE || document.documentElement.scrollWidth > innerWidth) return false;
+    const lines = element.innerText.split('\n');
+    const tops = new Set();
+    const range = document.createRange();
+    for (const name of names) {
+      if (!lines.includes(name)) return false;
+      const start = text.data.indexOf(name);
+      if (start < 0) return false;
+      range.setStart(text, start);
+      range.setEnd(text, start + name.length);
+      const boxes = range.getClientRects();
+      if (boxes.length !== 1 || boxes[0].left < 0 || boxes[0].right > innerWidth) return false;
+      tops.add(boxes[0].top);
+    }
+    return tops.size === names.length;
+  }, expected);
+  check(intact, 'whole rights on separate lines in ' + selector + ' at 320 px');
+  await page.setViewportSize({width: 390, height: 844});
 }
 
 async function lab(choice) {
@@ -79,7 +105,7 @@ async function lab(choice) {
     check(await action(page, id).isDisabled(), 'identity needs HTTPS');
   }
   check(await action(page, 'start-push').isEnabled(), 'direct callback on loopback');
-  check(await page.locator('#requested-rights').innerText() === 'Start a request to choose rights.', 'initial rights');
+  check(await page.locator('#requested-rights').innerText() === 'No request yet.', 'initial rights');
   const code = choice === 'code';
   const start = code ? 'start-code' : 'start';
   await post(page, '/api/' + start, action(page, start));
@@ -87,13 +113,20 @@ async function lab(choice) {
   await page.locator('#consent-title:focus').waitFor();
   await visible(page.locator('#consent-title'));
   const rights = await page.locator('#requested-rights').innerText();
-  check(rights.includes('synthetic-folder:read') && rights.includes('synthetic-archive:read'), 'both requested rights');
+  const lines = rights.split('\n').sort();
+  check(lines.length === 2 && lines[0] === 'synthetic-archive:read' && lines[1] === 'synthetic-folder:read',
+    'one requested right per line');
+  for (const id of ['read-reports', 'rotate-reports', 'revoke-reports']) {
+    check(await action(page, id).isHidden(), 'no reports token in this scenario');
+  }
   if (code) {
+    await checkRights(page, '#requested-rights', lines);
     await visible(page.locator('#device-code'));
     const owner = await open('/code');
     await owner.locator('#code').fill(await page.locator('#user-code').innerText());
     await post(owner, '/code/lookup', owner.locator('#lookup button'));
     await owner.locator('#request-title:focus').waitFor();
+    await checkRights(owner, '#rights li', lines);
     await post(owner, '/code/consent', owner.locator('[data-choice="allow"]'));
     await owner.locator('#result:focus').waitFor();
     await owner.close();
@@ -123,25 +156,99 @@ async function lab(choice) {
     check(result.last_resource_status === 200 && (await page.locator('#use-feedback').innerText()).includes('200')
       && await page.locator('#trace > li').count() >= 3, 'read and trace');
     if (choice === 'approve') {
+      await checkRights(page, '#current-rights', lines);
       await page.locator('[data-action="downscope"]:enabled').waitFor();
+      check(await action(page, 'downscope').innerText() === 'Keep the folder only', 'keep the granted folder');
       check((await page.locator('#use-feedback').innerText()).includes('200'), 'read survives the countdown');
       for (const [command, panel, words] of [
         ['downscope', 'change', 'Access narrowed'],
+        ['read', 'use', 'HTTP 200'],
+        ['check-retired', 'use', 'HTTP 401'],
         ['rotate', 'use', 'Token rotated'],
         ['revoke', 'use', 'Token revoked'],
         ['check-retired', 'use', 'HTTP 401'],
       ]) {
-        await post(page, '/api/' + command, action(page, command));
+        const previous = await page.locator('#resource').innerText();
+        const answer = await post(page, '/api/' + command, action(page, command));
         await visible(page.locator('#' + panel + '-feedback:focus', {hasText: words}));
+        if (command === 'read') {
+          check(answer.last_resource_status === 200 && answer.folder &&
+            await page.locator('#resource').innerText() === JSON.stringify(answer.folder, null, 2),
+            'display the successful read before checking the retired token');
+        }
+        if (command === 'check-retired') {
+          const retained = answer.token_present;
+          check(answer.last_resource_status === 401 && retained === Boolean(answer.folder) &&
+            (await page.locator('#use-feedback').innerText()).includes('previous read') === retained &&
+            await page.locator('#resource-title').innerText() === 'Last resource read' &&
+            await page.locator('#resource').innerText() === previous, 'retired check and read stay separate');
+        }
       }
+      await page.locator('[data-action="continue"]:enabled').waitFor();
+      check(await action(page, 'continue').innerText() === 'Poll without reissuing tokens',
+        'the grant can still be polled after revocation');
+      const polled = await post(page, '/api/continue', action(page, 'continue'));
+      await page.locator('#state', {hasText: 'approved'}).waitFor();
+      check(!polled.token_present && await action(page, 'read').isDisabled() &&
+        (await page.locator('#next-step').innerText()).includes('Polling does not restore access') &&
+        (await page.locator('#change-guide').innerText()).includes('must approve access'),
+        'polling cannot restore a revoked token');
     }
   }
+  await page.close();
+}
+
+async function partialApproval() {
+  const page = await open();
+  stage = 'requesting two tokens';
+  await page.locator('[data-action="start-multiple"]:enabled').waitFor();
+  await post(page, '/api/start-multiple', action(page, 'start-multiple'));
+  await page.locator('#consent-title:focus').waitFor();
+  const requested = page.locator('#requested-rights');
+  const initial = await requested.innerText();
+  check(initial.includes('documents:') && initial.includes('reports:'), 'both labels requested');
+  await post(page, '/api/approve-reports', action(page, 'approve-reports'));
+  await page.locator('[data-action="continue"]:enabled').waitFor();
+  const partial = await post(page, '/api/continue', action(page, 'continue'));
+  await page.locator('#use-title:focus').waitFor();
+  check(partial.state === 'approved' && partial.tokens.length === 1 && partial.tokens[0].label === 'reports',
+    'reports approved alone');
+  await checkRights(page, '#tokens', ['synthetic-reports:read']);
+  check(await action(page, 'read').isDisabled() && await action(page, 'read-reports').isEnabled(),
+    'only reports may be read');
+  await page.reload();
+  await page.locator('[data-action="downscope"]:enabled').waitFor();
+  check(await action(page, 'downscope').innerText() === 'Ask for the folder only', 'ask for a missing right');
+  await post(page, '/api/downscope', action(page, 'downscope'));
+  await page.locator('#consent-title:focus').waitFor();
+  const next = await requested.innerText();
+  check(next.includes('documents:') && next.includes('synthetic-folder:read') && !next.includes('reports:'),
+    'the new request names only the folder');
+  check(await action(page, 'approve-reports').isHidden() && await action(page, 'read-reports').isEnabled(),
+    'no reports choice while the old reports token remains usable');
+  const existing = await post(page, '/api/read-reports', action(page, 'read-reports'));
+  check(existing.state === 'pending' && existing.last_resource_status === 200,
+    'reports remain readable until the new decision');
+  await post(page, '/api/approve', action(page, 'approve'));
+  await page.locator('[data-action="continue"]:enabled').waitFor();
+  const replacement = await post(page, '/api/continue', action(page, 'continue'));
+  await page.locator('#use-title:focus').waitFor();
+  check(replacement.state === 'approved' && replacement.tokens.length === 1 &&
+    replacement.tokens[0].label === 'documents' && await action(page, 'read-reports').isDisabled(),
+    'approval replaces reports with documents');
+  const read = await post(page, '/api/read', action(page, 'read'));
+  check(read.last_resource_status === 200, 'the new token reads the folder');
   await page.close();
 }
 
 async function workbench() {
   const page = await open();
   stage = 'inspection';
+  const sample = '{"client":"must-not-be-repeated"}';
+  const body = page.locator('#body');
+  check(await page.locator('#kind').inputValue() === 'continue_request' &&
+    await body.inputValue() === sample, 'the first example is ready');
+  await visible(page.locator('#fixture'));
   await enter(page.locator('#fixture'));
   const report = await post(page, '/api/analyze', page.locator('#analyze'));
   const advice = 'Remove client from the continuation request.';
@@ -150,9 +257,22 @@ async function workbench() {
   check(report.checks.some(c => c.id === 'message-shape' && c.status === 'fail' && c.remediation === advice),
     'continuation finding and next step');
   await enter(page.locator('#filter-fail'));
-  check(await page.locator('#report > :visible').count() === 1, 'one failed check');
+  const failed = page.locator('#report > :visible');
+  check(await failed.count() === 1, 'one failed check');
+  check((await failed.innerText()).includes('initial request already identifies the client') &&
+    !(await failed.innerText()).includes('empty access_token'), 'explanation matches the example');
   const [download] = await Promise.all([page.waitForEvent('download'), enter(page.locator('#download'))]);
   check(!await download.failure() && download.suggestedFilename() === 'gnap-diagnostics.json', 'download');
+  await body.fill('{}');
+  check(await page.locator('#download').isDisabled() && !await page.locator('#report > *').count(),
+    'editing clears the previous report');
+  const corrected = await post(page, '/api/analyze', page.locator('#analyze'));
+  await visible(page.locator('#analysis-feedback', { hasText: '0 failed' }));
+  check(corrected.kind === 'continue_request' &&
+    corrected.checks.some(c => c.id === 'message-shape' && c.status === 'pass') &&
+    corrected.checks.some(c => c.status === 'not_tested') &&
+    !corrected.checks.some(c => c.status === 'fail'), 'corrected continuation and remaining limits');
+  check(await page.locator('#download').isEnabled(), 'only the new report is available');
   await enter(page.locator('#clear'));
   check(!(await page.locator('#analysis-feedback').innerText()) && await page.locator('#download').isDisabled(), 'clear');
   await page.locator('#target-info', { hasText: 'No approved targets' }).waitFor();
@@ -160,8 +280,26 @@ async function workbench() {
   await page.locator('#headers').fill('{');
   await enter(page.locator('#analyze'));
   await visible(page.locator('#analysis-feedback', { hasText: 'Headers must be valid' }));
+  await enter(page.locator('#discovery-fixture'));
+  const status = page.locator('#http-status');
+  check(await status.inputValue() === '200', 'discovery fixture status');
+  await status.press('End');
+  await status.press('e');
+  check(await status.evaluate(el => el.validity.badInput && !el.value), 'unfinished number');
+  const sent = [];
+  page.on('request', request => {
+    if (request.url() === origin + '/api/analyze') sent.push(request.postDataJSON().http_status);
+  });
+  await enter(page.locator('#analyze'));
+  await visible(page.locator('#analysis-feedback', { hasText: 'integer from 100 to 599' }));
+  check(!sent.length && await page.locator('#download').isDisabled(), 'stop before sending an invalid status');
+  await status.fill('');
+  const skipped = await post(page, '/api/analyze', page.locator('#analyze'));
+  check(sent.length === 1 && sent[0] === null &&
+    skipped.checks.some(c => c.id === 'discovery-http-200' && c.status === 'not_tested'),
+    'a missing status skips the status check');
   await page.goto(origin + '/lifecycle');
-  await page.locator('#lifecycle-availability', { hasText: 'No approved targets' }).waitFor();
+  await visible(page.locator('#lifecycle-availability', { hasText: 'No approved targets' }));
   check(await page.locator('#lifecycle-start').isDisabled(), 'no approved lifecycle');
   await page.close();
 }
@@ -233,6 +371,14 @@ async function files() {
     const focus = command === 'revoke' ? feedback : action(page, command);
     check(await focus.evaluate(e => e === document.activeElement), 'focus after ' + command);
     if (command === 'read') check(answer.status === 200, 'allowed read');
+    if (command === 'write') {
+      check(await page.locator('#initial-rights').isHidden() &&
+        (await page.locator('#access-guide').innerText()).includes('restricted to the notes'),
+      'the current restriction replaces the starting rights');
+      const events = await page.locator('#events > li').allTextContents();
+      check(events.includes('Read the notes — HTTP 200 (accepted)') &&
+        events.includes('Write the draft — HTTP ' + answer.status + ' (refused)'), 'file decisions in history');
+    }
     if (words === 'refused') check([401, 403].includes(answer.status), 'file refusal');
     if (command === 'revoke') {
       check((await page.locator('#next').innerText()) === 'No token to present'
@@ -245,12 +391,31 @@ async function files() {
         'no key rotation after reloading the session');
     }
   }
+  // Use a well-formed synthetic cookie unknown to this local test client.
+  await page.context().addCookies([{
+    url: origin, name: 'biscuit_session', value: 'x'.repeat(22), httpOnly: true, sameSite: 'Strict',
+  }]);
+  const [lost] = await Promise.all([
+    page.waitForResponse(origin + '/action/status'), enter(action(page, 'status')),
+  ]);
+  check(lost.status() === 401 && (await lost.json()).error === 'session missing or expired', 'lost client session');
+  await page.locator('#access-feedback', {hasText: 'Start a session'}).waitFor();
+  await page.reload();
+  await page.locator('#access-feedback', {hasText: 'Start a session'}).waitFor();
+  check(await page.locator('#state').innerText() === 'No session' &&
+    await page.locator('button[data-action]:enabled').count() === 2 &&
+    await action(page, 'start').isEnabled() && await action(page, 'status').isEnabled(), 'only restart and status');
+  await post(page, '/action/start', action(page, 'start'));
+  await page.locator('[data-action="read"]:enabled').waitFor();
+  const fresh = await post(page, '/action/read', action(page, 'read'));
+  check(fresh.status === 200, 'a new session restores the read');
   await page.close();
 }
 
 try {
   browser = await chromium.launch();
   if (site === 'lab') for (const choice of ['approve', 'deny', 'code']) await lab(choice);
+  if (site === 'lab') await partialApproval();
   if (site === 'workbench') await workbench();
   if (site === 'files') await files();
   if (origin === signedOrigin) await signed(site);

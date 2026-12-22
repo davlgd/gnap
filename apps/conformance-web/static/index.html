@@ -7,7 +7,7 @@
 </header>
 <main class="wide">
 <h1>Check a GNAP message</h1>
-<p class="lede">Find the extra field in an example. Remove it and run the check again.</p>
+<p class="lede">Analyze the sample continuation. Remove the extra field, leave <code>{}</code> and try again.</p>
 <p class="hint">This report covers selected RFC checks. It is not a certification.</p>
 <details><summary>Which tool should I use?</summary>
 
@@ -26,15 +26,15 @@
 <div class="bench-tools">
 <section id="inspect" class="panel" aria-labelledby="inspect-title">
 <h2 id="inspect-title">Inspect a message</h2>
+<p class="hint">The first example is ready. Only Analyze sends your message here. No imported URL is fetched.</p>
+<div class="actions"><button id="fixture" type="button">Load an invalid continuation</button><button id="token-fixture" type="button">Load a partial token approval</button><button id="discovery-fixture" type="button">Load an AS discovery document</button></div>
 <div class="note"><p><strong>Use test data only.</strong> Never paste production tokens, private keys, personal data or authenticated traces.</p>
 <p>The workbench processes your input without storing or logging it. Browsers and hosts may keep copies.</p></div>
-<p class="hint">Load the invalid continuation first. Only Analyze sends your message here. No imported URL is fetched.</p>
-<div class="actions"><button id="fixture" type="button">Load an invalid continuation</button><button id="token-fixture" type="button">Load a partial token approval</button><button id="discovery-fixture" type="button">Load an AS discovery document</button></div>
 <label for="kind">Message type</label>
 <select id="kind">
+<option value="continue_request">Continuation request</option>
 <option value="grant_request">Grant request</option>
 <option value="grant_response">Grant response</option>
-<option value="continue_request">Continuation request</option>
 <option value="as_discovery">AS discovery response (RFC 9635 section 9)</option>
 <option value="rs_discovery">AS discovery for resource servers (RFC 9767)</option>
 <option value="introspection_request">Token introspection request (RFC 9767)</option>
@@ -44,11 +44,11 @@
 <option value="resource_registration_response">Resource registration response (RFC 9767)</option>
 <option value="derivation_request">Downstream token derivation request (RFC 9767)</option>
 <option value="derivation_response">Grant response to a derivation request (RFC 9767)</option>
-<option value="token_exchange">Token labels: request/response pair (local diagnostic)</option>
+<option value="token_exchange">Compare token labels on the workbench server</option>
 </select>
 <p id="kind-help" class="hint">Select the message actually captured. Request and response checks are distinct.</p>
 <div id="discovery-context" hidden><label for="queried-endpoint">Exact URL queried for discovery (optional, never fetched)</label><input id="queried-endpoint" class="code" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="https://test-as.example/gnap"><label for="http-status">Captured HTTP status (optional)</label><input id="http-status" type="number" min="100" max="599" inputmode="numeric"><p class="hint">Missing context isn't tested, and optional capability lists may be omitted. HTTP on loopback is a development deviation, not a conformant discovery endpoint.</p></div>
-<label for="body">Exact JSON body (32 KiB of UTF-8 at most)</label><textarea id="body" rows="6" spellcheck="false" autocomplete="off">{"client":"demo-client","access_token":{"access":["example-read"]}}</textarea>
+<label for="body">Exact JSON body (32 KiB of UTF-8 at most)</label><textarea id="body" rows="6" spellcheck="false" autocomplete="off">{"client":"must-not-be-repeated"}</textarea>
 <label for="headers">Optional headers in JSON pairs</label><textarea id="headers" rows="3" spellcheck="false" autocomplete="off" placeholder='[["Cache-Control","no-store"]]'></textarea>
 <div id="digest-context"><label for="digest">Optional Content-Digest for the exact body bytes</label><input id="digest" class="code" autocomplete="off" spellcheck="false"></div>
 <details id="context-section" hidden><summary>Optional caller-declared comparison context</summary><p class="hint">This is your declaration, not verified network or token evidence. No URL is fetched. Leave it blank when unknown: context can't override a contradiction in the message.</p><label for="rs-context">Context JSON object</label><textarea id="rs-context" rows="3" spellcheck="false" autocomplete="off" aria-describedby="context-help"></textarea><p id="context-help" class="hint"></p></details>
@@ -101,8 +101,9 @@
 <h2 id="limits-title">What these checks don't establish</h2>
 <p>Imports and unsigned probes cannot establish consent, signatures, replay protection, effective rights or a token’s lifecycle. A refusal says nothing about whether a valid grant works.</p>
 <p>The inspector uses the SDK’s validators for core messages and <code>gnap-crypto</code> for optional digest checks. Discovery and RFC 9767 checks use separate assertions and shared registry data.</p>
-<p>Discovery describes advertised features. Imported messages cannot prove a token is active, a registered reference resolves or a derived token works. The token pair you supply for comparison is not a GNAP wire message.</p>
-<p>Missing optional fields and unknown registry names can leave a check untested. Probes validate TLS certificates without auditing the entire connection. Signed runs reuse the client SDK.</p>
+<p>Discovery lists advertised features. An import cannot prove that a token is active, a registered reference resolves or a derived token works.</p>
+<p>The workbench server compares the token labels in the request and response you send. The pair is not a GNAP wire message.</p>
+<p>Some optional fields and registry names may go untested. Probes check TLS certificates, without a full audit. Signed runs use the client SDK.</p>
 <p class="fine">References: <a href="https://www.rfc-editor.org/rfc/rfc9635.html" rel="noreferrer">RFC 9635</a>, <a href="https://www.rfc-editor.org/rfc/rfc9767.html" rel="noreferrer">RFC 9767</a>, the <a href="https://www.iana.org/assignments/gnap/" rel="noreferrer">IANA GNAP registries</a>, and the <a href="https://www.iana.org/assignments/secevent/#subject-identifier-formats" rel="noreferrer">IANA Subject Identifier Formats</a>.</p>
 </section>
 </main>

@@ -97,18 +97,36 @@ function displayCode(code, uri) {
   document.querySelector('#code-uri').textContent = uri;
   document.querySelector('#user-code').textContent = code;
 }
-function decisionSummary(state, documents, reports) {
+// Revoking the last token does not close an open continuation. A poll can
+// return "approved" without issuing a token.
+function isGrantPoll(state) {
+  return state === 'approved' || state === 'revoked';
+}
+
+function decisionSummary(data, documents, reports) {
+  const {state} = data;
   if (state === 'denied') {
     return documents || reports ? 'The owner denied the change. Earlier tokens still work.'
       : 'The owner denied access. Start again to ask for a new grant.';
   }
-  if (state === 'approved') {
+  if (isGrantPoll(state)) {
     if (documents) return 'Access approved. Read the folder to try it.';
-    if (reports) return 'Access approved. Try reading the reports.';
-    return 'Access approved, but no live token remains.';
+    if (reports) return 'Only the reports token is active. Try reading the reports.';
+    if (!data.continuation_open) return 'No live token remains. Start a new request to ask for access.';
+    const next = data.continuation_wait_seconds > 0
+      ? 'Wait for the timer, then ask for access again in step 4.'
+      : 'Ask for access again in step 4.';
+    return 'No live token remains. Polling does not restore access. ' + next;
   }
   return documents || reports ? 'The client still has access from an earlier request.'
     : 'You need a live token to read a resource.';
+}
+
+function changeGuide(continuationClosed, documents, reports) {
+  if (continuationClosed) return 'Changes are closed. Start a new request to ask for different rights.';
+  if (documents) return 'You can still read while the owner decides. Approval replaces your access. A refusal keeps it and closes changes.';
+  if (reports) return 'The owner must approve folder access. A folder-only grant replaces the reports token. You can still read reports while you decide.';
+  return 'The owner must approve access before the client can get a new token.';
 }
 
 function nextStep(data, {push, codes, wait, canDecide, continuable, decision}) {
@@ -125,11 +143,15 @@ function nextStep(data, {push, codes, wait, canDecide, continuable, decision}) {
   if (data.state === 'pending' && data.continuation_open && !canDecide) return 'Reload to check the requested rights before deciding.';
   if (canDecide) return 'As the owner, allow or deny read access. Nothing can be written or deleted.';
   if (data.state === 'awaiting_push' && push) return 'The client is waiting for the server’s callback.';
-  if (['approved', 'denied'].includes(data.state)) return decision;
+  if (isGrantPoll(data.state) || data.state === 'denied') return decision;
   if (data.state === 'new') return 'Start a scenario to see the request.';
   if (data.state === 'starting') return 'Waiting for the server to open the request.';
   if (data.continuation_open === false) return 'This request is closed. Start a new one to ask again.';
   return 'Check the grant state for the latest step.';
+}
+
+function labelledRights(slots) {
+  return slots.map(t => `${t.label}:\n${(t.rights || []).join('\n')}`).join('\n\n');
 }
 
 function requestedRights(data) {
@@ -138,9 +160,9 @@ function requestedRights(data) {
   const slots = data.requested_tokens;
   if (data.mode === 'multiple' || slots?.length > 1) {
     if (!Array.isArray(slots) || !slots.length || !slots.every(t => name(t?.label) && readable(t.rights))) return '';
-    return slots.map(t => `${t.label}: ${t.rights.join(', ')}`).join(' | ');
+    return labelledRights(slots);
   }
-  return readable(data.requested_rights) ? data.requested_rights.join(', ') : '';
+  return readable(data.requested_rights) ? data.requested_rights.join('\n') : '';
 }
 
 function render(data, requestedAt = Date.now()) {
@@ -175,10 +197,12 @@ function render(data, requestedAt = Date.now()) {
     : data.identity_requested ? 'No currently verified identity. Consent, a bound callback and signed continuation are required; expired assertions are not displayed.' : 'Identity was not requested.';
   const request = requestedRights(data);
   document.querySelector('#requested-rights').textContent = request ||
-    (data.state === 'pending' ? 'The requested rights are unavailable.' : 'Start a request to choose rights.');
+    (data.state === 'new' ? 'No request yet.' : 'The requested rights are unavailable.');
   document.querySelector('[data-action="check-retired"]').textContent = data.retired_token_label ? `Prove the retired ${data.retired_token_label} token is refused` : 'Prove the retired token is refused';
-  document.querySelector('#current-rights').textContent = (data.rights || []).join(', ') || 'No live token.';
-  document.querySelector('#tokens').textContent = (data.tokens || []).map(t => `${t.label || 'unlabelled'}: ${(t.rights || []).join(', ')}`).join(' | ') || 'None';
+  document.querySelector('#current-rights').textContent = (data.rights || []).join('\n') || 'No live token.';
+  const live = data.tokens || [];
+  document.querySelector('#tokens').textContent = live.length === 1 && !live[0].label
+    ? 'One unlabelled token' : labelledRights(live) || 'None';
   const events = document.querySelector('#events'); events.replaceChildren();
   for (const event of data.events || []) { const item = document.createElement('li'); item.textContent = event; events.append(item); }
   renderTrace(data.trace);
@@ -196,35 +220,45 @@ function render(data, requestedAt = Date.now()) {
   }
   const wait = data.continuation_wait_seconds || 0;
   const pollCode = !push && ((codes && data.state === 'pending') || data.state === 'code_expired');
-  const continuable = data.continuation_open && (['ready', 'approved', 'revoked'].includes(data.state) || pollCode);
+  const pollGrant = isGrantPoll(data.state);
+  const continuable = data.continuation_open && (data.state === 'ready' || pollGrant || pollCode);
   document.querySelector('[data-action="continue"]').textContent =
     continuationClosed ? 'Continuation closed'
     : continuable && wait > 0 ? `Continue in ${wait}s`
-    : data.state === 'approved' ? 'Poll without reissuing tokens'
+    : pollGrant ? 'Poll without reissuing tokens'
     : pollCode ? 'Poll for the owner’s decision' : 'Continue after the callback';
   document.querySelector('[data-action="continue"]').hidden = !continuable && !continuationClosed;
-  const changeable = ['approved', 'revoked'].includes(data.state) && data.continuation_open && wait === 0;
+  const changeable = pollGrant && data.continuation_open && wait === 0;
   // Cancellation also applies before approval; unlike changing rights, it only needs live continuation and an elapsed wait.
   const lot = data.mode === 'multiple';
+  for (const action of ['read-reports', 'rotate-reports', 'revoke-reports']) {
+    document.querySelector(`[data-action="${action}"]`).hidden = !lot;
+  }
   document.querySelector('[data-action="expand"]').textContent = lot
     ? 'Ask for the folder, archive and reports'
     : 'Ask for the folder and the archive';
-  const has = label => (data.tokens || []).some(t => t.label === label);
-  const documents = lot ? has('documents') : data.token_present;
-  const reports = lot && has('reports');
-  const decision = decisionSummary(data.state, documents, reports);
+  const documentsToken = (data.tokens || []).find(t => t.label === 'documents');
+  const documents = lot ? Boolean(documentsToken) : data.token_present;
+  const reports = lot && (data.tokens || []).some(t => t.label === 'reports');
+  const documentRights = lot ? documentsToken?.rights : data.rights;
+  const folderHeld = documents && documentRights?.includes('synthetic-folder:read');
+  document.querySelector('[data-action="downscope"]').textContent = folderHeld
+    ? 'Keep the folder only' : 'Ask for the folder only';
+  document.querySelector('#change-guide').textContent = changeGuide(continuationClosed, documents, reports);
+  const decision = decisionSummary(data, documents, reports);
   document.querySelector('#decision').textContent = decision;
-  const complete = lot ? has('documents') && has('reports') && (data.rights || []).includes('synthetic-archive:read') : (data.rights || []).includes('synthetic-archive:read');
+  const complete = (!lot || (documents && reports)) && (data.rights || []).includes('synthetic-archive:read');
   const startable = !['starting', 'failed'].includes(data.state);
   const canDecide = Boolean(request) && data.continuation_open === true && data.state === 'pending' && !codes;
+  const canApproveReports = canDecide && lot && data.requested_tokens.some(t => t.label === 'reports');
   const next = document.querySelector('#next-step');
   const message = nextStep(data, {push, codes, wait, canDecide, continuable, decision});
   if (next.textContent !== message) next.textContent = message;
   for (const action of ownerDecisions) {
     document.querySelector(`[data-action="${action}"]`).hidden =
-      !canDecide || Boolean(push?.expired) || (action === 'approve-reports' && !lot);
+      !canDecide || Boolean(push?.expired) || (action === 'approve-reports' && !canApproveReports);
   }
-  const enabled = {start: startable, 'start-identity': startable, 'start-multiple': startable, 'start-code': startable, approve: canDecide, 'approve-reports': canDecide && lot && (data.requested_tokens || []).some(t => t.label === 'reports'), deny: canDecide, continue: continuable && wait === 0, read: documents, 'read-archive': documents, 'read-metadata': documents, 'read-reports': reports, rotate: documents, revoke: documents, 'rotate-reports': reports, 'revoke-reports': reports, 'revoke-grant': data.continuation_open && wait === 0, downscope: changeable && (lot ? (reports || (data.rights || []).includes('synthetic-archive:read')) : (data.rights || []).length > 1), expand: changeable && !complete, 'check-retired':data.retired_token_present};
+  const enabled = {start: startable, 'start-identity': startable, 'start-multiple': startable, 'start-code': startable, approve: canDecide, 'approve-reports': canApproveReports, deny: canDecide, continue: continuable && wait === 0, read: documents, 'read-archive': documents, 'read-metadata': documents, 'read-reports': reports, rotate: documents, revoke: documents, 'rotate-reports': reports, 'revoke-reports': reports, 'revoke-grant': data.continuation_open && wait === 0, downscope: changeable && (lot ? (reports || (data.rights || []).includes('synthetic-archive:read')) : (data.rights || []).length > 1), expand: changeable && !complete, 'check-retired':data.retired_token_present};
   for (const button of document.querySelectorAll('[data-action]')) button.disabled = !enabled[button.dataset.action];
   document.querySelector('[data-action="start-push"]').disabled = !startable;
   lastStartable = startable;
@@ -312,6 +346,9 @@ function showOutcome(action, data) {
       : 'Check the resource response in Exchanges.';
   } else if (Object.hasOwn(actionsTaken, action)) {
     document.querySelector(panel).textContent = actionsTaken[action];
+    if (action === 'check-retired' && data.folder) {
+      document.querySelector(panel).textContent += ' The response below is from the previous read.';
+    }
   } else {
     return;
   }

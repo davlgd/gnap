@@ -1,6 +1,8 @@
 # GNAP diagnostic workbench
 
-Open the [hosted workbench](https://gnap-conformance.cleverapps.io) or [run it locally](#run-and-test). Choose **Load an invalid continuation**, then **Analyze the message**. The report flags `message-shape` because a continuation repeats `client`. Remove that member, leave `{}` and analyze again.
+Open the [hosted workbench](https://gnap-conformance.cleverapps.io) or [run it locally](#run-and-test). Choose **Load an invalid continuation**, then **Analyze the message**. The report flags `message-shape` because the initial request already identified the client.
+
+Remove `client` and leave `{}`. Editing the input clears the inspection report. Analyze again to see the shape pass. The workbench still needs more evidence to check a signature or a live grant.
 
 Use only synthetic messages. The inspector sends the text to the workbench server. Never paste production credentials, private keys or personal data. A passing check covers only the named rule. No report certifies an implementation.
 
@@ -52,7 +54,7 @@ Use the following envelope for a grant response. Keep `body` as a string so the 
 }
 ```
 
-Choose `grant_request`, `grant_response` or `continue_request` for core messages. The other sections cover AS discovery, eight RFC 9767 messages and a local comparison of token labels.
+Choose `grant_request`, `grant_response` or `continue_request` for core messages. The workbench also checks AS discovery, eight RFC 9767 messages and pairs of token requests and responses.
 
 Omit `headers` if you didn't capture them. Send `[]` if none arrived. Keep repeated fields separate. Supply the exact combined digest field in `content_digest`. The analyzer doesn't infer a signed request from the headers.
 
@@ -257,7 +259,9 @@ The [RS](tests/rs_imports.rs), [registration](tests/resource_registration_import
 
 ## Comparing requested and issued token labels
 
-The `token_exchange` kind uses profile `gnap-token-exchange-import-v1`. Its `body` groups the `request` and `response` objects for local comparison. This pair is **not a GNAP wire message**. Their common origin remains unverified.
+The `token_exchange` kind uses profile `gnap-token-exchange-import-v1`. Analyze sends both the `request` and `response` objects in `body` to the workbench server for comparison.
+
+This pair is **not a GNAP wire message**. The server can't verify that both messages belong to the same exchange.
 
 The JSON comparison checks each `access_token` shape, unique string labels in arrays, cardinality and correspondence. Partial approval and reordering are allowed. Even one token issued for an array request stays in an array.
 

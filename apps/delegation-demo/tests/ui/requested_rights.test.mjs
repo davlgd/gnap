@@ -127,15 +127,46 @@ test('verified identity display expires locally and never exposes a raw assertio
   assert.doesNotMatch(expired.get('#identity').textContent, /stale/);
 });
 
+test('only an empty lab has no request yet', () => {
+  const rights = state => renderSnapshot({state}).get('#requested-rights').textContent;
+  assert.equal(rights('new'), 'No request yet.');
+  assert.match(rights('ready'), /unavailable/);
+});
+
+test('live rights keep their own lines and token labels after partial approval', () => {
+  const tokens = [
+    { label: 'documents', rights: ['synthetic-folder:read', 'synthetic-archive:read'] },
+    { label: 'reports', rights: ['synthetic-reports:read'] },
+  ];
+  const live = chosen => renderSnapshot({
+    state: 'approved', token_present: true, mode: 'multiple', tokens: chosen,
+    rights: chosen.flatMap(token => token.rights),
+  });
+  const all = live(tokens);
+  assert.equal(all.get('#current-rights').textContent, 'synthetic-folder:read\nsynthetic-archive:read\nsynthetic-reports:read');
+  assert.equal(all.get('#tokens').textContent, 'documents:\nsynthetic-folder:read\nsynthetic-archive:read\n\nreports:\nsynthetic-reports:read');
+  const partial = live([tokens[1]]);
+  assert.equal(partial.get('#current-rights').textContent, 'synthetic-reports:read');
+  assert.equal(partial.get('#tokens').textContent, 'reports:\nsynthetic-reports:read');
+  const single = renderSnapshot({
+    state: 'approved', token_present: true, tokens: [{rights: ['synthetic-folder:read']}], rights: ['synthetic-folder:read'],
+  });
+  assert.equal(single.get('#tokens').textContent, 'One unlabelled token');
+  assert.equal(single.get('#current-rights').textContent, 'synthetic-folder:read');
+});
+
 for (const [name, mode, tokens, expected] of [
   ['single unlabelled token', 'single', [{ rights: ['folder:read'] }], 'folder:read'],
+  ['one row per requested right', 'single', [
+    { rights: ['synthetic-folder:read', 'synthetic-archive:read'] },
+  ], 'synthetic-folder:read\nsynthetic-archive:read'],
   ['two labelled tokens', 'multiple', [
-    { label: 'documents', rights: ['folder:read'] },
+    { label: 'documents', rights: ['folder:read', 'archive:read'] },
     { label: 'reports', rights: ['reports:read'] },
-  ], 'documents: folder:read | reports: reports:read'],
+  ], 'documents:\nfolder:read\narchive:read\n\nreports:\nreports:read'],
   ['one remaining labelled token', 'multiple', [
     { label: 'documents', rights: ['folder:read'] },
-  ], 'documents: folder:read'],
+  ], 'documents:\nfolder:read'],
 ]) {
   test(name, () => {
     assert.equal(renderSnapshot({
@@ -249,6 +280,99 @@ test('expansion states whether the client also asks for reports', () => {
     assert.ok(expand.textContent.includes('folder') && expand.textContent.includes('archive'));
     assert.equal(expand.textContent.includes('reports'), mode === 'multiple');
   }
+});
+
+test('only a requested reports token offers a reports-only decision', () => {
+  const documents = {label: 'documents', rights: ['synthetic-folder:read']};
+  const reports = {label: 'reports', rights: ['synthetic-reports:read']};
+  for (const include of [false, true]) {
+    const view = renderSnapshot({
+      state: 'pending', mode: 'multiple', continuation_open: true, tokens: [reports],
+      requested_tokens: include ? [documents, reports] : [documents],
+    });
+    const choice = view.get('[data-action="approve-reports"]');
+    assert.equal(choice.hidden, !include);
+    assert.equal(choice.disabled, !include);
+    for (const action of ['approve', 'deny']) {
+      const button = view.get('[data-action="' + action + '"]');
+      assert.equal(button.hidden, false);
+      assert.equal(button.disabled, false);
+    }
+  }
+});
+
+test('revoking one token keeps the other available, revoking both requires fresh consent', () => {
+  const documents = {label: 'documents', rights: ['synthetic-folder:read', 'synthetic-archive:read']};
+  const reports = {label: 'reports', rights: ['synthetic-reports:read']};
+  const lot = {
+    mode: 'multiple', continuation_open: true, retired_token_present: true,
+    requested_tokens: [documents, reports],
+  };
+  for (const token of [documents, reports]) {
+    const view = renderSnapshot({...lot, state: 'approved', token_present: true, tokens: [token], rights: token.rights});
+    assert.equal(view.get('[data-action="read"]').disabled, token !== documents);
+    assert.equal(view.get('[data-action="read-reports"]').disabled, token !== reports);
+    assert.match(view.get('#next-step').textContent, token === documents ? /Read the folder/ : /reading the reports/);
+    assert.match(view.get('#change-guide').textContent, token === documents ? /still read while the owner decides/ : /still read reports/);
+  }
+  const empty = {...lot, token_present: false, tokens: [], rights: []};
+  for (const state of ['revoked', 'approved', 'pending']) {
+    const view = renderSnapshot({...empty, state});
+    assert.equal(view.get('#change-guide').textContent, 'The owner must approve access before the client can get a new token.');
+    assert.equal(view.get('[data-action="read"]').disabled, true);
+    assert.equal(view.get('[data-action="read-reports"]').disabled, true);
+    assert.equal(view.get('[data-action="expand"]').disabled, state === 'pending');
+    assert.match(view.get('#next-step').textContent, state === 'pending' ? /allow or deny/ : /ask for access again in step 4/i);
+  }
+});
+
+test('a closed grant with no live token directs the client to a new request', () => {
+  for (const state of ['revoked', 'approved']) {
+    const view = renderSnapshot({state, token_present: false, continuation_open: false});
+    assert.equal(view.get('[data-action="continue"]').textContent, 'Continuation closed');
+    assert.match(view.get('#next-step').textContent, /Start a new request/);
+    assert.match(view.get('#change-guide').textContent, /Changes are closed/);
+    assert.equal(view.get('[data-action="expand"]').disabled, true);
+  }
+});
+
+test('a reports-only grant asks the owner for the folder even during the countdown', () => {
+  for (const wait of [0, 3]) {
+    const view = renderSnapshot({
+      state: 'approved', mode: 'multiple', continuation_open: true, continuation_wait_seconds: wait,
+      token_present: true, rights: ['synthetic-reports:read'],
+      tokens: [{label: 'reports', rights: ['synthetic-reports:read']}],
+    }, []);
+    const button = view.get('[data-action="downscope"]');
+    assert.equal(button.textContent, 'Ask for the folder only');
+    assert.equal(button.disabled, wait > 0);
+    assert.match(view.get('#change-guide').textContent, /owner.*approve.*folder.*replace.*reports/i);
+    assert.match(view.get('#decision').textContent, /only.*reports/i);
+    assert.equal(view.get('[data-action="read-reports"]').disabled, false);
+    assert.equal(view.get('[data-action="read"]').disabled, true);
+  }
+});
+
+test('a closed continuation offers no further change to a reports-only grant', () => {
+  const view = renderSnapshot({
+    state: 'denied', mode: 'multiple', continuation_open: false,
+    tokens: [{label: 'reports', rights: ['synthetic-reports:read']}],
+  });
+  assert.match(view.get('#change-guide').textContent, /Changes are closed/);
+  assert.equal(view.get('[data-action="downscope"]').disabled, true);
+  assert.equal(view.get('[data-action="read-reports"]').disabled, false);
+});
+
+test('the folder right must belong to the documents token before the lab offers to keep it', () => {
+  const folder = 'synthetic-folder:read';
+  const archive = 'synthetic-archive:read';
+  const single = renderSnapshot({state: 'approved', token_present: true, rights: [folder, archive]});
+  assert.equal(single.get('[data-action="downscope"]').textContent, 'Keep the folder only');
+  const mismatched = renderSnapshot({
+    state: 'approved', mode: 'multiple', continuation_open: true, token_present: true, rights: [folder, archive],
+    tokens: [{label: 'documents', rights: [archive]}, {label: 'reports', rights: [folder]}],
+  });
+  assert.equal(mismatched.get('[data-action="downscope"]').textContent, 'Ask for the folder only');
 });
 
 for (const [label, request] of [

@@ -4,9 +4,13 @@ use gnap_conformance::{Import, MessageKind, Report, Status, analyze};
 use serde_json::json;
 
 fn report(kind: MessageKind, body: &serde_json::Value) -> Report {
+    raw_report(kind, &body.to_string())
+}
+
+fn raw_report(kind: MessageKind, body: &str) -> Report {
     analyze(&Import {
         kind,
-        body: body.to_string(),
+        body: body.to_owned(),
         headers: None,
         content_digest: None,
         rs_context: None,
@@ -45,6 +49,7 @@ fn empty_token_arrays_fail_the_sdk_profile_only() {
                 .unwrap();
             assert_eq!(shape.status, status, "{kind:?}");
             if status == Status::Pass {
+                assert!(!shape.detail.contains("empty"), "{kind:?}");
                 assert!(
                     result.checks.iter().all(|c| c.status != Status::Fail),
                     "{kind:?}"
@@ -118,6 +123,7 @@ fn message_shape_explains_misplaced_fields_without_repeating_the_input() {
             .unwrap();
         assert_eq!(shape.status, Status::Fail, "{field}");
         assert!(shape.remediation.unwrap().contains(advice), "{field}");
+        assert!(!shape.detail.contains("empty"), "{field}");
         assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
     }
 }
@@ -151,6 +157,12 @@ fn continuation_advice_names_the_field_only_on_the_right_message() {
             .find(|c| c.id == "message-shape")
             .unwrap();
         assert_eq!(shape.status, Status::Fail, "{kind:?}");
+        assert!(!shape.detail.contains("empty"), "{kind:?}");
+        assert_eq!(
+            shape.detail == "The initial request already identifies the client.",
+            targeted,
+            "{kind:?}"
+        );
         assert_eq!(
             shape.remediation.unwrap() == suggestion,
             targeted,
@@ -169,6 +181,8 @@ fn continuation_advice_names_the_field_only_on_the_right_message() {
         .find(|c| c.id == "message-shape")
         .unwrap();
     assert_eq!(shape.status, Status::Pass);
+    assert!(!shape.detail.contains("empty"));
+    assert!(!shape.detail.contains("initial request"));
     assert!(shape.remediation.is_none());
 }
 
@@ -209,10 +223,60 @@ fn an_unrelated_error_does_not_blame_a_valid_token_list() {
             .find(|c| c.id == "message-shape")
             .unwrap();
         assert_eq!(shape.status, Status::Fail, "{member}");
+        assert!(!shape.detail.contains("token"), "{}", shape.detail);
         let advice = shape.remediation.unwrap();
         assert!(
             !advice.contains("label") && !advice.contains("token"),
             "{advice}"
         );
+    }
+}
+
+#[test]
+fn ambiguous_names_do_not_select_a_repair_by_order() {
+    for input in [
+        r#"{"error":"private-error","error":null}"#,
+        r#"{"error":null,"error":"private-error"}"#,
+        r#"{"access_token":[],"access_\u0074oken":false}"#,
+        r#"{"access_token":false,"access_\u0074oken":[]}"#,
+        r#"{"error":null,"extra":{"private-name":1,"private-name":2}}"#,
+    ] {
+        let result = raw_report(MessageKind::GrantResponse, input);
+        let shape = result
+            .checks
+            .iter()
+            .find(|c| c.id == "message-shape")
+            .unwrap();
+        assert_eq!(shape.status, Status::Fail);
+        assert!(shape.detail.contains("Repeated member names"));
+        let advice = shape.remediation.unwrap();
+        assert!(advice.contains("only once per JSON object"));
+        assert!(!advice.contains("Omit"));
+        assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
+    }
+}
+
+#[test]
+fn unreadable_json_advice_also_covers_number_range() {
+    for (input, status) in [
+        (r#"{"extra":1e300}"#, Status::Pass),
+        (r#"{"extra":1e309}"#, Status::Fail),
+        (r#"{"extra":}"#, Status::Fail),
+    ] {
+        let result = raw_report(MessageKind::ContinueRequest, input);
+        let shape = result
+            .checks
+            .iter()
+            .find(|c| c.id == "message-shape")
+            .unwrap();
+        assert_eq!(shape.status, status);
+        if status == Status::Fail {
+            let advice = shape.remediation.unwrap();
+            for reason in ["syntax", "nesting depth", "number range"] {
+                assert!(advice.contains(reason));
+            }
+        } else {
+            assert!(shape.remediation.is_none());
+        }
     }
 }

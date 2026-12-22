@@ -43,6 +43,7 @@ function element(tagName, id, attrs = '') {
   const resetSelection = () => { if (isSelect && state.selectedIndex === -1 && state.children.length) state.selectedIndex = 0; };
   const api = {
     get id() { return state.id; },
+    validity: tagName === 'input' ? { badInput: false } : undefined,
     get tagName() { return state.tagName.toUpperCase(); },
     get dataset() { return state.dataset; },
     get children() { return state.children; },
@@ -176,6 +177,88 @@ const BUTTONS = {
   analyze: { url: '/api/analyze', start: el => el('analyze').emit('click') },
   probe: { url: '/api/probe', start: el => { el('consent').checked = true; return el('probe').emit('click'); } },
 };
+
+for (const [field, group, kind, property, firstValue, edited] of [
+  ['body', null, 'continue_request', 'body', '{"client":"example"}', '{}'],
+  ['headers', null, 'continue_request', 'headers', [['Content-Type', 'application/json']], []],
+  ['digest', 'digest-context', 'continue_request', 'content_digest', 'first', 'second'],
+  ['rs-context', 'context-section', 'introspection_response', 'rs_context',
+    { token_binding: 'bound' }, { token_binding: 'bearer' }],
+  ['queried-endpoint', 'discovery-context', 'as_discovery', 'queried_endpoint',
+    'https://as.example/gnap', 'https://other.example/gnap'],
+  ['http-status', 'discovery-context', 'as_discovery', 'http_status', 200, 400],
+]) {
+  test(`editing ${field} clears a completed inspection and discards a late one`, async () => {
+    const { el, take, pending } = await loadApp();
+    const input = value => typeof value === 'string' ? value : JSON.stringify(value);
+    el('kind').value = kind;
+    await el('kind').emit('change');
+    if (group) assert.equal(el(group).hidden, false);
+    assert.equal(el(field).disabled, false);
+    el(field).value = input(firstValue);
+    const first = BUTTONS.analyze.start(el);
+    const sent = take('/api/analyze');
+    assert.deepEqual(JSON.parse(sent.options.body)[property], firstValue);
+    sent.resolve(response(200, report));
+    await first;
+    assert.equal(el('download').disabled, false);
+    el(field).value = input(edited);
+    await el(field).emit('input');
+    assertPanelCleared(el, 'analyze');
+    const next = BUTTONS.analyze.start(el);
+    const request = take('/api/analyze');
+    assert.deepEqual(JSON.parse(request.options.body)[property], edited);
+    el(field).value = input(firstValue);
+    await el(field).emit('input');
+    assert.equal(el('analyze').disabled, true);
+    request.resolve(response(200, report));
+    await next;
+    assertPanelCleared(el, 'analyze');
+    assert.equal(pending.length, 0);
+  });
+}
+
+test('a malformed discovery status is not a deliberately omitted status', async () => {
+  const { el, take, pending } = await loadApp();
+  await el('discovery-fixture').emit('click');
+  assert.equal(el('kind').value, 'as_discovery');
+  const status = el('http-status');
+  for (const [value, badInput] of [['', true], ['99', false], ['600', false], ['200.5', false]]) {
+    status.value = value;
+    status.validity.badInput = badInput;
+    await status.emit('input');
+    const attempt = BUTTONS.analyze.start(el);
+    assert.equal(pending.length, 0, 'an invalid status must stop before transport');
+    await attempt;
+    assert.match(el('analysis-feedback').textContent, /integer from 100 to 599/);
+    assert.equal(el('download').disabled, true);
+  }
+  for (const value of ['', '100', '599']) {
+    status.value = value;
+    status.validity.badInput = false;
+    await status.emit('input');
+    const attempt = BUTTONS.analyze.start(el);
+    const sent = take('/api/analyze');
+    assert.equal(JSON.parse(sent.options.body).http_status, value === '' ? null : Number(value));
+    sent.resolve(response(200, report));
+    await attempt;
+    assert.equal(el('download').disabled, false);
+  }
+});
+
+test('editing a capture preserves a probe in flight and its result', async () => {
+  const { el, take } = await loadApp();
+  const run = BUTTONS.probe.start(el);
+  const request = take('/api/probe');
+  await el('body').emit('input');
+  request.resolve(response(200, probeReport));
+  await run;
+  const source = el('source').textContent;
+  assert.ok(source.includes(liveSource));
+  await el('headers').emit('input');
+  assert.equal(el('source').textContent, source);
+  assert.equal(el('download').disabled, false);
+});
 
 // How the panel gets cleared while the request is in flight.
 const INTERRUPTIONS = {
@@ -371,9 +454,35 @@ test('a rejected request after a completed one keeps the panel consistent', asyn
   assert.equal(el('download').disabled, true);
 });
 
+test('an unavailable inspector does not blame a valid JSON message', async () => {
+  const { el, take } = await loadApp();
+  el('body').value = '{}';
+  for (const [status, advice] of [
+    [400, 'Check JSON, field and size limits.'],
+    [408, 'Try again later.'],
+    [413, 'Reduce the size of your message and headers.'],
+    [429, 'Try again later.'],
+    [500, 'Try again later.'],
+    [503, 'Try again later.'],
+    [403, 'Check access to this workbench.'],
+  ]) {
+    const run = BUTTONS.analyze.start(el);
+    const sent = take('/api/analyze');
+    assert.equal(JSON.parse(sent.options.body).body, '{}');
+    sent.resolve(response(status, {error: 'private value'}));
+    await run;
+    const message = el('analysis-feedback').textContent;
+    assert.ok(message.endsWith(`(HTTP ${status}). ${advice}`), message);
+    assert.ok(!message.includes('private value'));
+    assert.equal(el('summary').textContent, message);
+    assert.equal(el('download').disabled, true);
+    assert.equal(el('analyze').disabled, false);
+  }
+});
+
 test('the stub select follows DOM value semantics', async () => {
   const { el } = await loadApp();
-  assert.equal(el('kind').value, 'grant_request');
+  assert.equal(el('kind').value, 'continue_request');
   el('kind').value = 'not-an-option';
   assert.equal(el('kind').value, '');
   assert.deepEqual(el('kind').selectedOptions, []);
@@ -401,6 +510,7 @@ test('discovery and token-pair fixtures keep their controls and request contexts
 
   await el('token-fixture').emit('click');
   assert.equal(el('kind').value, 'token_exchange');
+  assert.match(el('kind-help').textContent, /workbench server compares/);
   assertPanelCleared(el, 'analyze');
   assert.equal(el('discovery-context').hidden, true);
   assert.equal(el('context-section').hidden, true);

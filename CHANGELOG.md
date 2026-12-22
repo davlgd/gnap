@@ -8,6 +8,8 @@ The [first read](starters/read/README.md) shows how a client asks for access and
 
 The [workbench](apps/conformance-web/README.md) identifies the target of each report. [Biscuit files](apps/biscuit-files/README.md) shows what happened to the selected token and which credential the next request will use.
 
+The workbench starts with a broken continuation. The `gnap-conformance` inspector explains the repeated client and reserves its empty-list warning for empty token lists. Editing a capture clears its previous inspection.
+
 ### Upgrade a client
 
 In `gnap-client`, `Step::Pending` now requires a validated continuation. After a start, a return from interaction or a modification, a response with no approval, continuation or GNAP error gives `ClientError::Protocol`. The session keeps its previous local state. A poll on an approved grant can still close continuation without replacing your tokens.
