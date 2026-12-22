@@ -33,6 +33,7 @@ function node(tag, attributes = '') {
     },
     replaceChildren(...children) { data.children = []; if (tag === 'select') data.value = ''; api.append(...children); },
     addEventListener(type, handler) { assert.ok(!listeners.has(type)); listeners.set(type, handler); },
+    removeAttribute(name) { assert.equal(name, 'href'); data.href = ''; },
     click() { data.clicks += 1; },
     emit(type) { assert.ok(listeners.has(type)); return listeners.get(type)(); },
   };
@@ -197,7 +198,7 @@ for (const settlement of ['response', 'late JSON', 'HTTP error', 'timeout']) {
     assert.equal(el('download').disabled, true);
     assert.equal(el('redirect').hidden, true);
     assert.equal(el('start').disabled, true);
-    assert.equal(el('status').textContent, '');
+    assert.equal(el('status').textContent, 'Checking the new run…');
     const next = timers.find(timer => timer.delay === 0);
     assert.ok(next, 'the new scenario must be polled after the old request settles');
     const refreshed = next.callback();
@@ -240,4 +241,85 @@ test('unreadable lifecycle status does not echo the parser or allow a download',
   assert.match(el('status').textContent, /no usable report/);
   assert.doesNotMatch(el('status').textContent, /synthetic-response/);
   assert.equal(el('download').disabled, true);
+});
+
+test('only an initial absence of a session silently enables a new run', async () => {
+  const { el, take } = await loadApp();
+  assert.equal(el('start').disabled, true);
+  take('/api/lifecycle/status').resolve(response(404));
+  await flush();
+  assert.equal(el('status').textContent, '');
+  assert.equal(el('start').disabled, false);
+  el('consent').checked = true;
+  const start = el('start').emit('click');
+  take('/api/lifecycle/start').resolve(response(202));
+  await flush();
+  take('/api/lifecycle/status').resolve(response(404));
+  await start;
+  assert.match(el('status').textContent, /session.*Reload/);
+  assert.equal(el('start').disabled, true);
+});
+
+for (const [label, settle, message] of [
+  ['lost cookie', req => req.resolve(response(404)), /session/],
+  ['unavailable service', req => req.resolve(response(503)), /HTTP 503/],
+  ['no report', req => req.resolve(response(200, {})), /no usable report/],
+  ['unknown status', req => req.resolve(response(200, state('unexpected-value'))), /no usable report/],
+  ['broken JSON', req => req.resolve({ status: 200, ok: true, json: async () => { throw new SyntaxError('unexpected-value'); } }), /no usable report/],
+  ['timeout', req => req.reject(Object.assign(new Error('unexpected-value'), { name: 'TimeoutError' })), /timed out/],
+  ['connection error', req => req.reject(new Error('unexpected-value')), /unavailable/],
+]) {
+  test(`a lost status clears the previous link and report after a pending run (${label})`, async () => {
+    const { el, take, timers, blobs } = await loadApp();
+    const redirect = 'https://as.example/interact/pending';
+    take('/api/lifecycle/status').resolve(response(200, state('pending', { redirect })));
+    await flush();
+    assert.equal(el('redirect').hidden, false);
+    assert.equal(el('redirect').href, redirect);
+    assert.equal(el('report').children.length, 1);
+    assert.equal(el('download').disabled, false);
+    const refresh = timers.shift().callback();
+    settle(take('/api/lifecycle/status'));
+    await refresh;
+    assert.equal(el('redirect').hidden, true);
+    assert.equal(el('redirect').href, '');
+    assert.equal(el('download').disabled, true);
+    assert.equal(el('report').children.length, 0);
+    assert.equal(el('start').disabled, true);
+    assert.match(el('status').textContent, message);
+    assert.match(el('status').textContent, /Reload/);
+    assert.doesNotMatch(el('status').textContent, /unexpected-value/);
+    await el('download').emit('click');
+    assert.equal(blobs.length, 0);
+    assert.equal(timers.length, 0);
+  });
+}
+
+test('a lost start response asks for a status check and prevents a blind retry', async () => {
+  const { el, take } = await loadApp();
+  take('/api/lifecycle/status').resolve(response(200, state('denied')));
+  await flush();
+  el('consent').checked = true;
+  const start = el('start').emit('click');
+  assert.equal(el('status').textContent, 'Starting the run…');
+  take('/api/lifecycle/start').reject(new Error('unexpected-value'));
+  await start;
+  assert.match(el('status').textContent, /start.*Reload/);
+  assert.doesNotMatch(el('status').textContent, /unexpected-value/);
+  assert.equal(el('start').disabled, true);
+  assert.equal(el('download').disabled, true);
+  assert.equal(el('report').children.length, 0);
+});
+
+test('a late initial status cannot cancel a refused start or trigger another poll', async () => {
+  const { el, take, timers } = await loadApp();
+  const old = take('/api/lifecycle/status');
+  el('consent').checked = true;
+  const start = el('start').emit('click');
+  take('/api/lifecycle/start').resolve(response(429));
+  await start;
+  old.resolve(response(404));
+  await flush();
+  assert.match(el('status').textContent, /^Start refused \(HTTP 429\)/);
+  assert.equal(timers.length, 0);
 });

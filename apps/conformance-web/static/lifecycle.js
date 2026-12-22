@@ -3,24 +3,46 @@ const element = id => document.getElementById(id);
 let report = null;
 let polling = false;
 let generation = 0;
+let queued = false;
+
+function clearResult() {
+  report = null;
+  element('lifecycle-report').replaceChildren();
+  element('lifecycle-download').disabled = true;
+  const link = element('lifecycle-redirect');
+  link.hidden = true;
+  link.removeAttribute('href');
+}
+
+function lostStatus(message) {
+  clearResult();
+  element('lifecycle-start').disabled = true;
+  element('lifecycle-status').textContent = message + ' Reload to check the run before starting another.';
+}
+
 async function refresh() {
-  if (polling) return;
+  if (polling) { queued = true; return; }
   polling = true;
   const requestedGeneration = generation;
   try {
     const response = await fetch('/api/lifecycle/status', { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(5000) });
-    if (response.status === 404) return;
-    if (!response.ok) throw new Error(`Status unavailable (HTTP ${response.status}).`);
-    const state = await response.json().catch(() => null);
     if (requestedGeneration !== generation) return;
-    if (!state || !Array.isArray(state.report?.checks)) {
-      element('lifecycle-status').textContent = 'The workbench returned no usable report. Reload to check the run.';
+    if (response.status === 404) {
+      if (report || generation) return lostStatus('This session can no longer find the run.');
+      element('lifecycle-start').disabled = element('lifecycle-target').disabled;
       return;
     }
+    if (!response.ok) return lostStatus(`Status unavailable (HTTP ${response.status}).`);
+    const state = await response.json().catch(() => null);
+    if (requestedGeneration !== generation) return;
+    if (!['pending', 'running', 'denied', 'complete', 'inconclusive'].includes(state?.status) ||
+        !Array.isArray(state.report?.checks)) {
+      return lostStatus('The workbench returned no usable report.');
+    }
+    clearResult();
     element('lifecycle-status').textContent = `Scenario: ${state.status}. A completed scenario can still contain failed checks.`;
     element('lifecycle-start').disabled = element('lifecycle-target').disabled || ['pending', 'running'].includes(state.status);
     const link = element('lifecycle-redirect');
-    link.hidden = true;
     if (state.status === 'pending' && typeof state.redirect === 'string') {
       const url = new URL(state.redirect);
       if (url.protocol === 'https:' || (location.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && url.protocol === 'http:')) {
@@ -29,15 +51,16 @@ async function refresh() {
       }
     }
     report = state.report;
-    element('lifecycle-report').replaceChildren();
     for (const check of report.checks) element('lifecycle-report').append(GNAP.checkRow(check));
     element('lifecycle-download').disabled = false;
     if (['pending', 'running'].includes(state.status)) setTimeout(refresh, 1000);
   } catch (error) {
-    if (requestedGeneration === generation) element('lifecycle-status').textContent = error.name === 'TimeoutError' ? 'Status request timed out. Reload to check the existing scenario.' : error.message;
+    if (requestedGeneration === generation) {
+      lostStatus(error.name === 'TimeoutError' ? 'Status request timed out.' : 'Status unavailable.');
+    }
   } finally {
     polling = false;
-    if (requestedGeneration !== generation) setTimeout(refresh, 0);
+    if (queued) { queued = false; setTimeout(refresh, 0); }
   }
 }
 element('lifecycle-start').addEventListener('click', async () => {
@@ -46,15 +69,20 @@ element('lifecycle-start').addEventListener('click', async () => {
   }
   element('lifecycle-start').disabled = true;
   generation += 1;
-  report = null;
-  element('lifecycle-report').replaceChildren();
-  element('lifecycle-download').disabled = true;
-  element('lifecycle-redirect').hidden = true;
+  clearResult();
+  element('lifecycle-status').textContent = 'Starting the run…';
   try {
     const response = await fetch('/api/lifecycle/start', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target_id: Number(element('lifecycle-target').value), consent: true }), signal: AbortSignal.timeout(5000) });
-    if (!response.ok) throw new Error(`Start refused (HTTP ${response.status}). Check operator key approval, shared cooldown and capacity.`);
+    if (!response.ok) {
+      element('lifecycle-status').textContent = `Start refused (HTTP ${response.status}). Check operator key approval, shared cooldown and capacity.`;
+      element('lifecycle-start').disabled = element('lifecycle-target').disabled;
+      return;
+    }
+    element('lifecycle-status').textContent = 'Checking the new run…';
     await refresh();
-  } catch (error) { element('lifecycle-status').textContent = error.message; element('lifecycle-start').disabled = false; }
+  } catch {
+    lostStatus('The workbench could not confirm the start.');
+  }
 });
 element('lifecycle-download').addEventListener('click', () => {
   if (!report) return;
@@ -74,7 +102,6 @@ element('lifecycle-download').addEventListener('click', () => {
         element('lifecycle-target').append(option);
       }
       element('lifecycle-target').disabled = false;
-      element('lifecycle-start').disabled = false;
     } else {
       element('lifecycle-availability').textContent = 'No approved targets are configured. You can inspect a message instead.';
     }
