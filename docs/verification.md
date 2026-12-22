@@ -448,6 +448,8 @@ node apps/delegation-demo/tests/browser/first-steps.mjs files
 
 Test approval, denial and code entry on port 18081. Review the rights in each case. After the decision, the lab waits for you to continue before it requests the result.
 
+Approve only the reports in a [two-token request](../apps/delegation-demo/README.md#request-two-tokens). Reload the page, then ask for the folder only. You must decide again. After approval, read the folder and check that the client no longer holds the reports token.
+
 On port 18082, inspect the broken continuation. Filter the report and download it. Replace the body with `{}`. The old report should disappear. Analyze again and check that the shape passes. Some checks still need more information.
 
 Clear the inputs, try an invalid header and check both pages without configured targets. The workbench should explain why a probe or signed run is unavailable.

@@ -54,7 +54,9 @@ Each token has its own rights and management endpoint. Rotate or revoke one and 
 
 The reports token fails at the documents server, on the metadata path and as the parent of a derived token. The consent view retains each requested label even when a single slot remains.
 
-For a change, the lab compares rights against the live token with the same label. Narrowing document rights needs no new consent. Asking for a label with no live token does. Approval replaces the whole set. This policy applies to the lab's two fixed labels.
+After approving only the reports, choose **Ask for the folder only**. The client needs your consent because it has no documents token. You can still read reports while you decide. Approval replaces the reports token with a documents token.
+
+If you approved both, choose **Keep the folder only**. The lab compares each right with the live token of the same label. Narrowing those rights needs no new consent. This policy covers the lab's two fixed labels.
 
 ### Read metadata through a second server
 
