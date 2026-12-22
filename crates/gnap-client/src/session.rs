@@ -278,23 +278,50 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         self
     }
 
+    /// Time left on the current continuation offer, measured from receipt
+    /// by [`Self::with_continuation_clock`]. This sends no request.
+    ///
+    /// Returns `Ok(None)` without an offer. `Ok(Some(Duration::ZERO))`
+    /// means the receipt wait has elapsed. The Unix time check and any
+    /// required callback still apply. A replacement offer starts a new wait.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError::Usage`] if the session has an offer but no
+    /// receipt clock. In that case you must time the wait yourself.
+    pub fn continuation_wait_remaining(&self) -> Result<Option<Duration>, ClientError> {
+        let Some(offer) = self.continuation() else {
+            return Ok(None);
+        };
+        let (Some(clock), Some(received)) = (
+            &self.continuation_clock,
+            self.protocol.continuation_received,
+        ) else {
+            return Err(ClientError::Usage(
+                "install a continuation clock to measure the wait since receipt".into(),
+            ));
+        };
+        // A clock before receipt shows no elapsed time. Subtracting elapsed
+        // time avoids overflowing a deadline even for a wait of u64::MAX.
+        let elapsed = clock().saturating_sub(received);
+        Ok(Some(
+            Duration::from_secs(offer.effective_wait()).saturating_sub(elapsed),
+        ))
+    }
+
     fn continuation_attempt(&self, event: Event, now: u64) -> Result<Grant, ClientError> {
         let mut attempt = self.protocol.grant.clone();
         attempt
             .apply(event, now)
             .map_err(|e| ClientError::Usage(e.to_string()))?;
-        if let (Some(clock), Some(received), Some(offer)) = (
-            &self.continuation_clock,
-            self.protocol.continuation_received,
-            &self.protocol.continuation,
-        ) {
-            // Subtract before comparing. A wait of u64::MAX must not wrap
-            // and a clock reading before receipt gives no elapsed time.
-            if clock().saturating_sub(received) < Duration::from_secs(offer.effective_wait()) {
-                return Err(ClientError::Usage(
-                    "the continuation wait since receipt has not elapsed (RFC 9635 §3.1)".into(),
-                ));
-            }
+        if self.continuation_clock.is_some()
+            && self
+                .continuation_wait_remaining()?
+                .is_some_and(|left| !left.is_zero())
+        {
+            return Err(ClientError::Usage(
+                "the continuation wait since receipt has not elapsed (RFC 9635 §3.1)".into(),
+            ));
         }
         Ok(attempt)
     }
@@ -364,13 +391,16 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             .issued
             .as_ref()?
             .iter()
-            .filter(|(issued_at, t)| {
-                t.expires_in
-                    .is_none_or(|seconds| now < issued_at.saturating_add(seconds))
-            })
-            .map(|(_, t)| t)
+            .filter_map(|held| Self::unexpired(held, now))
             .collect();
         (!live.is_empty()).then_some(live)
+    }
+
+    fn unexpired((issued_at, token): &(u64, AccessToken), now: u64) -> Option<&AccessToken> {
+        token
+            .expires_in
+            .is_none_or(|seconds| now < issued_at.saturating_add(seconds))
+            .then_some(token)
     }
 
     /// Names the interaction start modes this client can actually drive (§2.5).

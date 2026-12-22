@@ -1,6 +1,22 @@
 --- 0.3.0
 +++ workspace
-@@ -638,6 +638,7 @@
+@@ -491,6 +491,7 @@
+ gnap_client::session::Session pub fn accept_callback( &mut self, callback: &InteractCallback, now: u64, ) -> Result<(), ClientError>
+ gnap_client::session::Session pub fn accept_push(&mut self, body: &[u8], now: u64) -> Result<(), ClientError>
+ gnap_client::session::Session pub fn accept_redirect( &mut self, uri: &str, now: u64, ) -> Result<(), ClientError>
++gnap_client::session::Session pub fn continuation_wait_remaining( &self, ) -> Result<Option<Duration>, ClientError>
+ gnap_client::session::Session pub fn continue_grant(&mut self, now: u64) -> Result<Step, ClientError>
+ gnap_client::session::Session pub fn modify_grant( &mut self, changes: &ContinueRequest, now: u64, ) -> Result<Step, ClientError>
+ gnap_client::session::Session pub fn new(transport: T, signer: S, endpoint: impl Into<String>) -> Self
+@@ -503,6 +504,7 @@
+ gnap_client::session::Session pub fn start_from_challenge( &mut self, challenge: &ResourceChallenge, request: &GrantRequest, now: u64, ) -> Result<Step, ClientError>
+ gnap_client::session::Session pub fn subject(&self) -> Option<AttributedSubject<'_>>
+ gnap_client::session::Session pub fn supporting(self, modes: &[&str]) -> Self
++gnap_client::session::Session pub fn usable_token( &self, label: Option<&str>, now: u64, ) -> Option<&AccessToken>
+ gnap_client::session::Session pub fn usable_tokens(&self, now: u64) -> Option<Vec<&AccessToken>>
+ gnap_client::session::Session pub fn verify_subject( &self, trust: &Trust<'_>, now: u64, ) -> Result<VerifiedSubject<'_>, AssertionError>
+ gnap_client::session::Session pub fn with_continuation_clock( self, clock: impl Fn() -> Duration + Send + Sync + 'static, ) -> Self
+@@ -638,6 +640,7 @@
  gnap_conformance::cli::Summary impl StructuralPartialEq for Summary
  gnap_conformance::cli::Summary pub struct Summary { pub passed: usize, pub failed: usize, pub inconclusive: usize, pub skipped: usize, pub not_applicable: usize, }
  gnap_conformance::cli::c1 pub fn c1(started: u64) -> Report
@@ -8,7 +24,7 @@
  gnap_conformance::cli::discover pub fn discover( transport: &impl HttpTransport, endpoint: &str, started: u64, ) -> Report
  gnap_conformance::cli::probe pub fn probe( transport: &impl HttpTransport, endpoint: &str, started: u64, ) -> Report
  gnap_conformance::discovery mod
-@@ -761,6 +762,8 @@
+@@ -761,6 +764,8 @@
  gnap_core::grant::Grant pub const fn withhold_continuation(&mut self)
  gnap_core::grant::Grant pub fn apply( &mut self, event: Event, now: u64, ) -> Result<State, TransitionError>
  gnap_core::grant::Grant pub fn check_continuation(&self, now: u64) -> Result<(), TransitionError>
@@ -17,7 +33,7 @@
  gnap_core::grant::Grant pub fn new() -> Self
  gnap_core::grant::Grant pub fn offer_continuation(&mut self, now: u64, wait: Option<u64>)
  gnap_core::grant::Grant pub struct Grant { /* private fields */ }
-@@ -1725,17 +1728,22 @@
+@@ -1725,17 +1730,22 @@
  gnap_types::message::GrantResponse impl<'de> Deserialize<'de> for GrantResponse
  gnap_types::message::GrantResponse pub struct GrantResponse { pub continue: Option<Continue>, pub access_token: Option<AccessTokenResponse>, pub interact: Option<InteractResponse>, pub subject: Option<SubjectResponse>, pub instance_id: Option<String>, pub error: Option<GnapError>, pub extra: Map<String, Value>, }
  gnap_types::polymorphic mod

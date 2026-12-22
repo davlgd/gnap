@@ -19,14 +19,17 @@ EXTENDED = ORIGINAL + (
     "roles::stale_grant_write_preserves_the_committed_extension",
     "roles::resource_distinguishes_outage_denial_and_authorized_content",
 )
+SESSION = EXTENDED + ("roles::a_partial_grant_sends_only_the_named_read",)
 
 
 class ContractRun(unittest.TestCase):
     def test_external_inventory_by_role(self):
         for version in ("0.7.0", "0.10.0", "0.17.0", "0.17.12"):
             self.assertEqual(contracts.consumers(version), {"wire": contracts.WIRE, "calls": ORIGINAL})
-        for version in (None, "0.18.0", "0.18.1", "0.22.0", "1.0.0"):
+        for version in ("0.18.0", "0.18.1", "0.22.0", "0.23.0", "0.23.1"):
             self.assertEqual(contracts.consumers(version), {"wire": contracts.WIRE, "calls": EXTENDED})
+        for version in (None, "0.24.0", "1.0.0"):
+            self.assertEqual(contracts.consumers(version), {"wire": contracts.WIRE, "calls": SESSION})
         self.assertCountEqual(contracts.WIRE, [
             "direct_and_facade_share_identity_and_extension_data",
             "detailed_start_has_an_independent_wire_oracle",
@@ -51,7 +54,7 @@ class ContractRun(unittest.TestCase):
         })
 
     def test_selected_cargo_covers_resolution_and_each_binary(self):
-        for version, toolchain, expected in ((None, None, EXTENDED), ("0.17.0", "1.98.0", ORIGINAL),
+        for version, toolchain, expected in ((None, None, SESSION), ("0.17.0", "1.98.0", ORIGINAL),
                                              ("0.18.0", "1.98.0", EXTENDED)):
             args = ["--published", version] if version else []
             if toolchain:
@@ -75,7 +78,7 @@ class ContractRun(unittest.TestCase):
                                     *((target, cargo, cases) for target, (_, cases) in contracts.ADAPTERS.items())])
 
     def test_role_calls_are_opt_in_and_counted_by_exact_name(self):
-        for cases in (ORIGINAL, EXTENDED):
+        for cases, feature in ((ORIGINAL, None), (EXTENDED, "role-calls"), (SESSION, "session-calls")):
             names = "\n".join(f"test {name} ... ok" for name in cases)
             count = len(cases)
             output = (f"running {count} test{'s' if count > 1 else ''}\n{names}\n\n"
@@ -84,7 +87,7 @@ class ContractRun(unittest.TestCase):
             result = CompletedProcess([], 0, stdout=output)
             with patch.object(contracts.subprocess, "run", return_value=result) as invoke, redirect_stdout(StringIO()):
                 contracts.run(Path("."), "calls", cases)
-                features = ["--features", "role-calls"] if cases == EXTENDED else []
+                features = ["--features", feature] if feature else []
                 self.assertEqual(invoke.call_args.args[0], [
                     *contracts.CARGO, "test", "--locked", *features, "--test", "calls",
                     "--", "--test-threads=1", "--exact", *cases,
