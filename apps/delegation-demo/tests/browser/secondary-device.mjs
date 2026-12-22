@@ -239,17 +239,18 @@ export async function secondaryDevice(browser, origin, helpers) {
       'reloading preserves the exhausted owner budget');
     // The form is unavailable. Exercise server enforcement separately with
     // the same browser cookie and the ticket the reload actually supplied.
-    const [response] = await Promise.all([
+    step('checking the owner limit after reload');
+    const [response, reply] = await Promise.all([
       owner.waitForResponse(origin + '/code/lookup'),
       owner.evaluate(async code => {
-        await fetch('/code/lookup', {
+        const result = await fetch('/code/lookup', {
           method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'},
           body: JSON.stringify({ticket: document.body.dataset.ticket, code}),
         });
+        return result.json();
       }, client.code),
     ]);
     const sent = response.request().postDataJSON();
-    const reply = await response.json();
     check(response.request().method() === 'POST' && response.status() === 429 && !response.headers().location
       && ticket && sent.ticket === ticket && sent.code === client.code && response.headers()['retry-after'] === undefined,
       'owner limit on the next lookup without shared retry advice');
