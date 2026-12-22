@@ -45,6 +45,7 @@ fn empty_token_arrays_fail_the_sdk_profile_only() {
                 .unwrap();
             assert_eq!(shape.status, status, "{kind:?}");
             if status == Status::Pass {
+                assert!(!shape.detail.contains("empty"), "{kind:?}");
                 assert!(
                     result.checks.iter().all(|c| c.status != Status::Fail),
                     "{kind:?}"
@@ -118,6 +119,7 @@ fn message_shape_explains_misplaced_fields_without_repeating_the_input() {
             .unwrap();
         assert_eq!(shape.status, Status::Fail, "{field}");
         assert!(shape.remediation.unwrap().contains(advice), "{field}");
+        assert!(!shape.detail.contains("empty"), "{field}");
         assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
     }
 }
@@ -151,6 +153,12 @@ fn continuation_advice_names_the_field_only_on_the_right_message() {
             .find(|c| c.id == "message-shape")
             .unwrap();
         assert_eq!(shape.status, Status::Fail, "{kind:?}");
+        assert!(!shape.detail.contains("empty"), "{kind:?}");
+        assert_eq!(
+            shape.detail == "The initial request already identifies the client.",
+            targeted,
+            "{kind:?}"
+        );
         assert_eq!(
             shape.remediation.unwrap() == suggestion,
             targeted,
@@ -169,6 +177,8 @@ fn continuation_advice_names_the_field_only_on_the_right_message() {
         .find(|c| c.id == "message-shape")
         .unwrap();
     assert_eq!(shape.status, Status::Pass);
+    assert!(!shape.detail.contains("empty"));
+    assert!(!shape.detail.contains("initial request"));
     assert!(shape.remediation.is_none());
 }
 
@@ -209,6 +219,7 @@ fn an_unrelated_error_does_not_blame_a_valid_token_list() {
             .find(|c| c.id == "message-shape")
             .unwrap();
         assert_eq!(shape.status, Status::Fail, "{member}");
+        assert!(!shape.detail.contains("token"), "{}", shape.detail);
         let advice = shape.remediation.unwrap();
         assert!(
             !advice.contains("label") && !advice.contains("token"),
