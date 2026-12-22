@@ -163,7 +163,10 @@ function page(clock = Date, pathname = '/', navigation) {
       origin: 'https://demo.example', pathname,
       assign: url => visits.push(['assign', url]), replace: url => visits.push(['replace', url]),
     }, URL, Date: clock,
-    history: { replaceState(_state, _title, path) { context.location.pathname = path; } },
+    history: {
+      replaceState(_state, _title, path) { context.location.pathname = path; },
+      pushState(state, title, path) { visits.push(['push', state, title, path]); },
+    },
   };
   runInNewContext(script, context, { timeout: 1000 });
   const answer = (index, data, status = 200) => requests[index].resolve({ status, json: async () => data });
@@ -896,7 +899,10 @@ test('only the consent page is replaced by a callback or a fresh offer', async (
 
 test('only same-tab jumps and returns to the lab replace consent on navigation', async () => {
   const nav = element('navigation');
+  const marked = [];
+  nav.updateCurrentEntry = entry => marked.push(JSON.stringify(entry));
   const lab = page(Date, '/interact/current', nav);
+  assert.deepEqual(marked, ['{"state":{"labOffer":true}}']);
   const home = lab.location.origin + '/';
   const section = lab.location.origin + lab.location.pathname + '#grant';
   assert.equal(lab.link.click, undefined, 'the browser handles keyboard modifiers');
@@ -922,6 +928,38 @@ test('only same-tab jumps and returns to the lab replace consent on navigation',
   assert.equal(lab.location.pathname, '/');
   assert.equal(navigate({}), false);
   assert.equal(lab.visits.length, 2);
+});
+
+test('Forward loses a retired offer even past another lab section', async () => {
+  const address = 'https://demo.example/#change';
+  const offer = { ...awaitingRedirect, interaction_uri: 'https://demo.example/interact/current' };
+  const closed = { state: 'grant_revoked' };
+  for (const [view, marker, forward, drop] of [
+    [closed, true, true, true],
+    [closed, undefined, true, false],
+    [closed, false, true, false],
+    [closed, 'yes', true, false],
+    [closed, true, false, false],
+    [offer, true, true, false],
+    [{ ...offer, actions_exhausted: true }, true, true, true],
+    [{ ...awaitingRedirect, user_code: 'ABCD2345' }, true, true, true],
+  ]) {
+    const nav = {
+      currentEntry: { index: 1 }, canGoForward: forward,
+      entries: () => [
+        { index: 0, getState: () => ({ labOffer: true }) },
+        { index: 1, getState: () => ({ labOffer: true }) },
+        { index: 2, getState: () => undefined },
+        { index: 3, getState: () => ({ labOffer: marker }) },
+      ],
+    };
+    const lab = page(Date, '/', nav);
+    lab.location.href = address;
+    lab.answer(0, view);
+    await settle();
+    assert.deepEqual(lab.visits, drop ? [['push', null, '', address]] : []);
+    assert.equal(lab.requests.length, 1, 'only a status read');
+  }
 });
 
 test('without the Navigation API only ordinary clicks replace the consent entry', async () => {

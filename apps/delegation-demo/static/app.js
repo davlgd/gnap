@@ -20,6 +20,9 @@ function follow(url) {
   else location.assign(url);
 }
 if (onConsentPage() && globalThis.navigation) {
+  // A later history entry can hide its URL. Mark this offer without
+  // storing its address so the lab can retire it after Back.
+  navigation.updateCurrentEntry({ state: { labOffer: true } });
   // Let the browser decide which shortcuts open another tab. Only a
   // navigation in this tab can leave a second copy of the consent entry.
   navigation.addEventListener('navigate', event => {
@@ -206,6 +209,13 @@ function render(data, requestedAt = Date.now()) {
   if (onConsentPage() &&
       (exhausted || data.interaction_uri !== location.origin + location.pathname)) {
     history.replaceState(null, '', '/');
+  }
+  // Revoking or switching to a code after Back stays on the lab page.
+  // Start a new history branch only if Forward leads to retired consent.
+  if ((exhausted || !data.interaction_uri) && globalThis.navigation?.canGoForward &&
+      navigation.entries().some(entry => entry.index > navigation.currentEntry.index &&
+        entry.getState()?.labOffer === true)) {
+    history.pushState(null, '', location.href);
   }
   error.textContent = actionError;
   if (outcomeView !== null && outcomeView !== resultContext(data)) clearOutcome();

@@ -114,6 +114,37 @@ async function reloadAfterRevocation() {
   await page.close();
 }
 
+async function changeAfterBack(command) {
+  const page = await open();
+  await page.locator('[data-action="start"]:enabled').waitFor();
+  await enter(page.locator('nav a[href="#grant"]'));
+  await page.waitForURL(origin + '/#grant');
+  await post(page, '/api/start', action(page, 'start'));
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  const offer = page.url();
+  check(new URL(offer).pathname.startsWith('/interact/'), 'new consent address');
+  await enter(page.locator('nav a[href="#consent"]'));
+  await page.waitForURL(offer + '#consent');
+  await page.goBack();
+  await page.waitForURL(origin + '/#grant');
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  const active = await page.goForward();
+  check(active?.status() === 200 && page.url() === offer + '#consent', 'Forward keeps the pending offer');
+  await page.goBack();
+  await page.waitForURL(origin + '/#grant');
+  await page.goBack();
+  await page.waitForURL(origin + '/');
+  await page.locator('[data-action="' + command + '"]:enabled').waitFor();
+  check(await page.evaluate(() => navigation.canGoForward), 'the lab section is still ahead');
+  await post(page, '/api/' + command, action(page, command));
+  const next = command === 'start-code' ? '#device-code' : '#state[data-state="grant_revoked"]';
+  await page.locator(next).waitFor();
+  check(!await page.evaluate(() => navigation.canGoForward), command + ' leaves no retired consent ahead');
+  await page.goForward();
+  check(page.url() === origin + '/' && await page.locator(next).isVisible(), 'stay with the new grant state');
+  await page.close();
+}
+
 async function lab(choice) {
   stage = 'opening the lab for ' + choice;
   const page = await open();
@@ -541,6 +572,8 @@ try {
   if (site === 'lab') {
     await partialApproval();
     await reloadAfterRevocation();
+    await changeAfterBack('revoke-grant');
+    await changeAfterBack('start-code');
   }
   if (site === 'workbench') await workbench();
   if (site === 'files') await files();
