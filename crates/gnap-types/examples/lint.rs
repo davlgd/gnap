@@ -6,9 +6,10 @@
 use gnap_types::client::DisplayError;
 use gnap_types::message::{GrantRequest, GrantResponse};
 use gnap_types::token::AccessTokenError;
-use serde_json::Value;
+use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
@@ -18,6 +19,11 @@ type Checks = Result<Vec<String>, String>;
 // or other input. Only these fixed hints are safe to show alongside a location.
 fn parse_error(error: &serde_json::Error) -> String {
     let message = error.to_string();
+    for hint in [MANAGE, USER_CODE_URI] {
+        if message.starts_with(hint) {
+            return hint.into();
+        }
+    }
     let hint = [
         "error.code is required",
         "error.code must be a string",
@@ -102,15 +108,90 @@ fn lint_request(src: &str) -> Checks {
     Ok(notes)
 }
 
+const MANAGE: &str = "access_token.manage must be an object when present (§3.2.1).";
+const USER_CODE_URI: &str = "interact.user_code_uri must be an object when present (§3.3.4).";
+
+// Check the opening object without converting numbers or constructing
+// nested values for extensions the typed parser ignores.
+struct Object;
+
+impl<'de> serde::Deserialize<'de> for Object {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(IgnoredAny).map(|_| Self)
+    }
+}
+
+// Serde can also read TokenManage and UserCodeUri from positional arrays.
+#[derive(Clone, Copy)]
+enum Shape {
+    Response,
+    Tokens,
+    Token,
+    Interact,
+}
+
+impl<'de> DeserializeSeed<'de> for Shape {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        match self {
+            Self::Tokens => deserializer.deserialize_any(self),
+            _ => deserializer.deserialize_map(self),
+        }
+    }
+}
+
+impl<'de> Visitor<'de> for Shape {
+    type Value = ();
+
+    fn expecting(&self, out: &mut fmt::Formatter) -> fmt::Result {
+        out.write_str("a response object or token array")
+    }
+
+    fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<(), S::Error> {
+        while seq.next_element_seed(Self::Token)?.is_some() {}
+        Ok(())
+    }
+
+    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<(), M::Error> {
+        let mut null_member = None;
+        while let Some(key) = map.next_key::<String>()? {
+            let hint = match (self, key.as_str()) {
+                (Self::Response, "access_token") => {
+                    map.next_value_seed(Self::Tokens)?;
+                    continue;
+                }
+                (Self::Response, "interact") => {
+                    map.next_value_seed(Self::Interact)?;
+                    continue;
+                }
+                (Self::Tokens | Self::Token, "manage") => MANAGE,
+                (Self::Interact, "user_code_uri") => USER_CODE_URI,
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                    continue;
+                }
+            };
+            let object = map
+                .next_value::<Option<Object>>()
+                .map_err(|_| M::Error::custom(hint))?;
+            // A repeated member is still seen by GrantResponse below.
+            null_member = object.is_none().then_some(hint);
+        }
+        null_member.map_or(Ok(()), |hint| Err(M::Error::custom(hint)))
+    }
+}
+
 fn check_response_fields(src: &str) -> Result<(), String> {
     // Option treats null as absent. Conflicts depend on which top-level
     // names are present, including names with a null value.
-    let fields: BTreeMap<String, Value> = serde_json::from_str(src).map_err(|e| parse_error(&e))?;
-    if fields.get("error").is_some_and(|error| !error.is_null()) {
+    let fields: BTreeMap<String, Option<IgnoredAny>> =
+        serde_json::from_str(src).map_err(|e| parse_error(&e))?;
+    if matches!(fields.get("error"), Some(Some(_))) {
         for (field, value) in &fields {
             let name = match field.as_str() {
                 "error" => continue,
-                "continue" if !value.is_null() => continue,
+                "continue" if value.is_some() => continue,
                 "continue" => return Err("continue must be an object when present (§3.1).".into()),
                 "access_token" | "subject" | "interact" | "instance_id" => field.as_str(),
                 _ => "extension fields",
@@ -131,27 +212,15 @@ fn check_response_fields(src: &str) -> Result<(), String> {
         ("continue", "an object"),
         ("instance_id", "a string"),
     ] {
-        if fields.get(field).is_some_and(Value::is_null) {
+        if matches!(fields.get(field), Some(None)) {
             return Err(format!("{field} must be {kind} when present (§3)."));
         }
     }
 
-    // Serde can also read these two structs from arrays in field order.
-    let non_object = |parent: &Value, name: &str| parent.get(name).is_some_and(|v| !v.is_object());
-    if let Some(value) = fields.get("access_token") {
-        let tokens = match value {
-            Value::Array(items) => items.as_slice(),
-            token => std::slice::from_ref(token),
-        };
-        if tokens.iter().any(|token| non_object(token, "manage")) {
-            return Err("access_token.manage must be an object when present (§3.2.1).".into());
-        }
-    }
-    if fields
-        .get("interact")
-        .is_some_and(|interact| non_object(interact, "user_code_uri"))
-    {
-        return Err("interact.user_code_uri must be an object when present (§3.3.4).".into());
+    if fields.contains_key("access_token") || fields.contains_key("interact") {
+        Shape::Response
+            .deserialize(&mut serde_json::Deserializer::from_str(src))
+            .map_err(|e| parse_error(&e))?;
     }
     Ok(())
 }

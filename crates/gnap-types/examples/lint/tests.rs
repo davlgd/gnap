@@ -171,6 +171,7 @@ fn check_object_hint(message: &Value, hint: &str) {
 #[test]
 fn manage_must_be_an_object_on_each_issued_token() {
     let other = json!({"label":"other","value":"OTHER","access":["read"]});
+    let last = json!({"label":"last","value":"LAST","access":["read"]});
     let mut token = json!({
         "label":"PRIVATE","value":"PRIVATE","access":["read"],
         "extra":{"manage":null},"user_code_uri":"PRIVATE"
@@ -181,6 +182,7 @@ fn manage_must_be_an_object_on_each_issued_token() {
             json!({"access_token":[token]}),
             json!({"access_token":[other,token]}),
             json!({"access_token":[token,other]}),
+            json!({"access_token":[other,token,last]}),
         ]
     };
     let without_manage = responses(&token);
@@ -226,10 +228,33 @@ fn user_code_uri_must_be_an_object_when_present() {
 }
 
 #[test]
+fn ignored_extensions_need_no_number_conversion_or_nested_values() {
+    let deep = format!("{}false{}", "[".repeat(130), "]".repeat(130));
+    for extension in ["1e309", &deep] {
+        for message in [
+            r#"{"error":{"code":"user_denied","x":EXT}}"#,
+            r#"{"access_token":{"value":"PRIVATE","access":["read"],
+                "manage":{"uri":"https://as.example/manage","access_token":{"value":"other"},"x":EXT}}}"#,
+            r#"{"continue":{"uri":"https://as.example/continue","access_token":{"value":"PRIVATE"}},
+                "interact":{"user_code_uri":{"code":"PRIVATE","uri":"https://as.example/code","x":EXT}}}"#,
+        ] {
+            check_text(
+                "response",
+                &message.replace("EXT", extension),
+                0,
+                "checks passed",
+            );
+        }
+    }
+}
+
+#[test]
 fn the_typed_response_parser_still_sees_repeated_members() {
     for message in [
         r#"{"access_token":{"value":"PRIVATE","access":["read"],"manage":null,
             "manage":{"uri":"https://as.example/manage","access_token":{"value":"other"}}}}"#,
+        r#"{"access_token":[{"label":"one","value":"PRIVATE","access":["read"],
+            "manage":null,"ma\u006eage":{"uri":"https://as.example/manage","access_token":{"value":"other"}}}]}"#,
         r#"{"continue":{"uri":"https://as.example/continue","access_token":{"value":"PRIVATE"}},
             "interact":{"user_code_uri":null,
                 "user_code_uri":{"code":"PRIVATE","uri":"https://as.example/code"}}}"#,
