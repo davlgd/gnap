@@ -166,8 +166,8 @@ fn an_unchanged_pending_interaction_keeps_its_unsent_reference_across_a_patch() 
         let transport = Script::new(vec![
             Ok(response(200, PENDING)),
             Ok(response(200, POLL)),
+            Ok(response(200, POLL)),
             Ok(response(200, APPROVED)),
-            Ok(response(200, "{}")),
         ]);
         let mut session = Session::new(&transport, &key, ENDPOINT);
         session.start(&request(), 100).unwrap();
@@ -181,7 +181,7 @@ fn an_unchanged_pending_interaction_keeps_its_unsent_reference_across_a_patch() 
         if !early {
             session.accept_callback(&callback(), 103).unwrap();
         }
-        assert!(matches!(session.continue_grant(104), Ok(Step::Approved(_))));
+        assert!(matches!(session.continue_grant(104), Ok(Step::Pending(_))));
         assert!(matches!(session.continue_grant(105), Ok(Step::Approved(_))));
         let sent = transport.seen.borrow();
         assert_eq!(sent.len(), 4);
@@ -350,4 +350,51 @@ fn a_new_finish_after_approval_can_use_the_original_client_offer() {
         sent[3].body.as_deref(),
         Some(br#"{"interact_ref":"next-ref"}"#.as_slice())
     );
+}
+
+#[test]
+fn a_push_after_approval_still_has_an_unknown_interaction_reply() {
+    let key = signer();
+    let grant: GrantRequest = serde_json::from_str(r#"{"client":"client","access_token":{"access":["files"]},"interact":{"start":[],"finish":{"method":"push","uri":"https://client.example/push","nonce":"client-nonce"}}}"#).unwrap();
+    let push = PENDING.replace(r#""redirect":"https://as.example/i","#, "");
+    let accepted = serde_json::to_vec(&callback()).unwrap();
+    let wrong = br#"{"hash":"wrong","interact_ref":"duplicate"}"#;
+    for patch in [true, false] {
+        let transport = Script::new(vec![Ok(response(200, &push)), Ok(response(200, APPROVED))]);
+        let mut session = Session::new(&transport, &key, ENDPOINT);
+        let error = session.accept_push(&accepted, 99).unwrap_err();
+        assert_eq!(
+            error.as_callback_error().map(|e| e.code),
+            Some(gnap_registry::ErrorCode::UnknownInteraction)
+        );
+        assert!(transport.seen.borrow().is_empty());
+        session.start(&grant, 100).unwrap();
+        let decision = if patch {
+            session.modify_grant(&ContinueRequest::default(), 102)
+        } else {
+            session.accept_push(&accepted, 101).unwrap();
+            session.continue_grant(102)
+        };
+        assert!(matches!(decision, Ok(Step::Approved(_))));
+        let before = session.protocol.clone();
+        for (case, input) in [
+            ("malformed", b"{}".as_slice()),
+            ("wrong hash", wrong.as_slice()),
+            ("old reference", accepted.as_slice()),
+        ] {
+            let error = session.accept_push(input, 103).unwrap_err();
+            assert_eq!(
+                error.as_callback_error().map(|e| e.code),
+                Some(gnap_registry::ErrorCode::UnknownInteraction),
+                "late push: {case}, patch = {patch}"
+            );
+            assert_eq!(session.protocol, before);
+            assert_eq!(transport.seen.borrow().len(), 2);
+        }
+        assert!(matches!(
+            session.accept_callback(&callback(), 104),
+            Err(ClientError::Usage(_))
+        ));
+        assert_eq!(session.protocol, before);
+    }
 }

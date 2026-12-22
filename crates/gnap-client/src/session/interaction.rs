@@ -142,7 +142,14 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     pub fn accept_push(&mut self, body: &[u8], now: u64) -> Result<(), ClientError> {
         let callback = InteractCallback::from_push(body)
             .map_err(|e| ClientError::Interaction(e.to_string()))?;
-        self.accept_callback(&callback, now)
+        // A missing or retired offer prevents validation. A push endpoint
+        // still owes the sender an unknown_interaction response (§4.2.2).
+        self.accept_callback(&callback, now).map_err(|e| match e {
+            ClientError::Usage(_) => ClientError::Interaction(
+                "no interaction is waiting for this push (RFC 9635 §4.2.2)".into(),
+            ),
+            other => other,
+        })
     }
 
     /// Validates an interaction callback and holds on to its reference (§4.2).
