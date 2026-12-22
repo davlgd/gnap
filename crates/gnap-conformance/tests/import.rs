@@ -121,3 +121,53 @@ fn message_shape_explains_misplaced_fields_without_repeating_the_input() {
         assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
     }
 }
+
+#[test]
+fn continuation_advice_names_the_field_only_on_the_right_message() {
+    let suggestion = "Remove client from the continuation request.";
+    for (kind, body, targeted) in [
+        (
+            MessageKind::ContinueRequest,
+            json!({"client":"private-client"}),
+            true,
+        ),
+        (MessageKind::ContinueRequest, json!({"client":null}), true),
+        (MessageKind::GrantRequest, json!({"client":null}), false),
+        (
+            MessageKind::ContinueRequest,
+            json!({"access_token":false}),
+            false,
+        ),
+        (
+            MessageKind::ContinueRequest,
+            json!([{"client":"private-client"}]),
+            false,
+        ),
+    ] {
+        let result = report(kind, &body);
+        let shape = result
+            .checks
+            .iter()
+            .find(|c| c.id == "message-shape")
+            .unwrap();
+        assert_eq!(shape.status, Status::Fail, "{kind:?}");
+        assert_eq!(
+            shape.remediation.unwrap() == suggestion,
+            targeted,
+            "{kind:?}"
+        );
+        assert!(
+            !serde_json::to_string(&result)
+                .unwrap()
+                .contains("private-client")
+        );
+    }
+    let valid = report(MessageKind::ContinueRequest, &json!({}));
+    let shape = valid
+        .checks
+        .iter()
+        .find(|c| c.id == "message-shape")
+        .unwrap();
+    assert_eq!(shape.status, Status::Pass);
+    assert!(shape.remediation.is_none());
+}
