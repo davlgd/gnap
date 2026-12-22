@@ -348,3 +348,20 @@ test('the inspector counts zero or several checks and gives one next step', asyn
     assert.equal(el('download').disabled, false);
   }
 });
+
+for (const [command, panel] of [['analyze', 'analysis'], ['probe', 'probe']]) {
+  test(command + ' keeps parser diagnostics out of the report and nearby feedback', async () => {
+    const { el, take } = await loadApp();
+    const pending = BUTTONS[command].start(el);
+    take(BUTTONS[command].url).resolve({
+      ok: true, json: async () => { throw new SyntaxError('unexpected synthetic-response'); },
+    });
+    await pending;
+    const message = el(panel + '-feedback').textContent;
+    assert.doesNotMatch(message, /synthetic-response/);
+    assert.match(message, /usable report/);
+    assert.equal(el('summary').textContent, message);
+    assert.equal(el('download').disabled, true);
+    assert.equal(el('report').children.length, 0);
+  });
+}

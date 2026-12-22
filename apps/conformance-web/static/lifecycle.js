@@ -11,8 +11,12 @@ async function refresh() {
     const response = await fetch('/api/lifecycle/status', { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(5000) });
     if (response.status === 404) return;
     if (!response.ok) throw new Error(`Status unavailable (HTTP ${response.status}).`);
-    const state = await response.json();
+    const state = await response.json().catch(() => null);
     if (requestedGeneration !== generation) return;
+    if (!state || !Array.isArray(state.report?.checks)) {
+      element('lifecycle-status').textContent = 'The workbench returned no usable report. Reload to check the run.';
+      return;
+    }
     element('lifecycle-status').textContent = `Scenario: ${state.status}. A completed scenario can still contain failed checks.`;
     element('lifecycle-start').disabled = element('lifecycle-target').disabled || ['pending', 'running'].includes(state.status);
     const link = element('lifecycle-redirect');

@@ -8,7 +8,7 @@
 <main class="wide">
 <h1>Check a GNAP message</h1>
 <p class="lede">Find the extra field in an example. Remove it and run the check again.</p>
-<p class="hint">The report covers selected RFC checks and offers no certification.</p>
+<p class="hint">This report covers selected RFC checks. It is not a certification.</p>
 <details><summary>Which tool should I use?</summary>
 
 <table class="tasks">
@@ -101,7 +101,7 @@
 <h2 id="limits-title">What these checks don't establish</h2>
 <p>Imports and unsigned probes cannot establish consent, signatures, replay protection, effective rights or a token’s lifecycle. A refusal says nothing about whether a valid grant works.</p>
 <p>The inspector uses the SDK’s validators for core messages and <code>gnap-crypto</code> for optional digest checks. Discovery and RFC 9767 checks use separate assertions and shared registry data.</p>
-<p>Discovery describes advertised features. Imported messages cannot prove a token is active, a registered reference resolves or a derived token works. The token pair is a local comparison supplied by you.</p>
+<p>Discovery describes advertised features. Imported messages cannot prove a token is active, a registered reference resolves or a derived token works. The token pair you supply for comparison is not a GNAP wire message.</p>
 <p>Missing optional fields and unknown registry names can leave a check untested. Probes validate TLS certificates without auditing the entire connection. Signed runs reuse the client SDK.</p>
 <p class="fine">References: <a href="https://www.rfc-editor.org/rfc/rfc9635.html" rel="noreferrer">RFC 9635</a>, <a href="https://www.rfc-editor.org/rfc/rfc9767.html" rel="noreferrer">RFC 9767</a>, the <a href="https://www.iana.org/assignments/gnap/" rel="noreferrer">IANA GNAP registries</a>, and the <a href="https://www.iana.org/assignments/secevent/#subject-identifier-formats" rel="noreferrer">IANA Subject Identifier Formats</a>.</p>
 </section>

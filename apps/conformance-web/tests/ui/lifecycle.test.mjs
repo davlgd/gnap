@@ -230,3 +230,14 @@ test('an earlier completed report cannot enable a run with no targets', async ()
   assert.equal(el('download').disabled, false);
   assert.equal(el('start').disabled, true);
 });
+
+test('unreadable lifecycle status does not echo the parser or allow a download', async () => {
+  const { el, take } = await loadApp();
+  take('/api/lifecycle/status').resolve({
+    status: 200, ok: true, json: async () => { throw new SyntaxError('unexpected synthetic-response'); },
+  });
+  await flush();
+  assert.match(el('status').textContent, /no usable report/);
+  assert.doesNotMatch(el('status').textContent, /synthetic-response/);
+  assert.equal(el('download').disabled, true);
+});

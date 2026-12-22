@@ -269,15 +269,12 @@ fn shape_advice(input: &Import) -> &'static str {
         {
             "Omit error on success instead of sending null."
         }
-        _ if let Some(tokens) = fields
+        _ if fields
             .get("access_token")
-            .and_then(serde_json::Value::as_array) =>
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(Vec::is_empty) =>
         {
-            if tokens.is_empty() {
-                "Omit access_token when there are no tokens. The SDK profile rejects empty arrays. The cited section does not explicitly forbid them."
-            } else {
-                "Check the fields of each token. Each token in an array needs a distinct label."
-            }
+            "Omit access_token when there are no tokens. The SDK profile rejects empty arrays. The cited section does not explicitly forbid them."
         }
         _ => "Check the required fields and JSON types for this kind of message.",
     }

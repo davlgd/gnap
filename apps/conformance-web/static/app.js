@@ -52,6 +52,17 @@ const clearReport = () => {
   for (const id of ['analysis-feedback', 'probe-feedback', 'source']) byId(id).textContent = '';
   byId('report-empty').hidden = false; byId('filters').hidden = true; byId('download').disabled = true; showOnly('all');
 };
+// Browser errors can quote part of a rejected response. Only present
+// messages composed here, alongside the timeout and transport outcomes.
+class FeedbackError extends Error {}
+function failure(panel, error) {
+  if (error instanceof FeedbackError) return error.message;
+  if (error?.name === 'TimeoutError') {
+    return panel === 'probe' ? 'Probe timed out. The result is inconclusive.' : 'Request timed out.';
+  }
+  return 'The workbench returned no usable report. Check the connection and response format.';
+}
+
 function feedback(panel, message) {
   byId(panel + '-feedback').textContent = message;
   byId('summary').textContent = message;
@@ -64,16 +75,18 @@ function unlock(id, panel, generation) {
   byId(panel + '-feedback').scrollIntoView({block: 'nearest'});
 }
 function renderReport(report, panel) {
-  currentReport = report;
+  // Do not install a partial report if a malformed response cannot render.
+  const provenance = report.observation;
+  const when = new Date(provenance.observed_at_unix_seconds_utc * 1000).toISOString();
   const counts = { pass: 0, fail: 0, not_tested: 0 };
-  for (const check of currentReport.checks) counts[GNAP.statusOf(check.status)] += 1;
-  rows = currentReport.checks.map(GNAP.checkRow);
+  for (const check of report.checks) counts[GNAP.statusOf(check.status)] += 1;
+  rows = report.checks.map(GNAP.checkRow);
+  currentReport = report;
   byId('report').replaceChildren(...rows);
   byId('tally').replaceChildren(...GNAP.tallyCells(currentReport.checks));
   byId('report-empty').hidden = true;
   byId('filters').hidden = !rows.length;
   showOnly('all');
-  const provenance = currentReport.observation;
   const total = rows.length;
   const title = panel === 'probe' ? 'Endpoint probe' : 'Message inspection';
   const tally = total
@@ -85,7 +98,6 @@ function renderReport(report, panel) {
     : counts.not_tested ? 'See the report for what could not be tested.'
     : total ? 'Review the checks before drawing conclusions.' : 'Check the input and try again.';
   feedback(panel, `${title} · ${tally} ${next}`);
-  const when = new Date(provenance.observed_at_unix_seconds_utc * 1000).toISOString();
   byId('source').textContent = `${provenance.source} · v${provenance.harness_version} · ${provenance.revision} · ${when}. No overall conformance verdict.`;
   byId('download').disabled = false;
 }
@@ -95,29 +107,29 @@ byId('analyze').addEventListener('click', async () => {
   byId('analyze').disabled = true;
   try {
     const body = byId('body').value;
-    if (new TextEncoder().encode(body).length > 32768) throw new Error('Body exceeds 32 KiB.');
+    if (new TextEncoder().encode(body).length > 32768) throw new FeedbackError('Body exceeds 32 KiB.');
     const kind = byId('kind').value;
     const discovery = kind === 'as_discovery';
     const pair = kind === 'token_exchange';
     let headers = null;
     if (!pair && byId('headers').value.trim()) {
-      try { headers = JSON.parse(byId('headers').value); } catch { throw new Error('Headers must be valid JSON pairs.'); }
+      try { headers = JSON.parse(byId('headers').value); } catch { throw new FeedbackError('Headers must be valid JSON pairs.'); }
     }
     const envelope = { kind, body, headers, content_digest: discovery || pair ? null : byId('digest').value || null };
     if (contextHelp[kind] && byId('rs-context').value.trim()) {
-      try { envelope.rs_context = JSON.parse(byId('rs-context').value); } catch { throw new Error('Context must be a JSON object with fields appropriate to this message type.'); }
+      try { envelope.rs_context = JSON.parse(byId('rs-context').value); } catch { throw new FeedbackError('Context must be a JSON object with fields appropriate to this message type.'); }
     }
     if (discovery) {
       const httpStatus = byId('http-status').value !== '' ? Number(byId('http-status').value) : null;
-      if (httpStatus !== null && (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599)) throw new Error('HTTP status must be an integer from 100 to 599.');
+      if (httpStatus !== null && (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599)) throw new FeedbackError('HTTP status must be an integer from 100 to 599.');
       envelope.queried_endpoint = byId('queried-endpoint').value || null;
       envelope.http_status = httpStatus;
     }
     const response = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', credentials: 'omit', body: JSON.stringify(envelope), signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw new Error(`Import rejected (HTTP ${response.status}). Check JSON, field and size limits.`);
+    if (!response.ok) throw new FeedbackError(`Import rejected (HTTP ${response.status}). Check JSON, field and size limits.`);
     const report = await response.json();
     if (generation === reportGeneration) renderReport(report, 'analysis');
-  } catch (error) { if (generation === reportGeneration) feedback('analysis', error.name === 'TimeoutError' ? 'Request timed out.' : error.message); }
+  } catch (error) { if (generation === reportGeneration) feedback('analysis', failure('analysis', error)); }
   finally { unlock('analyze', 'analysis', generation); }
 });
 async function loadTargets() {
@@ -142,10 +154,10 @@ byId('probe').addEventListener('click', async () => {
   byId('probe').disabled = true;
   try {
     const response = await fetch('/api/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', credentials: 'omit', body: JSON.stringify({ target_id: Number(byId('target').value), consent: true, operation: byId('operation').value }), signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw new Error(response.status === 429 ? 'Global cooldown: wait 60 seconds before retrying.' : 'Probe inconclusive or unavailable. No protocol verdict; check target configuration, public DNS, TLS, deadline and size limits.');
+    if (!response.ok) throw new FeedbackError(response.status === 429 ? 'Global cooldown: wait 60 seconds before retrying.' : 'Probe inconclusive or unavailable. No protocol verdict; check target configuration, public DNS, TLS, deadline and size limits.');
     const report = await response.json();
     if (generation === reportGeneration) renderReport(report, 'probe');
-  } catch (error) { if (generation === reportGeneration) feedback('probe', error.name === 'TimeoutError' ? 'Probe timed out. The result is inconclusive.' : error.message); }
+  } catch (error) { if (generation === reportGeneration) feedback('probe', failure('probe', error)); }
   finally { unlock('probe', 'probe', generation); byId('consent').checked = false; }
 });
 loadTargets();
