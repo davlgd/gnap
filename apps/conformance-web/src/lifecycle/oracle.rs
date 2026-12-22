@@ -43,8 +43,13 @@ impl Json {
         }) && types.next().is_none();
         let value = serde_json::from_slice(&response.body).map_err(|error| {
             let reason = error.to_string();
-            if reason.starts_with("number out of range")
-                || reason.starts_with("recursion limit exceeded")
+            // Recheck the whole syntax only on a reader limit. IgnoredAny
+            // skips number conversion and the recursive Value construction.
+            let limited = reason.starts_with("number out of range")
+                || reason.starts_with("recursion limit exceeded");
+            if limited
+                && std::str::from_utf8(&response.body)
+                    .is_ok_and(|text| serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok())
             {
                 ParseError::Limit
             } else {

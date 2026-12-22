@@ -166,7 +166,7 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
     }
     let mut checks = Vec::new();
     let parsed = serde_json::from_str::<Value>(&input.body);
-    let shape = crate::json_object(&parsed);
+    let shape = crate::json_object(&parsed, input.body.as_bytes());
     checks.push(check(
         "token-exchange-json-object",
         shape,

@@ -218,3 +218,48 @@ fn discovery_keeps_the_object_and_unique_name_checks_separate() {
     expect(&duplicate, "discovery-endpoint", Skipped);
     assert_eq!(duplicate.exit_code(), 1);
 }
+
+#[test]
+fn syntax_errors_after_a_reader_limit_still_fail() {
+    for body in [
+        r#"{"x":1e309,}"#,
+        r#"{"x":1e309}more"#,
+        r#"{"x":1e309,"y":"\q"}"#,
+        &"[".repeat(130),
+    ] {
+        let report = discover(&reply("OPTIONS", 200, body.as_bytes()), ENDPOINT, 1);
+        expect(&report, OBJECT, Failed);
+        assert_eq!(report.exit_code(), 1);
+        for (kind, id) in [
+            (MessageKind::AsDiscovery, OBJECT),
+            (MessageKind::RsDiscovery, "rs-message-json-object"),
+            (MessageKind::TokenExchange, "token-exchange-json-object"),
+        ] {
+            let captured = analyze(&Import {
+                kind,
+                body: body.into(),
+                headers: None,
+                http_status: None,
+                queried_endpoint: None,
+                content_digest: None,
+                rs_context: None,
+            })
+            .unwrap();
+            let shape = captured.checks.iter().find(|c| c.id == id).unwrap();
+            assert_eq!(shape.status, Status::Fail, "{id}");
+            assert!(!shape.undecided);
+        }
+    }
+
+    let mut invalid = br#"{"x":1e309,"y":"X"}"#.to_vec();
+    let marker = invalid.iter().position(|&b| b == b'X').unwrap();
+    invalid[marker] = 0xff;
+    let report = discover(&reply("OPTIONS", 200, &invalid), ENDPOINT, 1);
+    expect(&report, OBJECT, Failed);
+    assert_eq!(report.exit_code(), 1);
+
+    let malformed = refusal(br#"{"error":"invalid_request","continue":{"custom":1e309,}}"#);
+    expect(&malformed, ERROR_ONLY, Failed);
+    expect(&malformed, ERROR_JSON, Failed);
+    assert_eq!(malformed.exit_code(), 1);
+}

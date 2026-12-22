@@ -259,3 +259,43 @@ fn resource_reads_stop_on_a_limit_and_preserve_observed_failures() {
         expect(&checks, &[(id, expected)]);
     }
 }
+
+#[test]
+fn a_reader_limit_cannot_hide_a_later_syntax_error() {
+    let target = crate::lifecycle::tests::target();
+    for body in [
+        br#"{"error":{"code":"user_denied","x":1e309},]"#.to_vec(),
+        br#"{"x":1e309}more"#.to_vec(),
+        b"{\"x\":1e309,\"y\":\"\xff\"}".to_vec(),
+        vec![b'['; 130],
+    ] {
+        let mut response = reply(400, "");
+        response.body = body;
+        let mut checks = vec![];
+        assert!(denied(&response, &mut checks).is_err());
+        expect(
+            &checks,
+            &[
+                ("lifecycle-denial-no-store", Pass),
+                ("lifecycle-denial-json", Fail),
+                ("lifecycle-owner-denial-no-token", Fail),
+            ],
+        );
+
+        response.status = 200;
+        checks.clear();
+        assert!(!token(&response, &target, None, &mut checks));
+        expect(
+            &checks,
+            &[
+                ("lifecycle-issued-no-store", Pass),
+                ("lifecycle-issued-json", Fail),
+                ("lifecycle-issued-token-profile", Fail),
+            ],
+        );
+        checks.clear();
+        let id = "lifecycle-valid-token-read";
+        assert!(read(&response, id, &mut checks).is_ok());
+        expect(&checks, &[(id, Fail)]);
+    }
+}

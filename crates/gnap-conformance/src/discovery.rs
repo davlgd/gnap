@@ -209,7 +209,7 @@ pub fn checks(
         ),
         crate::json_check(
             "discovery-json-object",
-            crate::json_object(&parsed),
+            crate::json_object(&parsed, body),
             "Response bytes parse as one JSON object. This assertion is independent of SDK message deserialization.",
             RFC,
         ),

@@ -669,7 +669,7 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
     let parsed = serde_json::from_str::<Value>(&input.body);
     let object = parsed.as_ref().ok().and_then(Value::as_object);
     let unique = parsed.as_ref().ok().map(|_| unambiguous(&input.body));
-    let json_shape = crate::json_object(&parsed);
+    let json_shape = crate::json_object(&parsed, input.body.as_bytes());
     add(
         &mut checks,
         "rs-message-json-object",
