@@ -17,5 +17,9 @@ serde_json = { workspace = true }
 base64 = { workspace = true }
 gnap-registry = { workspace = true }
 
+[[example]]
+name = "lint"
+test = true
+
 [lints]
 workspace = true

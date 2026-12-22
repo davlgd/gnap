@@ -1,197 +1,238 @@
-//! GNAP message linter.
+//! Check selected fields of one grant request or response offline.
 //!
-//! Reads a JSON document and reports a diagnostic citing the RFC section.
-//! Needs neither network nor cryptography: everything checked here is about
-//! the shape of the message.
-//!
-//! ```text
-//! cargo run -p gnap-types --example lint -- request message.json
-//! cat message.json | cargo run -p gnap-types --example lint -- response
-//! ```
+//! The example has neither the previous messages nor a trusted grant state.
+//! Use the import analyzer for captured headers and a client session for a live grant.
 
-use gnap_types::key::Key;
+use gnap_types::client::DisplayError;
 use gnap_types::message::{GrantRequest, GrantResponse};
-use std::io::Read;
+use gnap_types::token::AccessTokenError;
+use serde::de::IgnoredAny;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::io::{self, Read, Write};
+use std::process::ExitCode;
 
-/// What the linter found.
-enum Report {
-    /// The message is conformant; the list records what was checked.
-    Ok(Vec<String>),
-    /// The message is rejected, with the reason.
-    Rejected(String),
-}
+type Checks = Result<Vec<String>, String>;
 
-fn lint_request(src: &str) -> Report {
-    let req: GrantRequest = match serde_json::from_str(src) {
-        Ok(r) => r,
-        Err(e) => return Report::Rejected(e.to_string()),
-    };
-    let mut notes = Vec::new();
-
-    match req.client.as_value() {
-        None => notes.push("client sent by instance reference (§2.3.1)".into()),
-        Some(obj) => {
-            notes.push("client sent by value".into());
-            match &obj.key {
-                Key::ByReference(_) => notes.push("key sent by reference (§7.1.1)".into()),
-                Key::ByValue(k) => {
-                    if let Err(e) = k.validate() {
-                        return Report::Rejected(e.to_string());
-                    }
-                    let m = k.proof.method();
-                    notes.push(format!("valid key, proof `{m}`"));
-                    if !m.is_registered() {
-                        notes.push(format!(
-                            "proofing method `{m}` is outside the IANA registry (Appendix D)"
-                        ));
-                    }
-                }
-            }
-        }
-    }
-
-    if let Some(at) = &req.access_token {
-        notes.push(format!(
-            "{} token(s) requested, shape {:?} — the response must mirror it (§3.2.1, §3.2.2)",
-            at.tokens.len(),
-            at.cardinality
-        ));
-        for t in &at.tokens {
-            for a in &t.access {
-                if let Some(k) = a.kind() {
-                    notes.push(format!("structured right of type `{k}`"));
-                }
-            }
-            for f in &t.flags {
-                if !f.is_registered() {
-                    notes.push(format!("flag `{f}` is outside the IANA registry"));
-                }
-            }
-        }
-    }
-
-    if let Some(i) = &req.interact {
-        for m in &i.start {
-            let mark = if m.method().is_registered() {
-                ""
-            } else {
-                " (unregistered)"
-            };
-            notes.push(format!("start mode `{}`{mark}", m.method()));
-        }
-        if let Some(f) = &i.finish {
-            notes.push(format!(
-                "interaction finish `{}`, hash `{}`",
-                f.method,
-                f.effective_hash_method()
-            ));
-            if f.uri.is_none() {
-                return Report::Rejected(
-                    "interact.finish.uri: required for the `redirect` and `push` methods \
-                     (RFC 9635 §2.5.2)"
-                        .into(),
-                );
-            }
-        }
-    }
-
-    for k in req.extra.keys() {
-        notes.push(format!("extension field `{k}` preserved (Appendix D)"));
-    }
-
-    Report::Ok(notes)
-}
-
-fn lint_response(src: &str) -> Report {
-    let res: GrantResponse = match serde_json::from_str(src) {
-        Ok(r) => r,
-        Err(e) => return Report::Rejected(e.to_string()),
-    };
-    let mut notes = Vec::new();
-
-    if let Some(at) = &res.access_token {
-        if let Err(e) = at.validate() {
-            return Report::Rejected(e.to_string());
-        }
-        notes.push(format!(
-            "{} token(s) issued, shape {:?}",
-            at.tokens.len(),
-            at.cardinality
-        ));
-        for t in &at.tokens {
-            notes.push(format!(
-                "token{}{}",
-                if t.is_bearer() {
-                    ", bearer"
-                } else {
-                    ", key-bound"
-                },
-                if t.is_durable() { ", durable" } else { "" }
-            ));
-        }
-    }
-
-    if let Some(c) = &res.r#continue {
-        notes.push(format!(
-            "continuation available, wait {} s (§3.1)",
-            c.effective_wait()
-        ));
-    }
-
-    if let Some(e) = &res.error {
-        let mark = if e.code.is_registered() {
-            ""
+// Never print raw parser errors. They can include token labels, flag names
+// or other input. Only these fixed hints are safe to show alongside a location.
+fn parse_error(error: &serde_json::Error) -> String {
+    let message = error.to_string();
+    let hint = [
+        "error.code is required",
+        "error.code must be a string",
+        "error.description must be a string when set",
+        "missing field `key`",
+        "missing field `client`",
+    ]
+    .into_iter()
+    .find(|hint| message.starts_with(hint))
+    .unwrap_or_else(|| {
+        if message.starts_with("access_token[") {
+            "each entry in an access_token array needs a distinct label"
+        } else if error.is_data() {
+            "check the field types and required members"
         } else {
-            " (unregistered)"
-        };
-        notes.push(format!("error `{}`{mark}", e.code));
-    }
-
-    if res.access_token.is_some() && res.interact.is_some() {
-        notes.push(
-            "WARNING: tokens and interaction modes together — §3.2 requires the \
-             _approved_ state, §3.3 requires _pending_; the two are exclusive"
-                .into(),
-        );
-    }
-
-    Report::Ok(notes)
+            "check the JSON syntax"
+        }
+    });
+    format!("{hint} (line {}, column {})", error.line(), error.column())
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let kind = args.first().map_or("request", String::as_str);
+fn lint_request(src: &str) -> Checks {
+    let req: GrantRequest = serde_json::from_str(src).map_err(|e| parse_error(&e))?;
+    let mut notes = Vec::new();
 
-    let mut src = String::new();
-    match args.get(1) {
-        Some(path) => src = std::fs::read_to_string(path).expect("unreadable file"),
-        None => {
-            std::io::stdin()
-                .read_to_string(&mut src)
-                .expect("unreadable stdin");
+    if let Some(client) = req.client.as_value() {
+        if let Some(key) = client.key.as_value() {
+            key.validate().map_err(|error| error.to_string())?;
+            notes.push("Checked the client key format (§7.1).".into());
+            if !key.proof.method().is_registered() {
+                notes.push("Unknown proof method. Check support with the server.".into());
+            }
+        } else {
+            notes.push("The key is a reference. Its value has not been checked.".into());
         }
+        if let Some(display) = &client.display {
+            display
+                .validate()
+                .map_err(|DisplayError::NotAbsolute { field, .. }| {
+                    format!("client.display.{field} must be an absolute URI (§2.3.2).")
+                })?;
+            notes.push("Checked the client display URIs (§2.3.2).".into());
+        }
+    } else {
+        notes.push("The client is a reference. Its key has not been checked.".into());
     }
 
-    let report = match kind {
-        "request" => lint_request(&src),
-        "response" => lint_response(&src),
-        other => {
-            eprintln!("unknown type `{other}`; expected `request` or `response`");
-            std::process::exit(2);
+    if let Some(tokens) = &req.access_token {
+        notes.push(format!(
+            "Requested tokens: {} ({:?}).",
+            tokens.tokens.len(),
+            tokens.cardinality
+        ));
+        if tokens
+            .tokens
+            .iter()
+            .flat_map(|t| &t.flags)
+            .any(|flag| !flag.is_registered())
+        {
+            notes.push("Unknown token flag. Check support with the server.".into());
         }
-    };
-
-    match report {
-        Report::Ok(notes) => {
-            println!("CONFORMANT");
-            for n in notes {
-                println!("  · {n}");
+    }
+    if let Some(interact) = &req.interact {
+        if interact
+            .start
+            .iter()
+            .any(|mode| !mode.method().is_registered())
+        {
+            notes.push("Unknown interaction start mode. Check support with the server.".into());
+        }
+        if let Some(finish) = &interact.finish {
+            finish.validate().map_err(|error| error.to_string())?;
+            notes.push("Checked the finish nonce and callback URI rules (§2.5.2).".into());
+            if !finish.method.is_registered() {
+                notes.push("Unknown finish method. Check support with the server.".into());
             }
         }
-        Report::Rejected(e) => {
-            println!("REJECTED");
-            println!("  {e}");
-            std::process::exit(1);
+    }
+    if !req.extra.is_empty() {
+        notes.push("The request retains extra fields. Their meaning is unchecked.".into());
+    }
+    Ok(notes)
+}
+
+fn lint_response(src: &str) -> Checks {
+    let mut notes = Vec::new();
+
+    // Option treats null as absent. Conflicts depend on which top-level
+    // names are present, including names with a null value.
+    let fields: BTreeMap<String, Option<IgnoredAny>> =
+        serde_json::from_str(src).map_err(|e| parse_error(&e))?;
+    if matches!(fields.get("error"), Some(Some(_))) {
+        for (field, value) in &fields {
+            let name = match field.as_str() {
+                "error" => continue,
+                "continue" if value.is_some() => continue,
+                "continue" => return Err("continue must be an object when present (§3.1).".into()),
+                "access_token" | "subject" | "interact" | "instance_id" => field.as_str(),
+                _ => "extension fields",
+            };
+            return Err(format!("error cannot appear with {name} (§3.6)."));
         }
     }
+    if fields.contains_key("interact")
+        && (fields.contains_key("access_token") || fields.contains_key("subject"))
+    {
+        return Err("interact cannot appear with access_token or subject (§§3.2–3.4).".into());
+    }
+    for (field, kind) in [
+        ("error", "a string or object"),
+        ("interact", "an object"),
+        ("subject", "an object"),
+        ("access_token", "an object or array"),
+        ("continue", "an object"),
+        ("instance_id", "a string"),
+    ] {
+        if matches!(fields.get(field), Some(None)) {
+            return Err(format!("{field} must be {kind} when present (§3)."));
+        }
+    }
+    let res: GrantResponse = serde_json::from_str(src).map_err(|e| parse_error(&e))?;
+    if res
+        .error
+        .as_ref()
+        .is_some_and(|error| !error.code.is_registered())
+    {
+        notes.push("Unknown error code. Check the current registry.".into());
+    }
+    if res.interact.is_some() && res.r#continue.is_none() {
+        return Err("interact requires continue (§§3.1, 3.3).".into());
+    }
+    if let Some(tokens) = &res.access_token {
+        tokens.validate().map_err(|error| match error {
+            AccessTokenError::DuplicateFlag(_) => {
+                "access_token.flags contains a duplicate (§3.2.1).".into()
+            }
+            AccessTokenError::ManageUriNotAbsolute(_) => {
+                "access_token.manage.uri must be an absolute URI (§3.2.1).".into()
+            }
+            AccessTokenError::BearerWithKey
+            | AccessTokenError::MissingAccess
+            | AccessTokenError::ManageUriLeaksToken(_)
+            | AccessTokenError::ManageTokenIsTheManagedToken => error.to_string(),
+        })?;
+        notes.push("Checked issued token fields and management constraints (§3.2.1).".into());
+    }
+    if let Some(offer) = &res.r#continue {
+        offer
+            .validate()
+            .map_err(|_| "continue.uri must be an absolute URI (§3.1).")?;
+        notes.push("Checked the continuation URI syntax (§3.1).".into());
+    }
+    Ok(notes)
 }
+
+fn run(
+    mut args: impl Iterator<Item = OsString>,
+    stdin: impl Read,
+) -> Result<(u8, String), &'static str> {
+    let kind = args.next().unwrap_or_else(|| "request".into());
+    let path = args.next();
+    let usage = "usage: lint [request|response] [file]";
+    let lint = match kind.to_str() {
+        Some("request") => lint_request,
+        Some("response") => lint_response,
+        _ => return Err(usage),
+    };
+    if args.next().is_some() {
+        return Err(usage);
+    }
+
+    let src = if let Some(path) = path {
+        std::fs::read_to_string(path).map_err(|_| "could not read the file as UTF-8")?
+    } else {
+        io::read_to_string(stdin).map_err(|_| "could not read standard input as UTF-8")?
+    };
+    match lint(&src) {
+        Ok(notes) => {
+            let mut lines = vec![format!("Selected {} shape checks passed.", kind.display())];
+            lines.extend(notes);
+            lines.push("Grant state, signatures and authorization are unchecked.".into());
+            Ok((0, lines.join("\n")))
+        }
+        Err(reason) => Ok((1, format!("Shape check failed.\n{reason}"))),
+    }
+}
+
+fn command(
+    args: impl Iterator<Item = OsString>,
+    stdin: impl Read,
+    mut stdout: impl Write,
+    mut stderr: impl Write,
+) -> ExitCode {
+    let error = match run(args, stdin) {
+        Ok((status, output)) => {
+            if writeln!(stdout, "{output}").is_ok() {
+                return ExitCode::from(status);
+            }
+            "could not write to standard output"
+        }
+        Err(error) => error,
+    };
+    let _ = writeln!(stderr, "lint: {error}");
+    ExitCode::from(2)
+}
+
+fn main() -> ExitCode {
+    command(
+        std::env::args_os().skip(1),
+        io::stdin().lock(),
+        io::stdout().lock(),
+        io::stderr().lock(),
+    )
+}
+
+#[cfg(test)]
+#[path = "lint/tests.rs"]
+mod tests;
