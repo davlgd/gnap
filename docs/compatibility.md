@@ -42,7 +42,7 @@ For automation, preserve documented options, exit meanings, required JSON fields
 | Require an extra bound on a transport error | Ship a separate opt-in adapter or wait for a breaking release | Update the error type before adopting the tighter bound |
 | Rename a CLI finding | Keep the existing schema and IDs by default, or make the new schema a breaking release | Support both schemas before switching producers |
 
-For a breaking release, use a new minor before 1.0 and a new major thereafter. Record the affected callers, old and new behavior, replacement and supported migration in the changelog. Rehearse the transition from the preceding published version. Older [upgrade fixtures](getting-started.md#rehearse-the-upgrade) cover selected examples only. Record corrections that change accepted input or outcomes even when all Rust signatures stay the same.
+For a breaking release, use a new minor before 1.0 and a new major thereafter. Record the affected callers, old and new behavior, replacement and supported migration in the changelog. Rehearse the transition from the preceding published version. Older [upgrade fixtures](upgrading.md#rehearse-the-upgrade) cover selected examples only. Record corrections that change accepted input or outcomes even when all Rust signatures stay the same.
 
 ## Decide which claims the evidence supports
 

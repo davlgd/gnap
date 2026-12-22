@@ -37,7 +37,7 @@ Record the result on [the integrated review](https://github.com/davlgd/gnap/issu
 | Peers (0.6) | Check every direction of the [local matrix](interop.md#what-each-direction-checks). Delete one direction from a copy and require verification to fail even with all other results intact. |
 | RFC review (0.7) | Reconcile the [role decisions](../conformance/review/README.md), ledger, registry and current [RFC Editor errata](https://www.rfc-editor.org/api/v1/errata.json) for both RFCs. Keep interpretations separate from the pinned text. |
 | Operators (0.8) | Review [cleanup and recovery](verification.md#integrated-operational-review), disclosed data and local workload measurements. Record platform and tool versions with the results. |
-| SDK and CLI consumers (0.9) | Check [public declarations](#compare-the-sdk), [external adapters](architecture.md#external-adapters), [upgrades](getting-started.md#rehearse-the-upgrade), [installed commands](verification.md#installed-cli-and-automation) and all twelve packages. |
+| SDK and CLI consumers (0.9) | Check [public declarations](#compare-the-sdk), [external adapters](architecture.md#external-adapters), [upgrades](upgrading.md#rehearse-the-upgrade), [installed commands](verification.md#installed-cli-and-automation) and all twelve packages. |
 
 Hold the recommendation if required evidence is missing, revisions disagree or a release blocker remains. Review every finding, including those outside the patch. Repeat the checks on the actual release commit after the maintainer decides.
 
@@ -157,7 +157,7 @@ Run the staged checker against `"$prefix/bin/gnap-conformance"` from outside the
 
 First [run the introductory examples](verification.md#run-the-introductory-examples) against the published SDK. Keep those results. When the [migration runner](../tools/check_migration.py) has a private candidate, repeat the same cases against the staged packages.
 
-Use the [migration rehearsal](getting-started.md#rehearse-a-private-candidate) to prepare the archive inventory, directory source and full revision. Work on a separate copy of the stage. Include the third-party dependencies of the [HTTPS starter](../starters/https/Cargo.toml) in the directory source. You can use Cargo's `vendor --locked --versioned-dirs` in a fresh copy of the published starter after generating its lockfile. Copy only missing third-party versions. Match the directory checksums to that lockfile. Keep the staged SDK packages intact.
+Use the [migration rehearsal](upgrading.md#rehearse-a-private-candidate) to prepare the archive inventory, directory source and full revision. Work on a separate copy of the stage. Include the third-party dependencies of the [HTTPS starter](../starters/https/Cargo.toml) in the directory source. You can use Cargo's `vendor --locked --versioned-dirs` in a fresh copy of the published starter after generating its lockfile. Copy only missing third-party versions. Match the directory checksums to that lockfile. Keep the staged SDK packages intact.
 
 Set `stage` to the prepared directory outside the checkout and `revision` to the commit in all twelve archives.
 

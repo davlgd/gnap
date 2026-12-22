@@ -125,7 +125,7 @@ Use `identity-node-client` in both commands to compare the [Node.js client](web-
 
 ## Minimum supported Rust version
 
-Install Rust 1.95.0 with the rustfmt component through rustup. The [upgrade rehearsal](getting-started.md#rehearse-the-upgrade) checks the direct and facade APIs together, including the interaction start migration and the expected compiler errors.
+Install Rust 1.95.0 with the rustfmt component through rustup. The [upgrade rehearsal](upgrading.md#rehearse-the-upgrade) checks the direct and facade APIs together, including the interaction start migration and the expected compiler errors.
 
 ```bash
 cargo +1.95.0 build --workspace --locked
@@ -145,7 +145,7 @@ python3 -B tools/check_recovery.py
 python3 -B tools/integration_review.py examples
 ```
 
-The [registry rehearsal](support-matrix.md#upgrade-a-registry-enum) checks how a new variant affects a downstream match and stored JSON. The [in-place upgrade](getting-started.md#keep-the-lockfile-and-previous-data) preserves the consumer’s data across published versions. The release rehearsal adds a separate offline build from candidate archives.
+The [registry rehearsal](support-matrix.md#upgrade-a-registry-enum) checks how a new variant affects a downstream match and stored JSON. The [in-place upgrade](upgrading.md#keep-the-lockfile-and-previous-data) preserves the consumer’s data across published versions. The release rehearsal adds a separate offline build from candidate archives.
 
 The build and declaration inventory use the workspace lockfile. The [consumer checks](releasing.md#compare-the-sdk), [external adapter tests](architecture.md#external-adapters), [store recovery tests](architecture.md#store-recovery) and [SQLite restart test](architecture.md#reopen-a-sqlite-store) resolve third-party dependencies afresh. Each consumer uses its own lockfile with the local SDK or the exact published SDK versions under test. The [packaging toolchain](releasing.md#choose-the-toolchain) has separate requirements.
 
@@ -153,16 +153,20 @@ Run the [three SQLite tests](durable-consumers.md) against the SDK in your check
 
 ### Run the introductory examples
 
-The [starter check](../tools/check_starters.py) reads the [installation guide](getting-started.md#add-the-libraries-to-your-application), crate introductions, READMEs and standalone projects. CI checks the inventory and builds three projects at the compiler floor. It compiles both RS imports and runs the [first read](../starters/read/README.md#run-your-first-read) with just the two files you copy. Then it adds the tests and [calls the guide function](../compatibility/read_helper.rs) with and without a synthetic subject.
+The [starter check](../tools/check_starters.py) reads the [installation guide](getting-started.md#add-the-libraries-to-your-application), crate introductions, READMEs and standalone projects. CI checks the inventory and compiles both RS imports at the compiler floor.
 
-Install both Rust toolchains and the [local HTTPS prerequisites](../starters/https/README.md#run-the-example). Use Cargo's standard crates.io sources. The full check resolves third-party dependencies afresh and verifies the published SDK archives and their recorded revisions.
+For the [first read](../starters/read/README.md#run-your-first-read), the checker copies all three files, runs the program, checks formatting and runs ten tests. A separate test [calls the guide function](../compatibility/read_helper.rs) with and without a synthetic subject.
+
+Install both Rust toolchains with rustfmt and the [local HTTPS prerequisites](../starters/https/README.md#run-the-example). Use Cargo's standard crates.io sources. The full check resolves third-party dependencies afresh and verifies the published SDK archives and their recorded revisions.
 
 ```bash
 python3 -B tools/check_starters.py --toolchain 1.95.0
 python3 -B tools/check_starters.py --toolchain 1.98.0
 ```
 
-Expect 19 projects per toolchain. Three check the RS function as a library. Thirteen run assertions from the examples. The three starters compare their output with the guides and run 11, 3 and 7 tests respectively. Two additional projects share a Cargo package name and must print different results. A build cache must never substitute the first executable for the second.
+Expect 19 recipes per toolchain. Three check the RS function as a library. Thirteen run assertions from the examples. The three starters compare their output with the guides and run 11, 3 and 7 tests respectively.
+
+Both CI and the full check also run the first read with only `Cargo.toml` and `src/main.rs` in a separate project. Two more projects share a Cargo package name and must print different results to rule out reuse of a cached executable.
 
 Record the SDK version, command, status and output for each run. Keep [private rehearsals](releasing.md#test-the-starters-before-publication) separate. Automated checks measure reproducibility. Use the [first integration protocol](first-integration.md) to record time spent following the instructions.
 
@@ -389,6 +393,22 @@ The test puts a synthetic reference in the editor. The analysis route receives t
 Clearing the page removes the input, rows, tally and summary and disables the download. Chromium also replays the report and a refusal after Clear while analysis is pending. Neither response should repopulate the page. The check looks for the literal marker. It makes no claim about transformed values, proxy logs, browser history, all application paths or later log writes. Repeat the operator review for each additional sink.
 
 ## Applications
+
+### Try the first steps with a keyboard
+
+The [Chromium journeys](../apps/delegation-demo/tests/browser/first-steps.mjs) use a 390 × 844 viewport. Install the [browser dependencies](../apps/delegation-demo/README.md#test-identity-in-chromium) and use the local services and ports from [CI](../.github/workflows/ci.yml). Keep the workbench targets empty for this exercise.
+
+```bash
+node apps/delegation-demo/tests/browser/first-steps.mjs lab
+node apps/delegation-demo/tests/browser/first-steps.mjs workbench
+node apps/delegation-demo/tests/browser/first-steps.mjs files
+```
+
+Check approval, denial and code entry on port 18081. The lab should wait for you to continue. On port 18082, inspect the broken continuation, filter its report, download it and clear the inputs. Try an invalid header and check both pages without targets.
+
+Use the three Biscuit processes on ports 18085 through 18087. Read the notes, restrict the token and verify that the server refuses a draft write. Rotate, revoke and present the retired token. The last file answer should survive token management.
+
+### Check the application workspaces
 
 Each application is a separate workspace with its own lockfile and tested toolchain, documented in its guide. The delegation lab needs OpenSSL 3 or later on `PATH` for the [HTTPS push tests](push-finish.md#check-delivery-on-a-second-origin) and the [three-process example](resource-server-sdk.md#run-three-local-processes). Check `openssl version` before running the suite. Biscuit files needs Rust 1.98 and Unix, because its key files rely on Unix permission modes.
 

@@ -64,8 +64,9 @@ cargo test --locked
 
 Copy [transport.rs](src/transport.rs) into `src/`. Keep the `reqwest`, `tokio` and `tokio-rustls` entries from [Cargo.toml](Cargo.toml). Declare `mod transport;` at the root of your application. Choose one SDK dependency and its matching import.
 
-- For the facade, keep the `gnap` entry with just `features = ["client"]`. Write `use gnap::client as sdk;`.
-- For a direct import, replace the entire `gnap` line. Set `gnap-client` to the same quoted version, including the leading `=`. Omit the feature list. Write `use gnap_client as sdk;`.
+With the facade, keep the `gnap` entry with only `features = ["client"]`. Write `use gnap::client as sdk;`.
+
+For a direct import, replace the entire `gnap` line. Set `gnap-client` to the same quoted version, including the leading `=`. Omit the feature list and write `use gnap_client as sdk;`.
 
 Call `transport::Wire::new(port, &der, deadline)` with your configured port, certificate bytes and an absolute `tokio::time::Instant`. Use `wire.origin()` to build the URL before signing. Give the same handle or a clone to each exchange in one operation. Start a new operation with its own deadline. Keep protocol time, keys, admission, policy and storage in your application.
 

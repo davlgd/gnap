@@ -1,23 +1,25 @@
 # Read a protected note with GNAP
 
-[Start from `cargo new`](#run-your-first-read) to get a read grant, try a write and see what changes after revocation. The client, authorization server (AS) and resource server (RS) run in one process. You don't need a checkout, an account or a running service.
+Read a note, try to overwrite it and check that the original text survives. Revoke the token and try reading again. The client, authorization server (AS) and resource server (RS) run together in memory.
 
 ## Run your first read
 
-Use Rust 1.95 or later. In a directory outside an existing Cargo workspace, create a binary.
+Use Rust 1.95 or later with rustfmt. Start outside any Cargo workspace. You don't need a checkout, account or running service.
 
 ```bash
 cargo new --bin first-read
 cd first-read
 ```
 
-Replace the two generated files with [`Cargo.toml`](Cargo.toml) and [`src/main.rs`](src/main.rs). Copy each file in full. Cargo downloads `gnap` 0.23.0 with the `client`, `server` and `rs` features and `serde_json` 1. The program itself opens no network connections.
+Copy **three files** in full. Replace [`Cargo.toml`](Cargo.toml) and [`src/main.rs`](src/main.rs), then add [`src/tests.rs`](src/tests.rs) beside `main.rs`. Both rustfmt and the test runner need the third file.
+
+Cargo downloads `gnap` 0.23.0 with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
 
 ```bash
 cargo run --quiet
 ```
 
-You should see these seven lines.
+Check the seven lines below. The two successful reads should both return `original`.
 
 ```text
 AS approved files:read for 60 seconds
@@ -29,27 +31,34 @@ AS revoked the token
 GET /notes -> 403 (inactive)
 ```
 
+Keep the lockfile Cargo created. Check the formatting and run the ten tests.
+
+```bash
+cargo fmt --check
+cargo test --locked
+```
+
+The format check succeeds silently. Look for `10 passed` and `0 failed` in the test summary.
+
 ## Follow the decisions
 
-Start at `main`. The client and Files, the RS, each generate an Ed25519 key. This example uses `httpsig` for both roles. The AS resolves the client's inline public key and checks its signature. The synthetic `Permit(READ)` policy grants any such client exactly one read right for 60 seconds. A separate request for a write grant with the same key gets `request_denied` from the AS.
+Start at `main`. The client and Files, the RS, each generate an Ed25519 key and use `httpsig`. The AS checks the client's signature against its inline public key.
+
+The example's `Permit(READ)` policy gives any such client read access for 60 seconds. A separate request for a write grant with the same key gets `request_denied` from the AS.
 
 The client signs each GET and PUT and presents the read token. Files pins the AS endpoints. It fetches discovery metadata, then sends an introspection request signed with its preregistered key.
 
 The AS answers for this RS and the exact requested right. Files uses `IntrospectionContext` for the audience. It rejects an explicit `aud`. The AS and Files keep separate replay records in memory.
 
-Files reads the note only after `Authorizer::authorize` succeeds. The resulting `Authorized` holds the authenticated request bytes. For a bodyless GET, `Files::authorize` extracts an empty vector. The route returns the stored note. A PUT needs `files:write`, so introspection for that operation returns inactive. Files refuses the write and the next GET still reads `original`.
+Files reads the note only after `Authorizer::authorize` succeeds. The resulting `Authorized` holds the authenticated request bytes. For a bodyless GET, `Files::authorize` extracts an empty vector and the route returns the stored note.
+
+The PUT needs `files:write`. When the client presents its read token, the AS reports it inactive for that operation. Files returns 403 without changing the note, so the next GET still reads `original`.
 
 The AS confirms revocation with HTTP 204. One last GET uses the retired token within its original lifetime. Files sees an inactive response and refuses the read. Keys, tokens and stored content disappear on exit.
 
 ## Check the policy choices
 
-Copy [`src/tests.rs`](src/tests.rs) into `src/` next to `main.rs`. Keep the lockfile from your first run.
-
-```bash
-cargo test --locked
-```
-
-The tests check the wire fields produced by the JSON helper `request` and its Rust alternative `typed_read`. They also check that a write grant lets Files store the authenticated PUT body. Reusing the same signed GET fails even with an active token.
+The [tests](src/tests.rs) compare the fields produced by the JSON helper `request` and its Rust alternative `typed_read`. A separate policy grants write access so Files can store the authenticated PUT body. Reusing a signed GET fails even with an active token.
 
 The following local GET checks all receive HTTP 200 for discovery and active introspection. The AS supplies `iat` and omits `sub`. The tests count calls to the RS policy.
 
