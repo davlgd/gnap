@@ -390,8 +390,8 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// token out, and the reason this accessor takes `now` rather than letting
     /// a caller read the value and forget.
     ///
-    /// Returns `None` once every issued token has expired, and otherwise only
-    /// those that have not.
+    /// Skip tokens recorded after `now` and tokens that have expired.
+    /// Return `None` when no token remains.
     ///
     /// `now` is the current time in seconds since the Unix epoch; see
     /// [`unix_now`](gnap_types::unix_now).
@@ -408,6 +408,9 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     }
 
     fn unexpired((issued_at, token): &(u64, AccessToken), now: u64) -> Option<&AccessToken> {
+        if now < *issued_at {
+            return None;
+        }
         token
             .expires_in
             .is_none_or(|seconds| now < issued_at.saturating_add(seconds))

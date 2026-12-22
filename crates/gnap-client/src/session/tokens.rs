@@ -201,8 +201,9 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// `None` selects the only token held, even if labelled. Two held tokens
     /// still need a label when only one remains unexpired.
     ///
-    /// Returns `None` for a missing, ambiguous or expired token. This local
-    /// lookup doesn't check rights, remote revocation or key binding.
+    /// Returns `None` if the token is missing, ambiguous, expired or recorded
+    /// after `now`. This local lookup doesn't check rights, remote revocation
+    /// or key binding.
     #[must_use]
     pub fn usable_token(&self, label: Option<&str>, now: u64) -> Option<&AccessToken> {
         let tokens = self.protocol.issued.as_deref()?;
