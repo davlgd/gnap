@@ -268,3 +268,14 @@ for (const [label, request] of [
   assert.match(view.get('#requested-rights').textContent, /unavailable/);
   assert.match(view.get('#next-step').textContent, /Reload/);
 });
+
+test('a string cannot open consent even with readable rights', () => {
+  const view = renderSnapshot({
+    state: 'pending', continuation_open: 'true', requested_rights: ['folder:read'],
+  });
+  assert.equal(view.get('#requested-rights').textContent, 'folder:read');
+  for (const action of ['approve', 'approve-reports', 'deny']) {
+    assert.equal(view.get(`[data-action="${action}"]`).disabled, true, action);
+    assert.equal(view.get(`[data-action="${action}"]`).hidden, true, action);
+  }
+});

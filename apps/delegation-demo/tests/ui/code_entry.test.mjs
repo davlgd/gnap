@@ -61,7 +61,8 @@ for (const [name, response] of [
   ['empty slot', { ok: true, json: async () => ({ rights: [{rights: []}] }) }],
   ['missing right', { ok: true, json: async () => ({ rights: [{rights: [' ']}] }) }],
   ['malformed slot', { ok: true, json: async () => ({ rights: [null] }) }],
-  ['wrong step', { ok: true, json: async () => ({ complete: true }) }],
+  ['wrong step', { ok: true, json: async () => ({ complete: true, rights: [{rights: ['folder:read']}] }) }],
+  ['second slot empty', { ok: true, json: async () => ({ rights: [{rights: ['folder:read']}, {rights: []}] }) }],
   ['null JSON', { ok: false, json: async () => null }],
   ['array JSON', { ok: false, json: async () => [] }],
 ]) {
@@ -119,8 +120,11 @@ test('the consent choices follow the latest code offer', async () => {
   assert.doesNotMatch(ui.nodes.get('#result').textContent, /poll/);
 });
 
-test('a consent response must confirm the decision', async () => {
-  const ui = entry([{ok: true, json: async () => ({ complete: 'yes' })}]);
+for (const [label, answer] of [
+  ['a string as confirmation', {complete: 'yes'}],
+  ['a confirmation with a new offer', {complete: true, rights: [{rights: ['folder:read']}]}],
+]) test(`a consent response must confirm the decision without ambiguity (${label})`, async () => {
+  const ui = entry([{ok: true, json: async () => answer}]);
   ui.nodes.get('#consent').hidden = false;
   await ui.submit('/code/consent', { choice: 'allow' });
   assert.equal(ui.nodes.get('#error').textContent, failure);
