@@ -71,15 +71,18 @@ function restrictedGuide(list) {
 }
 
 // The facts of a session the client holds, or Unknown for each.
-function renderView(view) {
+function renderView(view, noSession = false) {
   const valid = view !== null && typeof view === 'object' && !Array.isArray(view);
   setState(valid ? 'held' : 'unknown');
   const facts = valid ? view : {};
   available = actions(facts);
   const uses = facts.next_request_uses;
-  node('#initial-rights').hidden = uses === 'restricted' || uses === 'none';
-  node('#access-guide').textContent = uses === 'restricted' ? restrictedGuide(facts.restrictions)
-    : uses === 'none' ? 'The client has no current token.' : '';
+  const initial = noSession || uses === 'issued';
+  node('#initial-rights').hidden = !initial;
+  node('#access-guide').textContent = initial ? ''
+    : uses === 'restricted' ? restrictedGuide(facts.restrictions)
+    : uses === 'none' ? 'The client has no current token.'
+    : 'Check the session state to see which token the client holds.';
   node('#next').textContent = label(NEXT, uses);
   node('#restrictions').textContent = blocks(facts.restrictions);
   node('#rotations').textContent = keyCounts(facts)
@@ -172,7 +175,7 @@ function show({ status, data }, action, asked) {
     if (FILE_ACTIONS.includes(action)) renderResource(data, asked);
     else event(`${asked} — ${node('#next').textContent}`);
   } else if (status === 401) {
-    renderView(null);
+    renderView(null, true);
     setState('none');
     node('#error').textContent = 'No session for this browser: start one.';
   } else if (status === 400 && object && typeof data.error === 'string') {

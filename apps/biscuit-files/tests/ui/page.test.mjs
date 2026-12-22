@@ -179,6 +179,8 @@ test('any answer but a session view leaves every fact unknown', async () => {
       assert.equal(lab.nodes.get(id).textContent, 'Unknown', `${status} ${id}`);
     }
     assert.equal(lab.nodes.get('#state').textContent, 'Unknown');
+    assert.equal(lab.nodes.get('#initial-rights').hidden, true);
+    assert.match(lab.nodes.get('#access-guide').textContent, /Check the session state/);
     assert.equal(lab.nodes.get('#error').textContent, message);
     assert.equal(lab.nodes.get('#renew-feedback').textContent, message);
     assert.equal(lab.nodes.get('#renew-feedback').dataset.outcome, undefined);
@@ -191,6 +193,25 @@ test('any answer but a session view leaves every fact unknown', async () => {
   await started;
   assert.equal(lab.nodes.get('#state').textContent, 'Unknown');
   assert.match(lab.nodes.get('#error').textContent, /could not be reached/);
+});
+
+test('a missing session offers a fresh start after an uncertain rotation', async () => {
+  const lab = page();
+  lab.reply(0, 200, held({ next_request_uses: 'restricted', restrictions: [{file: 'notes', until: 1}] }));
+  await settle();
+  const rotate = lab.button('rotate').click();
+  lab.reply(1, 503, null);
+  await rotate;
+  assert.equal(lab.nodes.get('#initial-rights').hidden, true);
+  assert.match(lab.nodes.get('#access-guide').textContent, /Check the session state/);
+  const check = lab.button('status').click();
+  lab.reply(2, 401, null);
+  await check;
+  assert.equal(lab.nodes.get('#state').textContent, 'No session');
+  assert.equal(lab.nodes.get('#initial-rights').hidden, false);
+  assert.equal(lab.nodes.get('#access-guide').textContent, '');
+  assert.equal(lab.button('start').disabled, false);
+  assert.equal(lab.button('write').disabled, true);
 });
 
 test('a value the page does not know shows as unknown, prototype names included', async () => {
