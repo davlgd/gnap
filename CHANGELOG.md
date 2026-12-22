@@ -18,9 +18,11 @@ The client refuses an unrequested `interact.finish` or an unusable nonce. Approv
 
 After a decision such as `user_denied`, the next POST omits the spent reference. The SDK treats `too_fast` as a refusal before processing and retains the reference for that retry.
 
-Late callbacks after approval or a final refusal can now give `ClientError::Usage` on a direct call or redirect. `accept_push` still gives the endpoint an [error to send back](docs/contract-decisions.md#upgrade-from-0230). `InteractCallback::from_push` now requires a JSON object.
+Late callbacks after approval or a final refusal can now give `ClientError::Usage` on a direct call or redirect. `InteractCallback::from_push` now requires a JSON object.
 
-Use `Session::usable_token(Some(label), now)` for an exact match. Pass `None` for a single token. Both `usable_token` and `usable_tokens` skip expired tokens and those recorded after `now`.
+Without a current finish offer, `accept_push` returns `ClientError::Interaction` for a well-formed push. Before `start`, 0.23.0 returned `ClientError::Usage`. Call [`as_callback_error()`](docs/contract-decisions.md#upgrade-from-0230) to reply with `unknown_interaction`.
+
+Use `Session::usable_token(Some(label), now)` for an exact match. Pass `None` for a single token. Both `usable_token` and `usable_tokens` skip expired tokens and those recorded after `now`. They compare elapsed time with the lifetime, even when the expiry date exceeds `u64::MAX`.
 
 With `Session::with_continuation_clock`, `Session::continuation_wait_remaining()` reports the [wait since receipt](docs/getting-started.md#run-a-grant). No offer gives `Ok(None)`. An offer without a clock gives `ClientError::Usage`. At zero, Unix time and callback checks still apply.
 
