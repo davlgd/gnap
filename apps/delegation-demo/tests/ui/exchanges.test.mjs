@@ -1130,6 +1130,31 @@ test('a final decision returns to status without trying to send the callback', a
   assert.equal(lab.requests.length, 2);
 });
 
+test('reload keeps only the current consent address while actions remain', async () => {
+  const offer = '/interact/offer';
+  const current = { ...awaitingRedirect, interaction_uri: 'https://demo.example' + offer };
+  for (const [view, expected] of [
+    [current, offer],
+    [{ ...current, actions_exhausted: true }, '/'],
+    [{ ...current, interaction_uri: current.interaction_uri + '-new' }, '/'],
+    [{ ...awaitingRedirect, user_code: 'ABCD2345' }, '/'],
+    [{ state: 'grant_revoked' }, '/'],
+    [{ state: 'ready', push_finish: { received: true, delivery: 'delivered' } }, '/'],
+  ]) {
+    const lab = page();
+    lab.location.pathname = offer;
+    lab.answer(0, view);
+    await settle();
+    assert.equal(lab.location.pathname, expected);
+    assert.equal(lab.requests.length, 1, 'no extra interaction request');
+  }
+  const lab = page();
+  lab.location.pathname = '/';
+  lab.answer(0, current);
+  await settle();
+  assert.equal(lab.location.pathname, '/');
+});
+
 test('exhaustion retires consent guidance for redirects, device codes and closed identity grants', async () => {
   for (const view of [
     {...expanding, mode: 'multiple', requested_tokens: [{label: 'reports', rights: ['synthetic-reports:read']}]},

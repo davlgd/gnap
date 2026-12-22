@@ -92,6 +92,27 @@ async function checkRights(page, selector, expected) {
   await page.setViewportSize({width: 390, height: 844});
 }
 
+async function reloadAfterRevocation() {
+  const page = await open();
+  await page.locator('[data-action="start"]:enabled').waitFor();
+  await post(page, '/api/start', action(page, 'start'));
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  const consent = page.url();
+  check(new URL(consent).pathname.startsWith('/interact/'), 'consent address');
+  const pending = await page.reload();
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  check(pending.status() === 200 && page.url() === consent, 'pending consent can reload');
+  await page.locator('[data-action="revoke-grant"]:enabled').waitFor();
+  await post(page, '/api/revoke-grant', action(page, 'revoke-grant'));
+  await page.locator('#state', { hasText: 'grant_revoked' }).waitFor();
+  check(page.url() === origin + '/', 'retire the consent address after revocation');
+  const closed = await page.reload();
+  check(closed.status() === 200, 'reload the revoked grant');
+  await page.locator('#state', { hasText: 'grant_revoked' }).waitFor();
+  check(await action(page, 'approve').isDisabled(), 'no new decision on the revoked grant');
+  await page.close();
+}
+
 async function lab(choice) {
   stage = 'opening the lab for ' + choice;
   const page = await open();
@@ -434,7 +455,10 @@ async function files() {
 try {
   browser = await chromium.launch();
   if (site === 'lab') for (const choice of ['approve', 'deny', 'code']) await lab(choice);
-  if (site === 'lab') await partialApproval();
+  if (site === 'lab') {
+    await partialApproval();
+    await reloadAfterRevocation();
+  }
   if (site === 'workbench') await workbench();
   if (site === 'files') await files();
   if (origin === signedOrigin) await signed(site);
