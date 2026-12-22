@@ -23,6 +23,12 @@ enum ParseError {
     Limit,
 }
 
+fn undecided(id: &'static str, detail: &'static str) -> Check {
+    let mut check = Check::new(id, None, detail, RFC);
+    check.undecided = true;
+    check
+}
+
 impl Json {
     fn capture(response: &HttpResponse) -> Self {
         let mut types = response
@@ -48,6 +54,28 @@ impl Json {
         Self { media, value }
     }
 
+    fn compare_rotation(&self, previous: &str) -> Check {
+        const ID: &str = "lifecycle-rotation-changes-value";
+        let current = self
+            .value
+            .as_ref()
+            .ok()
+            .filter(|_| self.media)
+            .and_then(|b| b.pointer("/access_token/value"))
+            .and_then(token_value);
+        match current {
+            Some(value) => assertion(
+                ID,
+                value != previous,
+                "Rotation must change the access token value. The report omits both values.",
+            ),
+            None => undecided(
+                ID,
+                "The workbench needs a readable application/json response with a new token value to compare.",
+            ),
+        }
+    }
+
     fn check(
         &self,
         id: &'static str,
@@ -56,14 +84,10 @@ impl Json {
         detail: &'static str,
     ) -> Check {
         if prerequisites && matches!(self.value, Err(ParseError::Limit)) {
-            let mut check = Check::new(
+            return undecided(
                 id,
-                None,
                 "The workbench reached its JSON number or nesting limit. It couldn't check this part of the response.",
-                RFC,
             );
-            check.undecided = true;
-            return check;
         }
         assertion(
             id,
@@ -160,7 +184,7 @@ pub fn pending(response: &HttpResponse, target: &Target, checks: &mut Vec<Check>
             && b.pointer("/interact/finish")
                 .and_then(Value::as_str)
                 .is_some_and(|nonce| !nonce.is_empty())
-    }, "This scenario needs HTTP 200, a redirect and finish nonce, the configured continuation endpoint and no access token or error.");
+    }, "This scenario needs HTTP 200 with JSON, a redirect and finish nonce, the configured continuation endpoint and no access token or error.");
     let valid = check.status == crate::Status::Pass;
     checks.push(check);
     valid
@@ -201,20 +225,11 @@ pub fn token(
                     && t.get("flags")
                         .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
             })
-    }, "This scenario needs one managed token with implicit binding, no flags and just the requested right for 1–300 seconds. The two token68 values must differ and stay out of the management URI. Expect HTTP 200 without an error or continuation.");
+    }, "This scenario needs one managed token with implicit binding, no flags and just the requested right for 1–300 seconds. The two token68 values must differ and stay out of the management URI. Expect HTTP 200 with JSON and no error or continuation.");
     let valid = check.status == crate::Status::Pass;
     checks.push(check);
     if let Some(previous) = previous {
-        checks.push(body.check(
-            "lifecycle-rotation-changes-value",
-            body.media,
-            |b| {
-                b.pointer("/access_token/value")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| s != previous)
-            },
-            "Rotation must change the access token value. The report omits both values.",
-        ));
+        checks.push(body.compare_rotation(previous));
     }
     valid
 }
@@ -224,7 +239,7 @@ pub fn read(response: &HttpResponse, id: &'static str, checks: &mut Vec<Check>) 
     let check = body.check(id, response.status == 200 && body.media, |b| {
         b.get("granted_right").and_then(Value::as_str) == Some(RIGHT)
             && b.get("documents").and_then(Value::as_array).is_some_and(|v| !v.is_empty())
-    }, "A fresh signed request must return HTTP 200 with the expected right and at least one document. This checks that the service can grant access.");
+    }, "A fresh signed request must return HTTP 200 and one application/json Content-Type. The body must contain the expected right and at least one document.");
     let undecided = check.undecided;
     checks.push(check);
     if undecided { Err(()) } else { Ok(()) }

@@ -23,7 +23,11 @@ fn expect(checks: &[Check], expected: &[(&str, crate::Status)]) {
         assert_eq!(check.status, status, "{id}");
         assert_eq!(check.undecided, status == NotTested, "{id}");
         if check.undecided {
-            assert!(check.detail.contains("nesting limit"));
+            if id == "lifecycle-rotation-changes-value" {
+                assert!(check.detail.contains("compare"));
+            } else {
+                assert!(check.detail.contains("nesting limit"));
+            }
             assert!(check.remediation.is_none());
         }
     }
@@ -149,6 +153,53 @@ fn a_reader_limit_cannot_show_a_missing_token_or_an_unchanged_value() {
                 ("lifecycle-rotated-token-profile", profile),
                 ("lifecycle-rotation-changes-value", NotTested),
             ],
+        );
+    }
+}
+
+#[test]
+fn comparing_rotation_values_requires_readable_json() {
+    let target = crate::lifecycle::tests::target();
+    for (extra, media, previous, expected) in [
+        ("1e309", "text/plain", "previous", NotTested),
+        ("42", "text/plain", "previous", NotTested),
+        ("42", "application/json", "previous", Pass),
+        ("42", "application/json", "synthetic-value", Fail),
+    ] {
+        let mut response = reply(
+            200,
+            &format!(r#"{{"access_token":{{"value":"synthetic-value"}},"extra":{extra}}}"#),
+        );
+        response.headers[0].1 = media.into();
+        let mut checks = vec![];
+        // The incomplete profile fails separately from the value comparison.
+        assert!(!token(&response, &target, Some(previous), &mut checks));
+        expect(
+            &checks,
+            &[
+                ("lifecycle-rotated-no-store", Pass),
+                (
+                    "lifecycle-rotated-json",
+                    if media == "application/json" {
+                        Pass
+                    } else {
+                        Fail
+                    },
+                ),
+                ("lifecycle-rotated-token-profile", Fail),
+                ("lifecycle-rotation-changes-value", expected),
+            ],
+        );
+    }
+    for invalid in [
+        r#"{}"#,
+        r#"{"access_token":{"value":null}}"#,
+        r#"{"access_token":{"value":"two words"}}"#,
+    ] {
+        let captured = Json::capture(&reply(200, invalid));
+        expect(
+            &[captured.compare_rotation("previous")],
+            &[("lifecycle-rotation-changes-value", NotTested)],
         );
     }
 }
