@@ -46,7 +46,8 @@ async function refresh() {
     // The selector belongs to the next start. A callback can restore a different run.
     const id = state.report.target_id;
     const target = targetsById.get(id);
-    const label = target ? `Target ${id} (${target.name})` : `Unknown target ${id}`;
+    const label = !target ? `Unknown target ${id}`
+      : target.name.trim() ? `Target ${id} (${target.name})` : `Target ${id}`;
     element('lifecycle-report-target').textContent = target ? `${label} — ${target.grant} → ${target.resource}` : label;
     element('lifecycle-status').textContent = `Scenario: ${state.status}. ${label}. A completed scenario can still contain failed checks.`;
     element('lifecycle-start').disabled = element('lifecycle-target').disabled || ['pending', 'running'].includes(state.status);
@@ -106,7 +107,8 @@ element('lifecycle-download').addEventListener('click', () => {
     if (!Array.isArray(targets)) throw new Error();
     for (const target of targets) {
       if (!validId(target?.id) || targetsById.has(target.id) ||
-          ![target.name, target.grant, target.resource].every(value => typeof value === 'string' && value.trim())) {
+          typeof target.name !== 'string' || !target.name ||
+          ![target.grant, target.resource].every(value => typeof value === 'string' && value.trim())) {
         throw new Error();
       }
       targetsById.set(target.id, target);
@@ -114,7 +116,10 @@ element('lifecycle-download').addEventListener('click', () => {
     if (targets.length) {
       element('lifecycle-target').replaceChildren();
       for (const target of targets) {
-        const option = document.createElement('option'); option.value = String(target.id); option.textContent = `${target.name} — ${target.grant} → ${target.resource}`;
+        const option = document.createElement('option');
+        option.value = String(target.id);
+        const name = target.name.trim() || `Target ${target.id}`;
+        option.textContent = `${name} — ${target.grant} → ${target.resource}`;
         element('lifecycle-target').append(option);
       }
       element('lifecycle-target').disabled = false;

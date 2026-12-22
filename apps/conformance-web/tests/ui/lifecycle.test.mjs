@@ -154,6 +154,20 @@ test('a callback names the reported target while the selector controls the next 
   assert.equal(el('target').value, '1');
 });
 
+test('a whitespace name keeps both approved targets available and shows the ID', async () => {
+  const { el, take } = await loadApp({ targets: [targets[0], { ...targets[1], name: '   ' }] });
+  assert.equal(el('target').disabled, false);
+  assert.equal(el('target').value, '0');
+  assert.equal(el('target').children[1].textContent, 'Target 1 — https://b.example/gnap → https://b.example/folder');
+  take('/api/lifecycle/status').resolve(response(200, state('complete', {
+    report: { ...sampleReport, target_id: 1 },
+  })));
+  await flush();
+  assert.equal(el('report-target').textContent, 'Target 1 — https://b.example/gnap → https://b.example/folder');
+  assert.match(el('status').textContent, /Target 1\./);
+  assert.equal(el('start').disabled, false);
+});
+
 test('an unknown report target cannot borrow the selected name or offer consent', async () => {
   const { el, take } = await loadApp({ targets });
   take('/api/lifecycle/status').resolve(response(200, state('pending', {
@@ -174,6 +188,7 @@ for (const [problem, list] of [
   ['duplicate ID', [targets[0], { ...targets[1], id: 0 }]],
   ['string ID', [{ ...targets[0], id: '0' }]],
   ['missing name', [{ ...targets[0], name: null }]],
+  ['empty name', [{ ...targets[0], name: '' }]],
   ['missing endpoint', [{ ...targets[0], grant: '' }]],
   ['missing resource', [{ ...targets[0], resource: ' ' }]],
 ]) {
