@@ -6,7 +6,7 @@
 use gnap_types::client::DisplayError;
 use gnap_types::message::{GrantRequest, GrantResponse};
 use gnap_types::token::AccessTokenError;
-use serde::de::IgnoredAny;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
@@ -102,18 +102,15 @@ fn lint_request(src: &str) -> Checks {
     Ok(notes)
 }
 
-fn lint_response(src: &str) -> Checks {
-    let mut notes = Vec::new();
-
+fn check_response_fields(src: &str) -> Result<(), String> {
     // Option treats null as absent. Conflicts depend on which top-level
     // names are present, including names with a null value.
-    let fields: BTreeMap<String, Option<IgnoredAny>> =
-        serde_json::from_str(src).map_err(|e| parse_error(&e))?;
-    if matches!(fields.get("error"), Some(Some(_))) {
+    let fields: BTreeMap<String, Value> = serde_json::from_str(src).map_err(|e| parse_error(&e))?;
+    if fields.get("error").is_some_and(|error| !error.is_null()) {
         for (field, value) in &fields {
             let name = match field.as_str() {
                 "error" => continue,
-                "continue" if value.is_some() => continue,
+                "continue" if !value.is_null() => continue,
                 "continue" => return Err("continue must be an object when present (§3.1).".into()),
                 "access_token" | "subject" | "interact" | "instance_id" => field.as_str(),
                 _ => "extension fields",
@@ -134,11 +131,36 @@ fn lint_response(src: &str) -> Checks {
         ("continue", "an object"),
         ("instance_id", "a string"),
     ] {
-        if matches!(fields.get(field), Some(None)) {
+        if fields.get(field).is_some_and(Value::is_null) {
             return Err(format!("{field} must be {kind} when present (§3)."));
         }
     }
+
+    // Serde can also read these two structs from arrays in field order.
+    let non_object = |parent: &Value, name: &str| parent.get(name).is_some_and(|v| !v.is_object());
+    if let Some(value) = fields.get("access_token") {
+        let tokens = match value {
+            Value::Array(items) => items.as_slice(),
+            token => std::slice::from_ref(token),
+        };
+        if tokens.iter().any(|token| non_object(token, "manage")) {
+            return Err("access_token.manage must be an object when present (§3.2.1).".into());
+        }
+    }
+    if fields
+        .get("interact")
+        .is_some_and(|interact| non_object(interact, "user_code_uri"))
+    {
+        return Err("interact.user_code_uri must be an object when present (§3.3.4).".into());
+    }
+    Ok(())
+}
+
+fn lint_response(src: &str) -> Checks {
+    check_response_fields(src)?;
+    // Decode the original input so repeated members still reach the typed parser.
     let res: GrantResponse = serde_json::from_str(src).map_err(|e| parse_error(&e))?;
+    let mut notes = Vec::new();
     if res
         .error
         .as_ref()
@@ -162,7 +184,11 @@ fn lint_response(src: &str) -> Checks {
             | AccessTokenError::ManageUriLeaksToken(_)
             | AccessTokenError::ManageTokenIsTheManagedToken => error.to_string(),
         })?;
-        notes.push("Checked issued token fields and management constraints (§3.2.1).".into());
+        if tokens.tokens.iter().any(|token| token.manage.is_some()) {
+            notes.push("Checked issued token fields and management constraints (§3.2.1).".into());
+        } else {
+            notes.push("Checked issued token fields (§3.2.1).".into());
+        }
     }
     if let Some(offer) = &res.r#continue {
         offer

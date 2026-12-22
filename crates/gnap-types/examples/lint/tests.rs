@@ -1,11 +1,11 @@
 use super::{ExitCode, command};
 use serde_json::{Value, json};
 
-fn check(kind: &str, message: &Value, status: u8, hint: &str) {
-    check_text(kind, &message.to_string(), status, hint);
+fn check(kind: &str, message: &Value, status: u8, hint: &str) -> String {
+    check_text(kind, &message.to_string(), status, hint)
 }
 
-fn check_text(kind: &str, message: &str, status: u8, hint: &str) {
+fn check_text(kind: &str, message: &str, status: u8, hint: &str) -> String {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let actual = command(
         [kind.into()].into_iter(),
@@ -27,6 +27,7 @@ fn check_text(kind: &str, message: &str, status: u8, hint: &str) {
     } else {
         assert!(text.starts_with("Shape check failed."));
     }
+    text
 }
 
 #[test]
@@ -159,6 +160,81 @@ fn response_conflicts_fail_even_with_a_valid_continuation() {
             1,
             &format!("error cannot appear with {field}"),
         );
+    }
+}
+
+fn check_object_hint(message: &Value, hint: &str) {
+    let report = check("response", message, 1, hint);
+    assert_eq!(report, format!("Shape check failed.\n{hint}\n"));
+}
+
+#[test]
+fn manage_must_be_an_object_on_each_issued_token() {
+    let other = json!({"label":"other","value":"OTHER","access":["read"]});
+    let mut token = json!({
+        "label":"PRIVATE","value":"PRIVATE","access":["read"],
+        "extra":{"manage":null},"user_code_uri":"PRIVATE"
+    });
+    let responses = |token: &Value| {
+        [
+            json!({"access_token":token}),
+            json!({"access_token":[token]}),
+            json!({"access_token":[other,token]}),
+            json!({"access_token":[token,other]}),
+        ]
+    };
+    let without_manage = responses(&token);
+    let uri = "https://as.example/manage";
+    let bound = json!({"value":"PRIVATE-management"});
+    token["manage"] = json!({"uri":uri,"access_token":bound});
+    for response in responses(&token) {
+        check("response", &response, 0, "management constraints");
+    }
+    for invalid in [json!([uri, bound]), Value::Null, json!("PRIVATE")] {
+        token["manage"] = invalid;
+        for response in responses(&token) {
+            check_object_hint(
+                &response,
+                "access_token.manage must be an object when present (§3.2.1).",
+            );
+        }
+    }
+    for response in without_manage {
+        let report = check("response", &response, 0, "Checked issued token fields");
+        assert!(!report.contains("management"), "{report}");
+    }
+}
+
+#[test]
+fn user_code_uri_must_be_an_object_when_present() {
+    let mut response = json!({
+        "interact":{"user_code":"PRIVATE","manage":null},
+        "continue":{"uri":"https://as.example/continue","access_token":{"value":"PRIVATE"}},
+        "user_code_uri":"PRIVATE"
+    });
+    check("response", &response, 0, "Checked the continuation URI");
+    let uri = "https://as.example/code";
+    response["interact"]["user_code_uri"] = json!({"code":"PRIVATE","uri":uri});
+    check("response", &response, 0, "Checked the continuation URI");
+    for invalid in [json!(["PRIVATE", uri]), Value::Null, json!("PRIVATE")] {
+        response["interact"]["user_code_uri"] = invalid;
+        check_object_hint(
+            &response,
+            "interact.user_code_uri must be an object when present (§3.3.4).",
+        );
+    }
+}
+
+#[test]
+fn the_typed_response_parser_still_sees_repeated_members() {
+    for message in [
+        r#"{"access_token":{"value":"PRIVATE","access":["read"],"manage":null,
+            "manage":{"uri":"https://as.example/manage","access_token":{"value":"other"}}}}"#,
+        r#"{"continue":{"uri":"https://as.example/continue","access_token":{"value":"PRIVATE"}},
+            "interact":{"user_code_uri":null,
+                "user_code_uri":{"code":"PRIVATE","uri":"https://as.example/code"}}}"#,
+    ] {
+        check_text("response", message, 1, "check the field types");
     }
 }
 
