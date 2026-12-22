@@ -69,7 +69,7 @@
 <p>Each resource server checks the token with the authorization server using its own key (RFC 9767). It checks the signature, right and expiry. Tokens and private keys stay off this page.</p>
 <p>Documents and reports have separate tokens. Rotating or revoking one leaves the other alone. Parent tokens and browser sessions last at most 20 minutes.</p>
 <p>For metadata, the folder server obtains one read right for at most 60 seconds, bound to its key. It tries to revoke that token after the call.</p>
-<p>HTTP 401 means the server refused access. Check the rights, token and proof. HTTP 503 means the server could not complete its checks.</p>
+<p>HTTP 401 means the server refused access. Check the rights, token and proof. HTTP 503 means the server could not finish the request, including any cleanup.</p>
 </details>
 </section>
 

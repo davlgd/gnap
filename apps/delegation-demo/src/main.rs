@@ -1365,7 +1365,7 @@ fn run_worker(
                 "approve" | "deny" | "approve-reports" => {
                     if session.code.is_some() {
                         return Err(
-                            "Enter the code in the separate resource-owner browser to decide"
+                            "Only the separate resource-owner browser can decide this request."
                                 .into(),
                         );
                     }
@@ -1430,7 +1430,9 @@ fn run_worker(
                         .accept_callback(&callback, interaction_time())
                         .map_err(|e| e.to_string())?;
                     session.state = "ready";
-                    session.events.push("Client validated the interaction callback hash. Continue once the AS wait has elapsed.".into());
+                    session
+                        .events
+                        .push("Client validated the interaction callback hash.".into());
                 }
                 "continue" => {
                     let before = multiple::primary(&session.client, session.mode);
@@ -1457,9 +1459,7 @@ fn run_worker(
                             .error
                             .as_ref()
                             .map_or("an error", |e| e.code.as_str());
-                        return Err(format!(
-                            "AS refused this continuation with {code}; continue again once its new wait has passed"
-                        ));
+                        return Err(format!("AS refused this continuation with {code}."));
                     }
                     session.received(&step, requested_at, before)?;
                     let response = step.response();
@@ -1602,7 +1602,7 @@ fn run_worker(
                     let token = if command.action == "check-retired" {
                         retired
                             .map(|retired| retired.value)
-                            .ok_or("Rotate or revoke a token first")?
+                            .ok_or("No retired token is available.")?
                     } else {
                         multiple::held_value(&session.client, session.mode, purpose)?
                     };
@@ -1622,9 +1622,12 @@ fn run_worker(
                         Some(method) => {
                             // A later second than the previous read's, so
                             // that this proof isn't the previous one.
-                            session.last_jose_read =
-                                fresh_second(session.last_jose_read, now, FRESH_SECOND_WAIT)
-                                    .ok_or("The clock went back; retry the read in a moment")?;
+                            session.last_jose_read = fresh_second(
+                                session.last_jose_read,
+                                now,
+                                FRESH_SECOND_WAIT,
+                            )
+                            .ok_or("The client clock did not advance in time to sign the read.")?;
                             gnap_client::sign_jose_request(
                                 read,
                                 method,

@@ -243,7 +243,7 @@ async fn real_push_approves_denies_and_rejects_invalid_replayed_and_expired_call
     assert_eq!(ready["state"], "ready");
     assert_eq!(ready["push_finish"]["received"], true);
     assert!(ready["events"].as_array().unwrap().iter().any(|event| {
-        event == "Client received an HTTP push and validated its interaction hash. Continue once the AS wait has elapsed."
+        event == "Client received an HTTP push and validated its interaction hash."
     }));
     tokio::time::sleep(Duration::from_secs(
         ready["continuation_wait_seconds"].as_u64().unwrap(),

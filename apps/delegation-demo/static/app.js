@@ -392,9 +392,7 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
   // A new grant starts a new record.
   if (start) { shownAttempts = []; document.querySelector('#trace').replaceChildren(); }
   let exhausted = false;
-  const failed = (message = exhausted
-    ? 'The lab could not confirm the action. Review the grant and exchanges.'
-    : 'The lab could not confirm the action. Check the grant state before trying again.') => {
+  const failed = (message = 'The lab could not confirm the action. Review the grant and exchanges.') => {
     busy = false;
     generation += 1;
     if (exhausted) render({...lastView, actions_exhausted: true});

@@ -307,7 +307,7 @@ async fn last_action_keeps_the_read_and_grant_until_a_fresh_start() {
     for _ in 4..40 {
         let (code, reply) = post(&router, &origin, &id, "check-retired").await;
         assert_eq!(code, StatusCode::BAD_REQUEST);
-        assert_eq!(reply, json!({"error":"Rotate or revoke a token first"}));
+        assert_eq!(reply, json!({"error":"No retired token is available."}));
     }
     assert_eq!(
         status(&router, &origin, Some(&id)).await["actions_exhausted"],
@@ -354,7 +354,7 @@ async fn a_decision_can_spend_the_last_action_before_its_callback() {
     for _ in 1..40 {
         let (code, reply) = post(&router, &origin, &id, "check-retired").await;
         assert_eq!(code, StatusCode::BAD_REQUEST);
-        assert_eq!(reply["error"], "Rotate or revoke a token first");
+        assert_eq!(reply["error"], "No retired token is available.");
     }
     let (code, decision) = post(&router, &origin, &id, "approve").await;
     assert_eq!(code, StatusCode::OK);
@@ -378,7 +378,7 @@ async fn a_too_fast_continuation_is_an_error_not_an_approval() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|e| e.as_str().unwrap().contains("once the AS wait has elapsed"))
+            .any(|e| e == "Client validated the interaction callback hash.")
     );
     extend_server_wait(&app);
     let wait =
@@ -409,6 +409,32 @@ async fn a_too_fast_continuation_is_an_error_not_an_approval() {
     assert_eq!(code, StatusCode::OK, "{approved}");
     assert_eq!(approved["token_present"], true, "{approved}");
     assert_eq!(routes(&approved), ["grant", "continue", "continue"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_final_recoverable_refusal_reports_the_cause_without_suggesting_a_retry() {
+    let (app, router, origin, id) = ready_session().await;
+    // Approving and following the callback used the first two actions.
+    for _ in 3..40 {
+        let (code, reply) = post(&router, &origin, &id, "check-retired").await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert_eq!(reply, json!({"error":"No retired token is available."}));
+    }
+    extend_server_wait(&app);
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, refused) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(refused["actions_exhausted"], true);
+    assert_eq!(
+        refused["error"],
+        "AS refused this continuation with too_fast."
+    );
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(view["state"], "ready");
+    assert_eq!(view["actions_exhausted"], true);
+    assert_eq!(view["continuation_open"], true);
+    assert_eq!(view["token_present"], false);
+    assert_eq!(routes(&view), ["grant", "continue"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

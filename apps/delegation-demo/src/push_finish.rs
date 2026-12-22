@@ -355,7 +355,9 @@ pub(super) fn process(
         status.received = true;
         session.state = "ready";
         session.code = None;
-        session.events.push("Client received an HTTP push and validated its interaction hash. Continue once the AS wait has elapsed.".into());
+        session
+            .events
+            .push("Client received an HTTP push and validated its interaction hash.".into());
         Ok(())
     })();
     let _ = incoming.reply.send(result);

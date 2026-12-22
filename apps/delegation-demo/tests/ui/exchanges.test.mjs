@@ -640,7 +640,7 @@ for (const [name, fail] of [
   lab.answer(recovery, { ...waiting, continuation_wait_seconds: 0, trace: { attempts: [attempt('grant'), attempt('folder')], dropped: 0 } });
   await settle();
   assert.equal(proceed.disabled, false, 'the state read after the failure gives the continuation back');
-  assert.equal(lab.nodes.get('#error').textContent, name === 'a refused' ? 'synthetic refusal' : 'The lab could not confirm the action. Check the grant state before trying again.');
+  assert.equal(lab.nodes.get('#error').textContent, name === 'a refused' ? 'synthetic refusal' : 'The lab could not confirm the action. Review the grant and exchanges.');
   assert.ok(lab.routes().includes('/resource/folder'), 'the attempt the action made shows');
 });
 
@@ -1046,6 +1046,21 @@ test('an unconfirmed last action cannot claim success or recommend another attem
   assert.match(lab.nodes.get('#error').textContent, /could not confirm/);
   assert.doesNotMatch(lab.nodes.get('#error').textContent, /trying again/);
   assert.equal(lab.requests[2].url, '/api/status');
+});
+
+test('a lost reply followed by an exhausted status never suggests a retry', async () => {
+  const lab = page();
+  lab.answer(0, access);
+  await settle();
+  const read = lab.nodes.get('[data-action="read"]').click();
+  lab.requests[1].resolve({ json: async () => { throw new Error('lost response'); } });
+  await read;
+  assert.equal(lab.requests[2].url, '/api/status');
+  lab.answer(2, {...access, actions_exhausted: true});
+  await settle();
+  checkActionLimit(lab);
+  assert.equal(lab.nodes.get('#error').textContent, 'The lab could not confirm the action. Review the grant and exchanges.');
+  assert.equal(lab.requests.length, 3);
 });
 
 test('a change spending the last action leaves approval pending without opening another interaction', async () => {
