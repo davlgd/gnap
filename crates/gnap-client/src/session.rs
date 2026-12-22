@@ -28,6 +28,15 @@
 //! grant in a new `Session`. Valid GNAP errors are absorbed, including a
 //! replacement continuation.
 //!
+//! After a start, return from interaction or modification, a response
+//! with no approval, continuation or GNAP error gives
+//! [`ClientError::Protocol`]. An approved poll can close continuation
+//! without issuing another token.
+//!
+//! A returned `interact.finish` needs a requested callback and a usable
+//! server nonce. A successful modification that replaces `interact` also
+//! retires the previous callback, even when the response only offers polling.
+//!
 //! On these exchanges, a response must carry exactly one `Content-Type` field
 //! naming `application/json`; this is not a complete MIME validator.
 
@@ -52,8 +61,8 @@ pub enum Step {
     /// The grant is approved; the response may carry tokens and subject
     /// information.
     Approved(Box<GrantResponse>),
-    /// The grant is pending; the response carries what is needed to interact
-    /// and to continue.
+    /// The grant is pending. The response includes a validated continuation
+    /// and may ask the user to interact.
     Pending(Box<GrantResponse>),
     /// The AS returned an error but left the grant continuable (§3.6).
     Recoverable(Box<GrantResponse>),
@@ -745,7 +754,19 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
                 self.protocol.grant = inferred_grant;
             }
         } else {
-            self.protocol.validated_ref = None;
+            // A replacement request supersedes the whole interaction (§5.3).
+            // Without a new response, no previous callback can complete it.
+            if changes.interact.is_some() && step.response().interact.is_none() {
+                self.protocol.as_nonce = None;
+                self.protocol.interaction_window = None;
+                self.protocol.interaction_finished = false;
+            }
+            // PATCH cannot carry the reference (§5.3). If the interaction
+            // survives, the next POST must still send it once (§5.1).
+            // A new interaction response already cleared it in absorb.
+            if changes.interact.is_some() || !matches!(step, Step::Pending(_)) {
+                self.protocol.validated_ref = None;
+            }
         }
         Ok(step)
     }

@@ -655,3 +655,126 @@ fn too_fast_cannot_move_an_approved_grant_back_to_pending() {
     assert!(session.continuation().is_none());
     assert_eq!(session.protocol.issued, before.issued);
 }
+
+#[test]
+fn a_success_without_a_grant_outcome_cannot_end_a_request_as_pending() {
+    let key = signer();
+    let changes: ContinueRequest =
+        serde_json::from_str(r#"{"access_token":[{"label":"new","access":["files"]}]}"#).unwrap();
+    for body in ["{}", r#"{"instance_id":"assigned"}"#, r#"{"extra":true}"#] {
+        for action in ["start", "callback", "pending PATCH", "approved PATCH"] {
+            let mut replies = Vec::new();
+            if action != "start" {
+                let initial = if action == "approved PATCH" {
+                    APPROVED
+                } else {
+                    PENDING
+                };
+                replies.push(Ok(response(200, initial)));
+            }
+            let mut inconclusive = response(200, body);
+            inconclusive
+                .headers
+                .push(("Cache-Control".into(), "no-store".into()));
+            replies.push(Ok(inconclusive));
+            let transport = Script::new(replies);
+            let mut session = Session::new(&transport, &key, ENDPOINT)
+                .with_continuation_clock(|| Duration::from_secs(10));
+            if action != "start" {
+                session.start(&request(), 100).unwrap();
+            }
+            if action == "callback" {
+                session.accept_callback(&callback(), 101).unwrap();
+            }
+            let before = session.protocol.clone();
+            let sent = transport.seen.borrow().len();
+            let result = match action {
+                "start" => session.start(&request(), 102),
+                "callback" => session.continue_grant(102),
+                _ => session.modify_grant(&changes, 102),
+            };
+            assert_eq!(transport.seen.borrow().len(), sent + 1);
+            if action == "callback" {
+                let calls = transport.seen.borrow();
+                let posted: ContinueRequest =
+                    serde_json::from_slice(calls[sent].body.as_deref().unwrap()).unwrap();
+                assert_eq!(posted.interact_ref.as_deref(), Some("accepted-ref"));
+            }
+            assert!(
+                matches!(&result, Err(ClientError::Protocol(reason)) if reason.contains("outcome")),
+                "{action} {body}: {result:?}"
+            );
+            assert_eq!(session.protocol, before, "{action} {body}");
+            if action == "start" {
+                assert!(matches!(
+                    session.continue_grant(103),
+                    Err(ClientError::Usage(_))
+                ));
+                assert_eq!(transport.seen.borrow().len(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pending_response_needs_a_usable_offer() {
+    let key = signer();
+    let invalid = PENDING.replace("https://as.example/c", "/relative");
+    let transport = Script::new(vec![Ok(response(200, &invalid))]);
+    let mut session = Session::new(&transport, &key, ENDPOINT);
+    let before = session.protocol.clone();
+    let result = session.start(&request(), 100);
+    assert!(
+        matches!(&result, Err(ClientError::Protocol(msg)) if msg.contains("continue.uri")),
+        "{result:?}"
+    );
+    assert_eq!(session.protocol, before);
+    assert_eq!(transport.seen.borrow().len(), 1);
+}
+
+#[test]
+fn a_poll_needs_a_new_offer_only_while_pending() {
+    let key = signer();
+    let offer =
+        r#"{"continue":{"uri":"https://as.example/c","access_token":{"value":"poll"},"wait":0}}"#;
+    let transport = Script::new(vec![
+        Ok(response(200, offer)),
+        Ok(response(200, "{}")),
+        Ok(response(200, APPROVED)),
+        Ok(response(200, "{}")),
+    ]);
+    let mut session = Session::new(&transport, &key, ENDPOINT);
+    let step = session.start(&request(), 100).unwrap();
+    assert!(matches!(step, Step::Pending(_)));
+    assert_eq!(session.state(), State::Pending);
+    assert_eq!(session.continuation(), step.response().r#continue.as_ref());
+    session.continuation().unwrap().validate().unwrap();
+    let pending = session.protocol.clone();
+    let result = session.continue_grant(101);
+    assert!(
+        matches!(&result, Err(ClientError::Protocol(msg)) if msg.contains("§3.1")),
+        "{result:?}"
+    );
+    assert_eq!(session.protocol, pending);
+    assert_eq!(transport.seen.borrow().len(), 2);
+
+    assert!(matches!(session.continue_grant(102), Ok(Step::Approved(_))));
+    let mut closed = session.protocol.clone();
+    closed.grant.withhold_continuation();
+    closed.continuation = None;
+    assert!(matches!(session.continue_grant(103), Ok(Step::Approved(_))));
+    assert_eq!(session.protocol, closed);
+    assert!(matches!(
+        session.continue_grant(104),
+        Err(ClientError::Usage(_))
+    ));
+    let sent = transport.seen.borrow();
+    assert_eq!(sent.len(), 4);
+    assert!(
+        sent[1..]
+            .iter()
+            .all(|req| req.method == "POST" && req.body.is_none())
+    );
+}
+
+mod finish_offer;

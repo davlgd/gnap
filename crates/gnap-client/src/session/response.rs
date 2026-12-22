@@ -176,12 +176,19 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             self.rotated.clear();
         }
 
-        Ok(match (&response.error, self.protocol.grant.state()) {
-            (Some(e), _) if response.r#continue.is_none() => Err(ClientError::Server(e.clone()))?,
-            (Some(_), _) => Step::Recoverable(Box::new(response)),
-            (None, State::Approved) => Step::Approved(Box::new(response)),
-            (None, _) => Step::Pending(Box::new(response)),
-        })
+        // An approved poll may close continuation without issuing anything.
+        // A fresh decision needs an outcome the client can act on.
+        match (&response.error, self.protocol.grant.state()) {
+            (Some(e), _) if response.r#continue.is_none() => Err(ClientError::Server(e.clone())),
+            (Some(_), _) => Ok(Step::Recoverable(Box::new(response))),
+            (None, State::Approved) => Ok(Step::Approved(Box::new(response))),
+            (None, State::Pending) if response.r#continue.is_some() => {
+                Ok(Step::Pending(Box::new(response)))
+            }
+            (None, _) => Err(ClientError::Protocol(
+                "the response gives no grant outcome or continuation".into(),
+            )),
+        }
     }
 }
 

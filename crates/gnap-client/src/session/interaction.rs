@@ -247,6 +247,20 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
                 )));
             }
         }
+        // A finish requires a callback before the next poll (§3.3.5).
+        // Both nonces must work with that callback (§4.2.3).
+        if let Some(nonce) = &interact.finish {
+            if self.protocol.client_nonce.is_none() {
+                return Err(ClientError::Protocol(
+                    "the response includes interact.finish without a requested callback (RFC 9635 §3.3.5)".into(),
+                ));
+            }
+            if nonce.is_empty() || !nonce.is_ascii() || nonce.contains('\n') {
+                return Err(ClientError::Protocol(
+                    "interact.finish must be a non-empty ASCII nonce without a newline (RFC 9635 §3.3.5, §4.2.3)".into(),
+                ));
+            }
+        }
         Ok(())
     }
 }

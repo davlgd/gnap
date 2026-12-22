@@ -949,7 +949,7 @@ fn a_promised_callback_is_waited_for_not_polled_around() {
 #[test]
 fn a_client_does_not_declare_a_mode_it_cannot_drive() {
     let sk = signer();
-    let as_ = FakeAs::with(vec![PENDING]);
+    let as_ = FakeAs::with(vec![POLLING]);
 
     let asking_for_a_code: GrantRequest = serde_json::from_str(
         r#"{"client":"client-541-ab",
@@ -968,7 +968,7 @@ fn a_client_does_not_declare_a_mode_it_cannot_drive() {
     assert!(s.start(&asking_for_a_code, 1_000).is_ok());
 
     // Saying nothing leaves the declaration to the caller, as before.
-    let as_ = FakeAs::with(vec![PENDING]);
+    let as_ = FakeAs::with(vec![POLLING]);
     let mut s = Session::new(&as_, &sk, ENDPOINT);
     assert!(s.start(&asking_for_a_code, 1_000).is_ok());
 }

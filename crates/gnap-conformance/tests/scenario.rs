@@ -4574,14 +4574,54 @@ fn a_success_after_revocation_requires_prior_acceptance() {
     assert_eq!(report.exit_code(), 2);
 }
 
-/// A response with neither an approval nor a continuation can end a
-/// negotiation, even though the session returns a Pending step.
+/// An explicit GNAP error is an answer even without a continuation.
+#[test]
+fn an_initial_refusal_does_not_fail_the_client_profile() {
+    let notices = Cell::new(0);
+    for code in ["invalid_client", "user_denied"] {
+        let (report, sent) = run_with(
+            &server(false, false),
+            &plan("httpsig", "EdDSA", false, false),
+            &|_| notices.set(notices.get() + 1),
+            live_tokens,
+            &|request, forward| {
+                if request.method == "POST" && request.url == GRANT {
+                    return json_answer(200, &serde_json::json!({"error":code}));
+                }
+                forward()
+            },
+        );
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "POST");
+        assert_eq!(sent[0].1, GRANT);
+        assert_eq!(notices.get(), 0);
+        let grant = report
+            .findings
+            .iter()
+            .find(|f| f.id == "grant-request")
+            .unwrap();
+        assert_eq!(grant.outcome, Outcome::Inconclusive);
+        assert!(grant.detail.contains("GNAP error"));
+        assert_eq!(outcome(&report, "interaction-outcome"), None);
+        assert_eq!(outcome(&report, "grant-revocation"), None);
+        assert_eq!(report.exit_code(), 2);
+    }
+}
+
+/// A response with no usable next step fails the client profile. Only a
+/// failure after polling leaves a previous continuation for cleanup.
 #[test]
 fn no_pending_claim_without_a_continuation() {
     for after_poll in [false, true] {
         for body in [
             serde_json::json!({}),
             serde_json::json!({"instance_id":"example"}),
+            serde_json::json!({"extension":true}),
+            // This scenario offers a redirect start without a callback.
+            serde_json::json!({
+                "interact":{"redirect":"https://as.example/interaction","finish":"unrequested"},
+                "continue":{"uri":"https://as.example/continue","access_token":{"value":"unused"},"wait":0}
+            }),
         ] {
             let notices = Cell::new(0);
             let (report, sent) = run_with(
@@ -4609,39 +4649,38 @@ fn no_pending_claim_without_a_continuation() {
                 assert_eq!(grant.outcome, Outcome::Passed);
                 assert!(grant.detail.contains("pending"));
             } else {
-                assert_eq!(
-                    grant.outcome,
-                    Outcome::Inconclusive,
-                    "grant without a continuation"
-                );
-                assert!(grant.detail.contains("no approval") && !grant.detail.contains("pending"));
+                assert_eq!(grant.outcome, Outcome::Failed, "{body}");
+                assert!(grant.detail.contains("client rejected the grant response"));
+                assert!(grant.detail.contains("Check the grant status at the AS"));
+                assert!(!grant.detail.contains("pending"));
             }
-            let interaction = finding("interaction-outcome");
             assert_eq!(notices.get(), usize::from(after_poll));
             if after_poll {
-                // In an already pending session the client rejects the same
-                // reply. Cleanup still has the original continuation.
+                let interaction = finding("interaction-outcome");
                 assert_eq!(interaction.outcome, Outcome::Failed);
                 assert!(interaction.detail.contains("refused by the client"));
                 assert_eq!(sent.len(), 3);
                 assert_eq!(sent[2].0, "DELETE");
                 assert_eq!(outcome(&report, "grant-revocation"), Some(Outcome::Passed));
-                assert_eq!(report.exit_code(), 1);
             } else {
-                assert_eq!(interaction.outcome, Outcome::Inconclusive);
-                assert!(
-                    interaction.detail.contains("no continuation")
-                        && !interaction.detail.contains("pending"),
-                    "{}",
-                    interaction.detail
-                );
                 assert_eq!(sent.len(), 1);
-                assert_eq!(
-                    outcome(&report, "grant-revocation"),
-                    Some(Outcome::NotApplicable)
-                );
-                assert_eq!(report.exit_code(), 2);
+                assert_eq!(sent[0].0, "POST");
+                assert_eq!(sent[0].1, GRANT);
+                assert_eq!(outcome(&report, "interaction-outcome"), None);
+                assert_eq!(outcome(&report, "grant-revocation"), None);
+                for id in [
+                    "token-issued",
+                    "resource-access",
+                    "token-rotation",
+                    "key-rotation",
+                    "resource-access-before-revocation",
+                    "token-revocation",
+                    "revoked-token-refused",
+                ] {
+                    assert_eq!(outcome(&report, id), Some(Outcome::Skipped), "{id}");
+                }
             }
+            assert_eq!(report.exit_code(), 1);
         }
     }
 }
