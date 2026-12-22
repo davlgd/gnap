@@ -55,7 +55,7 @@ Check the last file response to see what the server decided. HTTP 401 or 403 mea
 
 The session shows which credential the client will use next. It lists the restrictions in order with their deadlines, key rotations, remaining key attempts and available probes. A session can survive token revocation.
 
-The page checks the session once on opening. If an operation times out, choose **Check the session state** to see what happened. Each status read counts against your session's actions.
+The page checks the session once on opening. After a timeout, choose **Check the session state** to see what the client holds. A status check costs one action and cannot recover a lost file response.
 
 ### Rotate or revoke the token
 
@@ -73,7 +73,9 @@ Each block sets an exact file and a deadline between 1 and 600 seconds from crea
 
 A local restriction preserves the client key. To request a token for another server with a new binding, see [downstream delegation](../../docs/downstream-delegation.md).
 
-Tokens, management credentials and private keys stay in the client process. Sessions have separate tokens and replacement keys but share the initial configured key and synthetic files. The client retains a bounded set of old key handles for the probes until the session ends.
+The browser never receives tokens, management credentials or private keys. Sessions share the initial key and test files. Each session has its own tokens and replacement keys.
+
+For the probes, the client retains a limited set of old key handles until the session ends.
 
 ## A live, one-use resource decision
 

@@ -225,11 +225,33 @@ Both profiles always leave these checks `not_tested`.
 | `derivation-grant-exchange` | State, matching, interaction, continuation, errors, keys, formats and extensions |
 | `derivation-token-value-encoding` | Token68 encoding and token contents |
 
-The lab's subset and cascading revocation policies don't apply to every §4 exchange. Additional fields such as `type_token` receive no format negotiation semantics. The analyzer accepts no comparison context or private keys and adds no HTTP assertion or network probe.
+The lab's subset and cascading revocation policies don't apply to every §4 exchange. Additional fields such as `type_token` receive no format negotiation semantics.
+
+These imports reject comparison context and never ask for a private key. The analyzer checks only the shape of the key, so keep private material out of your sample.
 
 Imported headers can't authenticate these messages. The usual size, duplicate-name and parser limits apply. Compare the synthetic [request](fixtures/derivation-request.json) and [response](fixtures/derivation-response.json) with the invalid [request](fixtures/invalid-derivation-request.json) and [response](fixtures/invalid-derivation-response.json).
 
 The [offline tests](tests/derivation_imports.rs) cover multiple tokens, continuation alone, interaction alone, errors alone, malformed fields and ambiguous input. The fixtures contain test data only.
+
+### Shared import limits
+
+These limits apply to the eight RFC 9767 imports. An imported header can't establish real HTTP or media behavior. RFC examples add no HTTP 200 or single Content-Type requirement.
+
+Duplicate JSON members at any depth leave field interpretation inconclusive. Number-range and depth limits give `not_tested`.
+
+Discovery and active issuer checks use the recipient policy from RFC 9110 §4.2.4. They reject user information, even an empty prefix before `@`. The finding names this policy and its source.
+
+URL checks reject missing HTTPS or host, fragments, literal spaces, non-ASCII IRI characters and malformed percent escapes. Unsupported forms such as IPvFuture, large numeric ports and some numeric or percent-encoded hosts remain inconclusive.
+
+Try the [synthetic fixtures](fixtures/) for discovery, introspection, RS errors and registration. The `invalid-` examples deliberately fail. The files contain no usable token or private key. To inspect an active response, run the following command.
+
+```bash
+curl --fail-with-body http://localhost:8080/api/analyze \
+  -H 'Content-Type: application/json' \
+  --data-binary @apps/conformance-web/fixtures/introspection-active.json
+```
+
+The [RS](tests/rs_imports.rs), [registration](tests/resource_registration_imports.rs) and [derivation](tests/derivation_imports.rs) tests exercise the diagnostics without a deployed AS. Reports record the time of analysis. State, revocation, effective rights, trust, RS authorization and publication stay `not_tested`. Every report has `certification: false`.
 
 ## Comparing requested and issued token labels
 
@@ -246,24 +268,6 @@ The checks leave authenticity, authority and lifecycle open. A passing label che
 This kind rejects headers, a digest and `rs_context`: the pair isn't one HTTP message with verifiable bytes or headers. The 32 KiB body and 64 KiB upload limits apply. No network request is added. Use synthetic data, not production tokens or authenticated traces.
 
 The browser includes a partial-approval example. Offline fixtures are `fixtures/token-exchange.json` and `fixtures/invalid-token-exchange.json`; `tests/token_exchange_imports.rs` exercises the independent comparison and its HTTP import endpoint. These are synthetic examples, not live exchange evidence.
-
-### Shared import limits
-
-An imported header can't establish real HTTP or media behavior. RFC examples add no HTTP 200 or single Content-Type requirement. Duplicate JSON members at any depth leave field interpretation inconclusive. Number-range and depth limits give `not_tested`.
-
-Discovery and active issuer checks use the recipient policy from RFC 9110 §4.2.4. They reject user information, even an empty prefix before `@`. The finding names this policy and its source.
-
-URL checks reject missing HTTPS or host, fragments, literal spaces, non-ASCII IRI characters and malformed percent escapes. Unsupported forms such as IPvFuture, large numeric ports and some numeric or percent-encoded hosts remain inconclusive.
-
-Try the [synthetic fixtures](fixtures/) for discovery, introspection, RS errors and registration. The `invalid-` examples deliberately fail. The files contain no usable token or private key. To inspect an active response, run the following command.
-
-```bash
-curl --fail-with-body http://localhost:8080/api/analyze \
-  -H 'Content-Type: application/json' \
-  --data-binary @apps/conformance-web/fixtures/introspection-active.json
-```
-
-The [RS](tests/rs_imports.rs), [registration](tests/resource_registration_imports.rs) and [derivation](tests/derivation_imports.rs) tests exercise the diagnostics without a deployed AS. Reports record the time of analysis. State, revocation, effective rights, trust, RS authorization and publication stay `not_tested`. Every report has `certification: false`.
 
 ## Bounded live AS/RS probes
 
