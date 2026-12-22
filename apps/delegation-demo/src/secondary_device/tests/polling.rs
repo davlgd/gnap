@@ -88,12 +88,18 @@ impl Browser {
         self.cookie.strip_prefix("gnap_owner=").unwrap()
     }
 
-    async fn submit(
+    async fn submit(&mut self, app: &App, path: &str, input: Value, expected: StatusCode) -> Value {
+        self.submit_with_retry_after(app, path, input, expected, None)
+            .await
+    }
+
+    async fn submit_with_retry_after(
         &mut self,
         app: &App,
         path: &str,
         mut input: Value,
         expected: StatusCode,
+        retry_after: Option<&str>,
     ) -> Value {
         input["ticket"] = json!(self.ticket);
         let response = self
@@ -108,6 +114,13 @@ impl Browser {
             .unwrap();
         assert_eq!(response.status(), expected);
         assert!(response.headers().get("location").is_none());
+        let delays: Vec<_> = response
+            .headers()
+            .get_all("retry-after")
+            .iter()
+            .map(|value| value.to_str().unwrap())
+            .collect();
+        assert_eq!(delays, retry_after.as_slice(), "Retry-After for {path}");
         let reply: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
         if let Some(ticket) = reply["ticket"].as_str() {
             assert_ne!(ticket, self.ticket);
@@ -539,11 +552,12 @@ async fn shared_limit_blocks_a_valid_code_until_the_window_reopens() {
         }
     }
     let reply = owner
-        .submit(
+        .submit_with_retry_after(
             &app,
             "lookup",
             json!({"code":live.code}),
             StatusCode::TOO_MANY_REQUESTS,
+            Some("60"),
         )
         .await;
     assert_eq!(
@@ -586,11 +600,12 @@ async fn shared_limit_keeps_the_fifth_attempt_for_the_pending_decision() {
         entries.attempts.resize(GLOBAL_ATTEMPTS, Instant::now());
     }
     let reply = owner
-        .submit(
+        .submit_with_retry_after(
             &app,
             "consent",
             json!({"choice":"allow"}),
             StatusCode::TOO_MANY_REQUESTS,
+            Some("60"),
         )
         .await;
     assert_eq!(
