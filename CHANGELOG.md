@@ -44,6 +44,10 @@ The `probe` command now accepts an error with a large number in an ignored field
 
 In `gnap-types`, `HttpResponse::has_no_store()` now checks the combined header for a separate directive without an argument. Both the SDK and the signed workbench skip `no-store` inside a quoted value.
 
+The unsigned probe and both demos now preserve cache directives around quoted non-ASCII bytes. Discovery, resource server and token pair imports flag syntax errors even after a number or nesting limit.
+
+The [signed workbench](docs/authenticated-workbench.md#read-the-report) also compares readable token values after rotation when the media type is wrong.
+
 The [Biscuit comparison](docs/upstream-comparisons.md) now reports which process or local decision stopped the check. It filters child output and keeps the eight local decisions separate from the seven shared with Go.
 
 ## 0.23.0

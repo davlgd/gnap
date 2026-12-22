@@ -29,7 +29,7 @@ In 0.24.0, an initial HTTP 200 with only `{}` makes the `lifecycle` finding `gra
 
 For `probe`, a large number such as `1e309` in an ignored error field no longer turns a valid refusal into a failure. A continuation alongside the error must have a value. Sending `"continue": null` now fails the check.
 
-Both `probe` and `discover` can reach a number or nesting limit in data they need to read. Look for an `inconclusive` finding. For example, with an otherwise valid discovery reply, this changes exit 1 to 2. A wrong HTTP status still gives 1.
+Both `probe` and `discover` can reach a number or nesting limit in data they need to read. Look for an `inconclusive` finding. For an otherwise valid discovery reply, this changes exit 1 to 2. A syntax error later in the body or a wrong HTTP status still gives 1.
 
 When checking `Cache-Control`, send `no-store` on its own or as a separate directive in a list. A quoted argument containing those words won't count. A directive with its own argument such as `no-store=1` now fails to satisfy this check.
 

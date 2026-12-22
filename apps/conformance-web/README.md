@@ -104,7 +104,7 @@ Non-null discovery context on another message kind fails the import. Discovery i
 
 This OPTIONS profile expects HTTP 200. [RFC 9635 §9](https://www.rfc-editor.org/rfc/rfc9635.html#section-9) doesn't require that specific status. The profile checks for one `application/json` Content-Type and a JSON object.
 
-A number or nesting limit in the JSON reader leaves the object check and the checks that need its contents `not_tested`. The report still shows the HTTP status and media type checks when you supply them.
+When the reader reaches a number or nesting limit, it checks the remaining syntax. Malformed JSON fails. Otherwise, the object check and those that need the document stay `not_tested`. Status and media type checks still run when you supply them.
 
 Duplicate top-level members fail an ambiguity check. RFC 8259 recommends unique names. Dependent checks never choose the last duplicate to resolve the ambiguity.
 
@@ -301,6 +301,8 @@ Send that JSON to `POST /api/probe`. For an AS target, the workbench sends one c
 The report checks for a JSON GNAP error without success fields and looks up the error code. Only a continuation can accompany the error. Omit `continue` if you have no offer to send. A null value fails the check.
 
 The workbench skips unknown fields inside the error. If a number or nesting limit prevents it from reading the response, affected checks show `not_tested`. The server still needs a separate `no-store` directive in `Cache-Control`.
+
+The unsigned probe checks the combined list of cache directives. A quoted argument can contain non-ASCII bytes. The CLI and the signed scenario stop the exchange if the transport can't read a header as text.
 
 The probe prefers HTTP 4xx for a malformed request. RFC 9635 doesn't require that status class. If you see a GNAP error with HTTP 200, check the error code before interpreting the result.
 
