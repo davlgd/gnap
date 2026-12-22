@@ -13,12 +13,12 @@
 
 <section class="panel" aria-labelledby="start-title">
 <h2 id="start-title">Start a run</h2>
-<div class="note"><p>The operator must approve the <a href="/api/lifecycle/key">current public key</a> at the authorization server after each restart. Only approved targets appear here.</p>
+<div class="note"><p id="lifecycle-key" hidden>The operator must approve the <a href="/api/lifecycle/key">current public key</a> at the authorization server after each restart. Only approved targets appear here.</p>
 <p>Use synthetic data. Never provide a private key. Closing this page will not cancel an authorized run.</p></div>
 <p class="hint">Runs and probes share one start per minute. Up to four runs can be active. Consent and network activity expire after five minutes.</p>
 <p class="hint">The workbench keeps up to eight reports for ten minutes. An outage may prevent cleanup and leave results inconclusive.</p>
 <label for="lifecycle-target">Authorization server and resource for the next run</label><select id="lifecycle-target" disabled><option>No targets configured</option></select>
-<label class="inline"><input type="checkbox" id="lifecycle-consent"> I authorize this whole synthetic run, including its refused requests, its rotation, and its revocation.</label>
+<label class="inline"><input type="checkbox" id="lifecycle-consent" disabled> I authorize this whole synthetic run, including its refused requests, its rotation, and its revocation.</label>
 <div class="actions"><button type="button" id="lifecycle-start" class="primary" disabled>Start, then decide at the authorization server</button></div>
 <p id="lifecycle-status" class="summary" role="status" aria-live="polite"></p>
 <p><a id="lifecycle-redirect" hidden rel="noreferrer">Continue to the authorization server</a></p>

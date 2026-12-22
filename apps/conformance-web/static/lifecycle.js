@@ -122,6 +122,8 @@ element('lifecycle-download').addEventListener('click', () => {
         option.textContent = `${name} — ${target.grant} → ${target.resource}`;
         element('lifecycle-target').append(option);
       }
+      element('lifecycle-key').hidden = false;
+      element('lifecycle-consent').disabled = false;
       element('lifecycle-target').disabled = false;
     } else {
       element('lifecycle-availability').textContent = 'No approved targets are configured. You can inspect a message instead.';
