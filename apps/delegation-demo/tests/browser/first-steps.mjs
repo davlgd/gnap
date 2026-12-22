@@ -62,7 +62,7 @@ async function post(page, path, control) {
   check(delivery.status() === 200 && delivery.request().method() === 'POST', 'local action');
   // A full navigation can discard the response body after its headers
   // arrive. For redirects the next page is the observation we need.
-  if (['/api/start', '/api/approve', '/api/deny'].includes(path)) return;
+  if (['/api/start', '/api/start-multiple', '/api/approve', '/api/approve-reports', '/api/deny', '/api/downscope'].includes(path)) return;
   return delivery.json();
 }
 
@@ -129,6 +129,7 @@ async function lab(choice) {
       && await page.locator('#trace > li').count() >= 3, 'read and trace');
     if (choice === 'approve') {
       await page.locator('[data-action="downscope"]:enabled').waitFor();
+      check(await action(page, 'downscope').innerText() === 'Keep the folder only', 'keep the granted folder');
       check((await page.locator('#use-feedback').innerText()).includes('200'), 'read survives the countdown');
       for (const [command, panel, words] of [
         ['downscope', 'change', 'Access narrowed'],
@@ -141,6 +142,48 @@ async function lab(choice) {
       }
     }
   }
+  await page.close();
+}
+
+async function partialApproval() {
+  const page = await open();
+  stage = 'requesting two tokens';
+  await page.locator('[data-action="start-multiple"]:enabled').waitFor();
+  await post(page, '/api/start-multiple', action(page, 'start-multiple'));
+  await page.locator('#consent-title:focus').waitFor();
+  const requested = page.locator('#requested-rights');
+  const initial = await requested.innerText();
+  check(initial.includes('documents:') && initial.includes('reports:'), 'both labels requested');
+  await post(page, '/api/approve-reports', action(page, 'approve-reports'));
+  await page.locator('[data-action="continue"]:enabled').waitFor();
+  const partial = await post(page, '/api/continue', action(page, 'continue'));
+  await page.locator('#use-title:focus').waitFor();
+  check(partial.state === 'approved' && partial.tokens.length === 1 && partial.tokens[0].label === 'reports',
+    'reports approved alone');
+  check(await action(page, 'read').isDisabled() && await action(page, 'read-reports').isEnabled(),
+    'only reports may be read');
+  await page.reload();
+  await page.locator('[data-action="downscope"]:enabled').waitFor();
+  check(await action(page, 'downscope').innerText() === 'Ask for the folder only', 'ask for a missing right');
+  await post(page, '/api/downscope', action(page, 'downscope'));
+  await page.locator('#consent-title:focus').waitFor();
+  const next = await requested.innerText();
+  check(next.includes('documents:') && next.includes('synthetic-folder:read') && !next.includes('reports:'),
+    'the new request names only the folder');
+  check(await action(page, 'approve-reports').isHidden() && await action(page, 'read-reports').isEnabled(),
+    'no reports choice while the old reports token remains usable');
+  const existing = await post(page, '/api/read-reports', action(page, 'read-reports'));
+  check(existing.state === 'pending' && existing.last_resource_status === 200,
+    'reports remain readable until the new decision');
+  await post(page, '/api/approve', action(page, 'approve'));
+  await page.locator('[data-action="continue"]:enabled').waitFor();
+  const replacement = await post(page, '/api/continue', action(page, 'continue'));
+  await page.locator('#use-title:focus').waitFor();
+  check(replacement.state === 'approved' && replacement.tokens.length === 1 &&
+    replacement.tokens[0].label === 'documents' && await action(page, 'read-reports').isDisabled(),
+    'approval replaces reports with documents');
+  const read = await post(page, '/api/read', action(page, 'read'));
+  check(read.last_resource_status === 200, 'the new token reads the folder');
   await page.close();
 }
 
@@ -282,6 +325,7 @@ async function files() {
 try {
   browser = await chromium.launch();
   if (site === 'lab') for (const choice of ['approve', 'deny', 'code']) await lab(choice);
+  if (site === 'lab') await partialApproval();
   if (site === 'workbench') await workbench();
   if (site === 'files') await files();
   if (origin === signedOrigin) await signed(site);
