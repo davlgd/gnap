@@ -75,6 +75,10 @@ async function lab(choice) {
   });
   await page.locator('[data-action="start"]:enabled').waitFor();
   await visible(action(page, 'start'));
+  for (const id of ['start-identity', 'start-push-code', 'start-push-user-code']) {
+    check(await action(page, id).isDisabled(), 'identity needs HTTPS');
+  }
+  check(await action(page, 'start-push').isEnabled(), 'direct callback on loopback');
   check(await page.locator('#requested-rights').innerText() === 'Start a request to choose rights.', 'initial rights');
   const code = choice === 'code';
   const start = code ? 'start-code' : 'start';
@@ -118,6 +122,19 @@ async function lab(choice) {
     await visible(page.locator('#use-feedback:focus'));
     check(result.last_resource_status === 200 && (await page.locator('#use-feedback').innerText()).includes('200')
       && await page.locator('#trace > li').count() >= 3, 'read and trace');
+    if (choice === 'approve') {
+      await page.locator('[data-action="downscope"]:enabled').waitFor();
+      check((await page.locator('#use-feedback').innerText()).includes('200'), 'read survives the countdown');
+      for (const [command, panel, words] of [
+        ['downscope', 'change', 'Access narrowed'],
+        ['rotate', 'use', 'Token rotated'],
+        ['revoke', 'use', 'Token revoked'],
+        ['check-retired', 'use', 'HTTP 401'],
+      ]) {
+        await post(page, '/api/' + command, action(page, command));
+        await visible(page.locator('#' + panel + '-feedback:focus', {hasText: words}));
+      }
+    }
   }
   await page.close();
 }
