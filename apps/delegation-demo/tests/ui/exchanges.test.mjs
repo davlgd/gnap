@@ -877,7 +877,7 @@ test('checking a retired token leaves the previous read under its own heading', 
   await retired;
   assert.match(lab.nodes.get('#use-feedback').textContent, /retired token \(HTTP 401\).*previous read/i);
   assert.match(html, /<h3 id="resource-title">Last resource read<\/h3>\s*<pre id="resource" aria-labelledby="resource-title"/);
-  assert.deepEqual(JSON.parse(lab.nodes.get('#resource').textContent), response.folder);
+  assert.equal(lab.nodes.get('#resource').textContent, JSON.stringify(response.folder, null, 2));
 });
 
 for (const status of [200, 401, 503]) test(`a retired token needs a confirmed HTTP 401 (observed ${status})`, async () => {
