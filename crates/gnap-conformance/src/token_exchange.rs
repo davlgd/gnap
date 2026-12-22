@@ -166,16 +166,7 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
     }
     let mut checks = Vec::new();
     let parsed = serde_json::from_str::<Value>(&input.body);
-    let shape = match &parsed {
-        Ok(value) => Some(value.is_object()),
-        Err(error)
-            if error.to_string().starts_with("number out of range")
-                || error.to_string().starts_with("recursion limit exceeded") =>
-        {
-            None
-        }
-        Err(_) => Some(false),
-    };
+    let shape = crate::json_object(&parsed);
     checks.push(check(
         "token-exchange-json-object",
         shape,

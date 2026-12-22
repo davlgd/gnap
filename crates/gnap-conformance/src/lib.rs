@@ -244,6 +244,41 @@ fn check(
     }
 }
 
+// serde_json groups these limits with syntax errors. Keep the distinction
+// local to diagnostics, and never put the parser's message in the report.
+fn json_limit(error: &serde_json::Error) -> bool {
+    let reason = error.to_string();
+    reason.starts_with("number out of range") || reason.starts_with("recursion limit exceeded")
+}
+
+fn json_object(parsed: &serde_json::Result<serde_json::Value>) -> Option<bool> {
+    match parsed {
+        Ok(value) => Some(value.is_object()),
+        Err(error) if json_limit(error) => None,
+        Err(_) => Some(false),
+    }
+}
+
+// Unlike an absent input, a limit affects the result of a command.
+fn json_check(
+    id: &'static str,
+    outcome: Option<bool>,
+    detail: &'static str,
+    reference: &'static str,
+) -> Check {
+    if outcome.is_some() {
+        return check(id, outcome, detail, reference);
+    }
+    let mut result = check(
+        id,
+        None,
+        "The JSON reader reached its number or nesting limit. It couldn't check this part of the response.",
+        reference,
+    );
+    result.undecided = true;
+    result
+}
+
 const RFC: &str = "https://www.rfc-editor.org/rfc/rfc9635.html";
 
 // Suggest just one repair. Only a fixed phrase leaves this function. Do not

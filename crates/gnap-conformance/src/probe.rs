@@ -5,6 +5,8 @@
 //! credentials. The caller sends the request and captures the answer.
 
 use crate::{Check, check};
+use serde::de::IgnoredAny;
+use std::collections::BTreeMap;
 
 /// The checks of a protected resource's answer to a request without
 /// credentials, from its status: a 401 or 403 passes, which a server that
@@ -52,13 +54,24 @@ fn as_response_checks(
     no_store: bool,
     body: &[u8],
 ) -> Vec<Check> {
-    let error = serde_json::from_slice::<gnap_types::GrantResponse>(body)
-        .ok()
-        .and_then(|r| r.error);
-    let only_error_fields = serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| {
-        v.as_object()
-            .is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "error" | "continue")))
+    // The error reader skips unrecognized error members. Check UTF-8 even
+    // there, and inspect top-level names and nulls without converting values.
+    let text = std::str::from_utf8(body).unwrap_or_default();
+    let fields = serde_json::from_str::<BTreeMap<String, Option<IgnoredAny>>>(text).ok();
+    let has_error = fields
+        .as_ref()
+        .is_some_and(|map| matches!(map.get("error"), Some(Some(_))));
+    let only_error_fields = fields.is_some_and(|map| {
+        map.iter()
+            .all(|(name, value)| name == "error" || (name == "continue" && value.is_some()))
     });
+    let response = serde_json::from_str::<gnap_types::GrantResponse>(text);
+    let parsed = match &response {
+        Ok(value) => Some(value.error.is_some()),
+        Err(error) if has_error && crate::json_limit(error) => None,
+        Err(_) => Some(false),
+    };
+    let error = response.ok().and_then(|r| r.error);
     // An unknown code may be a registration newer than this build's snapshot:
     // undecided, not a deviation.
     let registered = error.as_ref().map(|e| e.code.is_registered());
@@ -75,10 +88,14 @@ fn as_response_checks(
         );
     }
     vec![
-        check(
+        crate::json_check(
             "malformed-request-gnap-error-only",
-            Some(error.is_some() && only_error_fields),
-            "The malformed initial request returned a GNAP error without success fields. Only error and continue may appear; whether any continuation belongs to a pending grant remains untested.",
+            if only_error_fields {
+                parsed
+            } else {
+                Some(false)
+            },
+            "Return an error and, optionally, a non-null continuation. No other fields may appear beside the error. This check skips grant state.",
             "https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6",
         ),
         check(
@@ -87,9 +104,9 @@ fn as_response_checks(
             "Deployment policy: prefer HTTP 4xx for this client error. RFC 9635 does not prescribe this status class; HTTP 200 with a GNAP error is not by itself a GNAP conformance failure. Redirects are not followed.",
             "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5",
         ),
-        check(
+        crate::json_check(
             "error-response-json",
-            Some(media && error.is_some()),
+            if media { parsed } else { Some(false) },
             "Response media type must be application/json and the parsed GNAP response must contain an error field. Does not determine whether the chosen error code is appropriate.",
             "https://www.rfc-editor.org/rfc/rfc9635.html#section-3",
         ),

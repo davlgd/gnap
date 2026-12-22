@@ -427,6 +427,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn probe_downloads_explain_what_the_reader_could_decide() {
+        let target = discovery_target();
+        for (operation, status, body, id, expected) in [
+            (
+                Operation::Rejection,
+                400,
+                r#"{"error":{"code":"invalid_request","marker":"SYNTHETIC_REPLY","ext":1e309}}"#,
+                "malformed-request-gnap-error-only",
+                crate::Status::Pass,
+            ),
+            (
+                Operation::AsDiscovery,
+                200,
+                r#"{"grant_request_endpoint":"https://as.example/gnap","marker":"SYNTHETIC_REPLY","ext":1e309}"#,
+                "discovery-json-object",
+                crate::Status::NotTested,
+            ),
+        ] {
+            let response = axum::http::Response::builder()
+                .status(status)
+                .header("content-type", "application/json")
+                .header("cache-control", "no-store")
+                .body(body)
+                .unwrap()
+                .into();
+            let checks = response_checks(response, &target, operation).await.unwrap();
+            let finding = checks.iter().find(|c| c.id == id).unwrap();
+            assert_eq!(finding.status, expected);
+            assert!(finding.remediation.is_none());
+            assert!(checks.iter().all(|c| c.status != crate::Status::Fail));
+            let download =
+                serde_json::to_string(&report(0, target.role, operation, checks)).unwrap();
+            assert!(!download.contains("SYNTHETIC_REPLY"));
+            assert!(!download.contains("undecided"));
+            if expected == crate::Status::NotTested {
+                assert!(download.contains("nesting limit"));
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn discovery_and_rejection_share_cooldown_and_old_envelopes_still_work() {
         let probes = Probes::from_json(r#"["https://as.example/gnap"]"#).unwrap();
         *probes.last_started.lock().unwrap() = Some(Instant::now());

@@ -669,16 +669,7 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
     let parsed = serde_json::from_str::<Value>(&input.body);
     let object = parsed.as_ref().ok().and_then(Value::as_object);
     let unique = parsed.as_ref().ok().map(|_| unambiguous(&input.body));
-    let json_shape = match &parsed {
-        Ok(value) => Some(value.is_object()),
-        Err(error)
-            if error.to_string().starts_with("number out of range")
-                || error.to_string().starts_with("recursion limit exceeded") =>
-        {
-            None
-        }
-        Err(_) => Some(false),
-    };
+    let json_shape = crate::json_object(&parsed);
     add(
         &mut checks,
         "rs-message-json-object",

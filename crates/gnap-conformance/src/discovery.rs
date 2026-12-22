@@ -185,8 +185,8 @@ pub fn checks(
     status: Option<u16>,
     queried_endpoint: Option<&str>,
 ) -> Vec<Check> {
-    let parsed = serde_json::from_slice::<Value>(body).ok();
-    let object = parsed.as_ref().and_then(Value::as_object);
+    let parsed = serde_json::from_slice::<Value>(body);
+    let object = parsed.as_ref().ok().and_then(Value::as_object);
     let unique = object.map(|_| serde_json::from_slice::<UniqueMembers>(body).is_ok());
     // Never validate a last-wins interpretation of an ambiguous document.
     let document = object.filter(|_| unique == Some(true));
@@ -207,9 +207,9 @@ pub fn checks(
             "Captured HTTP response has one application/json Content-Type. Missing captured headers are not tested; an empty captured list fails.",
             RFC,
         ),
-        check(
+        crate::json_check(
             "discovery-json-object",
-            Some(object.is_some()),
+            crate::json_object(&parsed),
             "Response bytes parse as one JSON object. This assertion is independent of SDK message deserialization.",
             RFC,
         ),
