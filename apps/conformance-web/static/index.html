@@ -89,7 +89,7 @@
 <h2 id="cli-title">Test your server from a terminal</h2>
 <p>Use <code>gnap-conformance</code> for discovery, malformed grants and signed runs against servers you have permission to test. Replace the example address with yours.</p>
 <p>The web tools also let you inspect pasted messages and probe a resource server anonymously. The CLI has no equivalent for those two actions.</p>
-<p>Ask for text or JSON. Exit code 1 means a check failed. Code 2 means the result was inconclusive.</p>
+<p>Choose text or JSON. A failed check gives exit code 1. Otherwise, an inconclusive check or no passes gives 2. Usage and output errors can also give 2.</p>
 <pre class="command">cargo install --locked gnap-conformance</pre>
 <pre class="command">gnap-conformance discover https://as.example/gnap</pre>
 <pre class="command">gnap-conformance probe https://as.example/gnap --json</pre>

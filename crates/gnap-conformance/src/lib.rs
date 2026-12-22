@@ -264,10 +264,15 @@ fn shape_advice(input: &Import) -> &'static str {
         MessageKind::GrantRequest if fields.contains_key("interact_ref") => {
             "An initial grant request must not carry interact_ref."
         }
-        MessageKind::GrantResponse if fields.get("error").is_some_and(|v| v.is_null()) => {
+        MessageKind::GrantResponse
+            if fields.get("error").is_some_and(serde_json::Value::is_null) =>
+        {
             "Omit error on success instead of sending null."
         }
-        _ if let Some(tokens) = fields.get("access_token").and_then(|v| v.as_array()) => {
+        _ if let Some(tokens) = fields
+            .get("access_token")
+            .and_then(serde_json::Value::as_array) =>
+        {
             if tokens.is_empty() {
                 "Omit access_token when there are no tokens. The SDK profile rejects empty arrays. The cited section does not explicitly forbid them."
             } else {
