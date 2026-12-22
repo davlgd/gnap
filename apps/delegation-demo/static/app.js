@@ -13,6 +13,7 @@ let codeExpiryTimer;
 // A status read can retire a lost grant, but only the next user action
 // supersedes a refusal or a warning that an operation was not confirmed.
 let actionError = '';
+let outcomeView = null;
 let busy = false;
 let generation = 0;
 function scheduleStatus() {
@@ -129,6 +130,7 @@ function requestedRights(data) {
 function render(data) {
   if (data.error) { error.textContent = data.error; return; }
   error.textContent = actionError;
+  if (outcomeView !== null && outcomeView !== resultContext(data)) clearOutcome();
   document.querySelector('#startup').textContent = '';
   // Expiry callbacks belong to the displayed view, even across slow reads.
   const mine = ++renderedView;
@@ -236,6 +238,32 @@ const actionsTaken = {
   expand: 'Access updated. Check the live rights in Grant state.',
   'revoke-grant': 'Grant revoked. All its tokens have been retired.',
 };
+// Bind feedback to the displayed grant and answer, excluding countdowns.
+function resultContext(data) {
+  return JSON.stringify([data.state, data.mode, data.events, data.rights, data.tokens, data.trace,
+    data.retired_token_present, data.retired_token_label, data.folder, data.last_resource_status]);
+}
+function clearOutcome() {
+  outcomeView = null;
+  for (const id of ['#use-feedback', '#change-feedback']) document.querySelector(id).textContent = '';
+}
+
+function confirmsChange(action, data) {
+  if (action === 'revoke-grant') return data.state === 'grant_revoked';
+  if (action === 'check-retired') return data.last_resource_status === 401;
+  if (action === 'downscope') {
+    return data.state === 'approved' && data.rights?.length === 1 && data.rights[0] === 'synthetic-folder:read';
+  }
+  if (action === 'expand') return data.state === 'approved' && data.rights?.includes('synthetic-archive:read');
+  if (['revoke', 'revoke-reports', 'rotate', 'rotate-reports'].includes(action)) {
+    if (data.retired_token_present !== true) return false;
+    const label = action.endsWith('-reports') ? 'reports' : 'documents';
+    const live = data.mode === 'multiple' ? data.tokens?.some(t => t.label === label) : data.token_present;
+    if (data.mode === 'multiple' && data.retired_token_label !== label) return false;
+    return live === action.startsWith('rotate');
+  }
+  return true;
+}
 function showOutcome(action, data) {
   const panel = ['downscope', 'expand', 'revoke-grant'].includes(action) ? '#change-feedback' : '#use-feedback';
   if (action.startsWith('read')) {
@@ -248,6 +276,7 @@ function showOutcome(action, data) {
   } else {
     return;
   }
+  outcomeView = resultContext(data);
   showStep(panel);
 }
 const actionButtons = [...document.querySelectorAll('[data-action]')];
@@ -255,7 +284,7 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
   if (busy) return;
   busy = true;
   actionError = '';
-  for (const id of ['#use-feedback', '#change-feedback']) document.querySelector(id).textContent = '';
+  clearOutcome();
   const before = actionButtons.map(item => item.disabled);
   for (const item of actionButtons) item.disabled = true;
   // The buttons as they were, for an action that renders no new state.
@@ -293,9 +322,7 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
       location.assign(target.href);
       return;
     }
-    if (typeof data.state !== 'string' || !data.state ||
-        (action === 'revoke-grant' && data.state !== 'grant_revoked') ||
-        (action === 'check-retired' && data.last_resource_status !== 401)) return failed(unknown);
+    if (typeof data.state !== 'string' || !data.state) return failed(unknown);
     if (['start', 'start-identity', 'start-push', 'start-multiple', 'expand', 'downscope'].includes(action) &&
         data.state === 'pending' && data.interaction_uri) {
       const target = new URL(data.interaction_uri);
@@ -303,6 +330,7 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
       location.assign(target.href);
       return;
     }
+    if (!confirmsChange(action, data)) return failed(unknown);
     busy = false;
     generation += 1;
     render(data);
@@ -438,7 +466,9 @@ function chosenProof() {
 function lockHttpsigOnly() {
   if (busy) return;
   for (const action of ['start-identity', 'start-push', 'start-push-code', 'start-push-user-code']) {
-    document.querySelector(`[data-action="${action}"]`).disabled = !lastStartable || chosenProof() !== 'httpsig';
+    const needsIdentity = action !== 'start-push';
+    document.querySelector(`[data-action="${action}"]`).disabled = !lastStartable || chosenProof() !== 'httpsig' ||
+      (needsIdentity && !location.origin.startsWith('https://'));
   }
 }
 for (const id of ['#proof-httpsig', '#proof-jwsd', '#proof-jws']) document.querySelector(id).addEventListener('change', lockHttpsigOnly);
