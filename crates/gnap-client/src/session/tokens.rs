@@ -344,7 +344,8 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     ///
     /// §6.2 is for the client's own use: when the user says they no longer want
     /// it to have access, or the application sees itself being uninstalled.
-    /// Only an empty HTTP 204 removes the token and its signer locally.
+    /// Only an empty HTTP 204 removes the token and any rotated signer
+    /// associated with it from this session.
     /// An inconclusive reply leaves the server's decision unknown.
     ///
     /// # Errors
