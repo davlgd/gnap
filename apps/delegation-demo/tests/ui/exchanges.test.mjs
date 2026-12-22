@@ -155,6 +155,7 @@ function page(clock = Date) {
     setTimeout: (callback, delay) => { timers.push(Object.assign(callback, { delay })); return timers.length; },
     clearTimeout: id => cleared.add(id),
     location: { origin: 'https://demo.example', assign() {} }, URL, Date: clock,
+    history: { replaceState(_state, _title, path) { context.location.pathname = path; } },
   };
   runInNewContext(script, context, { timeout: 1000 });
   const answer = (index, data, status = 200) => requests[index].resolve({ status, json: async () => data });
@@ -294,7 +295,7 @@ for (const [failure, fail] of [
     status: 502, json: async () => { throw new SyntaxError('HTML gateway response'); },
   })],
   ['gateway 504', (lab, i) => lab.answer(i, { error: 'gateway timeout' }, 504)],
-  ['queue', (lab, i) => lab.answer(i, { error: 'Demo queue full; retry shortly' }, 503)],
+  ['queue', (lab, i) => lab.answer(i, { error: 'The demo queue is full.' }, 503)],
 ]) {
   test(`a ${failure} failure while waiting for push retries only the status read`, async () => {
     const lab = page();
@@ -455,10 +456,10 @@ for (const status of [200, 400, 500]) test(`status error ${status} stops refresh
   await settle();
   lab.timers.find(timer => timer.delay === 1000)();
   // Only the HTTP status distinguishes a busy queue from a permanent error.
-  lab.answer(1, { error: 'Demo queue full; retry shortly' }, status);
+  lab.answer(1, { error: 'The demo queue is full.' }, status);
   await settle();
   assert.equal(lab.timers.length, 2, 'no automatic retry');
-  assert.equal(lab.nodes.get('#error').textContent, 'Demo queue full; retry shortly');
+  assert.equal(lab.nodes.get('#error').textContent, 'The demo queue is full.');
   lab.timers.find(timer => timer.delay === 60000)();
   assert.equal(lab.nodes.get('#user-code').textContent, '');
   assert.equal(lab.requests.length, 2);
@@ -639,7 +640,7 @@ for (const [name, fail] of [
   lab.answer(recovery, { ...waiting, continuation_wait_seconds: 0, trace: { attempts: [attempt('grant'), attempt('folder')], dropped: 0 } });
   await settle();
   assert.equal(proceed.disabled, false, 'the state read after the failure gives the continuation back');
-  assert.equal(lab.nodes.get('#error').textContent, name === 'a refused' ? 'synthetic refusal' : 'The lab could not confirm the action. Check the grant state before trying again.');
+  assert.equal(lab.nodes.get('#error').textContent, name === 'a refused' ? 'synthetic refusal' : 'The lab could not confirm the action. Review the grant and exchanges.');
   assert.ok(lab.routes().includes('/resource/folder'), 'the attempt the action made shows');
 });
 
@@ -929,6 +930,226 @@ const access = {
   retired_token_present: false, rights: ['synthetic-folder:read', 'synthetic-archive:read'],
   trace: {attempts: [attempt('grant')], dropped: 0},
 };
+
+function checkActionLimit(lab) {
+  for (const {dataset: {action}, disabled} of lab.nodes.values()) {
+    if (action) assert.equal(disabled, !action.startsWith('start'), action);
+  }
+  assert.match(lab.nodes.get('#startup').textContent, /action limit.*Start a new request/);
+  assert.match(lab.nodes.get('#next-step').textContent, /action limit.*Start a new request/);
+  assert.match(lab.nodes.get('#decision').textContent, /action limit.*review/);
+  assert.match(lab.nodes.get('#change-guide').textContent, /No actions remain/);
+  for (const id of ['consent-timing', 'change-wait', 'push-hint', 'identity-approved', 'identity-consent', 'device-code']) {
+    assert.equal(lab.nodes.get('#' + id).hidden, true, id);
+  }
+  for (const action of ['continue', 'approve', 'approve-reports', 'deny']) {
+    assert.equal(lab.nodes.get(`[data-action="${action}"]`).hidden, true, action);
+  }
+}
+
+test('the last read keeps the response and report, including on reload, and a new start resets the limit', async () => {
+  const lab = page();
+  const both = {...access, mode: 'multiple', retired_token_present: true,
+    tokens: [{label: 'documents', rights: access.rights}, {label: 'reports', rights: ['synthetic-reports:read']}]};
+  lab.answer(0, {...both, actions_exhausted: false});
+  await settle();
+  const read = lab.nodes.get('[data-action="read"]');
+  assert.equal(read.disabled, false);
+  const last = {...both, actions_exhausted: true, last_resource_status: 200, folder: {name: 'Synthetic'},
+    trace: {attempts: [attempt('grant'), attempt('folder')]}, events: ['Read accepted']};
+  const reading = read.click();
+  lab.answer(1, last);
+  await reading;
+  assert.match(lab.nodes.get('#use-feedback').textContent, /HTTP 200/);
+  const reloaded = page();
+  reloaded.answer(0, last);
+  await settle();
+  for (const current of [lab, reloaded]) {
+    checkActionLimit(current);
+    assert.equal(current.nodes.get('#state').textContent, 'approved');
+    assert.match(current.nodes.get('#tokens').textContent, /reports/);
+    assert.equal(current.nodes.get('#resource').textContent, JSON.stringify(last.folder, null, 2));
+    assert.match(current.routes(), /\/resource\/folder/);
+    assert.equal(current.nodes.get('#events').children[0].textContent, 'Read accepted');
+    assert.equal(current.nodes.get('#error').textContent, '');
+  }
+  read.click();
+  assert.equal(lab.requests.length, 2, 'even a synthetic click cannot spend a 41st action');
+  const start = lab.nodes.get('[data-action="start-code"]').click();
+  lab.answer(2, {state: 'pending', actions_exhausted: false, user_code: 'ABCD2345', continuation_open: true});
+  await start;
+  assert.equal(lab.nodes.get('#startup').textContent, '');
+  assert.equal(lab.nodes.get('#device-code').hidden, false);
+  assert.equal(lab.nodes.get('[data-action="continue"]').disabled, false);
+  assert.equal(lab.nodes.get('#change-wait').hidden, false);
+  assert.equal(lab.nodes.get('#push-hint').hidden, false);
+  assert.equal(lab.nodes.get('#consent-timing').hidden, false);
+  assert.equal(lab.nodes.get('#use-feedback').textContent, '');
+});
+
+for (const recovery of [200, 503]) {
+  test(`a last refusal locks actions before recovery and keeps the refusal after HTTP ${recovery}`, async () => {
+    const lab = page();
+    lab.answer(0, access);
+    await settle();
+    const read = lab.nodes.get('[data-action="read"]').click();
+    lab.answer(1, {error: 'Read failed', actions_exhausted: true}, 400);
+    await read;
+    checkActionLimit(lab);
+    assert.equal(lab.requests[2].url, '/api/status');
+    lab.answer(2, recovery === 200 ? {...access, actions_exhausted: true, continuation_wait_seconds: 2}
+      : {error: 'Queue full'}, recovery);
+    await settle();
+    checkActionLimit(lab);
+    assert.equal(lab.nodes.get('#error').textContent, 'Read failed');
+    assert.equal(lab.timers.length, 0);
+    assert.equal(lab.requests.length, 3);
+  });
+}
+
+test('the last token change reports its result without proposing another operation', async () => {
+  const lab = page();
+  lab.answer(0, access);
+  await settle();
+  const rotate = lab.nodes.get('[data-action="rotate"]').click();
+  lab.answer(1, {...access, retired_token_present: true, actions_exhausted: true});
+  await rotate;
+  checkActionLimit(lab);
+  assert.equal(lab.nodes.get('#use-feedback').textContent, 'Token rotated.');
+});
+
+test('a status refresh retires earlier token advice when another tab spends the last action', async () => {
+  const lab = page();
+  lab.answer(0, access);
+  await settle();
+  const rotate = lab.nodes.get('[data-action="rotate"]').click();
+  const view = {...access, retired_token_present: true, continuation_wait_seconds: 1};
+  lab.answer(1, view);
+  await rotate;
+  assert.match(lab.nodes.get('#use-feedback').textContent, /Check/);
+  lab.timers[0]();
+  lab.answer(2, {...view, actions_exhausted: true});
+  await settle();
+  checkActionLimit(lab);
+  assert.doesNotMatch(lab.nodes.get('#use-feedback').textContent, /Check/);
+});
+
+test('an unconfirmed last action cannot claim success or recommend another attempt', async () => {
+  const lab = page();
+  lab.answer(0, access);
+  await settle();
+  const revoke = lab.nodes.get('[data-action="revoke-grant"]').click();
+  lab.answer(1, {...access, actions_exhausted: true});
+  await revoke;
+  checkActionLimit(lab);
+  assert.equal(lab.nodes.get('#change-feedback').textContent, '');
+  assert.match(lab.nodes.get('#error').textContent, /could not confirm/);
+  assert.doesNotMatch(lab.nodes.get('#error').textContent, /trying again/);
+  assert.equal(lab.requests[2].url, '/api/status');
+});
+
+test('a lost reply followed by an exhausted status never suggests a retry', async () => {
+  const lab = page();
+  lab.answer(0, access);
+  await settle();
+  const read = lab.nodes.get('[data-action="read"]').click();
+  lab.requests[1].resolve({ json: async () => { throw new Error('lost response'); } });
+  await read;
+  assert.equal(lab.requests[2].url, '/api/status');
+  lab.answer(2, {...access, actions_exhausted: true});
+  await settle();
+  checkActionLimit(lab);
+  assert.equal(lab.nodes.get('#error').textContent, 'The lab could not confirm the action. Review the grant and exchanges.');
+  assert.equal(lab.requests.length, 3);
+});
+
+for (const [source, reason] of [
+  ['stale choice', 'The current request does not ask for a reports token.'],
+  ['queue', 'The demo queue is full.'],
+]) {
+  for (const exhausted of [false, true]) test(`a ${source} refusal follows the recovered action limit (${exhausted})`, async () => {
+    const lab = page();
+    const documents = {label: 'documents', rights: ['synthetic-folder:read']};
+    const reports = {label: 'reports', rights: ['synthetic-reports:read']};
+    const first = {state: 'pending', mode: 'multiple', continuation_open: true, requested_tokens: [documents, reports]};
+    lab.answer(0, first);
+    await settle();
+    const partial = lab.nodes.get('[data-action="approve-reports"]');
+    assert.equal(partial.hidden, false);
+    assert.equal(partial.disabled, false);
+    const attempt = partial.click();
+    assert.equal(lab.requests[1].url, '/api/approve-reports');
+    // A full queue has no session view. A choice can itself spend action 40.
+    lab.answer(1, source === 'stale choice' && exhausted
+      ? {error: reason, actions_exhausted: true} : {error: reason}, 400);
+    await attempt;
+    assert.equal(lab.requests[2].url, '/api/status');
+    lab.answer(2, {...first, requested_tokens: [documents], tokens: [reports], rights: reports.rights,
+      token_present: true, actions_exhausted: exhausted});
+    await settle();
+    assert.equal(lab.nodes.get('#error').textContent, reason);
+    assert.equal(partial.hidden, true);
+    if (exhausted) checkActionLimit(lab);
+    else for (const action of ['approve', 'deny']) {
+      const button = lab.nodes.get(`[data-action="${action}"]`);
+      assert.equal(button.hidden, false);
+      assert.equal(button.disabled, false);
+    }
+    assert.equal(lab.requests.length, 3);
+  });
+}
+
+test('a change spending the last action leaves approval pending without opening another interaction', async () => {
+  const lab = page();
+  let navigation;
+  lab.location.assign = url => { navigation = url; };
+  lab.answer(0, {...access, rights: ['synthetic-folder:read']});
+  await settle();
+  const expand = lab.nodes.get('[data-action="expand"]').click();
+  lab.answer(1, {...expanding, actions_exhausted: true});
+  await expand;
+  assert.equal(navigation, undefined);
+  checkActionLimit(lab);
+  assert.equal(lab.nodes.get('#state').textContent, 'pending');
+  assert.equal(lab.nodes.get('#change-feedback').textContent, '');
+  assert.equal(lab.nodes.get('#error').textContent, '');
+  assert.equal(lab.requests.length, 2);
+  assert.equal(lab.timers.length, 0);
+});
+
+test('a final decision returns to status without trying to send the callback', async () => {
+  const lab = page();
+  const destinations = [];
+  lab.location.assign = lab.location.replace = path => destinations.push(path);
+  lab.answer(0, awaitingRedirect);
+  await settle();
+  const approve = lab.nodes.get('[data-action="approve"]').click();
+  lab.answer(1, {redirect: 'https://demo.example/callback', actions_exhausted: true});
+  await approve;
+  assert.deepEqual(destinations, ['/']);
+  assert.equal(lab.requests.length, 2);
+});
+
+test('exhaustion retires consent guidance for redirects, device codes and closed identity grants', async () => {
+  for (const view of [
+    {...expanding, mode: 'multiple', requested_tokens: [{label: 'reports', rights: ['synthetic-reports:read']}]},
+    {...access, rights: ['synthetic-folder:read']},
+    {...awaitingRedirect, user_code: 'ABCD2345', code_expires_in: 300, continuation_wait_seconds: 5},
+    {...awaitingRedirect, state: 'awaiting_push', push_finish: {delivery: 'waiting_for_consent'}},
+    {...access, identity_requested: true, continuation_open: false, push_finish: {received: true, delivery: 'delivered'}},
+  ]) {
+    const lab = page({now: () => 1000});
+    lab.location.pathname = '/interact/offer';
+    lab.answer(0, {...view, actions_exhausted: true});
+    await settle();
+    checkActionLimit(lab);
+    assert.equal(lab.location.pathname, '/', 'reload only reads status');
+    assert.equal(lab.nodes.get('#state').textContent, view.state);
+    assert.equal(lab.nodes.get('#user-code').textContent, '');
+    assert.equal(lab.nodes.get('#push-finish').hidden, !view.push_finish?.received);
+    assert.equal(lab.timers.length, 0);
+  }
+});
 
 test('polling after revoking the last token leaves access subject to fresh consent', async () => {
   const lab = page();

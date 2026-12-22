@@ -41,6 +41,8 @@ For responses, it checks issued token fields, the continuation URI and conflicti
 
 For example, `access_token` cannot appear with `error` or `interact`. Only a pending grant can combine `error` with `continue`. A single response cannot tell the linter whether that grant is pending.
 
+If a token includes `manage`, supply an object with a URI and a separate management token. The linter checks every token in a list. For `interact.user_code_uri`, it expects an object with a code and a URI. It leaves the syntax of that URI unchecked.
+
 Exit 0 means the selected checks passed. Exit 1 means a shape check failed. Exit 2 means the example couldn't read the input, use the arguments or write its result.
 
 Use [the import analyzer](https://docs.rs/gnap-conformance/latest/gnap_conformance/fn.analyze.html) for a captured message and its HTTP headers. Use [a client session](https://docs.rs/gnap-client/latest/gnap_client/session/struct.Session.html) to match replies to requests and track grant state. The linter checks neither signatures nor authorization.

@@ -35,7 +35,7 @@ cargo doc --workspace --no-deps --all-features --locked
 
 The workspace turns on clippy's `pedantic` and `nursery` groups, and CI fails on any warning. The tests read the [protocol vectors](../vectors) and the [state-machine model](../vectors/state-machine.json): exploring a finite set of sequences checks the chosen model and inputs, not every possible history. CI also runs every example, because they document the libraries as much as they test them.
 
-Run the examples separately. The workspace test command compiles examples but skips their embedded tests, including the independent checks of the client and AS in `jwk_client`.
+The workspace runs the tests in `lint` because [its manifest](../crates/gnap-types/Cargo.toml) sets `test = true`. Run the client and server tests in `jwk_client` separately. The commands below include that check and run all six examples.
 
 ```bash
 cargo run -p gnap-client --example c1_peer --locked

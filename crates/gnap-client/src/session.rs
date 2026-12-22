@@ -408,12 +408,11 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     }
 
     fn unexpired((issued_at, token): &(u64, AccessToken), now: u64) -> Option<&AccessToken> {
-        if now < *issued_at {
-            return None;
-        }
+        // The lifetime can extend beyond the last representable Unix second.
+        let elapsed = now.checked_sub(*issued_at)?;
         token
             .expires_in
-            .is_none_or(|seconds| now < issued_at.saturating_add(seconds))
+            .is_none_or(|seconds| elapsed < seconds)
             .then_some(token)
     }
 

@@ -126,11 +126,19 @@ The lab keeps up to 64 owner sessions for ten minutes each. Each allows five sub
 
 Reloading preserves the deadline and budget. A wrong origin or a body over 1 KiB fails before code lookup without spending a form attempt. Client starts and grant storage have separate limits.
 
+Save one submission for the decision. You can approve or deny on the fifth attempt. If you spend it looking up the code, wait for the owner session to expire and reload. Check the first screen for a current code.
+
+If a reply is lost, check the first screen. Reloading recovers the ticket and count without using an attempt.
+
+If a submission returns HTTP 429 with `Retry-After: 60`, wait one minute for the shared limit. If the rights are still visible, choose again on that page. You keep the attempt. A 429 without that header means this owner has used all five attempts.
+
+An older tab can spend an attempt with a stale form. After a 403, reload to check the remaining count before entering another code.
+
 The lab never evicts sessions. All 64 slots can stay occupied for ten minutes. Before opening a service to the public, decide how to authenticate owners and admit new sessions.
 
 Consent covers the displayed request and interaction window. An ordinary poll changes the continuation revision while keeping consent valid. The worker coordinates completion and publication so a later poll can't see a finished interaction without its decision.
 
-If polling and completion use the same snapshot, one write can lose the race and fail atomically. The lab never retries it automatically. Check the first screen. If the code is live, explicitly submit it again. A lost reply leaves the outcome uncertain.
+If polling and completion use the same snapshot, one write can lose the race and fail atomically. The lab never retries it automatically. Check the first screen. If the code is live and you have attempts left, submit it again.
 
 The lab worker looks up the grant behind a code for cleanup and event displays. A separate client has no access to that lookup. With polling, it signs a continuation request once the wait ends. With push, it also needs a callback receiver. It must validate the callback and include the interaction reference in the signed continuation.
 
@@ -363,6 +371,12 @@ The worker refuses an internal start that reuses a live session ID before callin
 | Grant storage | 256 aggregates, then HTTP 503 without evicting live rights |
 | Derived grants | Eight active children per exact parent, 256 retained derived grants |
 
+A new request starts with all 40 actions. In the redirect flow, opening the consent link, deciding and returning via the callback each cost one. Polls, reads and refusals in the session worker also count.
+
+Local status checks and incoming push callbacks cost no actions. Decisions on a second screen use the [owner's separate allowance](#code-entry-limits).
+
+At 40 actions you can still inspect the last result. Start a new request to try another action. Starting over leaves the previous grant subject to its own expiry and revocation rules.
+
 Successful child deletion frees an active slot. Maintenance removes retired aggregates. The client worker allows ten seconds for headers and each body read, with a twelve-second deadline per [HTTP exchange](../../docs/verification.md#destinations-and-recipients). A timeout leaves the outcome uncertain.
 
 ### Expiry and storage
@@ -385,15 +399,17 @@ The AS rechecks the revision before each introspection decision. Later revocatio
 
 ### Interpret a refusal
 
-| Observation | Meaning in this lab |
-| --- | --- |
-| Resource 401 | Introspection returned `{"active":false}`. This includes an AS lookup failure. |
-| Resource 503 | The exchange was incomplete or the response malformed or unsupported. |
-| AS 400 | RS authentication failed under RFC 9767 §3.5. |
-| AS 503 | Maintenance failed before the handler ran. |
-| `invalid_rotation` | The rotation used stale or colliding state. |
+Check which endpoint replied and read its error code. A 401 on a resource can occur before introspection, or after the authorization server reports an active token.
 
-A refused read alone can't establish that the token itself was invalid. Failed lookups produce only a static operator message. Invalid or colliding writes outside rotation give internal server errors. These errors omit credential values.
+| Observation | What to check in this lab |
+| --- | --- |
+| Resource 401 | Check the token, requested rights, lifetime and proof. Replaying a signed request also fails. |
+| Resource 503 | Check the exchange, response format, supported profile and any cleanup of a derived token. |
+| `/introspect` 400 | Check the message for `invalid_request` and RS authentication for `invalid_resource_server`. |
+| AS 503 | Check storage, maintenance, server configuration and capacity at that endpoint. |
+| `invalid_rotation` | Check the rotation policy, token lifetime and whether another write changed the grant. |
+
+Even `{"active":false}` can mean the AS couldn't complete a lookup. A failed lookup produces a fixed operator message. Invalid or colliding writes outside rotation give internal server errors without credential values.
 
 Request/response bodies are limited to 64 KiB. State is in-memory only; there is no durable store, horizontal scaling, rate-limit fairness guarantee or production abuse protection. Never deploy this as a real authorization service.
 

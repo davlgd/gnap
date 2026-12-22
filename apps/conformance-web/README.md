@@ -15,7 +15,7 @@ Use only synthetic messages. The inspector sends the text to the workbench serve
 
 Get the endpoint owner's permission before probing or starting a signed run. The [authenticated lifecycle](../../docs/authenticated-workbench.md) uses a separate client key to check resource access, replay, rotation and revocation.
 
-This feature is off by default. After each workbench restart, ask the authorization server (AS) operator to approve the public key.
+This feature is off by default. When you configure a target, the signed run page links to the current public key. After each workbench restart, ask the authorization server (AS) operator to approve that key.
 
 ## Run and test
 

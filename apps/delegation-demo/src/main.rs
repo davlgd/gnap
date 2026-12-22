@@ -32,8 +32,9 @@ use std::{
 };
 
 const MAX_SESSIONS: usize = 64;
+const MAX_SESSION_ACTIONS: usize = 40;
 const SESSION_GONE: &str = "Session missing or expired; start again";
-const QUEUE_FULL: &str = "Demo queue full; retry shortly";
+const QUEUE_FULL: &str = "The demo queue is full.";
 const MAX_GRANTS: usize = 256;
 const SESSION_LIFETIME: Duration = Duration::from_secs(1200);
 const FINISH_TIMEOUT: NonZeroU64 = NonZeroU64::new(300).unwrap();
@@ -728,7 +729,21 @@ struct Command {
     action: String,
     /// The proof method a start chose; ignored by other actions.
     proof: lab::ProofChoice,
-    reply: tokio::sync::oneshot::Sender<Result<Value, String>>,
+    reply: tokio::sync::oneshot::Sender<Result<Value, ActionError>>,
+}
+#[derive(Debug, serde::Serialize)]
+struct ActionError {
+    error: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    actions_exhausted: bool,
+}
+impl From<String> for ActionError {
+    fn from(error: String) -> Self {
+        Self {
+            error,
+            actions_exhausted: false,
+        }
+    }
 }
 enum WorkerCommand {
     Browser(Command),
@@ -839,6 +854,10 @@ const WAIT_MESSAGE: &str =
     "The continuation wait since receipt has not elapsed. The client sent no request.";
 
 impl<'a> BrowserSession<'a> {
+    fn actions_exhausted(&self) -> bool {
+        self.operations >= MAX_SESSION_ACTIONS
+    }
+
     fn call_continuation<T>(
         &mut self,
         call: impl FnOnce(&mut LabClient<'a>) -> Result<T, ClientError>,
@@ -1040,6 +1059,7 @@ fn browser_view(
         "identity_requested": session.identity.is_some(),
         "identity": identity::view(session, now()),
         "state": state,
+        "actions_exhausted": session.actions_exhausted(),
         "mode": session.mode.name(),
         "events": session.events,
         "proof": {"method": session.proof.name(), "alg": gnap_crypto::proof::Signer::algorithm(&session.key)},
@@ -1334,16 +1354,18 @@ fn run_worker(
             }
             let session = sessions.get_mut(&command.session).ok_or(SESSION_GONE)?;
             if command.action != "status" && !multiple::is_start(&command.action) {
-                session.operations += 1;
-                if session.operations > 40 {
-                    return Err("Demo limit: 40 actions per session".into());
+                if session.actions_exhausted() {
+                    return Err(format!(
+                        "Demo limit: {MAX_SESSION_ACTIONS} actions per session"
+                    ));
                 }
+                session.operations += 1;
             }
             match command.action.as_str() {
                 "approve" | "deny" | "approve-reports" => {
                     if session.code.is_some() {
                         return Err(
-                            "Enter the code in the separate resource-owner browser to decide"
+                            "Only the separate resource-owner browser can decide this request."
                                 .into(),
                         );
                     }
@@ -1363,7 +1385,9 @@ fn run_worker(
                             .iter()
                             .any(|slot| slot.label.as_deref() == Some(multiple::REPORTS))
                         {
-                            return Err("The current request does not ask for a reports token; approve or deny it as a whole".into());
+                            return Err(
+                                "The current request does not ask for a reports token.".into()
+                            );
                         }
                     }
                     if session.push.is_some() {
@@ -1393,7 +1417,9 @@ fn run_worker(
                         command.action
                     ));
                     session.state = "awaiting_callback";
-                    return Ok(json!({"redirect": uri}));
+                    return Ok(
+                        json!({"redirect": uri, "actions_exhausted":session.actions_exhausted()}),
+                    );
                 }
                 action if action.starts_with("callback:") => {
                     if session.state != "awaiting_callback" {
@@ -1406,7 +1432,9 @@ fn run_worker(
                         .accept_callback(&callback, interaction_time())
                         .map_err(|e| e.to_string())?;
                     session.state = "ready";
-                    session.events.push("Client validated the interaction callback hash. Continue once the AS wait has elapsed.".into());
+                    session
+                        .events
+                        .push("Client validated the interaction callback hash.".into());
                 }
                 "continue" => {
                     let before = multiple::primary(&session.client, session.mode);
@@ -1433,9 +1461,7 @@ fn run_worker(
                             .error
                             .as_ref()
                             .map_or("an error", |e| e.code.as_str());
-                        return Err(format!(
-                            "AS refused this continuation with {code}; continue again once its new wait has passed"
-                        ));
+                        return Err(format!("AS refused this continuation with {code}."));
                     }
                     session.received(&step, requested_at, before)?;
                     let response = step.response();
@@ -1578,7 +1604,7 @@ fn run_worker(
                     let token = if command.action == "check-retired" {
                         retired
                             .map(|retired| retired.value)
-                            .ok_or("Rotate or revoke a token first")?
+                            .ok_or("No retired token is available.")?
                     } else {
                         multiple::held_value(&session.client, session.mode, purpose)?
                     };
@@ -1598,9 +1624,12 @@ fn run_worker(
                         Some(method) => {
                             // A later second than the previous read's, so
                             // that this proof isn't the previous one.
-                            session.last_jose_read =
-                                fresh_second(session.last_jose_read, now, FRESH_SECOND_WAIT)
-                                    .ok_or("The clock went back; retry the read in a moment")?;
+                            session.last_jose_read = fresh_second(
+                                session.last_jose_read,
+                                now,
+                                FRESH_SECOND_WAIT,
+                            )
+                            .ok_or("The client clock did not advance in time to sign the read.")?;
                             gnap_client::sign_jose_request(
                                 read,
                                 method,
@@ -1668,7 +1697,16 @@ fn run_worker(
                 .push
                 .remove_client(&command.session);
         }
-        let _ = command.reply.send(result);
+        // A refused action can spend the last slot. Report this even if the
+        // browser's recovery read of the full grant fails.
+        let _ = command.reply.send(result.map_err(|error| {
+            ActionError {
+                error,
+                actions_exhausted: sessions
+                    .get(&command.session)
+                    .is_some_and(BrowserSession::actions_exhausted),
+            }
+        }));
     }
 }
 
@@ -1827,14 +1865,16 @@ async fn resource(
     }
 }
 async fn dispatch(app: &App, session: String, action: String) -> Result<Value, String> {
-    dispatch_with(app, session, action, lab::ProofChoice::default()).await
+    dispatch_with(app, session, action, lab::ProofChoice::default())
+        .await
+        .map_err(|failure| failure.error)
 }
 async fn dispatch_with(
     app: &App,
     session: String,
     action: String,
     proof: lab::ProofChoice,
-) -> Result<Value, String> {
+) -> Result<Value, ActionError> {
     let (reply, receiver) = tokio::sync::oneshot::channel();
     app.commands
         .try_send(WorkerCommand::Browser(Command {
@@ -1959,7 +1999,7 @@ async fn action(
     let result = dispatch_with(&app, session.clone(), action.into(), proof).await;
     let mut response = match result {
         Ok(v) => Json(v).into_response(),
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error":e}))).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(e)).into_response(),
     };
     if multiple::is_start(action) && response.status().is_success() {
         let secure = if app.origin.starts_with("https:") {

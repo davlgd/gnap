@@ -88,12 +88,18 @@ impl Browser {
         self.cookie.strip_prefix("gnap_owner=").unwrap()
     }
 
-    async fn submit(
+    async fn submit(&mut self, app: &App, path: &str, input: Value, expected: StatusCode) -> Value {
+        self.submit_with_retry_after(app, path, input, expected, None)
+            .await
+    }
+
+    async fn submit_with_retry_after(
         &mut self,
         app: &App,
         path: &str,
         mut input: Value,
         expected: StatusCode,
+        retry_after: Option<&str>,
     ) -> Value {
         input["ticket"] = json!(self.ticket);
         let response = self
@@ -108,6 +114,13 @@ impl Browser {
             .unwrap();
         assert_eq!(response.status(), expected);
         assert!(response.headers().get("location").is_none());
+        let delays: Vec<_> = response
+            .headers()
+            .get_all("retry-after")
+            .iter()
+            .map(|value| value.to_str().unwrap())
+            .collect();
+        assert_eq!(delays, retry_after.as_slice(), "Retry-After for {path}");
         let reply: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
         if let Some(ticket) = reply["ticket"].as_str() {
             assert_ne!(ticket, self.ticket);
@@ -369,12 +382,19 @@ async fn early_polls_spend_the_action_budget_but_status_reads_do_not() {
     let id = &screen.session;
     for attempt in 1..=40 {
         let view = status(&router, &app.origin, Some(id)).await;
+        assert_eq!(view["actions_exhausted"], false, "before poll {attempt}");
         assert_eq!(view["continuation_open"], true);
         assert!(view["continuation_wait_seconds"].as_u64().unwrap() > 0);
         let (http, reply) = post(&router, &app.origin, id, "continue").await;
         assert_eq!(http, StatusCode::BAD_REQUEST);
         assert_eq!(reply["error"], WAIT_MESSAGE, "early poll {attempt}");
+        assert_eq!(
+            reply.get("actions_exhausted"),
+            (attempt == 40).then_some(&Value::Bool(true))
+        );
     }
+    let last = status(&router, &app.origin, Some(id)).await;
+    assert_eq!(last["actions_exhausted"], true);
     for action in ["continue", "revoke-grant"] {
         let (http, reply) = post(&router, &app.origin, id, action).await;
         assert_eq!(http, StatusCode::BAD_REQUEST);
@@ -383,6 +403,8 @@ async fn early_polls_spend_the_action_budget_but_status_reads_do_not() {
             "{action}"
         );
         let view = status(&router, &app.origin, Some(id)).await;
+        assert_eq!(reply["actions_exhausted"], true);
+        assert_eq!(view["actions_exhausted"], true);
         assert_eq!(view["continuation_open"], true);
         assert_eq!(view["user_code"], screen.code);
         assert_eq!(crate::trace_session_tests::routes(&view), ["grant"]);
@@ -530,11 +552,12 @@ async fn shared_limit_blocks_a_valid_code_until_the_window_reopens() {
         }
     }
     let reply = owner
-        .submit(
+        .submit_with_retry_after(
             &app,
             "lookup",
             json!({"code":live.code}),
             StatusCode::TOO_MANY_REQUESTS,
+            Some("60"),
         )
         .await;
     assert_eq!(
@@ -551,6 +574,64 @@ async fn shared_limit_blocks_a_valid_code_until_the_window_reopens() {
     }
     owner.lookup(&app, &live).await;
     owner.decide(&app, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shared_limit_keeps_the_fifth_attempt_for_the_pending_decision() {
+    let (app, router, _) = crate::trace_session_tests::lab(SESSION_LIFETIME).await;
+    let live = start(&app, &router, "start-code").await;
+    let mut owner = Browser::open(&live.entry).await;
+    for remaining in [4, 3, 2] {
+        let reply = owner
+            .submit(
+                &app,
+                "lookup",
+                json!({"code":"bad"}),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        assert_eq!(reply["remaining"], remaining);
+    }
+    owner.lookup(&app, &live).await;
+    let ticket = owner.ticket.clone();
+    {
+        let mut entries = app.code_entries.lock().unwrap();
+        assert_eq!(entries.attempts.len(), 4);
+        entries.attempts.resize(GLOBAL_ATTEMPTS, Instant::now());
+    }
+    let reply = owner
+        .submit_with_retry_after(
+            &app,
+            "consent",
+            json!({"choice":"allow"}),
+            StatusCode::TOO_MANY_REQUESTS,
+            Some("60"),
+        )
+        .await;
+    assert_eq!(
+        reply,
+        json!({"error":"The shared attempt budget is exhausted. Wait one minute."})
+    );
+    assert!(app.decisions.lock().unwrap().grants.is_empty());
+    {
+        let mut entries = app.code_entries.lock().unwrap();
+        let form = &entries.owners[owner.id()];
+        assert_eq!(form.attempts, 4);
+        assert_eq!(form.ticket, ticket);
+        assert!(form.pending.is_some());
+        for at in &mut entries.attempts {
+            *at -= Duration::from_secs(60);
+        }
+    }
+    // The owner can still change their mind. The refused choice never ran.
+    let result = owner
+        .submit(&app, "consent", json!({"choice":"deny"}), StatusCode::OK)
+        .await;
+    assert_eq!(result["complete"], true);
+    assert_eq!(result["remaining"], 0);
+    let view = after_wait(&router, &app.origin, &live, "continue").await;
+    assert_eq!(view["state"], "denied");
+    assert_eq!(view["token_present"], false);
 }
 
 fn assert_closed_offer(view: &Value) {

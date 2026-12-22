@@ -778,12 +778,12 @@ async fn browser_flow_selects_tokens_by_label_over_http() {
         json!([{"label":multiple::DOCUMENTS, "rights":[FOLDER_READ]}])
     );
     assert_eq!(labels(&view), vec![multiple::REPORTS]);
-    let refused = dispatch(&app, lot.clone(), "approve-reports".into())
-        .await
-        .unwrap_err();
-    assert!(
-        refused.contains("does not ask for a reports token"),
-        "{refused}"
+    let (code, refused) =
+        trace_session_tests::post(&router, &origin, &lot, "approve-reports").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused,
+        json!({"error":"The current request does not ask for a reports token."})
     );
     let view = dispatch(&app, lot.clone(), "status".into()).await.unwrap();
     assert_eq!(view["state"], "pending", "consent was not consumed");

@@ -52,7 +52,7 @@ function node(tag, attributes = '') {
   });
 }
 
-async function loadApp({ protocol = 'https:', targets = [{ id: 2, name: '<b>Test AS</b>', grant: 'https://as.example/gnap', resource: 'https://rs.example/resource' }] } = {}) {
+async function loadApp({ protocol = 'https:', targetStatus = 200, targets = [{ id: 2, name: '<b>Test AS</b>', grant: 'https://as.example/gnap', resource: 'https://rs.example/resource' }] } = {}) {
   const elements = new Map();
   for (const match of html.matchAll(/<(\w+)([^>]*?)\sid="([^"]+)"([^>]*)>/g)) {
     assert.ok(!elements.has(match[3]), `Duplicate page id: ${match[3]}`);
@@ -66,7 +66,7 @@ async function loadApp({ protocol = 'https:', targets = [{ id: 2, name: '<b>Test
   const fetch = (url, options) => {
     if (url === '/api/lifecycle/targets') {
       assert.equal(options.credentials, 'omit');
-      return Promise.resolve(response(200, targets));
+      return Promise.resolve(response(targetStatus, targets));
     }
     return new Promise((resolve, reject) => pending.push({ url, options, resolve, reject }));
   };
@@ -77,6 +77,8 @@ async function loadApp({ protocol = 'https:', targets = [{ id: 2, name: '<b>Test
   new Function('document', 'fetch', 'location', 'setTimeout', 'URL', script)(
     document, fetch, { protocol }, (callback, delay) => timers.push({ callback, delay }), TestURL,
   );
+  assert.equal(document.getElementById('lifecycle-key').hidden, true);
+  assert.equal(document.getElementById('lifecycle-consent').disabled, true);
   await flush();
   const take = expected => {
     const request = pending.shift();
@@ -98,6 +100,8 @@ async function ready(options) {
 
 test('only an explicit consent starts the selected operator-approved target', async () => {
   const { el, take, pending } = await ready();
+  assert.equal(el('key').hidden, false);
+  assert.equal(el('consent').disabled, false);
   assert.equal(el('target').value, '2');
   assert.match(el('target').children[0].textContent, /^<b>Test AS<\/b>/);
   await el('start').emit('click');
@@ -195,6 +199,8 @@ for (const [problem, list] of [
   test(`an ambiguous target list leaves the selector and report unset (${problem})`, async () => {
     const { el, pending } = await loadApp({ targets: list });
     assert.match(el('availability').textContent, /list of approved targets is unavailable/);
+    assert.equal(el('key').hidden, true);
+    assert.equal(el('consent').disabled, true);
     assert.equal(el('target').children.length, 0);
     assert.equal(el('target').disabled, true);
     assert.equal(el('start').disabled, true);
@@ -203,9 +209,20 @@ for (const [problem, list] of [
   });
 }
 
+test('a failed target lookup keeps the key hidden even if the body contains targets', async () => {
+  const { el, pending } = await loadApp({ targetStatus: 503, targets });
+  assert.match(el('availability').textContent, /unavailable/);
+  assert.equal(el('key').hidden, true);
+  assert.equal(el('consent').disabled, true);
+  assert.equal(el('start').disabled, true);
+  assert.equal(pending.length, 0);
+});
+
 test('an unavailable target list leaves start disabled', async () => {
   const { el } = await ready({ targets: [] });
   assert.match(el('availability').textContent, /No approved targets/);
+  assert.equal(el('key').hidden, true);
+  assert.equal(el('consent').disabled, true);
   assert.equal(el('target').disabled, true);
   assert.equal(el('start').disabled, true);
 });

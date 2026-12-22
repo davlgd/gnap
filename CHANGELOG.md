@@ -18,15 +18,21 @@ The client refuses an unrequested `interact.finish` or an unusable nonce. Approv
 
 After a decision such as `user_denied`, the next POST omits the spent reference. The SDK treats `too_fast` as a refusal before processing and retains the reference for that retry.
 
-Late callbacks after approval or a final refusal can now give `ClientError::Usage` on a direct call or redirect. `accept_push` still gives the endpoint an [error to send back](docs/contract-decisions.md#upgrade-from-0230). `InteractCallback::from_push` now requires a JSON object.
+Late callbacks after approval or a final refusal can now give `ClientError::Usage` on a direct call or redirect. `InteractCallback::from_push` now requires a JSON object.
+
+Without a current finish offer, `accept_push` returns `ClientError::Interaction` for a well-formed push. Before `start`, 0.23.0 returned `ClientError::Usage`. Call [`as_callback_error()`](docs/contract-decisions.md#upgrade-from-0230) to reply with `unknown_interaction`.
 
 Use `Session::usable_token(Some(label), now)` for an exact match. Pass `None` for a single token. Both `usable_token` and `usable_tokens` skip expired tokens and those recorded after `now`.
+
+If a token expires beyond `u64::MAX`, it stays usable through the last second the clock can represent.
 
 With `Session::with_continuation_clock`, `Session::continuation_wait_remaining()` reports the [wait since receipt](docs/getting-started.md#run-a-grant). No offer gives `Ok(None)`. An offer without a clock gives `ClientError::Usage`. At zero, Unix time and callback checks still apply.
 
 ### Understand a refusal
 
-The [JSON linter](crates/gnap-types/README.md#inspect-a-message-from-the-command-line) explains which fields it checks. It detects conflicting names even when a value is null. The `gnap-types` decoder identifies a missing error code or a wrong type in a code or description.
+The [JSON linter](crates/gnap-types/README.md#inspect-a-message-from-the-command-line) detects conflicting names even when a value is null. It now exits with 1 if `manage` on an issued token or `interact.user_code_uri` is present without a JSON object.
+
+The `gnap-types` decoder identifies a missing error code or a wrong type in a code or description.
 
 The [CLI](crates/gnap-conformance/README.md) gives a short explanation when it refuses an endpoint. The JSON format and exit rules stay the same. An initial HTTP 200 with an empty JSON object now [fails the lifecycle profile](docs/cli-compatibility.md). The command exits with 1 where 0.23.0 returned 2.
 

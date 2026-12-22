@@ -300,7 +300,9 @@ async function workbench() {
     'a missing status skips the status check');
   await page.goto(origin + '/lifecycle');
   await visible(page.locator('#lifecycle-availability', { hasText: 'No approved targets' }));
-  check(await page.locator('#lifecycle-start').isDisabled(), 'no approved lifecycle');
+  check(await page.locator('#lifecycle-start').isDisabled() && await page.locator('#lifecycle-consent').isDisabled(),
+    'no approved lifecycle');
+  check(await page.locator('a[href="/api/lifecycle/key"]:visible').count() === 0, 'hide the unavailable public key');
   await page.close();
 }
 
@@ -312,6 +314,14 @@ async function signed(choice) {
   const page = await open('/lifecycle');
   const start = page.locator('#lifecycle-start:enabled');
   await start.waitFor();
+  if (choice === 'allow') {
+    stage = 'opening the configured public key';
+    const key = page.getByRole('link', { name: 'current public key' });
+    const [reply] = await Promise.all([page.waitForResponse(origin + '/api/lifecycle/key'), key.click()]);
+    check(reply.status() === 200 && (await reply.json()).jwk?.kty === 'RSA', 'read the test client key');
+    await page.goto(origin + '/lifecycle');
+    await start.waitFor();
+  }
   await page.locator('#lifecycle-consent').press('Space');
   await enter(start);
   const link = page.locator('#lifecycle-redirect');

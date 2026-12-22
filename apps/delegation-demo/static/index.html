@@ -48,9 +48,9 @@
 <p>Enter <strong id="user-code"></strong> in the form. Keep it out of the address. Decide there, then return here.</p>
 </div>
 <p id="identity-consent" class="hint" hidden>Approval shares the fictional owner’s opaque and issuer-and-subject identifiers and a five-minute ID Token. Denial shares neither identity nor access. Approval ends further grant changes and polls.</p>
-<div id="push-finish" class="note" hidden><p id="push-status"></p><p class="hint">Only local status refreshes here. The server sends the callback once. If it never arrives, start a new request.</p></div>
+<div id="push-finish" class="note" hidden><p id="push-status"></p><p id="push-hint" class="hint">Only local status refreshes here. The server sends the callback once. If it never arrives, start a new request.</p></div>
 <div class="actions"><button data-action="approve" disabled class="primary">Allow this exact request</button><button data-action="approve-reports" disabled>Allow the reports token only</button><button data-action="deny" disabled>Deny</button><button data-action="continue" disabled>Continue after the callback</button><a class="to-report" href="#grant">Go to the grant state</a></div>
-<details><summary>How long do I have?</summary>
+<details id="consent-timing"><summary>How long do I have?</summary>
 <p>Allow five minutes for consent and the callback. A validated callback stays usable. For a code with polling alone, decide within ten minutes.</p>
 <p>Wait for the timer, then continue yourself. Polling an approved grant issues no new token.</p>
 </details>
@@ -69,7 +69,7 @@
 <p>Each resource server checks the token with the authorization server using its own key (RFC 9767). It checks the signature, right and expiry. Tokens and private keys stay off this page.</p>
 <p>Documents and reports have separate tokens. Rotating or revoking one leaves the other alone. Parent tokens and browser sessions last at most 20 minutes.</p>
 <p>For metadata, the folder server obtains one read right for at most 60 seconds, bound to its key. It tries to revoke that token after the call.</p>
-<p>HTTP 503 means the exchange could not finish. HTTP 401 means the server refused a token or proof.</p>
+<p>HTTP 401 means the server refused access. Check the rights, token and proof. HTTP 503 means the server could not finish the request, including any cleanup.</p>
 </details>
 </section>
 
@@ -78,7 +78,7 @@
 <p id="change-guide">The owner must approve new rights.</p>
 <div class="actions"><button data-action="downscope" disabled>Ask for the folder only</button><button data-action="expand" disabled>Ask for the folder and the archive</button><button data-action="revoke-grant" disabled>Revoke the whole grant</button><a class="to-report" href="#grant">Go to the grant state</a></div>
 <p class="feedback" id="change-feedback" tabindex="-1" role="status"></p>
-<p class="hint">After the wait you can cancel or revoke a grant while its continuation is open.</p>
+<p id="change-wait" class="hint">After the wait you can cancel or revoke a grant while its continuation is open.</p>
 </section>
 
 </div>

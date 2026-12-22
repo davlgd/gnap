@@ -319,7 +319,7 @@ fn local_http_identity_refusal_leaves_no_client_grant_or_callback() {
                 reply,
             }))
             .unwrap();
-        let error = received.blocking_recv().unwrap().unwrap_err();
+        let error = received.blocking_recv().unwrap().unwrap_err().error;
         assert!(
             error.contains("require this demo's HTTPS origin"),
             "{action}: {error}"

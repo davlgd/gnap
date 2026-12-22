@@ -197,7 +197,10 @@ async fn status_distinguishes_a_missing_session_from_a_busy_or_stopped_worker() 
     let busy = application_router(app, CanonicalOrigin::parse(&origin).unwrap());
     let (code, view) = status_response(&busy, &origin, live).await;
     assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(view["error"], "Demo queue full; retry shortly");
+    assert_eq!(view["error"], "The demo queue is full.");
+    let (code, view) = post(&busy, &origin, &session, "approve").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(view, json!({"error":"The demo queue is full."}));
     drop(receiver);
     let (code, view) = status_response(&busy, &origin, live).await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
@@ -283,6 +286,7 @@ async fn approve_and_callback(app: &App, id: &str) {
     let finish = dispatch(app, id.to_owned(), "approve".into())
         .await
         .unwrap();
+    assert_eq!(finish["actions_exhausted"], false);
     let ready = dispatch(
         app,
         id.to_owned(),
@@ -292,6 +296,77 @@ async fn approve_and_callback(app: &App, id: &str) {
     .unwrap();
     assert_eq!(ready["state"], "ready");
     assert_eq!(ready["continuation_open"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn last_action_keeps_the_read_and_grant_until_a_fresh_start() {
+    let (app, router, origin, id) = ready_session().await;
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, approved) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(approved["actions_exhausted"], false);
+    // Approval, callback and continuation used three slots. Refusals
+    // without an RS call let us exercise the exact boundary cheaply.
+    for _ in 4..40 {
+        let (code, reply) = post(&router, &origin, &id, "check-retired").await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert_eq!(reply, json!({"error":"No retired token is available."}));
+    }
+    assert_eq!(
+        status(&router, &origin, Some(&id)).await["actions_exhausted"],
+        false
+    );
+    let (code, last) = post(&router, &origin, &id, "read").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(last["actions_exhausted"], true);
+    assert_eq!(last["last_resource_status"], 200);
+    assert!(last["folder"].is_object());
+    assert_eq!(routes(&last), ["grant", "continue", "folder"]);
+    for action in ["read", "revoke-grant"] {
+        let (code, reply) = post(&router, &origin, &id, action).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["error"], "Demo limit: 40 actions per session");
+        assert_eq!(reply["actions_exhausted"], true);
+        let view = status(&router, &origin, Some(&id)).await;
+        assert_eq!(view["state"], "approved");
+        assert_eq!(view["token_present"], true);
+        assert_eq!(view["continuation_open"], true);
+        assert_eq!(view["actions_exhausted"], true);
+        for field in [
+            "folder",
+            "last_resource_status",
+            "rights",
+            "trace",
+            "events",
+        ] {
+            assert_eq!(view[field], last[field], "{field}");
+        }
+    }
+    let fresh = start(&router, &origin).await;
+    assert_ne!(fresh, id);
+    let view = status(&router, &origin, Some(&fresh)).await;
+    assert_eq!(view["actions_exhausted"], false);
+    assert_eq!(view["state"], "pending");
+    assert_eq!(routes(&view), ["grant"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_decision_can_spend_the_last_action_before_its_callback() {
+    let (_app, router, origin) = lab(SESSION_LIFETIME).await;
+    let id = start(&router, &origin).await;
+    for _ in 1..40 {
+        let (code, reply) = post(&router, &origin, &id, "check-retired").await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert_eq!(reply["error"], "No retired token is available.");
+    }
+    let (code, decision) = post(&router, &origin, &id, "approve").await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(decision["redirect"].is_string());
+    assert_eq!(decision["actions_exhausted"], true);
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(view["state"], "awaiting_callback");
+    assert_eq!(view["actions_exhausted"], true);
+    assert_eq!(view["token_present"], false);
 }
 
 /// A refusal the grant survives, such as `too_fast`, reaches the browser as
@@ -306,7 +381,7 @@ async fn a_too_fast_continuation_is_an_error_not_an_approval() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|e| e.as_str().unwrap().contains("once the AS wait has elapsed"))
+            .any(|e| e == "Client validated the interaction callback hash.")
     );
     extend_server_wait(&app);
     let wait =
@@ -337,6 +412,32 @@ async fn a_too_fast_continuation_is_an_error_not_an_approval() {
     assert_eq!(code, StatusCode::OK, "{approved}");
     assert_eq!(approved["token_present"], true, "{approved}");
     assert_eq!(routes(&approved), ["grant", "continue", "continue"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_final_recoverable_refusal_reports_the_cause_without_suggesting_a_retry() {
+    let (app, router, origin, id) = ready_session().await;
+    // Approving and following the callback used the first two actions.
+    for _ in 3..40 {
+        let (code, reply) = post(&router, &origin, &id, "check-retired").await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert_eq!(reply, json!({"error":"No retired token is available."}));
+    }
+    extend_server_wait(&app);
+    tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+    let (code, refused) = post(&router, &origin, &id, "continue").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(refused["actions_exhausted"], true);
+    assert_eq!(
+        refused["error"],
+        "AS refused this continuation with too_fast."
+    );
+    let view = status(&router, &origin, Some(&id)).await;
+    assert_eq!(view["state"], "ready");
+    assert_eq!(view["actions_exhausted"], true);
+    assert_eq!(view["continuation_open"], true);
+    assert_eq!(view["token_present"], false);
+    assert_eq!(routes(&view), ["grant", "continue"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
