@@ -2,47 +2,57 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Biscuit files · GNAP</title><link rel="stylesheet" href="/assets/gnap.css"><script src="/app.js" defer></script></head>
 <body>
 <header class="site-header">
-<a class="wordmark" href="/">Biscuit files<small>a GNAP client, an authorization server and a file server, in three processes</small></a>
+<a class="wordmark" href="/">Biscuit files</a>
 <nav class="site-nav" aria-label="Biscuit files"><a href="#access">Access</a><a href="#restrict">Restrict</a><a href="#renew">Renew</a><a href="#session">Session</a></nav>
 </header>
 <main class="wide">
-<h1>Narrow a token yourself, then retire it</h1>
-<p class="lede">The authorization server issues this client a Biscuit access token for two synthetic files. The client can add restrictive blocks to the token on its own, and the file server checks every block on each signed request.</p>
-<div class="note"><p><strong>A public sandbox with synthetic data.</strong> Three processes exchange real signed HTTP requests. The authorization server grants with a fixed demonstration policy and asks no resource owner for consent. This is a bounded example, not complete coverage or a certification.</p></div>
+<h1>Give up one file right</h1>
+<p class="lede">Read the notes, restrict your Biscuit token to that file and try writing the draft.</p>
+<p class="hint">This public lab uses fictional files. Three processes send signed requests. A fixed policy grants access without asking an owner. This example offers no certification.</p>
 
 <div class="bench">
 <div class="bench-tools">
 
 <section id="access" class="panel step" aria-labelledby="access-title">
 <h2 id="access-title"><span class="step-number">1</span>Request and use access</h2>
-<p>The authorization server grants <strong>read the notes</strong> and <strong>write the draft</strong> for 20 minutes. Every visitor's session starts with the client's one configured key.</p>
+<p>For 20 minutes you can <strong>read the notes</strong> and <strong>write the draft</strong>. Each session starts with the same client key.</p>
 <div class="actions"><button data-action="start" class="primary">Start a session</button><button data-action="status">Check the session state</button></div>
 <div class="actions"><button data-action="read">Read the notes</button><button data-action="write">Write the draft</button></div>
-<h3>Try what the token doesn't allow</h3>
+<p class="feedback" role="status" id="access-feedback"></p>
+<h3 class="subheading">Try the opposite rights</h3>
 <div class="actions"><button data-action="read-draft">Read the draft</button><button data-action="write-notes">Write the notes</button></div>
+<p class="feedback" role="status" id="opposite-feedback"></p>
 <p><a class="to-report" href="#session">Go to the session</a></p>
 </section>
 
 <section id="restrict" class="panel step" aria-labelledby="restrict-title">
 <h2 id="restrict-title"><span class="step-number">2</span>Restrict locally</h2>
-<p>Add a block that limits the token to one file until a given time. The client does it alone, with no round trip to the authorization server, and its key doesn't change.</p>
+<p>The client adds a rule to the token without calling the authorization server or changing keys. Choose the file to keep.</p>
 <div class="fields">
 <label for="file">File<select id="file"><option value="notes">The notes</option><option value="draft">The draft</option></select></label>
 <label for="seconds">Seconds from now, 1 to 600<input id="seconds" type="number" min="1" max="600" step="1" value="120" inputmode="numeric"></label>
 </div>
 <div class="actions"><button data-action="attenuate">Add a restrictive block</button></div>
-<p class="hint">Each block narrows the token further, and blocks intersect: a block for the notes, then one for the draft, allows neither file. No block grants a new right. A token takes eight blocks at most.</p>
+<p class="feedback" role="status" id="restrict-feedback"></p>
+<p class="hint">Every block must pass. Restrict to notes and then to the draft and neither file works. You can add up to eight blocks.</p>
+<a href="#access">Try a file request</a>
 <p><a class="to-report" href="#session">Go to the session</a></p>
 </section>
 
 <section id="renew" class="panel step" aria-labelledby="renew-title">
 <h2 id="renew-title"><span class="step-number">3</span>Renew and retire access</h2>
-<p>A rotation gives the client a new token with the rights the authorization server approved, without the restrictive blocks. A revocation ends the token.</p>
+<p>Rotation restores the original rights on a new token. Revocation ends access for the current token and its restricted copies.</p>
 <div class="actions"><button data-action="rotate">Rotate the token</button><button data-action="rotate-key">Rotate the presentation key</button><button data-action="revoke">Revoke the token</button></div>
-<h3>Check what was retired</h3>
+<p class="feedback" role="status" id="renew-feedback"></p>
+<h3 class="subheading">Check what was retired</h3>
 <div class="actions"><button data-action="check-retired">Present the retired token</button><button data-action="check-old-key">Sign with the previous key</button></div>
-<p class="hint">A key change proves the old and new keys together, and the new key stays in the client process. A session makes three key-generation attempts at most, failed ones included, and the client process four per minute across sessions.</p>
-<p class="hint">After it verifies the proof and finds the right in the token, the file server asks the authorization server about the request's authority, and the authorization server reserves the request's nonce once for the token's presentation key. A request that fails the proof or the local rights stops before that check. No positive decision is cached. This channel is the example's own, not GNAP introspection, and a single block can't be revoked.</p>
+<p class="feedback" role="status" id="retired-feedback"></p>
+<p class="hint">You get three attempts to generate a new key, including failures. The client allows four attempts a minute across all sessions.</p>
+<details><summary>How the servers check access</summary>
+<p>The client proves possession of both keys when it rotates the presentation key. The new private key stays in the client process.</p>
+<p>The file server checks the proof and local rights first. Only then does it ask the authorization server, which reserves the request’s nonce once for the presentation key.</p>
+<p>This example uses a dedicated channel outside GNAP introspection. The file server never caches approval. Revocation applies to the whole token, so you cannot revoke one block.</p>
+</details>
 <p><a class="to-report" href="#session">Go to the session</a></p>
 </section>
 
@@ -51,17 +61,18 @@
 <aside id="session" class="panel bench-report" aria-labelledby="session-title">
 <h2 id="session-title">Session</h2>
 <dl class="facts">
-<dt>State</dt><dd><strong id="state" class="state" data-state="unknown">Checking…</strong></dd>
-<dt>Next request</dt><dd id="next">Unknown</dd>
+<dt>Client session</dt><dd><strong id="state" class="state" data-state="unknown">Checking…</strong></dd>
+<dt>Next token</dt><dd id="next">Unknown</dd>
 <dt>Restrictive blocks</dt><dd id="restrictions">Unknown</dd>
 <dt>Key</dt><dd id="rotations">Unknown</dd>
 <dt>Retired token</dt><dd id="retired">Unknown</dd>
 <dt>Previous key</dt><dd id="previous">Unknown</dd>
 </dl>
-<p class="hint">What the client holds and will present next, not whether the file server will accept it.</p>
+<p class="hint">A session can outlive its token. Only a file request tells you what the server accepts.</p>
 <p id="error" class="error" role="alert"></p>
 <h3>Last file server answer</h3>
-<p id="outcome" class="outcome" aria-live="polite">No file request yet.</p>
+<p id="outcome" class="outcome">No file request yet.</p>
+<p class="hint">Managing the token leaves this last answer in place.</p>
 <pre id="result" class="output"></pre>
 <h3>Events</h3>
 <ol id="events" class="timeline" data-empty="Nothing has happened yet: start a session."></ol>

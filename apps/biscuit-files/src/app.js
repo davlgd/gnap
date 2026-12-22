@@ -132,6 +132,60 @@ function show({ status, data }, asked) {
   }
 }
 
+const panels = {
+  start: 'access', status: 'access', read: 'access', write: 'access',
+  'read-draft': 'opposite', 'write-notes': 'opposite', attenuate: 'restrict',
+  rotate: 'renew', 'rotate-key': 'renew', revoke: 'renew',
+  'check-retired': 'retired', 'check-old-key': 'retired',
+};
+const feedback = action => node('#' + panels[action] + '-feedback');
+
+function clearFeedback() {
+  for (const id of new Set(Object.values(panels))) {
+    const message = node('#' + id + '-feedback');
+    message.textContent = '';
+    delete message.dataset.outcome;
+  }
+}
+
+// Never turn a client error or a session update into a file server verdict.
+// File contents have one home, in the last-answer panel.
+function describe(action, response) {
+  const message = feedback(action);
+  const error = node('#error').textContent;
+  if (error) {
+    message.textContent = error;
+    return;
+  }
+  if (Object.hasOwn(response.data, 'status')) {
+    const kind = outcomeOf(response.data.status);
+    if (kind !== 'unknown') message.dataset.outcome = kind;
+    message.textContent = node('#outcome').textContent;
+    return;
+  }
+  const uses = response.data.session?.next_request_uses;
+  if (known !== 'held' || !Object.hasOwn(NEXT, uses)) {
+    message.textContent = 'Session state unknown. Check the session before continuing.';
+    return;
+  }
+  const steps = {
+    start: 'Session started. Try reading the notes.',
+    status: 'The client holds a session.',
+    attenuate: 'Restriction added. Try a file request to test it.',
+    rotate: 'Token rotated. Test the retired token below.',
+    'rotate-key': 'Key and token rotated. Try the previous key below.',
+    revoke: 'Token revoked. The session remains open.',
+  };
+  const next = {
+    issued: 'The next request uses the original rights.',
+    restricted: 'The next request uses the restricted token.',
+    none: 'There is no token for a new file request.',
+  };
+  message.textContent = Object.hasOwn(steps, action)
+    ? steps[action] + ' ' + next[uses]
+    : 'No file server answer for this request. Check the session state.';
+}
+
 function body(action) {
   if (action !== 'attenuate') return {};
   const raw = node('#seconds').value.trim();
@@ -146,8 +200,13 @@ for (const button of buttons) {
   button.addEventListener('click', async () => {
     if (busy) return;
     const action = button.dataset.action;
+    clearFeedback();
     let payload;
-    try { payload = body(action); } catch (error) { node('#error').textContent = error.message; return; }
+    try { payload = body(action); } catch (error) {
+      node('#error').textContent = error.message;
+      feedback(action).textContent = error.message;
+      return;
+    }
     busy = true;
     generation += 1;
     for (const item of buttons) item.disabled = true;
@@ -156,12 +215,24 @@ for (const button of buttons) {
         method: 'POST', credentials: 'same-origin',
         headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
       });
-      show(await read(response), button.textContent);
+      const answer = await read(response);
+      show(answer, button.textContent);
+      describe(action, answer);
     } catch {
       unknown('The client could not be reached. Check that the three services are available, then check the session state.');
+      feedback(action).textContent = node('#error').textContent;
     } finally {
       busy = false;
       unlock();
+      if (document.body && document.activeElement === document.body) {
+        if (button.disabled) {
+          feedback(action).tabIndex = -1;
+          feedback(action).focus({preventScroll: true});
+        } else {
+          button.focus({preventScroll: true});
+        }
+        feedback(action).scrollIntoView({block: 'nearest'});
+      }
     }
   });
 }

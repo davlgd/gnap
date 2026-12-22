@@ -259,3 +259,38 @@ test('only 401 and 403 read as refusals; another status is the server failing to
   }
 });
 
+
+test('session management updates the next token without replaying a file result', async () => {
+  const lab = page();
+  const issue = async (action, data) => {
+    const operation = lab.button(action).click();
+    lab.reply(lab.requests.length - 1, 200, data);
+    await operation;
+  };
+  await issue('start', held());
+  assert.match(lab.nodes.get('#access-feedback').textContent, /Session started/);
+  await issue('read', { ...held(), status: 200, result: { content: CANARY } });
+  assert.match(lab.nodes.get('#access-feedback').textContent, /accepted.*200/);
+  assert.ok(!lab.nodes.get('#access-feedback').textContent.includes(CANARY));
+  await issue('attenuate', held({ next_request_uses: 'restricted' }));
+  assert.equal(lab.nodes.get('#access-feedback').textContent, '');
+  assert.match(lab.nodes.get('#restrict-feedback').textContent, /restricted token/);
+  await issue('write', { ...held({ next_request_uses: 'restricted' }), status: 403 });
+  assert.equal(lab.nodes.get('#restrict-feedback').textContent, '');
+  const answer = lab.nodes.get('#outcome').textContent;
+  assert.match(answer, /refused.*403/);
+  assert.equal(lab.nodes.get('#access-feedback').textContent, answer);
+  await issue('rotate', held());
+  assert.match(lab.nodes.get('#renew-feedback').textContent, /rotated.*original rights/);
+  await issue('revoke', held({ next_request_uses: 'none', retired_token_testable: true }));
+  assert.match(lab.nodes.get('#renew-feedback').textContent, /revoked.*no token/);
+  assert.equal(lab.nodes.get('#state').textContent, 'Held by the client');
+  assert.equal(lab.nodes.get('#next').textContent, 'No token to present');
+  assert.equal(lab.nodes.get('#outcome').textContent, answer);
+  await issue('check-retired', { ...held({ next_request_uses: 'none' }), status: 401 });
+  assert.match(lab.nodes.get('#retired-feedback').textContent, /refused.*401/);
+  await issue('check-retired', { ...held({ next_request_uses: 'none' }), status: 503 });
+  assert.match(lab.nodes.get('#retired-feedback').textContent, /not decided.*503/);
+  assert.doesNotMatch(lab.nodes.get('#retired-feedback').textContent, /refused/);
+});
+
