@@ -18,6 +18,8 @@ The client refuses an unrequested `interact.finish` or an unusable nonce. Approv
 
 After a decision such as `user_denied`, the next POST omits the spent reference. The SDK treats `too_fast` as a refusal before processing and retains the reference for that retry.
 
+An ignored field inside an error object could turn a refusal into a parse error in 0.23.0. The client now honors the decision and any new wait even when that field contains a large number or deeply nested JSON.
+
 Late callbacks after approval or a final refusal can now give `ClientError::Usage` on a direct call or redirect. `InteractCallback::from_push` now requires a JSON object.
 
 Without a current finish offer, `accept_push` returns `ClientError::Interaction` for a well-formed push. Before `start`, 0.23.0 returned `ClientError::Usage`. Call [`as_callback_error()`](docs/contract-decisions.md#upgrade-from-0230) to reply with `unknown_interaction`.

@@ -16,6 +16,8 @@ A PATCH never carries a callback reference. If the interaction stays pending and
 
 After that POST, a decision such as `user_denied` spends the reference even if negotiation stays open. Wait before you use the new continuation. This SDK treats `too_fast` as a [timing refusal before processing](getting-started.md#run-a-grant) and keeps the reference for that retry.
 
+The client now [honors the refusal](../crates/gnap-client/src/session/tests/outcomes.rs) even when an ignored error field exceeds the number or depth limits of `serde_json::Value`. Use the replacement offer and its wait if the server provides one. Otherwise, a final refusal closes the grant.
+
 On a well-formed callback without a current offer, `accept_callback` and `accept_redirect` return `ClientError::Usage`. That includes arrivals after approval or a final refusal. Use `accept_push` for a push endpoint. It returns `ClientError::Interaction` so `as_callback_error()` can supply `unknown_interaction` even after approval.
 
 Send a JSON object with `hash` and `interact_ref` to a push endpoint. [The push reader](../crates/gnap-types/tests/push_object.rs) accepts extra fields. It rejects duplicate required fields and arrays, even if both values are present.
