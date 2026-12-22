@@ -408,6 +408,24 @@ Check approval, denial and code entry on port 18081. The lab should wait for you
 
 Use the three Biscuit processes on ports 18085 through 18087. Read the notes, restrict the token and verify that the server refuses a draft write. Rotate, revoke and present the retired token. The last file answer should survive token management.
 
+### Return from a signed consent form
+
+For this test, configure the [signed scenario](authenticated-workbench.md). Follow the CI setup for the lab on port 18083 and the workbench on port 18084. Register the workbench key and its exact callback before starting the lab.
+
+Use a fresh pair or wait a minute after the last run. The two choices share the normal cooldown.
+
+```bash
+node apps/delegation-demo/tests/browser/first-steps.mjs allow
+sleep 60
+node apps/delegation-demo/tests/browser/first-steps.mjs deny
+```
+
+Chromium follows the link in the same browser profile. The form must send the lab origin with no interaction path in the referrer. The callback must return without a referrer. Check for 19 passing observations on approval and seven on denial.
+
+Both ports use the same host. Cookies can cross ports, so this test covers navigation between origins and leaves isolation between sites untested.
+
+The [HTTP driver](../tools/smoke_lifecycle.py) uses a separate owner cookie jar. It checks that a stranger cannot use the callback and that a second visit fails.
+
 ### Check the application workspaces
 
 Each application is a separate workspace with its own lockfile and tested toolchain, documented in its guide. The delegation lab needs OpenSSL 3 or later on `PATH` for the [HTTPS push tests](push-finish.md#check-delivery-on-a-second-origin) and the [three-process example](resource-server-sdk.md#run-three-local-processes). Check `openssl version` before running the suite. Biscuit files needs Rust 1.98 and Unix, because its key files rely on Unix permission modes.

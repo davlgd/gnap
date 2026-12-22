@@ -199,7 +199,9 @@ Omit labels, flags, token formats, extensions, subjects and user information. Th
 
 Documents accepts exact lifetimes of five or twenty minutes. Reports requires twenty minutes.
 
-The owner visits `/interact/{handle}` in a separate browser context. GET displays the fixed consent form. Approval requires an explicit POST with the owner's HttpOnly cookie, a one-use ticket and the exact AS Origin and Host.
+Follow the workbench link to `/interact/{handle}` in the same browser profile. The lab shows a consent form. On submission it checks the exact AS Origin and Host, its HttpOnly owner cookie and a one-use ticket.
+
+Keep the original workbench session open. It needs its own cookie to accept the callback. The [HTTP driver](../../tools/smoke_lifecycle.py) keeps the cookies separate and passes the callback to the initiating session.
 
 The choice covers the grant, request, AS nonce and original deadline. The SDK completes interaction in a transaction and creates the callback hash and reference. The workbench receives the callback. A fictional owner makes the decision.
 

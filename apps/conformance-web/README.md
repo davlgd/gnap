@@ -58,7 +58,9 @@ Omit `headers` if you didn't capture them. Send `[]` if none arrived. Keep repea
 
 Reports give each check a stable ID, scope, status (`pass`, `fail` or `not_tested`), RFC link and advice on failure. They record the source (`import` or `live`), harness version, optional `CC_COMMIT_ID` and UTC Unix observation time.
 
-Network failures return HTTP 502 and leave the outcome inconclusive. Downloads omit the submitted body and raw server replies. Clearing the report or switching message type prevents late replies from restoring obsolete results. Already sent requests continue.
+If the workbench cannot reach a probe target, it returns HTTP 502. The outcome remains inconclusive. Downloads omit the submitted body and raw server replies.
+
+Clearing the report or switching message type prevents late replies from restoring obsolete results. Requests already sent continue.
 
 ## Check a server from the command line
 
