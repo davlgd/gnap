@@ -12,7 +12,9 @@ From a checkout, start the [delegation lab](../apps/delegation-demo/README.md#ru
 cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked
 ```
 
-Open <http://127.0.0.1:8080> and choose **Start** under **Consent in this browser**. Review the rights and choose **Allow**. After the wait, choose **Continue after the callback**, then **Read the folder** to see the synthetic documents.
+Open <http://127.0.0.1:8080> and choose **Start** under **Consent in this browser**. Review the rights and choose **Allow this exact request**.
+
+After the wait, choose **Continue after the callback**, then **Read the folder** to see the synthetic documents.
 
 If port 8080 is busy, run the command below and open <http://127.0.0.1:8081> instead.
 

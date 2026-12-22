@@ -16,7 +16,9 @@ Open <http://127.0.0.1:8080>. If the port is busy, [use another port](../../docs
 
 ### Read the folder
 
-Choose **Start** under **Consent in this browser**. Review the two rights and choose **Allow**. When the client returns and the wait ends, choose **Continue after the callback**. Under **Try the access**, choose **Read the folder** to see the synthetic documents.
+Choose **Start** under **Consent in this browser**. Review the two rights and choose **Allow this exact request**.
+
+When the client returns and the wait ends, choose **Continue after the callback**. Under **Try the access**, choose **Read the folder** to see the synthetic documents.
 
 Choose **Try the archive**. After that read succeeds, select **Keep the folder only** and try both reads again. The folder still opens. The archive is now off limits. Even a fresh signature can't make the previous token work for the folder.
 
