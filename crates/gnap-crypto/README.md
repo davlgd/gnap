@@ -2,7 +2,7 @@
 
 HTTP Message Signature proofs, JOSE proofs, content digests and interaction hashes for GNAP. Use this crate to sign requests and verify the cryptographic binding between a request, its key, its content and any presented token.
 
-[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+[Sign and verify a grant request](https://github.com/davlgd/gnap/blob/main/crates/gnap-crypto/README.md#explore-request-signing), then [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) with a fresh signature for each request.
 
 Add it with `cargo add gnap-crypto`. Its [API documentation](https://docs.rs/gnap-crypto) is on docs.rs.
 

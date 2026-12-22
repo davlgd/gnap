@@ -121,3 +121,98 @@ fn message_shape_explains_misplaced_fields_without_repeating_the_input() {
         assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
     }
 }
+
+#[test]
+fn continuation_advice_names_the_field_only_on_the_right_message() {
+    let suggestion = "Remove client from the continuation request.";
+    for (kind, body, targeted) in [
+        (
+            MessageKind::ContinueRequest,
+            json!({"client":"private-client"}),
+            true,
+        ),
+        (MessageKind::ContinueRequest, json!({"client":null}), true),
+        (MessageKind::GrantRequest, json!({"client":null}), false),
+        (
+            MessageKind::ContinueRequest,
+            json!({"access_token":false}),
+            false,
+        ),
+        (
+            MessageKind::ContinueRequest,
+            json!([{"client":"private-client"}]),
+            false,
+        ),
+    ] {
+        let result = report(kind, &body);
+        let shape = result
+            .checks
+            .iter()
+            .find(|c| c.id == "message-shape")
+            .unwrap();
+        assert_eq!(shape.status, Status::Fail, "{kind:?}");
+        assert_eq!(
+            shape.remediation.unwrap() == suggestion,
+            targeted,
+            "{kind:?}"
+        );
+        assert!(
+            !serde_json::to_string(&result)
+                .unwrap()
+                .contains("private-client")
+        );
+    }
+    let valid = report(MessageKind::ContinueRequest, &json!({}));
+    let shape = valid
+        .checks
+        .iter()
+        .find(|c| c.id == "message-shape")
+        .unwrap();
+    assert_eq!(shape.status, Status::Pass);
+    assert!(shape.remediation.is_none());
+}
+
+#[test]
+fn an_unrelated_error_does_not_blame_a_valid_token_list() {
+    for (kind, member, good, bad) in [
+        (
+            MessageKind::GrantRequest,
+            "client",
+            json!("test-client"),
+            None,
+        ),
+        (
+            MessageKind::ContinueRequest,
+            "interact_ref",
+            json!("ref"),
+            Some(json!(123)),
+        ),
+    ] {
+        let mut message = json!({"access_token":[{"label":"folder","access":["read"]}]});
+        message[member] = good;
+        let control = report(kind, &message);
+        assert!(
+            control
+                .checks
+                .iter()
+                .any(|c| c.id == "message-shape" && c.status == Status::Pass)
+        );
+        if let Some(bad) = bad {
+            message[member] = bad;
+        } else {
+            message.as_object_mut().unwrap().remove(member);
+        }
+        let result = report(kind, &message);
+        let shape = result
+            .checks
+            .iter()
+            .find(|c| c.id == "message-shape")
+            .unwrap();
+        assert_eq!(shape.status, Status::Fail, "{member}");
+        let advice = shape.remediation.unwrap();
+        assert!(
+            !advice.contains("label") && !advice.contains("token"),
+            "{advice}"
+        );
+    }
+}

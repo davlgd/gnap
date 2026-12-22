@@ -1,5 +1,8 @@
 //! IANA registries for the GNAP protocol.
 //!
+//! [Check what changes when a name becomes registered](https://github.com/davlgd/gnap/blob/main/docs/support-matrix.md#upgrade-a-registry-enum).
+//! To see a registered proof method in use, [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read).
+//!
 //! The 23 registries established by RFC [9635] and RFC [9767] are vendored as
 //! CSV files and turned into code by `tools/generate_registry.py`. Two shapes
 //! come out of it:

@@ -13,6 +13,7 @@ const CANARY = 'canary7XQ';
 function element(tag) {
   const node = {
     tag, textContent: '', className: '', value: '', disabled: false, dataset: {}, children: [], parent: null,
+    replaceChildren(...nodes) { this.children = nodes; },
     append(...nodes) { for (const child of nodes) { child.parent = this; this.children.push(child); } },
     remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); },
     addEventListener(type, handler) { this[type] = handler; },
@@ -60,11 +61,13 @@ test('the page reads the session state once, and sets no timer', async () => {
   const lab = page();
   assert.equal(lab.requests.length, 1);
   assert.equal(lab.requests[0].url, '/action/status');
+  assert.equal(lab.button('rotate-key').disabled, true, 'waiting for the first view');
   lab.reply(0, 401, null);
   await settle();
   assert.equal(lab.nodes.get('#state').textContent, 'No session');
   assert.equal(lab.nodes.get('#error').textContent, '', 'opening without a session is no error');
   assert.equal(lab.button('read').disabled, true);
+  assert.equal(lab.button('rotate-key').disabled, true);
   assert.equal(lab.button('start').disabled, false);
   assert.equal(lab.button('status').disabled, false);
   assert.equal(lab.requests.length, 1, 'no further read');
@@ -80,6 +83,7 @@ test('a late first read never overwrites what an action showed', async () => {
   await settle();
   assert.equal(lab.nodes.get('#state').textContent, 'Held by the client');
   assert.equal(lab.button('read').disabled, false);
+  assert.equal(lab.button('rotate-key').disabled, false);
 });
 
 test('one action at a time: a second click while one runs sends nothing', async () => {
@@ -113,7 +117,8 @@ test("the file server's refusal reads as a refusal, though the client answered 2
 
 test('any answer but a session view leaves every fact unknown', async () => {
   const cases = [
-    [400, { error: 'session missing or expired' }, 'The client refused: session missing or expired. Check the session state.'],
+    [400, { error: 'session missing or expired' }, 'The client could not complete this action (session missing or expired). Check the session state.'],
+    [400, { error: 'RS unavailable' }, 'The client could not complete this action (RS unavailable). Check the session state.'],
     [503, { error: 'request refused' }, 'The client gave no usable answer. Check the session state.'],
     [200, undefined, 'The client gave no usable answer. Check the session state.'],
     [200, [held()], 'The client gave no usable answer. Check the session state.'],
@@ -131,7 +136,10 @@ test('any answer but a session view leaves every fact unknown', async () => {
     }
     assert.equal(lab.nodes.get('#state').textContent, 'Unknown');
     assert.equal(lab.nodes.get('#error').textContent, message);
+    assert.equal(lab.nodes.get('#renew-feedback').textContent, message);
+    assert.equal(lab.nodes.get('#renew-feedback').dataset.outcome, undefined);
     assert.equal(lab.button('read').disabled, false, 'the server decides');
+    assert.equal(lab.button('rotate-key').disabled, true, 'check the session before spending an attempt');
   }
   const lab = page();
   const started = lab.button('start').click();
@@ -153,6 +161,7 @@ test('a value the page does not know shows as unknown, prototype names included'
   assert.equal(lab.nodes.get('#rotations').textContent, 'Unknown');
   assert.equal(lab.nodes.get('#retired').textContent, 'Unknown');
   assert.equal(lab.nodes.get('#previous').textContent, 'Unknown');
+  assert.equal(lab.button('check-retired').disabled, true);
   const blocks = lab.nodes.get('#restrictions').textContent;
   assert.match(blocks, /^3 of 8 at most: an unknown file until /);
   assert.match(blocks, /the notes until an unknown time/);
@@ -173,12 +182,16 @@ test('the blocks show in order, eight at most, and the rest is counted', async (
 test('a restriction is sent only with a whole number of seconds from 1 to 600', async () => {
   for (const raw of ['', ' ', 'abc', '0', '601', '12.5', '1e2', '-5', '0x10', '1000']) {
     const lab = page();
+    lab.reply(0, 200, held());
+    await settle();
     lab.nodes.get('#seconds').value = raw;
     await lab.button('attenuate').click();
     assert.equal(lab.requests.length, 1, `${JSON.stringify(raw)} is not sent`);
     assert.equal(lab.nodes.get('#error').textContent, 'Enter a whole number of seconds from 1 to 600.');
   }
   const lab = page();
+  lab.reply(0, 200, held());
+  await settle();
   lab.nodes.get('#file').value = '__proto__';
   await lab.button('attenuate').click();
   assert.equal(lab.requests.length, 1);
@@ -237,6 +250,66 @@ test('the panel says how many blocks a token may still take', async () => {
   assert.equal(lab.nodes.get('#restrictions').textContent, 'None yet, of 8 at most');
 });
 
+test('the last block stops further restrictions, leaving the server to decide file requests', async () => {
+  const lab = page();
+  const blocks = Array.from({ length: 8 }, () => ({ file: 'notes', until: 1 }));
+  const restricted = restrictions => held({ next_request_uses: 'restricted', restrictions });
+  lab.reply(0, 200, restricted(blocks.slice(1)));
+  await settle();
+  assert.equal(lab.button('attenuate').disabled, false);
+  const last = lab.button('attenuate').click();
+  assert.equal(lab.requests[1].url, '/action/attenuate');
+  lab.reply(1, 200, restricted(blocks));
+  await last;
+  assert.equal(lab.button('attenuate').disabled, true);
+  for (const action of ['read', 'write', 'read-draft', 'write-notes', 'rotate', 'rotate-key', 'revoke']) {
+    assert.equal(lab.button(action).disabled, false, action);
+  }
+});
+
+test('a key change needs a current token and a known remaining attempt', async () => {
+  for (const state of [
+    { key_attempts_left: '1' }, { key_attempts_left: 0.5 }, { key_attempts_left: -1 },
+    { key_rotations: -1 }, { key_rotations: 1, key_attempts_left: 3 },
+    { next_request_uses: 'unknown' }, { next_request_uses: ['issued'] },
+  ]) {
+    const lab = page();
+    lab.reply(0, 200, held(state));
+    await settle();
+    assert.equal(lab.button('rotate-key').disabled, true, JSON.stringify(state));
+    assert.equal(lab.nodes.get(state.next_request_uses ? '#next' : '#rotations').textContent, 'Unknown');
+  }
+  const lab = page();
+  lab.reply(0, 200, held({ next_request_uses: 'restricted', key_attempts_left: 1, previous_key_testable: 'yes' }));
+  await settle();
+  assert.equal(lab.button('rotate-key').disabled, false, 'two attempts failed');
+  assert.equal(lab.button('check-old-key').disabled, true);
+  assert.equal(lab.button('check-retired').disabled, true);
+  const last = lab.button('rotate-key').click();
+  assert.equal(lab.requests[1].url, '/action/rotate-key');
+  lab.reply(1, 200, held({ key_rotations: 1, key_attempts_left: 0, previous_key_testable: true, retired_token_testable: true }));
+  await last;
+  assert.equal(lab.button('rotate-key').disabled, true, 'no attempts left');
+  for (const action of ['rotate', 'revoke', 'check-old-key', 'check-retired']) {
+    assert.equal(lab.button(action).disabled, false, action);
+  }
+});
+
+test('a session without a current token can still hold a retired token, including on page load', async () => {
+  for (const retired of [true, false]) {
+    const lab = page();
+    lab.reply(0, 200, held({ next_request_uses: 'none', retired_token_testable: retired }));
+    await settle();
+    const guide = lab.nodes.get('#access-feedback').textContent;
+    assert.match(guide, /start a new session/i);
+    assert.equal(guide.includes('Present the retired token'), retired);
+    assert.equal(lab.button('check-retired').disabled, !retired);
+    assert.equal(lab.button('rotate-key').disabled, true);
+    assert.equal(lab.button('status').disabled, false);
+    assert.equal(lab.button('start').disabled, false);
+  }
+});
+
 test('only 401 and 403 read as refusals; another status is the server failing to decide', async () => {
   for (const [status, line, kind] of [
     [403, 'Read the notes: refused, the file server answered 403', 'refused'],
@@ -257,5 +330,69 @@ test('only 401 and 403 read as refusals; another status is the server failing to
     assert.equal(lab.nodes.get('#outcome').textContent, line, String(status));
     assert.equal(lab.nodes.get('#outcome').dataset.outcome, kind, String(status));
   }
+});
+
+
+test('session management updates the next token without replaying a file result', async () => {
+  const lab = page();
+  const issue = async (action, data) => {
+    const operation = lab.button(action).click();
+    lab.reply(lab.requests.length - 1, 200, data);
+    await operation;
+  };
+  await issue('start', held());
+  assert.match(lab.nodes.get('#access-feedback').textContent, /Session started/);
+  await issue('read', { ...held(), status: 200, result: { content: CANARY } });
+  assert.match(lab.nodes.get('#access-feedback').textContent, /accepted.*200/);
+  assert.ok(!lab.nodes.get('#access-feedback').textContent.includes(CANARY));
+  await issue('attenuate', held({ next_request_uses: 'restricted' }));
+  assert.equal(lab.nodes.get('#access-feedback').textContent, '');
+  assert.match(lab.nodes.get('#restrict-feedback').textContent, /restricted token/);
+  await issue('write', { ...held({ next_request_uses: 'restricted' }), status: 403 });
+  assert.equal(lab.nodes.get('#restrict-feedback').textContent, '');
+  const answer = lab.nodes.get('#outcome').textContent;
+  assert.match(answer, /refused.*403/);
+  assert.equal(lab.nodes.get('#access-feedback').textContent, answer);
+  await issue('rotate', held());
+  assert.match(lab.nodes.get('#renew-feedback').textContent, /rotated.*original rights/);
+  const revoked = held({ next_request_uses: 'none', retired_token_testable: true });
+  await issue('revoke', revoked);
+  assert.match(lab.nodes.get('#renew-feedback').textContent, /revoked.*no token/);
+  assert.equal(lab.nodes.get('#state').textContent, 'Held by the client');
+  assert.equal(lab.nodes.get('#next').textContent, 'No token to present');
+  assert.equal(lab.nodes.get('#outcome').textContent, answer);
+  const sent = lab.requests.length;
+  for (const action of ['rotate-key', 'rotate', 'revoke', 'read', 'write', 'read-draft', 'write-notes', 'attenuate', 'check-old-key']) {
+    assert.equal(lab.button(action).disabled, true, action);
+    lab.button(action).click();
+    assert.equal(lab.requests.length, sent, action);
+  }
+  assert.equal(lab.button('check-retired').disabled, false);
+  await issue('check-retired', { ...revoked, status: 401 });
+  assert.match(lab.nodes.get('#retired-feedback').textContent, /refused.*401/);
+  await issue('check-retired', { ...revoked, status: 503 });
+  assert.match(lab.nodes.get('#retired-feedback').textContent, /not decided.*503/);
+  assert.doesNotMatch(lab.nodes.get('#retired-feedback').textContent, /refused/);
+});
+
+
+test('only a successful new session clears the previous file and event history', async () => {
+  const lab = page();
+  lab.reply(0, 200, held());
+  await settle();
+  const read = lab.button('read').click();
+  lab.reply(1, 200, { ...held(), status: 200, result: { content: CANARY } });
+  await read;
+  const failed = lab.button('start').click();
+  lab.reply(2, 503, null);
+  await failed;
+  assert.ok(lab.nodes.get('#result').textContent.includes(CANARY));
+  const started = lab.button('start').click();
+  lab.reply(3, 200, held());
+  await started;
+  assert.equal(lab.nodes.get('#result').textContent, '');
+  assert.equal(lab.nodes.get('#outcome').textContent, 'No file request yet.');
+  assert.equal(lab.nodes.get('#outcome').dataset.outcome, undefined);
+  assert.equal(lab.nodes.get('#events').children.length, 1);
 });
 

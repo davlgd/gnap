@@ -1,14 +1,23 @@
 # GNAP diagnostic workbench
 
-A standalone application consuming the SDK as a real integrator. It analyzes imported test messages and can send one fixed malformed initial grant request to an operator-approved AS, an OPTIONS discovery request to that same AS endpoint, or a credential-free GET to an operator-declared protected RS endpoint. It does **not** certify AS, RS or client conformance.
+Open the [hosted workbench](https://gnap-conformance.cleverapps.io) or [run it locally](#run-and-test). Choose **Load an invalid continuation**, then **Analyze the message**. The report flags `message-shape` because a continuation repeats `client`. Remove that member, leave `{}` and analyze again.
 
-Try the [hosted workbench](https://gnap-conformance.cleverapps.io), or use [Run and test](#run-and-test) to start your own instance. The [documentation index](../../docs/README.md) links integration and verification guides. Submit only synthetic test messages, never production credentials.
+Use only synthetic messages. The inspector sends the text to the workbench server. Never paste production credentials, private keys or personal data. A passing check covers only the named rule. No report certifies an implementation.
 
-The opt-in [authenticated lifecycle scenario](../../docs/authenticated-workbench.md) adds a separate client key, manual owner consent and actual protected-resource, replay, rotation and revocation checks. It uses only operator-approved AS/RS pairs. This feature is disabled by default; its public key must be explicitly approved at the AS and reapproved after each workbench restart.
+| Action | What it sends |
+| --- | --- |
+| [Inspect a message](#tested-scope-and-its-limits) | The sample goes to the workbench. It never follows a URL in the sample. |
+| [Probe an endpoint](#bounded-live-asrs-probes) | One unsigned request to a target the operator approved. |
+| [Run a lifecycle](../../docs/authenticated-workbench.md) | Signed requests to an approved server pair, with manual consent. |
+| [Use the CLI](#check-a-server-from-the-command-line) | Local scenarios stay in memory. Server commands contact the selected endpoint. |
+
+Get the endpoint owner's permission before probing or starting a signed run. The [authenticated lifecycle](../../docs/authenticated-workbench.md) uses a separate client key to check resource access, replay, rotation and revocation.
+
+This feature is off by default. After each workbench restart, ask the authorization server (AS) operator to approve the public key.
 
 ## Run and test
 
-Run from the repository root. This independently locked app is tested with Rust 1.98, not the SDK's MSRV.
+Use Rust 1.98 for the application and the Node.js version in [mise.toml](../../mise.toml) for UI tests. Run from the repository root. The workbench listens on all IPv4 interfaces. Keep the development port private and put public deployments behind a TLS proxy.
 
 ```bash
 cargo test --manifest-path apps/conformance-web/Cargo.toml --locked
@@ -16,11 +25,13 @@ node --test apps/ui/tests/*.test.mjs apps/conformance-web/tests/ui/*.test.mjs
 cargo run --manifest-path apps/conformance-web/Cargo.toml --locked
 ```
 
-The UI regression tests use Node.js without npm dependencies. Use the version pinned in [`mise.toml`](../../mise.toml), as CI does. The tests exercise the real scripts and the shared helpers in `apps/ui` with small DOM test doubles. They don't render pages in a browser.
+Open <http://localhost:8080>. The inspector and probe share a report. Use `/inspect` and `/probe` for their sections. The signed lifecycle has its own `/lifecycle` page. Set `PORT` to change the default port of 8080. The health endpoint `/health` returns `ok`.
 
-Clearing the report or changing message type prevents a late response or error from restoring an obsolete result. A request already sent to the server continues.
+UI tests run the scripts and shared `apps/ui` helpers with small DOM test doubles. They require no npm dependencies and don't render a browser. The executable embeds static assets.
 
-Open `http://localhost:8080`: one page holds the message inspector, the endpoint probe, and their shared report, and `/inspect` and `/probe` lead to their sections. The signed lifecycle has its own page, `/lifecycle`. The process listens on `0.0.0.0:$PORT` (default 8080); `/health` returns `ok`. Don't expose a development instance without a TLS terminating reverse proxy. Static assets, including the suite's shared design from `apps/ui`, are embedded in the executable.
+### Inspect a sample over HTTP
+
+In a second terminal, submit the invalid continuation from the repository root. Expect HTTP 200 and a failed `message-shape` check. A successful HTTP response means the analysis ran.
 
 ```bash
 curl --fail-with-body http://localhost:8080/api/analyze \
@@ -28,7 +39,9 @@ curl --fail-with-body http://localhost:8080/api/analyze \
   --data-binary @apps/conformance-web/fixtures/invalid-continuation.json
 ```
 
-The stable import envelope is:
+### Prepare an import
+
+Use the following envelope for a grant response. Keep `body` as a string so the digest check sees the original UTF-8 bytes.
 
 ```json
 {
@@ -39,31 +52,35 @@ The stable import envelope is:
 }
 ```
 
-Core kinds: `grant_request`, `grant_response`, `continue_request`. The `as_discovery` kind, the eight RFC 9767 kinds and the local `token_exchange` comparison are described below, with the context each accepts. Body is a string, not an object: digest checks need the original UTF-8 bytes, without JSON reformatting. Omit `headers` when they were not captured; `[]` explicitly means none were received. Duplicate header instances remain separate. The optional `content_digest` is the exact combined field value to test against body bytes; headers aren't automatically interpreted as a signed request.
+Choose `grant_request`, `grant_response` or `continue_request` for core messages. The other sections cover AS discovery, eight RFC 9767 messages and a local comparison of token labels.
 
-Reports contain stable per-check identifiers, `pass`/`fail`/`not_tested`, scope, normative RFC links, remediation text, source, either `import` or `live`, harness version, optional `CC_COMMIT_ID` revision, and UTC Unix observation time. A network failure is inconclusive and returns HTTP 502, not a conformance failure. HTTP 200 from the analyzer means analysis completed, **not** that checks passed. Downloadable reports contain neither the submitted body nor raw server replies.
+Omit `headers` if you didn't capture them. Send `[]` if none arrived. Keep repeated fields separate. Supply the exact combined digest field in `content_digest`. The analyzer doesn't infer a signed request from the headers.
+
+Reports give each check a stable ID, scope, status (`pass`, `fail` or `not_tested`), RFC link and advice on failure. They record the source (`import` or `live`), harness version, optional `CC_COMMIT_ID` and UTC Unix observation time.
+
+If the workbench cannot reach a probe target, it returns HTTP 502. The outcome remains inconclusive. Downloads omit the submitted body and raw server replies.
+
+Clearing the report or switching message type prevents late replies from restoring obsolete results. Requests already sent continue.
 
 ## Check a server from the command line
 
-The [`gnap-conformance` command](../../crates/gnap-conformance/README.md) prints text or JSON. Its `discover`, `probe` and `lifecycle` commands take an authorization server endpoint. Install the published CLI with `cargo install gnap-conformance`.
+Install the [command](../../crates/gnap-conformance/README.md) with `cargo install gnap-conformance`. Its `discover`, `probe` and `lifecycle` commands take an AS endpoint and print text or JSON. Use the workbench to paste messages or probe a resource server (RS) anonymously.
 
 From this checkout, run `cargo run --locked -p gnap-conformance -- c1 --json` for the [local Web redirection scenario](../../crates/gnap-conformance/README.md#exercise-web-redirection-locally). It simulates consent in memory between SDK roles. It takes no endpoint and runs separately from the workbench.
 
 ## Tested scope and its limits
 
-The three core message kinds reuse `gnap-types` deserialization and validators, plus the `gnap-crypto` Content-Digest check:
+The core imports share `gnap-types` deserialization and validators with the SDK. They check JSON shape, polymorphic fields and the ban on repeating `client` in continuations. They also check selected key, display, finish, continuation, token and subject-identifier rules.
 
-- JSON shape and polymorphism; no repeated `client` in continuation requests.
-- Selected key presentation, display URI, interaction finish, continuation URI, token, and subject-identifier consistency rules.
-- Captured AS response `Cache-Control: no-store` and optional body digest.
+For an AS response, they check captured `Cache-Control: no-store`. If you supply a body digest, `gnap-crypto` checks it against the captured bytes. Missing optional evidence stays `not_tested`.
 
-These are **shared implementation checks, not an independent oracle**. There is no claim that these imports establish complete key validity, extension validation, stateful flow correctness, signatures, replay detection, assertion authenticity, RS rights enforcement, authenticated RFC 9767 introspection, or interoperability with another vendor. Even an empty grant response can pass the JSON shape check; whether it suits a particular exchange is outside an isolated message check. Missing optional material is `not_tested`, never a vacuous pass.
+Even an empty grant response can pass a JSON shape check. A single message can't establish the state of a grant, complete key validity, extension semantics, signatures, replay protection, assertion authenticity or effective rights.
 
-The optional lifecycle scenario tests selected live outcomes separately; it doesn't turn an imported message into authenticated evidence.
+The signed scenario tests selected live outcomes separately. It can't authenticate a pasted message, establish all RFC 9767 behavior or prove interoperability with another vendor.
 
 ### AS discovery diagnostics (RFC 9635 section 9)
 
-The `as_discovery` kind checks a captured discovery response without fetching anything, including its URLs. Load the synthetic discovery example in the UI, or post `fixtures/as-discovery.json` to `/api/analyze`:
+The `as_discovery` kind checks a captured response without fetching its URLs. Load the synthetic discovery example or POST [the discovery fixture](fixtures/as-discovery.json) to `/api/analyze`.
 
 ```json
 {
@@ -75,33 +92,54 @@ The `as_discovery` kind checks a captured discovery response without fetching an
 }
 ```
 
-`queried_endpoint` (maximum 4096 UTF-8 bytes) and `http_status` (100..599) are optional captured context. Without them, only their respective checks are `not_tested`: malformed JSON or a missing required endpoint still fails. Non-null discovery context fields supplied for another message kind are rejected with an explicit envelope error, rather than silently ignored. `headers` omitted means unobserved; `[]` means a captured response with no headers. No digest/signature validation is performed for discovery imports.
+Supply `queried_endpoint` (up to 4,096 UTF-8 bytes) and `http_status` (100 to 599) when available. Omitting either leaves that comparison `not_tested`. Malformed JSON or a missing required endpoint still fails.
 
-The discovery profile checks:
+Non-null discovery context on another message kind fails the import. Discovery imports don't verify digests or signatures. The checks use a separate implementation from the SDK's `AsDiscovery::validate_for` and deserializer.
 
-- HTTP 200 as this OPTIONS diagnostic profile's success expectation, **not an explicit status-code MUST in RFC 9635 section 9**.
+#### Read the discovery checks
 
-One `application/json` Content-Type and a JSON object. Duplicate top-level members fail an explicitly labelled ambiguity profile (RFC 8259 recommends unique names); a last-wins interpretation isn't used for dependent checks.
+This OPTIONS profile expects HTTP 200. [RFC 9635 §9](https://www.rfc-editor.org/rfc/rfc9635.html#section-9) doesn't require that specific status. The profile checks for one `application/json` Content-Type and a JSON object.
 
-A string `grant_request_endpoint`, HTTPS URL syntax, nonempty host, no fragment, and exact identity with the URL queried. Path/query/port are allowed in imported documents; URL normalization isn't used for comparison. HTTP loopback fails even with the SDK's development-only response header. After explicit raw syntax prechecks, unsupported URL interpretations are `not_tested`: IPvFuture hosts, numeric ports outside u16, and other reg-name forms refused by the WHATWG URL parser (for example numeric-looking names). The raw grammar prechecks reject literal spaces, raw non-ASCII characters (IRIs aren't accepted as URIs here), malformed percent triplets, invalid literal syntax and nondigit ports before consulting the parser. This isn't a blanket rejection of percent-encoded UTF-8 or IDNA-encoded hostnames. This coverage limit isn't full URI validation: for example, `%FF.example` matches the reg-name production but leaves the separate host UTF-8 production requirements unresolved. It is neither certified nor declared invalid merely because reqwest refuses it. Exact identity remains checked independently for these unusual URLs. See [RFC 3986 section 3.2.2](https://www.rfc-editor.org/rfc/rfc3986.html#section-3.2.2) and [RFC 9110 section 4.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.2).
+Duplicate top-level members fail an ambiguity check. RFC 8259 recommends unique names. Dependent checks never choose the last duplicate to resolve the ambiguity.
 
-The safe discovery profile rejects userinfo, including `user@host`, `user:password@host` and `@host`. This adopts the recipient **SHOULD** to treat userinfo in an untrusted received URI as an error in [RFC 9110 section 4.2.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.4). It isn't an invented GNAP MUST or an assumption that a JSON member is an HTTP field value. The finding and remediation explicitly identify this policy.
+The `grant_request_endpoint` string needs HTTPS, a host and no fragment. The diagnostic compares it exactly with the queried URL, without normalization. Imports allow a path, query and port.
 
-Optional capability arrays contain strings whose names occur in this build's registry data. Absent or empty arrays mean nothing is announced and are `not_tested`, not protocol failures. Unknown names are explicitly unresolved, as `not_tested` with remediation, not silently accepted or definitively rejected as unregistered. Malformed arrays, including explicit null, fail.
+Even the SDK's development header can't make HTTP loopback satisfy the HTTPS check.
 
-- Optional `key_rotation_supported` is boolean. Omission means unsupported; a declaration of true is **not** proof that rotation works.
+Raw syntax checks reject spaces, literal non-ASCII characters, malformed percent escapes, invalid IP literals and nondigit ports before parsing. They don't exclude all percent-encoded UTF-8 or IDNA hostnames.
 
-These HTTP/JSON/URL assertions are authored independently of the SDK's `AsDiscovery::validate_for` and deserializer. They still use general JSON/URL libraries and reuse **data** from `gnap-registry`, not a second GNAP registry catalogue. Subject Identifier formats aren't present in that crate; the eight names in `src/discovery.rs` were checked against the official IANA registry on 2026-09-05. Review unknown names against the current [GNAP registries](https://www.iana.org/assignments/gnap/) and [Subject Identifier Formats](https://www.iana.org/assignments/secevent/#subject-identifier-formats). Registry membership proves neither feature implementation nor authorization for a particular client. Extra discovery fields aren't validated. No live IANA fetch occurs while analyzing a message. This isn't a complete HTTP/URI production audit. The live-target configuration also forbids credentials and never constructs a network request from an imported endpoint.
+Some syntactically unusual inputs exceed the URL parser's coverage. IPvFuture, numeric ports outside `u16` and certain numeric-looking names remain `not_tested`. Exact identity is a separate comparison.
 
-Discovery import reports use `gnap-as-discovery-diagnostics-v1`, the `Report` envelope with `kind` and `independence`. Live OPTIONS reports use `gnap-as-discovery-probe-v1`, the `ProbeReport` envelope with `target_id`, `role`, `operation` and `limitations`. These distinct identifiers let consumers select the correct response shape; both reuse the same discovery checks. Executing declared capabilities and a client discovery helper remain untested. RS discovery and introspection under RFC 9767 are inspected only as imported message shapes in the next section, never as authenticated behavior. Synthetic fixtures and response-adapter tests aren't evidence that a deployed AS or the complete protocol has passed.
+For example, `%FF.example` fits the registered-name grammar but leaves host UTF-8 requirements unresolved. A parser refusal alone can't settle that case. See [RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986.html#section-3.2.2) and [RFC 9110 §4.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.2).
 
-A separate [manual network smoke](LIVE_SMOKE.md) records the local workbench → deployed HTTPS AS path, observed per-check results, shared cooldown, reproduction commands and remaining fixture-only limits. It is a dated observation, not a revision attestation or certification.
+The recipient policy rejects user information, including `user@host`, `user:password@host` and `@host`. The finding cites the SHOULD in [RFC 9110 §4.2.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.4). This choice adds no GNAP requirement.
 
-References: [RFC 9635](https://www.rfc-editor.org/rfc/rfc9635.html), [RFC 9767](https://www.rfc-editor.org/rfc/rfc9767.html).
+#### Review advertised capabilities
+
+Optional capability arrays contain string names. Missing or empty arrays announce nothing and stay `not_tested`. Unknown names also need review. Malformed arrays, including explicit null, fail.
+
+`key_rotation_supported` must be boolean when present. Omission means unsupported. A declaration of true doesn't prove rotation works. The analyzer leaves extra discovery fields unchecked.
+
+The checks reuse `gnap-registry` data. That crate lacks Subject Identifier formats. The eight names in [discovery.rs](../../crates/gnap-conformance/src/discovery.rs) were checked against the official IANA registry on 2026-09-05.
+
+The analyzer never queries IANA. Review unknown names against the [GNAP registries](https://www.iana.org/assignments/gnap/) and [Subject Identifier Formats](https://www.iana.org/assignments/secevent/#subject-identifier-formats). Registration alone establishes neither implementation nor permission for a client.
+
+#### Choose the report format
+
+| Input | Profile | Fields in the report |
+| --- | --- | --- |
+| Import | `gnap-as-discovery-diagnostics-v1` | `Report` with `kind` and `independence` |
+| Live OPTIONS | `gnap-as-discovery-probe-v1` | `ProbeReport` with `target_id`, `role`, `operation` and `limitations` |
+
+Both paths use the same discovery checks. Neither exercises advertised capabilities or the SDK's discovery helper. The RFC 9767 imports below cover discovery and introspection message shapes only.
+
+A [dated network test](LIVE_SMOKE.md) records a local workbench calling a deployed HTTPS AS. It records individual results, the shared cooldown, reproduction commands and remaining fixture limits. It doesn't attest to a revision or certify a deployment.
+
+Consult [RFC 9635](https://www.rfc-editor.org/rfc/rfc9635.html) and [RFC 9767](https://www.rfc-editor.org/rfc/rfc9767.html) for the protocol rules.
 
 ## RFC 9767 imported-message diagnostics
 
-These eight kinds use direct `serde_json` assertions, **not SDK message validators**. Only registry data comes from `gnap-registry`; the optional digest check uses `gnap-crypto`. It adds no network probe or private-key input. No report certifies an AS, RS or client.
+These eight imports use direct `serde_json` assertions. They share registry data from `gnap-registry` and the optional digest check from `gnap-crypto`. They never call SDK message validators, send a probe or ask for a private key.
 
 | Import kind | Report profile | Optional `rs_context` fields |
 | --- | --- | --- |
@@ -114,64 +152,100 @@ These eight kinds use direct `serde_json` assertions, **not SDK message validato
 | `derivation_request` | `gnap-derivation-request-import-v1` | None; even `{}` is rejected |
 | `derivation_response` | `gnap-derivation-response-import-v1` | None; even `{}` is rejected |
 
-`rs_context` is a caller-declared comparison, never evidence of network behavior, issuer trust or token properties. Inapplicable fields reject the import instead of being silently ignored. URL strings are limited to 4096 UTF-8 bytes and never fetched. Omission leaves unobservable conditions `not_tested`; it doesn't hide malformed JSON or message contradictions. The UI exposes a separate optional context section. Rust consumers can name exported `RsContext` and `TokenBinding`.
+Use `rs_context` in the optional context section to declare a comparison. It can't establish network behavior, issuer trust or token properties. Rust callers can use `RsContext` and `TokenBinding`.
 
-**AS discovery for RSs**, [§3.1](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.1): required grant endpoint, selected HTTPS/host/no-fragment URL checks, exact comparison to a declared client grant endpoint, and declared well-known location `/.well-known/gnap-as-rs` on the same scheme/authority. This isn't metadata about an RS itself. The introspection endpoint is required when the AS supports introspection; its absence indicates that introspection isn't supported. The equivalent rule applies to dynamic resource registration. Import doesn't verify that announced services actually behave as advertised. Optional capability arrays may be absent. Known registry names don't prove support; unknown names need external registry review and are `not_tested`.
+Inapplicable fields fail the import. URLs have a 4,096-byte UTF-8 limit and are never fetched. Omitting context leaves unobservable conditions `not_tested`. Malformed JSON and contradictions still fail.
 
-**Introspection request**, [§§3.2–3.3](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.2): required token string and RS identity outer shape, optional access shape and recommended `proof` name. Missing `proof` isn't a missing-MUST failure; missing `access` is allowed. No signature or equality to the original client token presentation is verified. Unknown extensions/rights semantics remain `not_tested`: a real AS unable to process a supplied request parameter mustn't declare the token active.
+### Discover AS services for a resource server
 
-**Introspection response**, [§3.3](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3): required boolean `active`; inactive responses omit every other member. Active responses require `access` (an empty array is valid) and `iss`, though the example omits it. Token `value` is forbidden. Bound tokens require `key`, bearer tokens forbid it. The condition is `not_tested` when neither a bearer flag nor caller context decides it. Bearer plus key always fails, whatever the context. Keys are checked only for object/reference shape; optional metadata only for selected types, not their claims' validity.
+[Section 3.1](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.1) describes AS metadata for the RS. The analyzer requires the grant endpoint and checks selected HTTPS, host and fragment rules. It compares a declared client endpoint exactly and checks `/.well-known/gnap-as-rs` on the same scheme and authority.
 
-**RS-facing error**, [§3.5](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.5): a single `error` member, string code or object/ASCII code with optional string description, the distinct RS error registry, and HTTP 400 compared only when declared in context. These aren't core AS errors.
+A missing introspection endpoint indicates no introspection support. Dynamic resource registration follows the same rule. Capability arrays are optional. Known names can't prove the service works. Unknown names remain `not_tested` pending registry review.
 
-**Resource registration request**, [§3.4](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.4): required `access` array and `resource_server` reference or object containing `key`. Empty access isn't prohibited by this diagnostic. Objects in `access` require string `type` under RFC 9635 §8, despite the registration example omitting it. Selected standard dimensions are checked, not resource-specific semantics, reference resolution or key validity. Optional `token_formats_supported` must be a string array of registered token formats; unknown values are `not_tested` pending external registry review. An empty list can pass the array check but never proves an AS/RS format intersection. Omission leaves the format to the AS. `token_introspection_required` is an optional boolean, not evidence that the AS offers introspection for this RS.
+### Check introspection messages
 
-**Resource registration response**, [§3.4](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.4): required string `resource_reference`, not an access token. No nonempty, ASCII or SDK token-value restriction is imposed. Optional `instance_id` and `introspection_endpoint` are checked as strings only. Passing these checks proves neither that a reference resolves nor that the endpoint is usable. Its URI syntax, transport and ownership are outside this response diagnostic; the discovery-specific URI checks below aren't applied to this field.
+The [request](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.2) needs a token string and RS identity. The analyzer checks their outer shape and optional access. The `proof` name is recommended. Missing `access` is allowed.
 
-Both registration profiles always report `registration-format-compatibility`, `registration-introspection-support` and `registration-authentication-and-state` as `not_tested`. A real AS must return an error when it supports none of the requested token formats or, when the RS requires introspection, doesn't support introspection for that RS. These behaviors and the RS's mandatory identification/signature need an actual authenticated exchange. Neither imported request nor response proves them. Extensions aren't forbidden, but their registration and semantics remain untested. No comparison context is accepted for registration imports.
+The import can't verify a signature or match the original client presentation. Unknown extensions and rights semantics remain `not_tested`. A real AS that can't process a supplied parameter mustn't declare the token active.
+
+The [response](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3) needs a boolean `active`. An inactive response omits all other members. Active replies need `access` (possibly empty) and `iss` even though the example omits the issuer. Never include a token `value`.
+
+Bound tokens require `key`. Bearer tokens forbid it. Without a deciding flag or declared context the condition stays `not_tested`. Bearer plus key always fails. The analyzer checks key shape and selected metadata types without validating the underlying claims.
+
+An [RS-facing error](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.5) has a single `error` member. Supply a string code or an object with an ASCII code and optional string description. The analyzer uses the RS error registry and compares HTTP 400 only when you declare the status.
+
+### Check resource registration
+
+The [registration request](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.4) needs an `access` array and a `resource_server` reference or object containing `key`. This check allows empty access. Objects in `access` need a string `type` under RFC 9635 §8 despite its omission in the registration example.
+
+The analyzer checks selected standard dimensions. It leaves local semantics, reference resolution and key validity open. Optional `token_formats_supported` lists registered string names. Unknown values stay `not_tested` pending review.
+
+An empty list can pass the array check without establishing a common format. Omission leaves the format to the AS. The optional boolean `token_introspection_required` can't show whether the AS offers introspection for this RS.
+
+The [response](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.4) needs a string `resource_reference`. This name grants no access. The analyzer imposes no minimum length, ASCII or SDK token-value checks. Optional `instance_id` and `introspection_endpoint` receive only string checks.
+
+A pass can't establish reference resolution, URI syntax, transport, ownership or endpoint usability. The response diagnostic doesn't apply discovery URI checks. Both registration imports reject comparison context and leave extension registration and semantics open.
+
+The report marks `registration-format-compatibility`, `registration-introspection-support` and `registration-authentication-and-state` as `not_tested` because a pasted message can't establish any of them.
+
+Use an authenticated exchange to check the required RS identification and signature. The AS must return an error if no proposed format works or it can't supply introspection when the RS requires it.
 
 ### Downstream derivation imports
 
-[RFC 9767 §4](https://www.rfc-editor.org/rfc/rfc9767.html#section-4) reuses the GNAP client grant endpoint and grant-message structures: RS1 acts as a client with **its own key**, not the incoming token's key or the original client's key. The AS must determine that the presented token is appropriate for use at RS1. Neither condition can be inferred from an imported `client` or token string.
+In [RFC 9767 §4](https://www.rfc-editor.org/rfc/rfc9767.html#section-4), RS1 acts as a client with **its own key**. The AS must determine whether the presented token is appropriate at RS1. Neither a `client` field nor a token string proves these conditions.
 
-`derivation_request` selects a **request for a derived access token**, not all possible GNAP grant requests. It requires string `existing_access_token`, `client` as a reference or object with key, and `access_token` as an object or array under [RFC 9635 §2.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-2.1). Each token object requires GNAP `access`; arrays require unique string labels. A singleton label is optional. Supplied flags are string arrays without repetitions. Unknown flags aren't forbidden, but their semantics remain untested. Optional `subject`/`interact` objects and `user` object/reference receive outer-type checks only. Interaction isn't prohibited by the example diagram, and this import isn't limited to opaque tokens or one downstream hop.
+#### Request a derived token
 
-`derivation_response` checks selected fields of the ordinary grant response, not a special RS-facing error format. If `access_token` appears, each object requires string `value` and GNAP `access` under [RFC 9635 §3.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2). A multiple-token response requires unique string labels. Label correspondence to the request and object/array agreement aren't tested from a response alone. Supplied flags can't repeat; `bearer` plus any `key` member fails. Otherwise key is checked only as object/reference. Optional `expires_in` and `manage` receive integer/object checks only, not deadline or nested management checks. Top-level `continue`, `interact`, `subject`, `instance_id` and `error` also receive outer-type checks only, not validation of their contents or combinations.
+Use `derivation_request` for a derived access token. Supply a string `existing_access_token`, a `client` reference or object with a key, and an `access_token` object or array under [RFC 9635 §2.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-2.1).
 
-The response's `derivation-response-value` assertion deliberately checks **string shape only**: even a string outside token68 can pass that assertion, while `derivation-token-value-encoding` remains `not_tested`. This isn't an acceptance of that value under the RFC. Parent-token string checks likewise establish no format, authenticity or validity. Empty rights arrays aren't forbidden. Empty token arrays have an array shape but supply no token to validate; per-token checks are `not_tested`, not vacuous passes. A response containing only continuation, interaction, error, or no members never establishes token issuance.
+Every token object needs GNAP `access`. Arrays require unique string labels. A singleton label is optional. Flags must be strings without repetitions. The import leaves unknown flag semantics open.
 
-The following checks always remain `not_tested` on both profiles:
+Optional `subject` and `interact` objects and the `user` object or reference receive outer-type checks only. The import permits interaction and goes beyond the example's single hop and opaque token.
 
-- `derivation-proof-and-parent-validity`: key ownership, signature/replay and parent validity/equality to the original presentation.
-- `derivation-parent-rs-suitability`: the AS's mandatory RS1 suitability decision.
-- `derivation-effective-rights-and-audience`: actual authority, consent and downstream audience.
-- `derivation-revocation-and-lineage`: parent-child relationships and later expiry/revocation.
-- `derivation-grant-exchange`: state, matching, interaction, continuation, errors, keys, formats, extensions.
-- `derivation-token-value-encoding`: token68 and token content validation.
+#### Inspect a grant response
 
-No universal subset policy is inferred from a demo, and cascading revocation isn't imposed as a blanket §4 rule.
+Use `derivation_response` for the ordinary grant response. When `access_token` appears, each object needs string `value` and GNAP `access` under [RFC 9635 §3.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2). Multiple tokens need unique string labels.
 
-Additional members, including an unrecognized `type_token`, aren't prohibited or interpreted as format negotiation. No comparison context, private-key input, new HTTP assertion or network probe is added. Imported headers don't authenticate these messages. Existing size, duplicate-name and parser limits apply unchanged.
+The response alone can't establish correspondence or an object/array match. Repeated flags fail. A bearer flag with any `key` member fails. Otherwise the key receives only an object or reference check.
 
-Synthetic fixtures: `fixtures/derivation-request.json`, `fixtures/derivation-response.json`, `fixtures/invalid-derivation-request.json` and `fixtures/invalid-derivation-response.json`. Their names and tokens are test data, not captures of an authenticated downstream exchange. The offline table tests in `tests/derivation_imports.rs` include multi-token, interaction-only, continuation-only and error-only responses, malformed fields and ambiguity.
+The analyzer checks `expires_in` as an integer and `manage` as an object, leaving deadlines and nested management fields open. It checks only the outer types of `continue`, `interact`, `subject`, `instance_id` and `error`. It doesn't validate their combinations.
 
-## Comparing requested and issued token labels
+The `derivation-response-value` check accepts any string, even one outside token68. The encoding check stays `not_tested`. Parent-token string checks also leave format, authenticity and validity open.
 
-The `token_exchange` kind uses profile `gnap-token-exchange-import-v1`. Its `body` is a local diagnostic envelope containing `request` and `response` objects. This pair is **not a GNAP wire message**, and the tool can't establish that the two objects came from the same exchange.
+Empty rights arrays can pass. Empty token arrays have no items to validate, so per-token checks stay `not_tested`. A response with only continuation, interaction, error or no members can't prove issuance.
 
-The independent JSON comparison checks the shape of each `access_token` field, unique string labels in arrays, request/response cardinality and correspondence of issued labels to requested labels. Reordered responses and partial approval are allowed. A single token issued in response to an array request must still be in an array. A singleton request with a label requires that label in the response; without one, the AS may add a label. No labels or values are echoed in reports.
+#### Read the limits
 
-Absent fields and empty arrays don't establish issuance. An empty array has an observable array shape but no token labels to compare. Ambiguous JSON members and parser limits remain inconclusive. Invalid labels are reported separately from correspondence, which can't be checked against invalid input. Token values, rights, extensions, consent, signatures and lifecycle are outside this comparison. Its three always-untested checks name authenticity, authority and lifecycle; passing label checks isn't a protocol verdict.
+Both profiles always leave these checks `not_tested`.
 
-This kind rejects headers, a digest and `rs_context`: the pair isn't one HTTP message with verifiable bytes or headers. The 32 KiB body and 64 KiB upload limits apply. No network request is added. Use synthetic data, not production tokens or authenticated traces.
+| Check | Evidence still needed |
+| --- | --- |
+| `derivation-proof-and-parent-validity` | Key ownership, signature, replay and the exact valid parent |
+| `derivation-parent-rs-suitability` | The AS decision about use at RS1 |
+| `derivation-effective-rights-and-audience` | Authority, consent and downstream audience |
+| `derivation-revocation-and-lineage` | Parent and child links, expiry and revocation |
+| `derivation-grant-exchange` | State, matching, interaction, continuation, errors, keys, formats and extensions |
+| `derivation-token-value-encoding` | Token68 encoding and token contents |
 
-The browser includes a partial-approval example. Offline fixtures are `fixtures/token-exchange.json` and `fixtures/invalid-token-exchange.json`; `tests/token_exchange_imports.rs` exercises the independent comparison and its HTTP import endpoint. These are synthetic examples, not live exchange evidence.
+Other §4 exchanges may use different rules for subsets and cascading revocation. The analyzer leaves format negotiation open for fields such as `type_token`.
+
+These imports reject comparison context and never ask for a private key. The analyzer checks only the shape of the key, so keep private material out of your sample.
+
+Imported headers can't authenticate these messages. The usual size, duplicate-name and parser limits apply. Compare the synthetic [request](fixtures/derivation-request.json) and [response](fixtures/derivation-response.json) with the invalid [request](fixtures/invalid-derivation-request.json) and [response](fixtures/invalid-derivation-response.json).
+
+The [offline tests](tests/derivation_imports.rs) cover multiple tokens, continuation alone, interaction alone, errors alone, malformed fields and ambiguous input. The fixtures contain test data only.
 
 ### Shared import limits
 
-Imported headers don't create an HTTP 200 or single-Content-Type rule from an RFC example. Actual HTTP/media behavior remains untested, not certified valid. In the discovery and active-issuer URI checks, userinfo, including an empty prefix before `@`, is rejected by the safe recipient diagnostic profile under RFC 9110 §4.2.4's SHOULD. The finding names that policy and source explicitly; it isn't an additional GNAP MUST. Duplicate JSON members at any depth make field interpretation inconclusive, not last-wins or a newly invented GNAP MUST. Number-range/depth limits are also `not_tested`. URL prechecks reject proven violations such as missing HTTPS/host, fragments, spaces, non-ASCII IRI characters and malformed percent escapes. Unsupported URL-library cases (IPvFuture, large numeric ports, some numeric or percent-encoded hostnames) are inconclusive. Userinfo receives the explicitly labelled recipient-profile failure described above, not a GNAP MUST failure. These are selected checks, not a complete URI/HTTP audit.
+These limits apply to the eight RFC 9767 imports. An imported header can't establish real HTTP or media behavior. RFC examples add no HTTP 200 or single Content-Type requirement.
 
-Synthetic upload fixtures: `rs-discovery.json`, `introspection-request.json`, `introspection-active.json`, `introspection-inactive.json`, `rs-error-response.json`, and deliberately failing `invalid-introspection-active.json`, all under `fixtures/`. Resource registration adds `resource-registration-request.json` and `resource-registration-response.json`, plus deliberately failing `invalid-resource-registration-request.json` and `invalid-resource-registration-response.json` in the same directory. They contain no usable tokens or private keys. For example:
+Duplicate JSON members at any depth leave field interpretation inconclusive. Number-range and depth limits give `not_tested`.
+
+Discovery and active issuer checks use the recipient policy from RFC 9110 §4.2.4. They reject user information, even an empty prefix before `@`. The finding names this policy and its source.
+
+URL checks reject missing HTTPS or host, fragments, literal spaces, non-ASCII IRI characters and malformed percent escapes. Unsupported forms such as IPvFuture, large numeric ports and some numeric or percent-encoded hosts remain inconclusive.
+
+Try the [synthetic fixtures](fixtures/) for discovery, introspection, RS errors and registration. The `invalid-` examples deliberately fail. The files contain no usable token or private key. To inspect an active response, run the following command.
 
 ```bash
 curl --fail-with-body http://localhost:8080/api/analyze \
@@ -179,36 +253,72 @@ curl --fail-with-body http://localhost:8080/api/analyze \
   --data-binary @apps/conformance-web/fixtures/introspection-active.json
 ```
 
-Tests in `tests/rs_imports.rs`, `tests/resource_registration_imports.rs` and `tests/derivation_imports.rs` exercise the diagnostic oracle, not a deployed AS. Report time is analysis time, not capture time. State, revocation, effective rights, trust, RS authorization and actual publication remain `not_tested`; every report has `certification: false`.
+The [RS](tests/rs_imports.rs), [registration](tests/resource_registration_imports.rs) and [derivation](tests/derivation_imports.rs) tests exercise the diagnostics without a deployed AS. Reports record the time of analysis. State, revocation, effective rights, trust, RS authorization and publication stay `not_tested`. Every report has `certification: false`.
+
+## Comparing requested and issued token labels
+
+The `token_exchange` kind uses profile `gnap-token-exchange-import-v1`. Its `body` groups the `request` and `response` objects for local comparison. This pair is **not a GNAP wire message**. Their common origin remains unverified.
+
+The JSON comparison checks each `access_token` shape, unique string labels in arrays, cardinality and correspondence. Partial approval and reordering are allowed. Even one token issued for an array request stays in an array.
+
+A singleton repeats the requested label. If none was requested, the AS may add one. Reports omit labels and values.
+
+Absent fields and empty arrays can't prove issuance. Empty arrays have no labels to compare. Invalid labels get a separate finding and prevent a correspondence check. Duplicate members and parser limits leave results inconclusive.
+
+The checks leave authenticity, authority and lifecycle open. A passing label check tells you nothing about the token values, rights, extensions, consent or signatures.
+
+This kind rejects headers, a digest and `rs_context`: the pair isn't one HTTP message with verifiable bytes or headers. The 32 KiB body and 64 KiB upload limits apply. No network request is added. Use synthetic data, not production tokens or authenticated traces.
+
+The browser includes a partial-approval example. Offline fixtures are `fixtures/token-exchange.json` and `fixtures/invalid-token-exchange.json`; `tests/token_exchange_imports.rs` exercises the independent comparison and its HTTP import endpoint. These are synthetic examples, not live exchange evidence.
 
 ## Bounded live AS/RS probes
 
-By default, `GNAP_TEST_TARGETS` is `[]` and the probe is disabled. The **operator** may set it to a JSON array of at most eight canonical, exact HTTPS grant endpoint URLs.
+Only configure synthetic endpoints you own or have permission to test. Never use a production endpoint. The workbench relies on your authorization and doesn't verify ownership automatically.
+
+The default `GNAP_TEST_TARGETS` is `[]`, which disables AS probes. To enable them, set up to eight exact, canonical HTTPS grant URLs. Listing an AS enables both rejection and discovery probes.
 
 ```bash
 GNAP_TEST_TARGETS='["https://your-owned-test-as.example/gnap"]' \
   cargo run --manifest-path apps/conformance-web/Cargo.toml --locked
 ```
 
-This configuration attests that the operator owns these endpoints or may test them. There is no automated third-party ownership verification. Don't configure production endpoints. Public users choose an index returned by `GET /api/targets` and explicitly consent:
+Consent to a target by index from `GET /api/targets`. Only the server sets the role (`as` or `rs`) and URL.
 
 ```json
 {"target_id":0,"consent":true}
 ```
 
-Send that JSON to `POST /api/probe`. Exactly one request is sent: `POST` to the configured grant endpoint, with `Content-Type: application/json`, body `{`, and no credentials. The report checks a JSON GNAP error without success fields, error-code membership in its registry snapshot, and `no-store`. A separate **deployment-policy** check prefers HTTP 4xx; RFC 9635 doesn't prescribe that status class. HTTP 200 with a GNAP error isn't by itself a GNAP conformance failure. These probes don't prove successful authentication.
+Send that JSON to `POST /api/probe`. For an AS target, the workbench sends one credential-free POST with `Content-Type: application/json` and the malformed body `{`. Omitting `operation` selects `"rejection"`.
 
-For discovery on a configured **AS** target, send:
+The report checks for a JSON GNAP error without success fields, a known error code and `no-store`. Local policy prefers HTTP 4xx. RFC 9635 doesn't require that class. A GNAP error with HTTP 200 alone establishes no violation or successful authentication.
+
+For an AS discovery probe, send this body instead.
 
 ```json
 {"target_id":0,"consent":true,"operation":"as_discovery"}
 ```
 
-This sends one OPTIONS request to the exact configured grant endpoint, with no body, authorization, cookies, proof or Origin header. A middleware denial, unsupported method or redirect is reported as a failed discovery status check, not worked around using credentials or another URL. The response passes through the same independent discovery assertions as imports, with actual status/headers and the configured URL as context. Redirect locations and server response values are never echoed or followed. Omitting `operation`, or setting `"rejection"`, keeps the previous behavior. An RS target with `"as_discovery"` is rejected before DNS/network activity.
+The workbench sends one OPTIONS to the exact grant endpoint without body, authorization, cookies, proof or Origin.
 
-Set `GNAP_RS_TEST_TARGETS` to an additional JSON array of at most eight exact protected resource URLs, with the same URL restrictions. A RS probe sends one credential-free GET and checks for 401 or 403. This is an operator-defined protected-resource policy test, not a claim that every GNAP resource must be private. A deny-all server also passes. Valid-token access, proof, rights, audience, introspection and lifecycle remain untested. `/api/targets` includes the server-selected `role`, `as` or `rs`, which public requests can't change. AS rejection, AS discovery and RS rejection share the same process-global cooldown and egress protections. Existing AS allowlist configuration therefore authorizes both fixed AS operations; no new caller-controlled destination is added.
+Denial by middleware, an unsupported method or a redirect fails the status check. The workbench neither follows redirects nor copies raw server values into reports.
 
-Safety boundaries: no caller URL, no suffix/wildcard allowlist, no query, credentials, non-443 port or IP literal; resolve once, reject any private, metadata, special-use or transition address, or more than 16 addresses, then pin the approved DNS results for the request. Redirects and environment proxies are disabled. Normal TLS hostname/certificate validation remains enabled. A conservative public IP policy may reject legitimate special-purpose addresses. 4-second total probe deadline, 3-second HTTP timeout, 2-second connect timeout, 32 KiB response limit, no decompression features, one probe per 60 seconds globally **per process**. Multiple instances need a shared quota before enabling this endpoint at scale.
+The probe uses the same discovery assertions as an import, with the actual status, headers and configured URL. Selecting `as_discovery` for an RS fails before DNS or network access.
+
+### Probe a protected resource
+
+Set `GNAP_RS_TEST_TARGETS` to a JSON array with up to eight exact protected resource URLs. The same URL restrictions apply. One credential-free GET checks for 401 or 403.
+
+This tests a local access policy. Even a server that denies everyone can pass. Valid-token access, proofs, rights, audience, introspection and lifecycle remain untested.
+
+### Probe limits
+
+All three probes share one cooldown and the same destination checks. Only exact names qualify. The workbench refuses wildcards, suffix rules, queries, credentials, IP literals and ports other than 443.
+
+The workbench resolves once and pins the results. It rejects more than 16 addresses or any private, metadata, special-use or transition address. Some legitimate special-purpose addresses can fail too.
+
+TLS certificate and hostname validation stay enabled. Redirects, environment proxies and decompression are disabled. The limits are two seconds to connect, three for HTTP, four overall and 32 KiB per response.
+
+Each process allows one probe every 60 seconds. Multiple instances need a shared quota before enabling probes at scale.
 
 ## Deployment on Clever Cloud
 
@@ -218,12 +328,26 @@ Deploy from the repository root, since dependencies use `../../crates/*`, and bu
 cargo build --release --locked --manifest-path apps/conformance-web/Cargo.toml
 ```
 
-Executable: `apps/conformance-web/target/release/gnap-conformance-web`. Use a Rust-compatible build/runtime image with trusted CA roots and DNS. Set the build instance to **M**, runtime `PORT` as supplied by the platform, and the exact operator-owned test endpoint in `GNAP_TEST_TARGETS` and/or `GNAP_RS_TEST_TARGETS` if probes are wanted. For a linked Clever Cloud application, set `APP_FOLDER=apps/conformance-web`, `CC_RUST_BIN=gnap-conformance-web` and `CC_HEALTH_CHECK_PATH=/health`. No provider-specific app identifiers or credentials are stored in this folder.
+The executable is `apps/conformance-web/target/release/gnap-conformance-web`. Use a Rust-compatible image with trusted CA roots and DNS. Choose build size **M** and the platform's runtime `PORT`. Configure the approved targets only if you want probes.
+
+For a linked app, set `APP_FOLDER=apps/conformance-web`, `CC_RUST_BIN=gnap-conformance-web` and `CC_HEALTH_CHECK_PATH=/health`. Keep provider identifiers and credentials out of the repository.
 
 ## Security and privacy limits
 
-Only synthetic test data. Imports reach the application server; this isn't an offline browser validator. The application has no database, request/body logging, analytics, storage API, or persistence. Hosting access logs, platform backups, crash dumps and browser form retention are outside this guarantee. Reports avoid raw parser error strings because SDK errors can include submitted secrets.
+Submit only synthetic data. Imports reach the workbench server. The app has no database, request or body logging, analytics, storage API or persistence. Hosting logs, backups, crash dumps and browser form retention remain outside that guarantee.
 
-Limits: 64 KiB upload, 32 KiB body string, 64 header pairs, 128-byte header names, 4096-byte header values/digest, no CR/LF in imported headers, 16 in-flight requests, 5-second HTTP-handler deadline. Import parsing is bounded synchronous work. The opt-in lifecycle worker has a separate five-minute budget and can outlive its HTTP request; closing a page doesn't cancel an authorized scenario. Its [limits](../../docs/authenticated-workbench.md#admission-and-network-limits) also bound retained sessions, credentials, reports and outgoing requests. Axum/Hyper parse HTTP. Reverse-proxy header/connection/body deadlines and rate limiting are still required against flooding and slow headers; the app claims no general DoS immunity.
+SDK errors can contain submitted secrets, so reports omit raw parser messages. The page uses `textContent`, embedded assets, a restrictive content security policy and `no-store`.
 
-UI uses `textContent`, no imported HTML, no externally hosted assets, restrictive CSP and `no-store`. Import and unsigned-probe requests omit credentials; the opt-in lifecycle page uses its own HttpOnly session cookie. Don't paste live tokens or private keys even though reports don't reflect their values. The clear button clears the visible fields/report, not forensic browser or hosting history.
+Clearing fields and reports leaves browser and hosting history intact.
+
+| Input | Limit |
+| --- | --- |
+| Upload and body string | 64 KiB and 32 KiB respectively |
+| Header pairs | 64, with no CR or LF |
+| Header names | 128 bytes each |
+| Header values and digest | 4,096 bytes each |
+| HTTP handlers | 16 concurrent requests, five seconds each |
+
+Import parsing runs synchronously within its limits. Imports and unsigned probes omit credentials. The lifecycle page uses its own HttpOnly cookie. Its [separate limits](../../docs/authenticated-workbench.md#admission-and-network-limits) cover sessions, credentials, reports and requests.
+
+The lifecycle worker can run for five minutes and outlive its HTTP request. Closing the page doesn't cancel an authorized scenario. Axum and Hyper parse HTTP. Configure connection, header and body deadlines and rate limits on the reverse proxy.

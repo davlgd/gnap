@@ -41,7 +41,7 @@ Ship readers for both schemas first. Keep the old format as the default until a 
 
 ## Rehearse the transition
 
-Follow the [upgrade rehearsal](getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0. The [producer check](../tools/check_cli.py) requires the exact reviewed fields and empty stderr on successful local runs. The [migration runner](../tools/check_migration.py) keeps the original reports for each later reader.
+Follow the [upgrade rehearsal](upgrading.md#keep-the-lockfile-and-previous-data) from 0.9.0. The [producer check](../tools/check_cli.py) requires the exact reviewed fields and empty stderr on successful local runs. The [migration runner](../tools/check_migration.py) keeps the original reports for each later reader.
 
 The [producer check](../tools/normative_profiles.py) rejects repeated JSON keys before the runner saves a report. The Rust reader assumes this check passed. It detects repeated finding IDs across observations. Its JSON parser keeps only the last value of a repeated key within one object. Check key uniqueness before importing a report from another source.
 

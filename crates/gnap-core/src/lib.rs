@@ -1,5 +1,7 @@
 //! The GNAP grant state machine — RFC 9635 §1.5.
 //!
+//! [Follow a grant through approval](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#run-a-grant) or [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) and check what changes after revocation.
+//!
 //! A grant request moves through four states, and most of the RFC's rules are
 //! guards on the transitions between them. This crate holds that machine, and
 //! nothing else: no I/O, no cryptography, no HTTP.

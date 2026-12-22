@@ -5,6 +5,21 @@ let statusTimer;
 let refreshState = 'idle';
 let renderedView = 0;
 let codeExpiryTimer;
+let redirectTimer;
+let redirectDeadline;
+let redirectOffer;
+const ownerDecisions = ['approve', 'approve-reports', 'deny'];
+
+function closeRedirect() {
+  redirectDeadline = 0;
+  for (const action of ownerDecisions) {
+    const button = document.querySelector(`[data-action="${action}"]`);
+    button.disabled = true;
+    button.hidden = true;
+  }
+  document.querySelector('#identity-consent').hidden = true;
+  document.querySelector('#next-step').textContent = 'The callback window expired. Start a new request.';
+}
 // One action runs at a time: the commands are locked until it settles, so two
 // starts can never race their session cookies. A status read, from a timer,
 // the first load or a refused action, applies only while no action runs and
@@ -13,6 +28,7 @@ let codeExpiryTimer;
 // A status read can retire a lost grant, but only the next user action
 // supersedes a refusal or a warning that an operation was not confirmed.
 let actionError = '';
+let outcomeView = null;
 let busy = false;
 let generation = 0;
 function scheduleStatus() {
@@ -21,16 +37,31 @@ function scheduleStatus() {
     if (mine === generation) refreshStatus();
   }, 1000);
 }
-async function refreshStatus() {
+// Follow a deliberate transition once. A late response must not interrupt
+// someone who has already moved to another control.
+function showStep(id) {
+  if (!document.body || document.activeElement !== document.body) return;
+  const heading = document.querySelector(id);
+  heading.focus({preventScroll: true});
+  heading.scrollIntoView({block: 'start'});
+}
+
+async function refreshStatus(initial = false) {
   // A newer refresh supersedes a countdown read that could restore an expired code.
   const mine = ++generation;
   const current = () => !busy && mine === generation;
   const failed = (message, temporary) => {
     if (!current()) return;
     error.textContent = actionError || message;
+    if (initial) {
+      document.querySelector('#startup').textContent =
+        'The current grant is unavailable. Reload to check it, or start a fresh request.';
+      document.querySelector('[data-action="start"]').disabled = false;
+    }
     if (!temporary) refreshState = 'stopped';
     if (refreshState === 'waiting') scheduleStatus();
   };
+  const requestedAt = Date.now();
   let response;
   try {
     response = await fetch('/api/status', {credentials: 'same-origin'});
@@ -57,7 +88,8 @@ async function refreshStatus() {
   } else if (response.status !== 200 || view?.error || typeof view?.state !== 'string') {
     failed(view?.error || 'Could not read the session status.', [502, 503, 504].includes(response.status));
   } else {
-    render(view);
+    render(view, requestedAt);
+    if (initial && document.body && !location.hash && ['pending', 'ready', 'awaiting_push', 'code_expired'].includes(view.state)) showStep('#consent-title');
   }
 }
 function displayCode(code, uri) {
@@ -65,9 +97,57 @@ function displayCode(code, uri) {
   document.querySelector('#code-uri').textContent = uri;
   document.querySelector('#user-code').textContent = code;
 }
-function render(data) {
+function decisionSummary(state, documents, reports) {
+  if (state === 'denied') {
+    return documents || reports ? 'The owner denied the change. Earlier tokens still work.'
+      : 'The owner denied access. Start again to ask for a new grant.';
+  }
+  if (state === 'approved') {
+    if (documents) return 'Access approved. Read the folder to try it.';
+    if (reports) return 'Access approved. Try reading the reports.';
+    return 'Access approved, but no live token remains.';
+  }
+  return documents || reports ? 'The client still has access from an earlier request.'
+    : 'You need a live token to read a resource.';
+}
+
+function nextStep(data, {push, codes, wait, canDecide, continuable, decision}) {
+  if (push?.expired) return 'The callback expired. Start a new request.';
+  if (data.state === 'ready' && continuable) {
+    return wait > 0 ? 'Callback verified. Wait for the timer, then continue to collect the decision.'
+      : 'Callback verified. Continue to collect the owner’s decision.';
+  }
+  if (data.state === 'code_expired' && continuable) return 'The code expired. Poll to check for a decision already made.';
+  if (codes && data.continuation_open) {
+    return push ? 'Decide on the other screen. Wait here for the callback.'
+      : 'Decide on the other screen. Then poll here for the result.';
+  }
+  if (data.state === 'pending' && data.continuation_open && !canDecide) return 'Reload to check the requested rights before deciding.';
+  if (canDecide) return 'As the owner, allow or deny read access. Nothing can be written or deleted.';
+  if (data.state === 'awaiting_push' && push) return 'The client is waiting for the server’s callback.';
+  if (['approved', 'denied'].includes(data.state)) return decision;
+  if (data.state === 'new') return 'Start a scenario to see the request.';
+  if (data.state === 'starting') return 'Waiting for the server to open the request.';
+  if (data.continuation_open === false) return 'This request is closed. Start a new one to ask again.';
+  return 'Check the grant state for the latest step.';
+}
+
+function requestedRights(data) {
+  const name = value => typeof value === 'string' && value.trim().length > 0;
+  const readable = rights => Array.isArray(rights) && rights.length > 0 && rights.every(name);
+  const slots = data.requested_tokens;
+  if (data.mode === 'multiple' || slots?.length > 1) {
+    if (!Array.isArray(slots) || !slots.length || !slots.every(t => name(t?.label) && readable(t.rights))) return '';
+    return slots.map(t => `${t.label}: ${t.rights.join(', ')}`).join(' | ');
+  }
+  return readable(data.requested_rights) ? data.requested_rights.join(', ') : '';
+}
+
+function render(data, requestedAt = Date.now()) {
   if (data.error) { error.textContent = data.error; return; }
   error.textContent = actionError;
+  if (outcomeView !== null && outcomeView !== resultContext(data)) clearOutcome();
+  document.querySelector('#startup').textContent = '';
   // Expiry callbacks belong to the displayed view, even across slow reads.
   const mine = ++renderedView;
   if (identityExpiryTimer !== undefined) clearTimeout(identityExpiryTimer);
@@ -93,8 +173,9 @@ function render(data) {
   document.querySelector('#identity').textContent = identityLive
     ? `Fictional identity ${['River', 'Sky'].includes(data.identity.owner) ? data.identity.owner + ' · ' : ''}${data.identity.subject}, stated by ${data.identity.issuer} through ${data.identity.as_endpoint}. Assertion expires at ${new Date(data.identity.expires_at * 1000).toISOString()}. Not a login or a resource token.`
     : data.identity_requested ? 'No currently verified identity. Consent, a bound callback and signed continuation are required; expired assertions are not displayed.' : 'Identity was not requested.';
-  const slots = (data.requested_tokens || []).map(t => `${t.label || 'token'}: ${(t.rights || []).join(', ')}`);
-  document.querySelector('#requested-rights').textContent = (data.mode === 'multiple' || slots.length > 1 ? slots.join(' | ') : (data.requested_rights || []).join(', ')) || 'Start a request to choose rights.';
+  const request = requestedRights(data);
+  document.querySelector('#requested-rights').textContent = request ||
+    (data.state === 'pending' ? 'The requested rights are unavailable.' : 'Start a request to choose rights.');
   document.querySelector('[data-action="check-retired"]').textContent = data.retired_token_label ? `Prove the retired ${data.retired_token_label} token is refused` : 'Prove the retired token is refused';
   document.querySelector('#current-rights').textContent = (data.rights || []).join(', ') || 'No live token.';
   document.querySelector('#tokens').textContent = (data.tokens || []).map(t => `${t.label || 'unlabelled'}: ${(t.rights || []).join(', ')}`).join(' | ') || 'None';
@@ -120,16 +201,29 @@ function render(data) {
     continuationClosed ? 'Continuation closed'
     : continuable && wait > 0 ? `Continue in ${wait}s`
     : data.state === 'approved' ? 'Poll without reissuing tokens'
-    : pollCode ? 'Poll for the owner’s decision' : 'Continue after callback';
+    : pollCode ? 'Poll for the owner’s decision' : 'Continue after the callback';
+  document.querySelector('[data-action="continue"]').hidden = !continuable && !continuationClosed;
   const changeable = ['approved', 'revoked'].includes(data.state) && data.continuation_open && wait === 0;
   // Cancellation also applies before approval; unlike changing rights, it only needs live continuation and an elapsed wait.
   const lot = data.mode === 'multiple';
+  document.querySelector('[data-action="expand"]').textContent = lot
+    ? 'Ask for the folder, archive and reports'
+    : 'Ask for the folder and the archive';
   const has = label => (data.tokens || []).some(t => t.label === label);
   const documents = lot ? has('documents') : data.token_present;
   const reports = lot && has('reports');
+  const decision = decisionSummary(data.state, documents, reports);
+  document.querySelector('#decision').textContent = decision;
   const complete = lot ? has('documents') && has('reports') && (data.rights || []).includes('synthetic-archive:read') : (data.rights || []).includes('synthetic-archive:read');
   const startable = !['starting', 'failed'].includes(data.state);
-  const canDecide = data.continuation_open && data.state === 'pending' && !codes;
+  const canDecide = Boolean(request) && data.continuation_open === true && data.state === 'pending' && !codes;
+  const next = document.querySelector('#next-step');
+  const message = nextStep(data, {push, codes, wait, canDecide, continuable, decision});
+  if (next.textContent !== message) next.textContent = message;
+  for (const action of ownerDecisions) {
+    document.querySelector(`[data-action="${action}"]`).hidden =
+      !canDecide || Boolean(push?.expired) || (action === 'approve-reports' && !lot);
+  }
   const enabled = {start: startable, 'start-identity': startable, 'start-multiple': startable, 'start-code': startable, approve: canDecide, 'approve-reports': canDecide && lot && (data.requested_tokens || []).some(t => t.label === 'reports'), deny: canDecide, continue: continuable && wait === 0, read: documents, 'read-archive': documents, 'read-metadata': documents, 'read-reports': reports, rotate: documents, revoke: documents, 'rotate-reports': reports, 'revoke-reports': reports, 'revoke-grant': data.continuation_open && wait === 0, downscope: changeable && (lot ? (reports || (data.rights || []).includes('synthetic-archive:read')) : (data.rights || []).length > 1), expand: changeable && !complete, 'check-retired':data.retired_token_present};
   for (const button of document.querySelectorAll('[data-action]')) button.disabled = !enabled[button.dataset.action];
   document.querySelector('[data-action="start-push"]').disabled = !startable;
@@ -138,6 +232,29 @@ function render(data) {
   const proof = data.proof && Object.hasOwn(PROOF_NAMES, data.proof.method) ? data.proof : null;
   document.querySelector('#proof').textContent = proof ? `${PROOF_NAMES[proof.method]}, ${Object.hasOwn(PROOF_ALGS, proof.alg) ? PROOF_ALGS[proof.alg] : 'Unknown'}` : 'None yet';
   if (push?.expired) for (const action of ['approve', 'deny']) document.querySelector(`[data-action="${action}"]`).disabled = true;
+  // Update the invitation without spending a status request. The client
+  // checks its own deadline again when the callback actually arrives.
+  if (redirectTimer !== undefined) clearTimeout(redirectTimer);
+  const seconds = data.redirect_finish_remaining_seconds;
+  if (canDecide && !push && Number.isSafeInteger(seconds)) {
+    // Count transit time conservatively. Reading with an earlier token can
+    // return the same offer after its timer fired or while the tab slept.
+    const same = data.interaction_uri && data.interaction_uri === redirectOffer;
+    redirectOffer = data.interaction_uri;
+    const deadline = requestedAt + seconds * 1000;
+    redirectDeadline = same ? Math.min(redirectDeadline, deadline) : deadline;
+    const now = Date.now();
+    const remaining = redirectDeadline - now;
+    if (remaining <= 0 || now < requestedAt) closeRedirect();
+    else {
+      redirectTimer = setTimeout(() => {
+        if (mine === renderedView) closeRedirect();
+      }, remaining);
+    }
+  } else {
+    redirectDeadline = undefined;
+    redirectOffer = undefined;
+  }
   if (identityLive) identityExpiryTimer = setTimeout(() => {
     if (mine !== renderedView) return;
     document.querySelector('#identity').textContent = 'The displayed assertion has expired. Refresh the status to verify again.';
@@ -148,42 +265,127 @@ function render(data) {
   refreshState = waiting ? 'waiting' : 'idle';
   if (waiting) scheduleStatus();
 }
+// A managed token and the last read are different observations. Only a
+// successful action can claim a new outcome, never a timer or a recovery.
+const actionsTaken = {
+  rotate: 'Token rotated. Check that the retired token is refused.',
+  'rotate-reports': 'Reports token rotated. Check the retired token.',
+  revoke: 'Token revoked. Check that the server refuses it.',
+  'revoke-reports': 'Reports token revoked. Check that the server refuses it.',
+  'check-retired': 'The resource server refused the retired token (HTTP 401).',
+  downscope: 'Access narrowed. Try reading the folder and the archive.',
+  expand: 'Access updated. Check the live rights in Grant state.',
+  'revoke-grant': 'Grant revoked. All its tokens have been retired.',
+};
+// Bind feedback to the displayed grant and answer, excluding countdowns.
+function resultContext(data) {
+  return JSON.stringify([data.state, data.mode, data.events, data.rights, data.tokens, data.trace,
+    data.retired_token_present, data.retired_token_label, data.folder, data.last_resource_status]);
+}
+function clearOutcome() {
+  outcomeView = null;
+  for (const id of ['#use-feedback', '#change-feedback']) document.querySelector(id).textContent = '';
+}
+
+function confirmsChange(action, data) {
+  if (action === 'revoke-grant') return data.state === 'grant_revoked';
+  if (action === 'check-retired') return data.last_resource_status === 401;
+  if (action === 'downscope') {
+    return data.state === 'approved' && data.rights?.length === 1 && data.rights[0] === 'synthetic-folder:read';
+  }
+  if (action === 'expand') return data.state === 'approved' && data.rights?.includes('synthetic-archive:read');
+  if (['revoke', 'revoke-reports', 'rotate', 'rotate-reports'].includes(action)) {
+    if (data.retired_token_present !== true) return false;
+    const label = action.endsWith('-reports') ? 'reports' : 'documents';
+    const live = data.mode === 'multiple' ? data.tokens?.some(t => t.label === label) : data.token_present;
+    if (data.mode === 'multiple' && data.retired_token_label !== label) return false;
+    return live === action.startsWith('rotate');
+  }
+  return true;
+}
+function showOutcome(action, data) {
+  const panel = ['downscope', 'expand', 'revoke-grant'].includes(action) ? '#change-feedback' : '#use-feedback';
+  if (action.startsWith('read')) {
+    document.querySelector(panel).textContent = data.last_resource_status === 200
+      ? 'Read accepted (HTTP 200). See the response below.'
+      : data.last_resource_status === 401 ? 'Read refused (HTTP 401). Check the live rights.'
+      : 'Check the resource response in Exchanges.';
+  } else if (Object.hasOwn(actionsTaken, action)) {
+    document.querySelector(panel).textContent = actionsTaken[action];
+  } else {
+    return;
+  }
+  outcomeView = resultContext(data);
+  showStep(panel);
+}
 const actionButtons = [...document.querySelectorAll('[data-action]')];
 for (const button of actionButtons) button.addEventListener('click', async () => {
   if (busy) return;
+  if (ownerDecisions.includes(button.dataset.action) && redirectDeadline !== undefined && Date.now() >= redirectDeadline) {
+    closeRedirect();
+    return;
+  }
   busy = true;
   actionError = '';
+  clearOutcome();
   const before = actionButtons.map(item => item.disabled);
   for (const item of actionButtons) item.disabled = true;
   // The buttons as they were, for an action that renders no new state.
   const unlock = () => {
     actionButtons.forEach((item, i) => { item.disabled = before[i]; });
     lockHttpsigOnly();
+    if (redirectDeadline === 0) closeRedirect();
   };
   // A new grant starts a new record.
   if (button.dataset.action.startsWith('start')) { shownAttempts = []; document.querySelector('#trace').replaceChildren(); }
+  const failed = message => {
+    busy = false;
+    generation += 1;
+    unlock();
+    error.textContent = message;
+    showStep('#error');
+    recover(message);
+  };
+  const unknown = 'The lab could not confirm the action. Check the grant state before trying again.';
   try {
     // A start carries the proof method chosen for its grant.
     const start = button.dataset.action.startsWith('start');
+    const requestedAt = Date.now();
     const response = await fetch(`/api/${button.dataset.action}`, start
       ? {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}, body: JSON.stringify({proof: chosenProof()})}
       : {method: 'POST', credentials: 'same-origin'});
     const data = await response.json();
-    busy = false;
-    generation += 1;
-    if (['start', 'start-identity', 'start-push', 'start-multiple', 'expand', 'downscope'].includes(button.dataset.action) && data.state === 'pending' && data.interaction_uri) { const target = new URL(data.interaction_uri); if (target.origin !== location.origin) throw new Error('Unexpected interaction origin'); location.assign(target.href); return; }
-    if (data.redirect) { const target = new URL(data.redirect); if (target.origin !== location.origin) throw new Error('Unexpected callback origin'); location.assign(target.href); return; }
-    render(data);
-    if (data.error) {
-      unlock();
-      recover(data.error);
+    if (typeof data?.error === 'string' && data.error) return failed(data.error);
+    if (response.status !== 200 || !data || Object.hasOwn(data, 'error')) return failed(unknown);
+    const action = button.dataset.action;
+    const decision = ownerDecisions.includes(action);
+    // Only the owner's decision may return a callback instead of a view.
+    if (data.redirect) {
+      if (!decision) return failed(unknown);
+      const target = new URL(data.redirect);
+      if (target.origin !== location.origin) return failed(unknown);
+      location.assign(target.href);
+      return;
     }
-  } catch (e) {
+    if (typeof data.state !== 'string' || !data.state) return failed(unknown);
+    if (['start', 'start-identity', 'start-push', 'start-multiple', 'expand', 'downscope'].includes(action) &&
+        data.state === 'pending' && data.interaction_uri) {
+      const target = new URL(data.interaction_uri);
+      if (target.origin !== location.origin) return failed(unknown);
+      location.assign(target.href);
+      return;
+    }
+    if (!confirmsChange(action, data)) return failed(unknown);
     busy = false;
     generation += 1;
-    unlock();
-    error.textContent = e.message;
-    recover(e.message);
+    render(data, requestedAt);
+    if (start || action === 'continue' || decision) {
+      showStep(['approved', 'denied'].includes(data.state) ? '#use-title' : '#consent-title');
+    } else {
+      showOutcome(action, data);
+    }
+  } catch {
+    failed(unknown);
   }
 });
 // A failed action answers with its error only, and the status read it may
@@ -194,7 +396,7 @@ function recover(message) {
   actionError = message;
   refreshStatus();
 }
-refreshStatus();
+refreshStatus(true);
 
 // The exchange inspector. Every label comes from these tables: the trace holds
 // only closed values, and anything unexpected reads as Unknown.
@@ -309,7 +511,9 @@ function chosenProof() {
 function lockHttpsigOnly() {
   if (busy) return;
   for (const action of ['start-identity', 'start-push', 'start-push-code', 'start-push-user-code']) {
-    document.querySelector(`[data-action="${action}"]`).disabled = !lastStartable || chosenProof() !== 'httpsig';
+    const needsIdentity = action !== 'start-push';
+    document.querySelector(`[data-action="${action}"]`).disabled = !lastStartable || chosenProof() !== 'httpsig' ||
+      (needsIdentity && !location.origin.startsWith('https://'));
   }
 }
 for (const id of ['#proof-httpsig', '#proof-jwsd', '#proof-jws']) document.querySelector(id).addEventListener('change', lockHttpsigOnly);

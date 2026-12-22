@@ -1,5 +1,7 @@
 //! Key proofing and interaction hashing for GNAP.
 //!
+//! [Sign and verify a grant request](https://github.com/davlgd/gnap/blob/main/crates/gnap-crypto/README.md#explore-request-signing), then [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) with a fresh signature for each request.
+//!
 //! This crate covers what RFC [9635] calls "Securing Requests from the Client
 //! Instance" (§7) plus the interaction hash (§4.2.3). It performs no I/O: it
 //! produces and verifies bytes.

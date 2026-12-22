@@ -56,6 +56,13 @@ for (const [name, response] of [
   ['empty 503', { ok: false, json: async () => { throw new SyntaxError('private response body'); } }],
   ['HTML 503', { ok: false, json: async () => { throw new SyntaxError('<html>private gateway detail</html>'); } }],
   ['malformed success', { ok: true, json: async () => { throw new SyntaxError('private response body'); } }],
+  ['empty lookup', { ok: true, json: async () => ({}) }],
+  ['empty request', { ok: true, json: async () => ({ rights: [] }) }],
+  ['empty slot', { ok: true, json: async () => ({ rights: [{rights: []}] }) }],
+  ['missing right', { ok: true, json: async () => ({ rights: [{rights: [' ']}] }) }],
+  ['malformed slot', { ok: true, json: async () => ({ rights: [null] }) }],
+  ['wrong step', { ok: true, json: async () => ({ complete: true, rights: [{rights: ['folder:read']}] }) }],
+  ['second slot empty', { ok: true, json: async () => ({ rights: [{rights: ['folder:read']}, {rights: []}] }) }],
   ['null JSON', { ok: false, json: async () => null }],
   ['array JSON', { ok: false, json: async () => [] }],
 ]) {
@@ -111,4 +118,46 @@ test('the consent choices follow the latest code offer', async () => {
   await ui.submit('/code/consent', {choice: 'allow-sky'});
   assert.match(ui.nodes.get('#result').textContent, /callback/);
   assert.doesNotMatch(ui.nodes.get('#result').textContent, /poll/);
+});
+
+for (const [label, answer] of [
+  ['a string as confirmation', {complete: 'yes'}],
+  ['a confirmation with a new offer', {complete: true, rights: [{rights: ['folder:read']}]}],
+]) test(`a consent response must confirm the decision without ambiguity (${label})`, async () => {
+  const ui = entry([{ok: true, json: async () => answer}]);
+  ui.nodes.get('#consent').hidden = false;
+  await ui.submit('/code/consent', { choice: 'allow' });
+  assert.equal(ui.nodes.get('#error').textContent, failure);
+  assert.equal(ui.nodes.get('#consent').hidden, true);
+  assert.doesNotMatch(ui.nodes.get('#result').textContent, /recorded/);
+});
+
+test('finding the right code on the last attempt leaves no decision to submit', async () => {
+  const ui = entry([
+    {ok: true, json: async () => ({remaining: 1, rights: [{rights: ['folder:read']}]})},
+    {ok: true, json: async () => ({remaining: 0, rights: [{rights: ['folder:read']}]})},
+  ]);
+  await ui.submit('/code/lookup', {code: 'ABCD2345'});
+  assert.equal(ui.nodes.get('#consent').hidden, false);
+  assert.match(ui.nodes.get('#remaining').textContent, /^1 attempt remains\./);
+  assert.equal(ui.nodes.get('[data-choice="deny"]').disabled, false);
+  await ui.submit('/code/lookup', {code: 'ABCD2345'});
+  assert.equal(ui.nodes.get('#consent').hidden, true);
+  assert.match(ui.nodes.get('#error').textContent, /No attempts remain.*expire/);
+  assert.ok(ui.buttons.slice(1).every(button => button.disabled));
+  await ui.submit('/code/consent', {choice: 'allow'});
+  assert.equal(ui.requests.length, 2);
+});
+
+test('recording a decision on the last attempt still confirms it', async () => {
+  const ui = entry([
+    {ok: true, json: async () => ({remaining: 1, rights: [{rights: ['folder:read']}]})},
+    {ok: true, json: async () => ({remaining: 0, complete: true})},
+  ]);
+  await ui.submit('/code/lookup', {code: 'ABCD2345'});
+  await ui.submit('/code/consent', {choice: 'deny'});
+  assert.match(ui.nodes.get('#result').textContent, /decision is recorded/);
+  assert.equal(ui.nodes.get('#error').textContent, '');
+  assert.equal(ui.nodes.get('#consent').hidden, true);
+  assert.equal(ui.nodes.get('#lookup').hidden, true);
 });

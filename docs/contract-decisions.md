@@ -54,7 +54,7 @@ The [six comparisons](direction-inventory.md) constrain what you can claim. For 
 
 ## Plan a change
 
-Record the affected callers, replacement, support window and migration in the [changelog](../CHANGELOG.md). Keep a deprecated 0.23 API through every 0.23.x patch. Reserve breaking changes for 0.24.0 or a later minor. This sets a compatibility window without promising a date, maintenance period or backports. Rehearse the [upgrade](getting-started.md#rehearse-the-upgrade) from the preceding published version.
+Record the affected callers, replacement, support window and migration in the [changelog](../CHANGELOG.md). Keep a deprecated 0.23 API through every 0.23.x patch. Reserve breaking changes for 0.24.0 or a later minor. This sets a compatibility window without promising a date, maintenance period or backports. Rehearse the [upgrade](upgrading.md#rehearse-the-upgrade) from the preceding published version.
 
 | Change | Release and remaining support | Your action |
 | --- | --- | --- |

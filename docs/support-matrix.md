@@ -12,7 +12,7 @@ The **project decision** column says what this project aims to support, which is
 
 The project maintains both sides of the local exchanges. Separate Node.js peers exercise the [Rust client](verification.md#local-web-redirection-peer) and the [Rust AS](web-redirection.md#check-the-rust-as-with-a-nodejs-client). The [upstream comparisons](direction-inventory.md) cover discovery, grant and interaction models, a proof, finish values, file tokens and policy. The [evidence ledger](../conformance/README.md) keeps the RFC's normative text block by block, and maps reviewed observations to those blocks.
 
-Use the [interoperability matrix](interop.md) to replay each direction and check the evidence against its revision. The matrix lists the missing comparisons separately.
+[Replay the exchanges](interop.md) to check each result against its revision and see which comparisons are missing.
 
 ## Rust and JSON compatibility
 
@@ -35,7 +35,9 @@ Run `python3 -B tools/check_contracts.py` for the [downstream examples](architec
 
 All nine generated enums support exhaustive matches. Adding `#[non_exhaustive]` would break them by requiring a wildcard. Adding a variant also breaks existing matches. The [proposal for 0.10 through 0.23](compatibility.md#decide-how-to-ship-a-change) reserves that change for a breaking release.
 
-Install Rust 1.95.0 with rustfmt through rustup. Run `rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py`. The [consumer](../compatibility/registry.rs) matches each enum. In a temporary copy, the generator adds `example-future` to the access token flags. Rust then reports a missing match arm for `AccessTokenFlag::ExampleFuture`. The stored JSON string still round-trips, but its value no longer matches `Unregistered(_)`.
+Install Rust 1.95.0 with rustfmt through rustup. Run `rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py` to try an upgrade in a temporary copy. The [consumer](../compatibility/registry.rs) matches each enum.
+
+The generator adds `example-future` to the access token flags. Rust reports a missing match arm for `AccessTokenFlag::ExampleFuture`. The JSON string still round-trips but no longer matches `Unregistered(_)`.
 
 When upgrading, add a match arm for the promoted value. If your application groups names by policy, compare `flag.as_str()` and keep a fallback for other names. The [example reader](../tools/check_registry_upgrade.py) shows how the same JSON can change categories.
 
@@ -43,16 +45,15 @@ When upgrading, add a match arm for the promoted value. If your application grou
 
 See [optional mechanisms](optional-profiles.md) for the consumers, trust conditions and activation criteria of options such as JWT access tokens and mTLS. The application smoke tests check what the lab actually advertises.
 
-- Biscuit is a required target: support means issuing, validating, and attenuating tokens in a working application
-- Signed and encrypted JWT access tokens are allowed alternatives, for a concrete integration
-- Macaroon and ZCAP tokens are out of scope, and their registry names stay as reference data
-- HTTP Message Signatures, the `httpsig` method, are the preferred proof method
-- Ed25519 and ECDSA P-256 request signatures are supported, next to RSA-PSS
-- The `jws` and `jwsd` proof methods are selected targets, with RS256, ES256, and EdDSA
-- mTLS is an allowed additional proof method, not a prerequisite
-- Opaque reference tokens are the baseline of the libraries and of the delegation lab
+The libraries and delegation lab start with opaque reference tokens. A distributed deployment can validate tokens without a shared store or a call to introspection.
 
-mTLS needs a real TLS client-certificate trust boundary: accepting a forwarded certificate header isn't mTLS support. A distributed application doesn't force every token through a shared store, nor assume that introspection is the only way to validate one. Biscuit tokens need an explicit mapping of GNAP rights, audience, expiry, and key binding to their policy, and a revocation policy for local validation.
+**Biscuit** is a required target. A working application must issue, validate and attenuate tokens. Map GNAP rights, audience, expiry and key binding to Biscuit policy. Decide how to handle revocation when validating locally.
+
+A concrete integration can use signed or encrypted JWT access tokens. Macaroon and ZCAP tokens are out of scope. Their registry names remain available as reference data.
+
+**HTTP Message Signatures** (`httpsig`) are the preferred proof method. The SDK supports RSA-PSS, Ed25519 and ECDSA P-256. The project also targets `jws` and `jwsd` proofs with RS256, ES256 and EdDSA.
+
+For optional mTLS, verify the client certificate at the TLS trust boundary. A forwarded header alone won't do.
 
 ## Token formats
 
@@ -76,7 +77,9 @@ A JWT carried as an access token isn't the `jws` or `jwsd` proof method, and an 
 
 ### Biscuit file decisions
 
-The [direct HTTP test](../apps/biscuit-files/tests/processes/file_profile.rs) starts the authorization server and file service on loopback. A test client requests two rights, verifies the issued Biscuit and adds a restriction to `notes` locally. The test checks each HTTP status and reads the notes again to confirm that refused writes preserve their content.
+The [direct HTTP test](../apps/biscuit-files/tests/processes/file_profile.rs) starts the authorization server and file service on loopback. A client requests two rights, verifies the issued Biscuit and restricts it to `notes` locally.
+
+The test checks each HTTP status and reads the notes again to confirm that refused writes preserve their content.
 
 | Requested operation | Granted right | Parent | Restricted to notes |
 | --- | --- | --- | --- |
@@ -92,7 +95,9 @@ cargo test --locked --manifest-path apps/biscuit-files/Cargo.toml --test process
   --exact file_profile::direct_file_rights_and_retirement three_process_flow_and_authority_outage_fail_closed
 ```
 
-A different key with the same label and an expired restriction each give 403. Revoking the parent retires both forms. The [outage test](../apps/biscuit-files/tests/processes.rs) observes 503 on an eligible read when the AS stops. The file service checks every eligible operation with the AS through its application-specific `/resource-check` route.
+A different key with the same label and an expired restriction each give 403. Revoking the parent retires both forms.
+
+Files checks every eligible operation with the AS through its application-specific `/resource-check` route. In the [outage test](../apps/biscuit-files/tests/processes.rs), an eligible read gets 503 when the AS stops.
 
 The issuer and audience checks vary one local verifier setting at a time with the same signed read and a simulated live decision. Both roles here use this SDK. Go checks the portable policy with [its own tokens](upstream-comparisons.md#file-policy) and with [Rust tokens](biscuit-comparison.md). Local attenuation preserves the holder and authority. It uses neither opaque-token introspection nor downstream issuance.
 
@@ -149,11 +154,17 @@ This SDK rejects other parameter sets and preserves the declaration on rotation.
 
 ### Timing and terminal errors
 
-Enable `Session::with_continuation_clock` with a monotonic clock to measure the wait from response receipt. The [timing tests](../crates/gnap-client/src/session/tests/receipt.rs) exercise POST, PATCH and DELETE. Omitting `wait` means five seconds. An explicit zero permits immediate continuation. Installing a clock during a grant restarts the current wait. A backward jump in the caller's Unix time can prolong it.
+Enable `Session::with_continuation_clock` with a monotonic clock to measure the wait from response receipt. The [timing tests](../crates/gnap-client/src/session/tests/receipt.rs) exercise POST, PATCH and DELETE.
 
-The [AS tests](../crates/gnap-as/tests/interop.rs) check that authentication precedes the wait check. The AS uses [`Grant::check_continuation`](../crates/gnap-core/src/grant.rs) before interpreting the authenticated content. Even a wrong reference gives `too_fast` during the wait. A pending grant can survive a refusal with a replacement continuation.
+Omitting `wait` means five seconds. An explicit zero permits immediate continuation. Installing a clock during a grant restarts the current wait. A backward jump in the caller's Unix time can prolong it.
 
-The [grant lifecycle tests](../crates/gnap-as/tests/ongoing.rs) distinguish a refusal from revocation. This SDK reads [§3.6](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6) together with [§5](https://www.rfc-editor.org/rfc/rfc9635.html#section-5). On an approved grant an early call gives `too_fast`. Once the wait ends, a continuation POST with an interaction reference gives [`too_many_attempts`](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1-3). Both errors close negotiation. Existing tokens keep their rights until replacement, revocation or expiry.
+The [AS tests](../crates/gnap-as/tests/interop.rs) check that authentication comes first. The AS calls [`Grant::check_continuation`](../crates/gnap-core/src/grant.rs) before interpreting the authenticated content. During the wait, even a wrong reference gives `too_fast`.
+
+A refusal can leave a grant pending with a replacement continuation. [Compare refusal and revocation](../crates/gnap-as/tests/ongoing.rs) in the grant lifecycle tests to see which credentials remain usable.
+
+This SDK reads [§3.6](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.6) together with [§5](https://www.rfc-editor.org/rfc/rfc9635.html#section-5). An early call on an approved grant gives `too_fast`. After the wait, a continuation POST with an interaction reference gives [`too_many_attempts`](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1-3).
+
+Both errors close negotiation. Live tokens keep their rights until replacement, revocation or expiry.
 
 The SDK rejects empty token arrays as a profile choice. The [issuance tests](../crates/gnap-as/tests/multiple_tokens.rs) cover signed malformed requests and partial approval with a single labelled array entry.
 
@@ -163,7 +174,7 @@ For the selected profile, the SDK follows [§7.1](https://www.rfc-editor.org/rfc
 
 With an inline `httpsig` JWK, [the client](../crates/gnap-client/tests/flow.rs) and [the RS](../crates/gnap-rs/tests/authorize.rs) verify their outgoing signature locally. Matching `kid` and algorithm alone cannot establish key identity. At the RS, a single candidate must satisfy all signature and policy checks before it consumes a nonce.
 
-The [management tests](../crates/gnap-as/tests/multiple_tokens.rs) pair each sibling with its own management credential. After deletion the AS drops that binding. A second signed DELETE gets the same HTTP 400 `invalid_client` response as a crossed credential pair. This is the SDK's repeat-delete policy for [§6.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-6.2).
+The [management tests](../crates/gnap-as/tests/multiple_tokens.rs) pair each sibling with its own management credential. Deletion drops the binding. Under the SDK's [§6.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-6.2) policy, repeating the signed DELETE gives HTTP 400 `invalid_client`, just like crossing the credentials.
 
 The [introspection tests](../crates/gnap-as/tests/rs.rs) compare structured and opaque rights exactly, including case and Unicode spelling. The deployment policy decides which RS may see which rights for an ordinary opaque token.
 
@@ -171,7 +182,9 @@ The [introspection tests](../crates/gnap-as/tests/rs.rs) compare structured and 
 
 The [Node.js Files comparison](resource-server-sdk.md#compare-files-with-the-node-peer) checks discovery, registration, challenges, introspection and derivation against Rust peers. The client, AS and Metadata share the SDK. Files uses pipes and a Rust relay for HTTPS. This project maintains both implementations.
 
-[Run the process example](resource-server-sdk.md#run-three-local-processes) with three ephemeral HTTPS origins. The supervisor also plays the client. Each server holds its own keys and only the AS has grant storage. The example uses opaque, key-bound reference tokens with Ed25519 HTTP signatures. The AS advertises no named token format.
+[Run the process example](resource-server-sdk.md#run-three-local-processes) on three ephemeral HTTPS origins. The supervisor plays the client. Each server holds its own keys and only the AS has grant storage.
+
+The example uses opaque, key-bound reference tokens with Ed25519 HTTP signatures. The AS advertises no named token format.
 
 | Caller             | Endpoint                         | Selected checks in this deployment                                                                                                                                      |
 | ------------------ | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -195,9 +208,13 @@ CI checks [the transcript](../tools/check_resource_servers.py) for readiness and
 
 The [in-process test](../crates/gnap-conformance/tests/rs_first.rs) uses two simulated HTTPS origins. The [process example](../apps/delegation-demo/examples/resource_servers/journey.rs) runs the journey over [local HTTPS](resource-server-sdk.md#run-three-local-processes). The RS signs a resource set registration with its own key. The AS resolves the resulting reference during simulated consent and issues a finite-lived, key-bound token. The RS permits a read and refuses a write. A fresh proof after grant revocation fails on the next read.
 
-In the process example, the AS sees the exact resource URI in `Referer` on the initial grant POST for a detailed challenge. A bare challenge uses the configured reference and endpoint without sending that header. Changing the challenge origin or resource path stops the client before the POST. Files returns HTTP 403 when the active response lacks a required right and HTTP 503 during an introspection outage.
+For a detailed challenge the client sends the exact resource URI in `Referer` on the initial grant POST. For a bare challenge it uses the configured reference and endpoint without that header.
 
-Configure the resource URI and trusted grant endpoint together. Authenticate TLS and disable redirects and ambient credentials. Enforce response limits while reading from the network. The SDK's 8,192-byte discovery body and challenge field limits apply after the transport returns.
+Changing the challenge origin or resource path stops the client before the POST. Files returns HTTP 403 when the active response lacks a required right and HTTP 503 during an introspection outage.
+
+Configure the resource URI and trusted grant endpoint together. Authenticate TLS and disable redirects and ambient credentials.
+
+Limit the response while reading from the network. The SDK can check the 8,192-byte limits on the discovery body and challenge field only once the transport has returned.
 
 Parse the 401 response with `ResourceChallenge::parse`. The [parser](../crates/gnap-client/tests/challenge.rs) accepts one GNAP challenge in one `WWW-Authenticate` field, with any subset of `as_uri`, `referrer` and `access`. Unknown, empty or repeated parameters fail. A bare challenge uses the caller's configured destination and rights. A conflicting URI ends the exchange.
 

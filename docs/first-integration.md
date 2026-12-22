@@ -32,6 +32,8 @@ Record each unaided reader separately. Keep assisted trials, local automation an
 | Timing | Elapsed time, time following the guide, downloads, compilation and execution |
 | Result | Grant, read content, write refusal, unchanged content and the separate revocation check |
 
-For an automated replay, use a fresh project and separate build outputs. Copy only the two files named in the guide, run the program and compare all seven lines. Then add the [policy tests](../starters/read/README.md#check-the-policy-choices) and reuse the generated lockfile. Record the resolved SDK versions and sources.
+For an automated replay, copy all three files into a fresh project. Compare all seven lines, check formatting and run the [policy tests](../starters/read/README.md#check-the-policy-choices) with the generated lockfile. Record the resolved SDK versions and sources.
+
+As a separate control, copy only `Cargo.toml` and `src/main.rs` into another project with its own build output. Compare the same seven lines. This control runs the program alone.
 
 At release review, compare the edits, errors and extra lookups with the starting point. Report automated reproducibility even if the human target still lacks evidence. Keep only synthetic observations and omit credentials, subjects and callback data.

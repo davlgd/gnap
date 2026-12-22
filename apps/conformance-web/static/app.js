@@ -3,6 +3,7 @@ const byId = id => document.getElementById(id);
 let currentReport = null;
 let reportGeneration = 0;
 const kindHelp = {
+  continue_request: 'A continuation follows an existing grant. It cannot introduce the client again.',
   as_discovery: 'Captured RFC 9635 section 9 discovery document. Declared endpoint and HTTP status are compared, never fetched. Announced capabilities are not tested in operation.',
   rs_discovery: 'AS metadata for resource servers at /.well-known/gnap-as-rs, not metadata about an RS itself. Announced capabilities are not tested in operation.',
   introspection_request: 'Shape only. The RS signs with its own key; proof describes the client proof and is recommended, not required. Never paste a private key or production token.',
@@ -48,77 +49,151 @@ for (const name of FILTERS) byId(`filter-${name}`).addEventListener('click', () 
 const clearReport = () => {
   reportGeneration += 1; currentReport = null; rows = [];
   byId('report').replaceChildren(); byId('tally').replaceChildren(); byId('summary').textContent = '';
+  for (const id of ['analysis-feedback', 'probe-feedback', 'source']) byId(id).textContent = '';
   byId('report-empty').hidden = false; byId('filters').hidden = true; byId('download').disabled = true; showOnly('all');
 };
-function renderReport(report) {
-  currentReport = report;
+// Browser errors can quote part of a rejected response. Only present
+// messages composed here, alongside the timeout and transport outcomes.
+class FeedbackError extends Error {}
+function failure(panel, error) {
+  if (error instanceof FeedbackError) return error.message;
+  if (error?.name === 'TimeoutError') {
+    return panel === 'probe' ? 'Probe timed out. The result is inconclusive.' : 'Request timed out.';
+  }
+  return 'The workbench returned no usable report. Check the connection and response format.';
+}
+
+function feedback(panel, message) {
+  byId(panel + '-feedback').textContent = message;
+  byId('summary').textContent = message;
+}
+// Both actions share a single result panel. Clearing it discards a late
+// result but does not stop a request or restore a consumed probe slot.
+let busy = false;
+function setBusy(value) {
+  busy = value;
+  byId('analyze').disabled = busy;
+  byId('probe').disabled = busy || byId('target').disabled;
+}
+function unlock(id, panel, generation) {
+  setBusy(false);
+  const button = byId(id);
+  if (generation !== reportGeneration || document.activeElement !== document.body) return;
+  button.focus({preventScroll: true});
+  byId(panel + '-feedback').scrollIntoView({block: 'nearest'});
+}
+function renderReport(report, panel, probeSource = '') {
+  // Do not install a partial report if a malformed response cannot render.
+  const provenance = report.observation;
+  const when = new Date(provenance.observed_at_unix_seconds_utc * 1000).toISOString();
   const counts = { pass: 0, fail: 0, not_tested: 0 };
-  for (const check of currentReport.checks) counts[GNAP.statusOf(check.status)] += 1;
-  rows = currentReport.checks.map(GNAP.checkRow);
+  for (const check of report.checks) counts[GNAP.statusOf(check.status)] += 1;
+  rows = report.checks.map(GNAP.checkRow);
+  currentReport = report;
   byId('report').replaceChildren(...rows);
   byId('tally').replaceChildren(...GNAP.tallyCells(currentReport.checks));
   byId('report-empty').hidden = true;
-  byId('filters').hidden = false;
+  byId('filters').hidden = !rows.length;
   showOnly('all');
-  const provenance = currentReport.observation;
-  byId('summary').textContent = `${counts.pass} passed checks; ${counts.fail} failed checks; ${counts.not_tested} not tested. No overall conformance verdict. Source: ${provenance.source}; version ${provenance.harness_version}; revision ${provenance.revision}; ${new Date(provenance.observed_at_unix_seconds_utc * 1000).toISOString()}.`;
+  const total = rows.length;
+  const title = panel === 'probe' ? 'Endpoint probe' : 'Message inspection';
+  const tally = total
+    ? `${total} ${total === 1 ? 'check' : 'checks'}. ${counts.pass} passed, ${counts.fail} failed, ${counts.not_tested} not tested.`
+    : 'No checks returned.';
+  const failure = currentReport.checks.find(c => c.status === 'fail' && c.remediation);
+  const next = failure && failure.remediation.length <= 110 ? failure.remediation
+    : counts.fail ? 'Open the failed checks in the report.'
+    : counts.not_tested ? 'See the report for what could not be tested.'
+    : total ? 'Review the checks before drawing conclusions.' : 'Check the input and try again.';
+  feedback(panel, `${title} · ${tally} ${next}`);
+  byId('source').textContent = `${probeSource}${provenance.source} · v${provenance.harness_version} · ${provenance.revision} · ${when}. No overall conformance verdict.`;
   byId('download').disabled = false;
 }
 byId('analyze').addEventListener('click', async () => {
+  if (busy) return;
   clearReport();
   const generation = reportGeneration;
-  byId('analyze').disabled = true;
+  setBusy(true);
   try {
     const body = byId('body').value;
-    if (new TextEncoder().encode(body).length > 32768) throw new Error('Body exceeds 32 KiB.');
+    if (new TextEncoder().encode(body).length > 32768) throw new FeedbackError('Body exceeds 32 KiB.');
     const kind = byId('kind').value;
     const discovery = kind === 'as_discovery';
     const pair = kind === 'token_exchange';
     let headers = null;
     if (!pair && byId('headers').value.trim()) {
-      try { headers = JSON.parse(byId('headers').value); } catch { throw new Error('Headers must be valid JSON pairs.'); }
+      try { headers = JSON.parse(byId('headers').value); } catch { throw new FeedbackError('Headers must be valid JSON pairs.'); }
     }
     const envelope = { kind, body, headers, content_digest: discovery || pair ? null : byId('digest').value || null };
     if (contextHelp[kind] && byId('rs-context').value.trim()) {
-      try { envelope.rs_context = JSON.parse(byId('rs-context').value); } catch { throw new Error('Context must be a JSON object with fields appropriate to this message type.'); }
+      try { envelope.rs_context = JSON.parse(byId('rs-context').value); } catch { throw new FeedbackError('Context must be a JSON object with fields appropriate to this message type.'); }
     }
     if (discovery) {
       const httpStatus = byId('http-status').value !== '' ? Number(byId('http-status').value) : null;
-      if (httpStatus !== null && (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599)) throw new Error('HTTP status must be an integer from 100 to 599.');
+      if (httpStatus !== null && (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599)) throw new FeedbackError('HTTP status must be an integer from 100 to 599.');
       envelope.queried_endpoint = byId('queried-endpoint').value || null;
       envelope.http_status = httpStatus;
     }
     const response = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', credentials: 'omit', body: JSON.stringify(envelope), signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw new Error(`Import rejected (HTTP ${response.status}). Check JSON, field and size limits.`);
+    if (!response.ok) throw new FeedbackError(`Import rejected (HTTP ${response.status}). Check JSON, field and size limits.`);
     const report = await response.json();
-    if (generation === reportGeneration) renderReport(report);
-  } catch (error) { if (generation === reportGeneration) byId('summary').textContent = error.name === 'TimeoutError' ? 'Request timed out.' : error.message; }
-  finally { byId('analyze').disabled = false; }
+    if (generation === reportGeneration) renderReport(report, 'analysis');
+  } catch (error) { if (generation === reportGeneration) feedback('analysis', failure('analysis', error)); }
+  finally { unlock('analyze', 'analysis', generation); }
 });
+const probeTargets = new Map();
+const probeRoles = { as: 'AS', rs: 'RS' };
+const probeOperations = { rejection: 'Rejection', as_discovery: 'AS discovery (OPTIONS)' };
 async function loadTargets() {
   try {
     const response = await fetch('/api/targets', { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(10000) });
-    if (!response.ok) return;
+    if (!response.ok) throw new Error();
     const targets = await response.json();
-    if (!targets.length) return;
+    if (!Array.isArray(targets)) throw new Error();
+    if (!targets.length) {
+      byId('target-info').textContent = 'No approved targets are configured. You can still inspect a message.';
+      return;
+    }
+    for (const target of targets) {
+      if (!Number.isSafeInteger(target?.id) || target.id < 0 || probeTargets.has(String(target.id)) ||
+          typeof target.role !== 'string' || !Object.hasOwn(probeRoles, target.role) ||
+          typeof target.url !== 'string' || !target.url.trim()) throw new Error();
+      probeTargets.set(String(target.id), target);
+    }
     byId('target').replaceChildren();
-    for (const target of targets) { const option = document.createElement('option'); option.value = String(target.id); option.dataset.role = target.role; option.textContent = `${target.role.toUpperCase()} — ${target.url}`; byId('target').append(option); }
-    byId('target').disabled = false; byId('probe').disabled = false;
-  } catch { /* Import analysis remains available when targets cannot load. */ }
+    for (const [id, target] of probeTargets) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = `${probeRoles[target.role]} — ${target.url}`;
+      byId('target').append(option);
+    }
+    byId('target').disabled = false;
+    byId('probe').disabled = busy;
+  } catch { byId('target-info').textContent = 'The target list is unavailable. You can still inspect a message.'; }
 }
 byId('probe').addEventListener('click', async () => {
+  if (busy || byId('target').disabled) return;
   clearReport();
   const generation = reportGeneration;
-  if (!byId('consent').checked) { byId('summary').textContent = 'Explicit consent is required.'; return; }
-  if (byId('operation').value === 'as_discovery' && byId('target').selectedOptions[0]?.dataset.role !== 'as') { byId('summary').textContent = 'Choose an AS target for discovery; RS discovery is not tested.'; return; }
-  byId('probe').disabled = true;
+  if (!byId('consent').checked) { feedback('probe', 'Explicit consent is required.'); return; }
+  // Both selectors can change while the request is in flight.
+  const target = probeTargets.get(byId('target').value);
+  const operation = byId('operation').value;
+  if (!target) { feedback('probe', 'Choose an approved target.'); return; }
+  if (!Object.hasOwn(probeOperations, operation)) { feedback('probe', 'Choose a probe operation.'); return; }
+  if (operation === 'as_discovery' && target.role !== 'as') { feedback('probe', 'Choose an authorization server for discovery.'); return; }
+  setBusy(true);
   try {
-    const response = await fetch('/api/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', credentials: 'omit', body: JSON.stringify({ target_id: Number(byId('target').value), consent: true, operation: byId('operation').value }), signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw new Error(response.status === 429 ? 'Global cooldown: wait 60 seconds before retrying.' : 'Probe inconclusive or unavailable. No protocol verdict; check target configuration, public DNS, TLS, deadline and size limits.');
+    const response = await fetch('/api/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', credentials: 'omit', body: JSON.stringify({ target_id: target.id, consent: true, operation }), signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new FeedbackError(response.status === 429 ? 'Global cooldown: wait 60 seconds before retrying.' : 'Probe inconclusive or unavailable. No protocol verdict; check target configuration, public DNS, TLS, deadline and size limits.');
     const report = await response.json();
-    if (generation === reportGeneration) renderReport(report);
-  } catch (error) { if (generation === reportGeneration) byId('summary').textContent = error.name === 'TimeoutError' ? 'Probe timed out; result inconclusive.' : error.message; }
-  finally { byId('probe').disabled = false; byId('consent').checked = false; }
+    if (generation !== reportGeneration) return;
+    if (report.target_id !== target.id || report.role !== target.role ||
+        report.operation !== operation || report.observation?.source !== 'live') throw new Error();
+    const source = `Target ${report.target_id} · ${probeRoles[report.role]} · ${probeOperations[report.operation]} · ${target.url} · `;
+    renderReport(report, 'probe', source);
+  } catch (error) { if (generation === reportGeneration) feedback('probe', failure('probe', error)); }
+  finally { unlock('probe', 'probe', generation); byId('consent').checked = false; }
 });
 loadTargets();
 byId('fixture').addEventListener('click', () => { clearReport(); byId('kind').value = 'continue_request'; updateKind(); byId('body').value = '{"client":"must-not-be-repeated"}'; byId('headers').value = ''; byId('digest').value = ''; });

@@ -1,6 +1,8 @@
 # Compare GNAP implementations
 
-Run the [matrix](../tools/peer_matrix.py) on a committed checkout with the [verification tools](verification.md#applications). Use Python 3.11 or later, the Node.js version in [mise.toml](../mise.toml), OpenSSL 3 or later and the Rust toolchain for the applications. Keep the report outside the repository. The command starts temporary local processes and needs permission to listen on loopback.
+Run the [matrix](../tools/peer_matrix.py) on a committed checkout. Keep the report outside the repository. The command starts temporary local processes and needs permission to listen on loopback.
+
+Check the [tool versions](verification.md#applications). Use Python 3.11+, [Node.js](../mise.toml), OpenSSL 3+ and the applications' Rust toolchain.
 
 ```bash
 report=$(mktemp)
@@ -8,7 +10,9 @@ python3 -B tools/peer_matrix.py > "$report"
 python3 -B tools/peer_matrix.py --verify < "$report"
 ```
 
-Check both exit codes. CI prints the report when the runner produces one, even if a comparison fails. Verification checks consistency with the checkout and tool versions. It cannot authenticate execution. The `revision` field identifies the checkout. On a pull request, check the tested merge revision before comparing it with your branch. Each [peer record](verification.md#record-a-peer-comparison) includes the command, role owners and revisions, environment, policy and synthetic inputs.
+Check both exit codes. CI prints any report the runner produces, even if a comparison fails. Verification checks the checkout and tool versions. It cannot authenticate execution.
+
+Check `revision` before comparing a pull request's tested merge with your branch. Each [peer record](verification.md#record-a-peer-comparison) includes the command, role owners and revisions, environment, policy and synthetic inputs.
 
 ## What each direction checks
 
@@ -24,13 +28,19 @@ This project maintains every implementation in the table. Node.js peers use inde
 | Rust signer | Node.js verifier | [Six combinations](jose-interop.md#rust-signs-and-nodejs-verifies) with ordinary and linked proofs |
 | Rust client | Rust file service | [Two HTTP process tests](support-matrix.md#biscuit-file-decisions) for rights, retirement and outage |
 
-The Biscuit tests use the SDK client directly and exercise the client application's HTTP routes. The runner starts the Biscuit adapter with its own Python interpreter. The report records the Python version and uses `python3` in the command to keep local paths out of the report.
+The Biscuit tests use the SDK client directly and exercise the client application's HTTP routes. The runner starts the Biscuit adapter with its own Python interpreter. The report names its version and uses `python3` to omit local paths.
 
 Before starting each comparison, the runner prints its name to standard error. Each replay has 570 seconds for the build and the exchange. On Unix the runner stops the comparison's process group at the deadline, records a failure and continues with the remaining comparisons. The Files supervisor has its own nine-minute deadline.
 
-A peer disagreement can make the driver exit with a nonzero status. The matrix records this as `failed`, just as it does for a build error or a missed deadline. Read standard error for the cause. The status `mismatch` means that the driver exited with zero but printed an unexpected transcript.
+Read standard error for the cause of a failure. The status covers every direction in a comparison. Only `passed` contributes checks.
 
-A missing tool or an operating system error during the run gives `unavailable`. The report format reserves `unsupported` for an explicitly excluded capability. A direction without a report is `missing`. Only `passed` contributes checks. Each status applies to every direction in that comparison.
+| Status | Meaning |
+| --- | --- |
+| `failed` | The driver exited with an error, the build failed or a deadline passed. A peer disagreement can cause a nonzero exit. |
+| `mismatch` | The driver exited with zero but printed an unexpected transcript. |
+| `unavailable` | A tool was missing or the operating system reported an error. |
+| `unsupported` | The profile explicitly excludes this capability. |
+| `missing` | A direction has no report. |
 
 Removing a direction invalidates the matrix even if its reverse passed. A successful local run leaves the comparisons in `unverified` open. See [optional mechanisms](optional-profiles.md) for the capabilities the examples omit.
 
@@ -38,9 +48,11 @@ Removing a direction invalidates the matrix even if its reverse passed. A succes
 
 Run the [direction inventory](direction-inventory.md) to compare the SDK with TwigBush, SUNET Auth Server and Eclipse Biscuit Go. The project supplies the inputs, controls and adapters. Each receiver uses code maintained outside this repository.
 
-The [router](router-comparison.md) answers AS discovery. The Rust resource authorizer gets a 404 and stops before introspection. The [interaction models](interaction-comparison.md) leave C.1 and C.2 decisions open. The [file receiver](biscuit-comparison.md) checks Rust tokens and policy. JOSE rotation and the full file exchange with live status still need independent comparisons.
+The [router](router-comparison.md) answers AS discovery. The Rust resource authorizer gets a 404 and stops before introspection. The [interaction models](interaction-comparison.md) leave C.1 and C.2 decisions open.
 
-Run the [comparison controls](peer-controls.md) for a Rust C.2 client, Rust Files, JOSE rotation and Biscuit policy. Each profile has a fixed recipe and a separate list of observations.
+The [file receiver](biscuit-comparison.md) checks Rust tokens and policy. We still need independent comparisons for JOSE rotation and for the complete file exchange with live status checks.
+
+Run the [comparison controls](peer-controls.md) for a Rust C.2 client, Rust Files, JOSE rotation and Biscuit policy. Follow the recipe for your profile and record each observation it calls for.
 
 ### Check an independent comparison offline
 
@@ -54,15 +66,20 @@ Try the [synthetic example](../tools/tests/test_independent_peers.py) locally. T
 python3 -B -m unittest tools.tests.test_independent_peers -v
 ```
 
-For an actual comparison, agree on the following JSON records before running the adapter. Keep the files outside the checkout. The local `gnap-peer/1` record identifies this project as `davlgd/gnap`. A comparison plan uses just the owner segment, `davlgd` for `github.com/davlgd/gnap`.
+Before running the adapter, agree on a `gnap-peer-plan/1` and keep it outside the checkout. Its `expected` map pairs each case name with the exact observation. Fill in the `run` object together.
 
-1. Write a `gnap-peer-plan/1` with a `run` object and an `expected` map from case names to exact observations.
-2. In `run`, list the two roles in `direction` from sender to receiver. Use distinct lowercase ASCII names as keys in `roles`. Start with a letter and use only letters, digits and hyphens.
-3. Give each role its `implementation`, `owner`, lowercase `repository` (`host/owner/project`) and full Git `revision`. Set `owner` to the middle segment of `repository`. Use a [local role and implementation](../tools/peer_evidence.py) at the checkout revision for one end.
-4. Specify the agreed `profile`, an `environment` map of platform and tool versions, and `commands` as ordered argument lists.
-5. For the `fixture`, set `kind` to `synthetic`. Record the file's `origin`, full Git `revision`, `license` and lowercase `sha256`. Keep the notice and redistribution terms with it.
+| Field in `run` | What to record |
+| --- | --- |
+| `direction` | Two distinct role names, sender first. Start each with a lowercase ASCII letter. Use only lowercase ASCII letters, digits and hyphens. |
+| `roles` | For each role name, give its `implementation`, `owner`, `repository` and full Git `revision`. Use a [local role and implementation](../tools/peer_evidence.py) at the checkout revision for one end. |
+| `profile` | The profile you agreed to compare. |
+| `environment` | Platform and tool versions, including `os`, `adapter_repository` and `adapter_revision`. |
+| `commands` | Ordered argument lists for the comparison. |
+| `fixture` | Set `kind` to `synthetic`. Record the file's `origin`, full Git `revision`, `license` and lowercase `sha256`. Keep the notice and redistribution terms with the file. |
 
-Include `os`, `adapter_repository` and `adapter_revision` in the environment. Use the same lowercase `host/owner/project` form for the adapter as for the peers. Check that the revision exists in that repository and that the commands use its code. The offline verifier checks the recorded values without fetching the sources.
+Write repositories as lowercase `host/owner/project`. For `github.com/davlgd/gnap`, the plan uses only the middle segment `davlgd` as `owner`. The local `gnap-peer/1` record uses `davlgd/gnap`.
+
+Find the adapter revision in its repository. Check that the commands use that code. The offline verifier checks recorded values but never downloads the sources.
 
 Use full, nonzero Git object IDs with 40 or 64 lowercase hexadecimal digits for all revisions. Review the plan separately and retain its exact SHA-256 digest in a trusted review record. Use that digest for verification. A digest supplied by the adapter would allow the adapter to choose its own criteria.
 
@@ -79,7 +96,7 @@ python3 -B tools/independent_peers.py --matrix "$report" --sha256 "$pin" \
 
 The verifier checks both records and the fixture bytes. It never runs recorded commands. Exit 0 requires a complete local matrix and agreement on every planned case. Exit 1 indicates an incomplete matrix or a case without agreement. Exit 2 indicates invalid inputs or a failed check of the checkout. The records cannot authenticate ownership or execution. They leave every local `unverified` entry intact.
 
-Share only approved synthetic inputs, public revisions, sanitized commands, tool versions and redacted observations. Exclude credentials, keys, user data and raw exchanges. Obtain [authorization for the endpoint, operations and data](verification.md#record-a-peer-comparison) before any external exchange.
+Share only approved synthetic inputs, public revisions, sanitized commands, tool versions and redacted observations. Exclude credentials, keys, user data and raw exchanges. Get [authorization for the endpoint, operations and data](verification.md#record-a-peer-comparison) before contacting a peer.
 
 ## Connect a separate C.1 authorization server
 
@@ -91,9 +108,13 @@ Keep the method, URL, headers and body bytes unchanged. Return each POST respons
 
 Run the adapter and AS on the driver's virtual clock in Unix seconds. The driver repeats these steps for each of the seven cases.
 
-1. At 1000 the driver sends a grant request to `https://as.example/tx`. Return a pending grant with a redirect, a finish nonce and a continuation URI and token. Omit the subject and resource tokens. Keep `continue.wait` at 10 seconds or less. The default is 5. If present, `interact.expires_in` must exceed 5 seconds.
-2. The driver sends the redirect, owner, issuer index and decision. Return the callback URI as a JSON string. Use `https://client.example/finish` with `hash` and `interact_ref`. The client checks the SHA-256 interaction hash at 1005. At that point an interaction lifetime of 5 seconds has already expired.
-3. At 1010 the driver sends the continuation. A longer wait than 10 seconds would prevent this step. On approval, return one opaque identifier and one ID Token. On denial, return HTTP 400 with `user_denied` and omit the subject.
+| Time | Driver action | Adapter response |
+| --- | --- | --- |
+| 1000 | POST a grant request to `https://as.example/tx` | Return a pending grant with a redirect, finish nonce, continuation URI and continuation token. Omit the subject and resource tokens. |
+| 1005 | Check the SHA-256 interaction hash | For the redirect, owner, issuer index and decision, return the callback URI as a JSON string. Use `https://client.example/finish` with `hash` and `interact_ref`. |
+| 1010 | POST the continuation | On approval, return one opaque identifier and one ID Token. On denial, return HTTP 400 with `user_denied` and omit the subject. |
+
+If present, `interact.expires_in` must exceed 5 seconds. A lifetime of 5 seconds has already elapsed at the callback check. Keep `continue.wait` at 10 seconds or less so the client can continue at 1010. The default is 5 seconds.
 
 For the interaction hash, join the client nonce, server nonce, interaction reference and grant request URL in that order. Use one LF between values and no trailing LF. Encode the SHA-256 digest as unpadded base64url.
 
@@ -103,9 +124,9 @@ The decision selects the issuer by index. Use `https://one.example` for `issuer`
 
 Set both `sub` and the opaque subject identifier to the decision's `owner`. Follow the [project conventions](subject-assertions.md#verify-from-a-client-session) for `aud` and `nonce`. Use the SHA-256 JWK thumbprint of the client's proof key as the audience and the client's `interact.finish.nonce` as the nonce.
 
-Set `auth_time` to 1005, `iat` to 1010 and `exp` to 1070. The driver accepts the assertion at 1069 and checks expiry at 1070 with no clock skew.
+Use `auth_time` 1005, `iat` 1010 and `exp` 1070. With zero skew the driver accepts the token at 1069 and checks expiry at 1070.
 
-For `wrong-audience`, substitute the first client's thumbprint. For `wrong-nonce`, substitute a different nonce. Change only that claim before signing.
+Change one claim before signing. For `wrong-audience` use the first client's thumbprint. For `wrong-nonce` use another nonce.
 
 ### Finish the run
 

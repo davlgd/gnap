@@ -642,6 +642,116 @@ async fn a_pending_external_grant_uses_one_registration_for_key_and_callback() {
     .unwrap();
 }
 
+#[test]
+fn return_page_escapes_both_callback_attributes() {
+    let Html(page) = return_page(r#"https://workbench.example/lifecycle/callback?test="<>&"#);
+    let href = "https://workbench.example/lifecycle/callback?test=&quot;&lt;&gt;&amp;";
+    assert!(page.contains(&format!(
+        r#"<meta http-equiv="refresh" content="0;url={href}">"#
+    )));
+    assert!(page.contains(&format!(
+        r#"<a rel="noreferrer" href="{href}">Return to the workbench</a>"#
+    )));
+}
+
+async fn owner_document(response: Response) -> String {
+    assert_eq!(response.status(), 200);
+    let headers = response.headers();
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(headers["content-type"], "text/html; charset=utf-8");
+    assert!(
+        headers["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("form-action 'self';")
+    );
+    assert!(!headers.contains_key("location"));
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_top_level_owner_navigation_gets_a_return_page() {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    let callback = "https://workbench.example/lifecycle/callback";
+    let app = configured(callback);
+    let router = application_router(app.clone(), CanonicalOrigin::parse(&app.origin).unwrap());
+    for (mode, dest, choice, html) in [
+        ("navigate", "document", "allow", true),
+        ("navigate", "document", "deny", true),
+        ("navigate", "iframe", "allow", false),
+        ("cors", "document", "deny", false),
+    ] {
+        let (handle, snapshot) = pending(&app, callback);
+        let path = format!("/interact/{handle}");
+        let get = Request::builder()
+            .uri(&path)
+            .header("host", "demo.example")
+            .body(Body::empty())
+            .unwrap();
+        let response = router.clone().oneshot(get).await.unwrap();
+        let cookie = response.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let page = owner_document(response).await;
+        assert!(page.contains(r#"<meta name="referrer" content="strict-origin">"#));
+        let csrf = ticket(&page);
+        let post = |origin: &str| {
+            let request = Request::builder()
+                .method("POST")
+                .uri(&path)
+                .header("host", "demo.example")
+                .header("origin", origin)
+                .header("cookie", &cookie)
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("sec-fetch-mode", mode)
+                .header("sec-fetch-dest", dest)
+                .body(Body::from(format!("ticket={csrf}&choice={choice}")))
+                .unwrap();
+            router.clone().oneshot(request)
+        };
+        assert_eq!(post("null").await.unwrap().status(), 403);
+        let response = post(&app.origin).await.unwrap();
+        let location = if html {
+            let page = owner_document(response).await;
+            assert!(!page.contains(&csrf));
+            assert!(!page.contains("strict-origin"));
+            let href = page
+                .split_once(r#"<a rel="noreferrer" href=""#)
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap();
+            assert!(page.contains(&format!(
+                r#"<meta http-equiv="refresh" content="0;url={href}">"#
+            )));
+            assert!(href.contains("&amp;"));
+            href.replace("&amp;", "&")
+        } else {
+            assert_eq!(response.status(), 303);
+            response.headers()["location"].to_str().unwrap().to_owned()
+        };
+        assert_eq!(location.split_once('?').unwrap().0, callback);
+        let finish = InteractCallback::from_redirect(&location).unwrap();
+        {
+            let decisions = app.decisions.lock().unwrap();
+            let recorded = &decisions.external.decisions[&snapshot.id];
+            assert_eq!(recorded.allow, choice == "allow");
+            assert!(recorded.reference == finish.interact_ref);
+        }
+        assert_eq!(post(&app.origin).await.unwrap().status(), 403);
+    }
+}
+
 fn ticket(page: &str) -> String {
     page.split("name=\"ticket\" value=\"")
         .nth(1)

@@ -1,5 +1,8 @@
 //! The GNAP authorization server role — RFC 9635 and an RFC 9767 RS-facing API.
 //!
+//! [Grant read access](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) for 60 seconds with a policy that refuses writes.
+//! [Build a server](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#build-an-authorization-server) with the `server` feature on `gnap` or use this crate directly.
+//!
 //! Takes a described HTTP request and returns a described HTTP response, with
 //! no HTTP framework and no runtime in the way. What the RFC leaves to the
 //! deployment — who is trusted, what is granted, whether an RO must approve —
@@ -10,6 +13,9 @@
 //! (§3.2, §3.3, §3.4), and `Cache-Control: no-store` on every response (§3).
 //!
 //! # Assembling a server
+//!
+//! The resolver in this example knows no clients. The server returns
+//! `invalid_client` before calling the deny-all policy.
 //!
 //! In a new binary project, run `cargo add gnap-as gnap-crypto gnap-types gnap-registry`.
 //! Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.

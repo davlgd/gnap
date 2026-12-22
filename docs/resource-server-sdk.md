@@ -1,10 +1,10 @@
 # Resource-server SDK
 
-`gnap-rs` checks an opaque access token on a resource server. It asks an explicitly trusted authorization server about the token through authenticated introspection, then verifies the client's proof on the actual resource request. It depends neither on `gnap-as`, nor on an authorization-server store, nor on an HTTP framework.
-
-Two other components look similar and do something else. `gnap-as::ResourceServerApi` serves the endpoints that a resource server calls on the authorization server. `gnap-biscuit::VerifiedToken::authorize` validates the Biscuit profile locally, without introspection.
-
 [Run your first read](../starters/read/README.md#run-your-first-read) to see a signed GET succeed, a PUT fail and the note stay unchanged. Then [try local HTTPS](../starters/https/README.md) with separate listeners and a bounded worker for each role.
+
+`gnap-rs` checks an opaque access token through authenticated introspection with a trusted authorization server. It then verifies the client's proof on the resource request. It needs no `gnap-as` dependency, authorization-server store or HTTP framework.
+
+On the authorization server, `gnap-as::ResourceServerApi` serves the endpoints a resource server calls. For the Biscuit profile, `gnap-biscuit::VerifiedToken::authorize` validates tokens locally without introspection.
 
 ## What your application supplies
 
@@ -22,7 +22,11 @@ The transport is blocking, like the client's. In an async server, use a [bounded
 
 ## Authorize a request
 
-Pass the original method, absolute target URI, headers, and body to `Authorizer::authorize`, with the required access entries, your `AccessPolicy`, and a clock in Unix seconds. Reconstructing a different URL behind a proxy, or decoding and re-encoding the body, can invalidate the request's signature: build the external URI only from proxy information your deployment approves. Perform the protected operation only when `authorize` returns an `Authorized`, and on the content it carries: the body for `httpsig` and `jwsd`, and the JWS payload for `jws`, whose body is the compact JWS.
+Pass the original method, absolute target URI, headers and body to `Authorizer::authorize`. Include the required access entries, your `AccessPolicy` and a clock in Unix seconds.
+
+Changing the URL or body can invalidate the signature. Reconstruct the external URI using only trusted proxy data.
+
+Wait for `authorize` to return an `Authorized`. Perform the operation only on the content it carries. For `httpsig` and `jwsd`, that content is the request body. For `jws`, use the JWS payload inside the compact JWS.
 
 A successful authorization needs two exchanges with the AS. The authorizer fetches discovery metadata, then sends the signed introspection request. An invalid request can stop before discovery. Failed discovery prevents introspection.
 
@@ -55,17 +59,27 @@ An inactive answer can mean the authorization server couldn't determine validity
 
 ## Profile limits
 
-For HTTP signatures, use the string `"httpsig"` with a public PS256, ES256 or Ed25519 key. Ed25519 and P-256 also accept the [matching proof object](support-matrix.md#proofs-keys-and-interaction). Sign requests with a nonempty nonce. Any `Content-Digest` must include SHA-256. A digest with SHA-512 alone leads to `Denied`.
+For HTTP signatures, use the string `"httpsig"` with a public PS256, ES256 or Ed25519 key. Ed25519 and P-256 also accept the [matching proof object](support-matrix.md#proofs-keys-and-interaction).
+
+Sign with a nonempty nonce. Any `Content-Digest` must include SHA-256. A digest with SHA-512 alone leads to `Denied`.
 
 These rules apply to the introspected key and the RS identity. When the RS presents its HTTP signature key by value, provide a public JWK. The SDK checks the proof parameters, algorithm and key identifier, then verifies its outgoing signature with that key. A mismatch or an unsupported key format returns `Unavailable` before the SDK contacts the AS. For key references, the deployment handles key resolution.
 
-With `with_jose_proofs` and a JOSE replay memory, you can also use `jws` or `jwsd` with a public RS256, ES256 or Ed25519 key. The proof envelope must match the introspected key. The introspection request names `httpsig` for HTTP signatures and omits the method otherwise.
+Enable `with_jose_proofs` and supply a JOSE replay memory to use `jws` or `jwsd` with a public RS256, ES256 or Ed25519 key. The proof envelope must match the introspected key.
+
+The introspection request names `httpsig` for HTTP signatures. It omits the method for JOSE proofs.
 
 The SDK treats the token as opaque. It requires integer `iat` and `exp` claims in the introspection response, with `exp` after `iat`. Requiring both dates is a choice of this SDK. See [RFC 9767 §3.3](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3) for the protocol requirements.
 
 Token dates get no grace period: `nbf` and `iat` are inclusive, `exp` is exclusive, and a clock that goes backwards refuses access. Three non-decreasing clock readings frame the network work and the proof verification, and the last one must still precede expiry. The proof verifier's 300-second clock-skew allowance doesn't extend a token's validity, and a failed final check can spend a valid proof.
 
-The SDK decodes `aud`, `nbf`, `sub`, and `instance_id` strictly: `nbf` is an inclusive integer, and a negative, fractional, or null value is refused. It refuses unknown claims, although RFC 9767 permits extensions, and doesn't support bearer tokens, referenced proof keys, the `mtls` proof method, or other proof parameter sets. The `flags` list must be absent or empty: the SDK refuses every flag, registered ones such as `durable` included. It accepts an HTTP 200 JSON response of up to 8,192 bytes with a single `application/json` content type, matched case-insensitively and with parameters allowed, which isn't a complete MIME validation. A missing `key_proofs_supported` list is accepted; a list that's present must include `httpsig`.
+The SDK decodes `aud`, `nbf`, `sub` and `instance_id` strictly. The inclusive `nbf` must be a nonnegative integer. Negative, fractional and null values fail. The SDK rejects unknown claims even though RFC 9767 permits extensions.
+
+The profile excludes bearer tokens, referenced proof keys, `mtls` and other proof parameter sets. Omit `flags` or send an empty list. Even a registered flag such as `durable` fails here.
+
+Return HTTP 200 with up to 8,192 bytes of JSON. Supply one `application/json` content type. The check ignores case and accepts parameters without full MIME validation.
+
+You can omit `key_proofs_supported`. If you send the list, include `httpsig`.
 
 ## Deployment responsibilities
 
@@ -95,9 +109,17 @@ The initial `/check` route tests the link from each RS to the AS. It signs the i
 
 Each RS signs an introspection request for an absent synthetic token. The AS authenticates the RS and returns `active: false`. In a separate set of processes, changing only the public key for Files produces `invalid_resource_server`. Metadata still succeeds. The supervisor tests a certificate mismatch, a failed replacement and AS loss, then waits for its children to exit.
 
-The [discovery checks](../apps/delegation-demo/examples/resource_servers/discovery.rs) compare client OPTIONS with `/.well-known/gnap-as-rs`. Both advertise the same grant endpoint and HTTP signatures. On `/check` and `/register`, each RS checks the advertised profile before a signed POST. Resource reads use the SDK's `TrustedAs` checks.
+The [discovery checks](../apps/delegation-demo/examples/resource_servers/discovery.rs) compare client OPTIONS with `/.well-known/gnap-as-rs`. Both responses must advertise the same grant endpoint and support for HTTP signatures.
 
-With [registration](../apps/delegation-demo/examples/resource_servers/registration.rs) enabled, Files registers `documents:read` and Metadata registers `metadata:read`. On `/retry`, the application hides the first successful response from each caller. It signs a second POST with a fresh proof and checks that the owner gets the same reference. The AS refuses a named token format, an attempt by Metadata to register the right of Files and a simulated loss of introspection eligibility for Files. After simulated consent, an unknown reference is refused and both original references yield exactly their registered rights.
+Each RS checks the advertised profile before a signed POST on `/check` and `/register`. For a resource read, the SDK also checks the configured endpoints with `TrustedAs`.
+
+With [registration](../apps/delegation-demo/examples/resource_servers/registration.rs) enabled, Files registers `documents:read` and Metadata registers `metadata:read`.
+
+On `/retry`, the application hides the first success from each caller. It signs a second POST with a fresh proof and checks that the owner gets the same reference.
+
+Expect the AS to refuse a named token format and an attempt by Metadata to register the right of Files. It also refuses Files when the test removes its eligibility for introspection.
+
+After simulated consent, the AS refuses an unknown reference. Both original references yield exactly their registered rights.
 
 The [resource checks](../apps/delegation-demo/examples/resource_servers/access.rs) pair each HTTPS result with a fresh observation from the AS. This fixture adds the intended RS origin as `aud` to active responses and uses `AudiencePolicy::Exact`. Files verifies the request proof and requires `documents:read`. With that right removed, the answer stays active and Files returns HTTP 403. An incompatible issuer, malformed answer or simulated outage gives HTTP 503. At expiry the AS reports inactivity and Files returns HTTP 401.
 
@@ -142,7 +164,9 @@ The comparison uses synthetic consent and one client read. Node checks the same 
 
 Files changes one field at a time in a local copy of the active response. It checks the activity flag, issuer, issue time, expiry, flags and access array. These fixed expectations describe this fixture. The AS sends the original response.
 
-The base AS handler returns `invalid_request` for a derivation request in this fixture. With derivation enabled, policy refuses `metadata:write` with `request_denied`. You can't infer an arbitrary AS's capabilities from those error codes alone. This project maintains both implementations.
+Expect `invalid_request` for derivation with the base AS handler. Once enabled, the policy still refuses `metadata:write` and returns `request_denied` for that right.
+
+This project maintains both implementations. These error codes alone can't reveal another AS's capabilities.
 
 ## What it doesn't do
 

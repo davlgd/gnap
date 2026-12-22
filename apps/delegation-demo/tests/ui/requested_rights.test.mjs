@@ -43,7 +43,7 @@ function renderSnapshot(data, timers) {
 }
 
 test('identity is opt-in and consent is explicit without opening grant modification', () => {
-  const nodes = renderSnapshot({state: 'pending', identity_requested: true, continuation_open: true});
+  const nodes = renderSnapshot({state: 'pending', identity_requested: true, continuation_open: true, requested_rights: ['folder:read']});
   assert.equal(nodes.get('#identity-consent').hidden, false);
   assert.equal(nodes.get('[data-action="approve"]').disabled, false);
   assert.equal(nodes.get('[data-action="start-identity"]').disabled, false);
@@ -225,4 +225,57 @@ test('a pending redirect without continuation cannot offer consent', () => {
   });
   assert.equal(push.get('#push-finish').hidden, true);
   assert.equal(push.get('#push-status').textContent, '');
+});
+
+test('a callback alone is no decision, and denial can leave earlier rights', () => {
+  const ready = renderSnapshot({state: 'ready', continuation_open: true, continuation_wait_seconds: 3}, []);
+  assert.match(ready.get('#next-step').textContent, /Wait for the timer/);
+  assert.equal(ready.get('[data-action="continue"]').disabled, true);
+  assert.doesNotMatch(ready.get('#decision').textContent, /approved|denied/);
+  const denied = renderSnapshot({state: 'denied', continuation_open: false, token_present: true});
+  assert.match(denied.get('#decision').textContent, /denied the change.*Earlier tokens/);
+  assert.equal(denied.get('[data-action="read"]').disabled, false);
+  const reports = renderSnapshot({state: 'approved', mode: 'multiple', tokens: [{label: 'reports'}]});
+  assert.match(reports.get('#decision').textContent, /reading the reports/);
+  assert.equal(reports.get('[data-action="read"]').disabled, true);
+});
+
+test('expansion states whether the client also asks for reports', () => {
+  for (const mode of ['single', 'multiple']) {
+    const view = renderSnapshot({state: 'approved', mode, continuation_open: true,
+      token_present: true, tokens: [{label: 'documents'}], rights: ['synthetic-folder:read']});
+    const expand = view.get('[data-action="expand"]');
+    assert.equal(expand.disabled, false);
+    assert.ok(expand.textContent.includes('folder') && expand.textContent.includes('archive'));
+    assert.equal(expand.textContent.includes('reports'), mode === 'multiple');
+  }
+});
+
+for (const [label, request] of [
+  ['no rights', {}],
+  ['empty rights', {requested_rights: []}],
+  ['empty name', {requested_rights: [' ']}],
+  ['invalid list', {requested_rights: 'folder:read'}],
+  ['missing slot', {mode: 'multiple', requested_rights: ['folder:read']}],
+  ['missing label', {mode: 'multiple', requested_tokens: [{rights: ['folder:read']}]}],
+  ['incomplete slot', {mode: 'multiple', requested_tokens: [{label: 'reports', rights: ['reports:read']}, {label: 'documents', rights: []}]}],
+]) test(`an incomplete request hides consent until the rights can be displayed (${label})`, () => {
+  const view = renderSnapshot({state: 'pending', continuation_open: true, ...request});
+  for (const action of ['approve', 'approve-reports', 'deny']) {
+    assert.equal(view.get(`[data-action="${action}"]`).disabled, true, action);
+    assert.equal(view.get(`[data-action="${action}"]`).hidden, true, action);
+  }
+  assert.match(view.get('#requested-rights').textContent, /unavailable/);
+  assert.match(view.get('#next-step').textContent, /Reload/);
+});
+
+test('a string cannot open consent even with readable rights', () => {
+  const view = renderSnapshot({
+    state: 'pending', continuation_open: 'true', requested_rights: ['folder:read'],
+  });
+  assert.equal(view.get('#requested-rights').textContent, 'folder:read');
+  for (const action of ['approve', 'approve-reports', 'deny']) {
+    assert.equal(view.get(`[data-action="${action}"]`).disabled, true, action);
+    assert.equal(view.get(`[data-action="${action}"]`).hidden, true, action);
+  }
 });

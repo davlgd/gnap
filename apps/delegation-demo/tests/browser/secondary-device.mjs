@@ -220,7 +220,7 @@ export async function secondaryDevice(browser, origin, helpers) {
     for (let count = 4; count >= 0; count--) {
       const reply = await lookup(owner, client.code, false);
       check(reply.remaining === count && await remaining.isVisible()
-        && (await remaining.innerText()).startsWith(count + ' attempts remain.'),
+        && (await remaining.innerText()).startsWith(count === 1 ? '1 attempt remains.' : count + ' attempts remain.'),
         'remaining owner attempts after each lookup');
       ticket = reply.ticket;
     }

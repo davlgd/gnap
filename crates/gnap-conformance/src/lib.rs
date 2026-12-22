@@ -1,16 +1,17 @@
-//! Selected GNAP checks, for diagnostics rather than certification.
+//! Check selected GNAP messages and server responses.
 //!
-//! This crate checks GNAP ([RFC 9635](https://www.rfc-editor.org/rfc/rfc9635))
-//! and GNAP resource-server ([RFC 9767](https://www.rfc-editor.org/rfc/rfc9767))
-//! messages and servers:
+//! [Run a local redirection check](https://github.com/davlgd/gnap/blob/main/crates/gnap-conformance/README.md#exercise-web-redirection-locally) and inspect the report.
+//! To follow a grant through a resource request, [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read).
 //!
-//! - [`analyze`] checks one captured message, offline, and never fetches what it names;
-//! - [`discovery`] and [`probe`] check an authorization server's discovery
-//!   document and its answer to a malformed grant request;
-//! - [`scenario`] runs one grant's lifecycle against an authorization server,
-//!   through the bounded transport of [`net`];
-//! - [`cli`] selects those checks and reports them, as the `gnap-conformance`
-//!   command line does.
+//! Use [RFC 9635](https://www.rfc-editor.org/rfc/rfc9635) and
+//! [RFC 9767](https://www.rfc-editor.org/rfc/rfc9767) to interpret the results.
+//! [`analyze`] inspects one captured message offline. It never fetches a URL
+//! from the message.
+//!
+//! [`discovery`] and [`probe`] check a server's discovery document and
+//! response to a malformed grant request. [`scenario`] exercises a grant's
+//! lifecycle through the bounded transport in [`net`]. The [`cli`] module
+//! runs the command-line checks and reports their results.
 //!
 //! Use [`cli::c1()`] for Web redirection and [`cli::c2()`] for Secondary Device.
 //! Both simulate approval and denial in memory with a local SDK client
@@ -22,7 +23,7 @@
 use gnap_types::{ContinueRequest, GrantRequest, GrantResponse};
 use serde::{Deserialize, Serialize};
 
-const DIGEST_CHECK: &str = "Checks the separately supplied digest against the exact UTF-8 body bytes. An absent digest is untested. This standalone check accepts SHA-512 alone. The SDK requires SHA-256 for GNAP HTTP signatures.";
+const DIGEST_CHECK: &str = "Compares a supplied digest with the exact UTF-8 body. SHA-512 alone works here. GNAP HTTP signatures in the SDK need SHA-256.";
 
 pub mod cli;
 pub mod discovery;
@@ -207,15 +208,7 @@ fn check(
     reference: &'static str,
 ) -> Check {
     let remediation = (outcome == Some(false)).then_some(match id {
-        "message-shape" => concat!(
-            "Check required fields and JSON types for the selected message kind. ",
-            "A continuation must not repeat client or carry existing_access_token. ",
-            "An initial grant request must not carry interact_ref. ",
-            "Omit error on success instead of sending null. ",
-            "Token arrays require labels. Omit access_token when there are no tokens. ",
-            "The SDK profile rejects empty arrays. The cited section does not explicitly forbid them. ",
-            "Submitted values are deliberately not echoed.",
-        ),
+        "message-shape" => "Check the required fields and JSON types for this kind of message.",
         "key-presentation" => "Supply exactly one key format. A JWK must have string alg and kid, alg must not be none, and kty must not be oct when sent by value.",
         "display-uris" | "continuation-uri" => "Replace relative URIs with absolute URIs. Do not paste a production token or private URL into this public tool.",
         "interaction-finish" => "Check finish method, absolute callback URI without fragment, and a nonempty ASCII nonce without newline.",
@@ -253,15 +246,59 @@ fn check(
 
 const RFC: &str = "https://www.rfc-editor.org/rfc/rfc9635.html";
 
+// Suggest just one repair. Only a fixed phrase leaves this function. Do not
+// copy a field value or a parser diagnostic into a downloadable report.
+fn shape_advice(input: &Import) -> &'static str {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&input.body) else {
+        return "Check the JSON syntax and nesting depth.";
+    };
+    let Some(fields) = value.as_object() else {
+        return "Send one JSON object for this message.";
+    };
+    match input.kind {
+        MessageKind::ContinueRequest if fields.contains_key("client") => {
+            "Remove client from the continuation request."
+        }
+        MessageKind::ContinueRequest if fields.contains_key("existing_access_token") => {
+            "Remove existing_access_token. A continuation must not repeat client or carry existing_access_token."
+        }
+        MessageKind::GrantRequest if fields.contains_key("interact_ref") => {
+            "An initial grant request must not carry interact_ref."
+        }
+        MessageKind::GrantResponse
+            if fields.get("error").is_some_and(serde_json::Value::is_null) =>
+        {
+            "Omit error on success instead of sending null."
+        }
+        _ if fields
+            .get("access_token")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(Vec::is_empty) =>
+        {
+            "Omit access_token when there are no tokens. The SDK profile rejects empty arrays. The cited section does not explicitly forbid them."
+        }
+        _ => "Check the required fields and JSON types for this kind of message.",
+    }
+}
+
 fn parse_check<T: serde::de::DeserializeOwned>(
-    body: &str,
+    input: &Import,
     checks: &mut Vec<Check>,
     reference: &'static str,
 ) -> Option<T> {
     // Error Display implementations can contain submitted secrets. Deliberately
     // return stable diagnostics, never the supplied field value or parser text.
-    let parsed = serde_json::from_str(body);
-    checks.push(check("message-shape", Some(parsed.is_ok()), "Typed JSON shape only. The SDK profile rejects empty access_token arrays. The cited section does not explicitly forbid them. Extensions may be accepted. This check does not validate protocol state or every normative requirement.", reference));
+    let parsed = serde_json::from_str(&input.body);
+    let mut shape = check(
+        "message-shape",
+        Some(parsed.is_ok()),
+        "JSON shape only. The SDK profile rejects empty access_token arrays. The cited section does not explicitly forbid them.",
+        reference,
+    );
+    if parsed.is_err() {
+        shape.remediation = Some(shape_advice(input));
+    }
+    checks.push(shape);
     parsed.ok()
 }
 
@@ -347,7 +384,7 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
         | MessageKind::DerivationResponse => return rs_import::analyze(input),
         MessageKind::GrantRequest => {
             if let Some(req) = parse_check::<GrantRequest>(
-                &input.body,
+                input,
                 &mut checks,
                 "https://www.rfc-editor.org/rfc/rfc9635.html#section-2",
             ) {
@@ -360,7 +397,7 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
         }
         MessageKind::ContinueRequest => {
             if let Some(req) = parse_check::<ContinueRequest>(
-                &input.body,
+                input,
                 &mut checks,
                 "https://www.rfc-editor.org/rfc/rfc9635.html#section-5.3",
             ) {
@@ -378,7 +415,7 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
         }
         MessageKind::GrantResponse => {
             if let Some(res) = parse_check::<GrantResponse>(
-                &input.body,
+                input,
                 &mut checks,
                 "https://www.rfc-editor.org/rfc/rfc9635.html#section-3",
             ) {
@@ -399,10 +436,10 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
         "https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1",
     ));
     checks.extend([
-        check("request-proof", None, "Not tested: cryptographic signature, required covered components, trusted key, token binding, timestamps and nonce replay need full request context and state.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-7"),
-        check("grant-lifecycle", None, "Not tested: consent, continuation timing, callback hash, rotation, revocation, expiration, state transitions, rights and cross-message relationships.", RFC),
-        check("resource-server", None, "Not tested: RS authentication, introspection, audience and rights enforcement, discovery and resource registration.", "https://www.rfc-editor.org/rfc/rfc9767.html"),
-        check("transport-and-interop", None, "Not tested: TLS, actual HTTP status/media types, live AS/RS behavior, independent implementation interoperability, mtls/jwsd/jws profiles.", RFC),
+        check("request-proof", None, "Verifying the signature, covered components, key trust, token binding, time and replay requires request context and state.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-7"),
+        check("grant-lifecycle", None, "One message cannot establish consent, wait times, callback validity, token changes, expiry or rights across requests.", RFC),
+        check("resource-server", None, "The import skips server authentication, introspection, audience and rights enforcement, discovery and registration.", "https://www.rfc-editor.org/rfc/rfc9767.html"),
+        check("transport-and-interop", None, "An import cannot test live HTTP, TLS, mTLS, JWS or detached JWS behavior or compatibility with another implementation.", RFC),
     ]);
     Ok(Report {
         schema_version: 1,

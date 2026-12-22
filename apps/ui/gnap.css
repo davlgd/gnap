@@ -102,6 +102,14 @@ h2 { font-size: var(--step-2); font-weight: 650; margin: 0 0 0.75rem; }
 h3 { font-size: var(--step-1); font-weight: 600; margin: 0 0 0.5rem; }
 p, li { max-width: var(--measure); }
 p { margin: 0 0 0.85rem; }
+p, label, button, summary { text-wrap: balance; }
+p, label, button, .note { overflow-wrap: anywhere; }
+.subheading { margin-top: 1.5rem; }
+[tabindex="-1"], section[id] { scroll-margin-block-start: 1.25rem; }
+.feedback { margin: 0.75rem 0 0; padding: 0.65rem 0.9rem; background: var(--accent-soft); border-left: 3px solid var(--accent); }
+.feedback:empty { margin: 0; padding: 0; border: 0; }
+.feedback[data-outcome="accepted"] { background: var(--pass-soft); border-color: var(--pass); }
+.feedback[data-outcome="refused"] { background: var(--fail-soft); border-color: var(--fail); }
 .lede { font-size: var(--step-1); color: var(--muted); max-width: 52ch; }
 .fine { font-size: var(--step--1); color: var(--muted); }
 
@@ -152,6 +160,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .sends[data-sends="unsigned"] { background: var(--unsure-soft); color: var(--unsure); }
 .sends[data-sends="signed"] { background: var(--accent-soft); color: var(--accent); }
 @media (max-width: 40rem) {
+  .sends { white-space: normal; }
   .tasks thead { display: none; }
   .tasks tr { display: block; border-top: 1px solid var(--rule); padding: 0.75rem 0; }
   .tasks td { display: block; border: 0; padding: 0.15rem 0; }
@@ -216,6 +225,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .scenarios h3 { font-size: var(--step-0); margin: 0; }
 .scenarios p { margin: 0.2rem 0 0; color: var(--muted); font-size: var(--step--1); }
 .scenarios button { flex: none; }
+.scenarios .actions { margin-top: 0; min-width: 0; }
+.scenarios li > div { min-width: 0; }
 @media (max-width: 30rem) { .scenarios li { flex-direction: column; align-items: stretch; } }
 
 /* Facts about the current state, as term and value. */
@@ -238,6 +249,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .error { color: var(--fail); font-weight: 600; margin: 0; }
 .error:empty { display: none; }
 
+details[open] > summary { margin-bottom: 0.7rem; }
 details > summary { cursor: pointer; color: var(--accent); margin-top: 1rem; }
 
 /* Exchanges on lifelines: the client on the left, an arrow to the server the
@@ -272,7 +284,7 @@ details > summary { cursor: pointer; color: var(--accent); margin-top: 1rem; }
 }
 
 /* A choice that applies to what comes next. */
-.proofs { border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.75rem 1rem; margin: 1rem 0 0; }
+.proofs { min-width: 0; border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.75rem 1rem; margin: 1rem 0 0; }
 .proofs legend { font-weight: 600; padding: 0 0.25rem; }
 .proofs label.inline { margin: 0.4rem 0; }
 

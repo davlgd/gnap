@@ -1,5 +1,8 @@
 //! Resource-request authorization for an explicit opaque-token GNAP profile.
 //!
+//! [Authorize a read and refuse a write](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) with a policy based on rights.
+//! The [helper that also checks a subject](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#build-a-resource-server) uses the `client` and `rs` features on `gnap`.
+//!
 //! [`Authorizer`] discovers a pinned AS, introspects with the RS's own key,
 //! then verifies the actual resource request with the returned client key.
 //! It needs no AS store or HTTP runtime. Supply a [`HttpTransport`], replay

@@ -2,18 +2,17 @@
 
 Check opaque GNAP access tokens on a resource server. `gnap-rs` asks a trusted authorization server about the token through authenticated introspection ([RFC 9767](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3)), then verifies the client's proof on the actual resource request. It needs neither an authorization-server store nor a particular HTTP framework.
 
-[Authorize a read and refuse a write](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+[Authorize a read and refuse a write](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) with a policy based on rights. To [check the subject as well](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#build-a-resource-server), enable the `client` and `rs` features on `gnap` and use the subject helper.
 
 Add it with `cargo add gnap-rs`. Its [API documentation](https://docs.rs/gnap-rs) is on docs.rs.
 
 ## Integrate a resource endpoint
 
-1. Configure `TrustedAs::new` with the exact HTTPS grant and introspection endpoints your deployment approves
-2. Supply the resource server's identity and signer, an `HttpTransport`, and a replay `NonceMemory`
-3. Choose an `AudiencePolicy`, and write an `AccessPolicy` for the rights your resource needs
-4. Call `Authorizer::authorize` with the original request, and perform the operation only on the `Authorized` content it returns
+Configure `TrustedAs::new` with the exact HTTPS grant and introspection endpoints you trust. Supply the resource server's identity and signer, an `HttpTransport` and a replay `NonceMemory`. Choose an `AudiencePolicy` and write an `AccessPolicy` for the required rights.
 
-The resource server's signer authenticates the introspection request, while the client's key comes from the authorization server's answer: a valid request signature alone doesn't establish the token's rights or audience. A successful request makes a discovery and an introspection exchange. The library caches no positive result. The [API helper](https://docs.rs/gnap-rs/#protecting-a-resource) returns authenticated request bytes. For a GET without a body, the application still has to load the document after authorization.
+Pass the original request to `Authorizer::authorize`. Use only the `Authorized` content it returns. The [API helper](https://docs.rs/gnap-rs/#protecting-a-resource) extracts authenticated request bytes. For a bodyless GET, load the document after authorization.
+
+The resource server signs its introspection request. The answer supplies the client's key. A valid signature alone can't establish rights or audience. Each successful request uses discovery and introspection. The SDK caches no positive result.
 
 ## Responsibilities and limits
 

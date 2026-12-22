@@ -2,7 +2,7 @@
 
 Decide whether an IP address is a public unicast address before your application connects to it. `public_ip` is a conservative predicate, without dependencies beyond the Rust standard library, shared by the diagnostic workbench and the delegation lab.
 
-[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+[Check destinations before sending a request](https://github.com/davlgd/gnap/blob/main/docs/verification.md#destinations-and-recipients). For a GNAP example without networking, [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in memory.
 
 Add it with `cargo add gnap-net`. Its [API documentation](https://docs.rs/gnap-net) is on docs.rs.
 

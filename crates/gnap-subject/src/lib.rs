@@ -1,5 +1,8 @@
 //! Signed subject assertions carried by GNAP (RFC 9635 §§3.4 and 11.30).
 //!
+//! [Verify an identity assertion in a client session](https://github.com/davlgd/gnap/blob/main/docs/subject-assertions.md#verify-from-a-client-session).
+//! To try access without identity disclosure, [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read).
+//!
 //! This is a PS256 ID Token profile, not an OpenID Provider or a JWT access-token
 //! validator. The caller supplies the trusted issuer key, intended audience and
 //! expected session nonce. No received key or URL can initiate key resolution.

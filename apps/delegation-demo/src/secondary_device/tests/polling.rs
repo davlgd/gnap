@@ -289,6 +289,12 @@ async fn opposite_decisions(allow_plain: bool) {
     assert_eq!(expanded["state"], "pending");
     assert_eq!(expanded["rights"], json!([FOLDER_READ]));
     assert!(expanded["interaction_uri"].is_string());
+    assert!(
+        expanded["redirect_finish_remaining_seconds"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
     assert!(expanded["user_code"].is_null() && expanded["user_code_uri"].is_null());
     shifted.store(
         if allow_plain { 0 } else { FINISH_TIMEOUT.get() },
@@ -548,7 +554,12 @@ async fn shared_limit_blocks_a_valid_code_until_the_window_reopens() {
 }
 
 fn assert_closed_offer(view: &Value) {
-    for name in ["user_code", "user_code_uri", "interaction_uri"] {
+    for name in [
+        "user_code",
+        "user_code_uri",
+        "interaction_uri",
+        "redirect_finish_remaining_seconds",
+    ] {
         assert_eq!(view.get(name), Some(&Value::Null), "stale {name}");
     }
 }

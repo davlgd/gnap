@@ -139,7 +139,7 @@ async fn run(scenario: &str, expected: &str) {
         // sessions, the AS and the continuation waits keep their real clocks.
         let start = now();
         let times = std::cell::RefCell::new([start, start + FINISH_TIMEOUT.get()].into_iter());
-        run_worker(worker, receiver, http, || {
+        run_worker(worker, receiver, http, now, || {
             if expire_return {
                 times.borrow_mut().next().unwrap_or_else(now)
             } else {

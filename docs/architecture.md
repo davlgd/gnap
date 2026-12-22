@@ -91,13 +91,13 @@ Completion records the interaction. The AS still evaluates authorization on cont
 
 ### Store recovery
 
-A store receives a `GrantRecord` with a `Grant`. Call `record.grant.checkpoint()` to save the state machine and `Grant::from_checkpoint(&bytes)` to restore it. If either returns `None`, stop the operation and report storage failure. Never substitute a new grant.
+Use `record.grant.checkpoint()` to save the state machine in a `GrantRecord`. Restore it with `Grant::from_checkpoint(&bytes)`. If either returns `None`, report a storage failure and stop. Never substitute a new grant.
 
 Treat the bytes as opaque. The reader accepts version 1 and rejects malformed records, unknown versions and deadlines beyond the sum of two 64-bit times. The bytes contain spent interaction references. Keep them out of logs. Protect them against disclosure, modification, rollback and substitution between grants.
 
-A grant can accumulate any number of spent references. There is no universal checkpoint size limit. Choose a byte budget that fits both the store and the reader after allowing for the rest of the record. The encoder allocates the complete checkpoint before you can measure it.
+Spent references can accumulate without limit. Choose a checkpoint budget that fits both the store and the reader with room for the rest of the record. The encoder allocates the full checkpoint before measurement.
 
-Check the encoded size before committing the aggregate. Reject the entire write if it exceeds the budget. Never truncate the checkpoint or discard references to make it fit. Apply the same budget when loading the record, before decoding. Migrate existing records before lowering the budget.
+Before committing, reject the entire write if the encoded size exceeds the budget. Never truncate a checkpoint or discard references. Enforce the same limit before decoding. Migrate records before lowering it.
 
 You own retention and migration. Before changing SDK versions, test your saved records against the new reader or migrate them with the original reader. Keep the same transaction for the rest of the record, tokens, indexes, identity and revision. Manage proof reservations separately. A checkpoint says nothing about support for the `durable` access token flag.
 
@@ -113,7 +113,9 @@ The [failure tests](../crates/gnap-as/tests/storage_failures.rs) distinguish a f
 
 If the store commits issuance on continuation but loses the acknowledgement, the old credential is gone. A retry cannot retrieve the issued access token and a separate session can still complete. Don't assume automatic retry is safe.
 
-Losing the acknowledgement of interaction completion returns a storage error without a finish directive. The handle is already spent. A committed DELETE can also return 503 with the continuation already retired. Retrying deletion with that credential yields an invalid continuation.
+A lost acknowledgement after interaction completion leaves the handle spent. The AS reports a storage error and sends no finish directive. Start from the stored state before deciding how to recover.
+
+A committed DELETE can return 503. If it retired the continuation, retrying with that credential fails.
 
 For durable storage, transact the aggregate and indexes together, preserve identity allocation and replay reservations across restart, and protect backups like live state. Confirm recovery after interruption at each commit stage. Reconcile outstanding issuance and expiry before resuming service. The reference store and HTTP applications remain volatile.
 
@@ -135,7 +137,11 @@ After interaction, a signed continuation triggers issuance. The supervisor kills
 | `before` | Completed interaction at revision 1, no token | Sign a fresh poll and issue once |
 | `after` | Committed issuance at revision 2, no acknowledgement | Refuse the spent continuation |
 
-All three cases must reach `issued` equal to `[1, 2, 1]` for grant ID, revision and token count. The normal run records issuance at second 1005 and only the `read` right. The `before` case issues a new token at the same poll time after rollback. Only the `after` interruption tests recovery of a previously committed token. Both results must match the normal run’s `issued_at` and `read_only` observations. Two modified copies change the stored time or remove the right before the `after` interruption. Each must fail the corresponding comparison on reopening.
+Every case must reach `issued` equal to `[1, 2, 1]` for grant ID, revision and token count. The normal run records issuance at second 1005 with only the `read` right.
+
+After rollback, `before` issues a new token at the same poll time. Only `after` recovers a previously committed token. Both results must match the normal run’s `issued_at` and `read_only` observations.
+
+One copy changes the stored time and another removes the right before the `after` interruption. Reopen each copy and check that the corresponding comparison fails.
 
 A third copy commits the grant row before updating its indexes. The supervisor interrupts the second transaction at the usual `before` marker. On reopening, the revision check must catch revision 2 where rollback should have left revision 1.
 

@@ -35,7 +35,9 @@ async function browserState(page, cleared) {
 
 async function checkCleared(page) {
   check(await page.locator('#download').isDisabled(), 'cleared report');
-  check(await page.locator('#summary').textContent() === '', 'cleared summary');
+  for (const id of ['summary', 'analysis-feedback', 'probe-feedback', 'source']) {
+    check(await page.locator('#' + id).textContent() === '', 'cleared ' + id);
+  }
   check(await page.locator('#report > *, #tally > *').count() === 0, 'cleared rows and tally');
   check(await page.locator('#report-empty').isVisible(), 'empty report prompt');
   check(await page.locator('#filters').isHidden(), 'cleared filters');
@@ -104,7 +106,11 @@ async function exercise(page) {
   check(isDeepStrictEqual(report, exported), 'download contents');
   stage = 'checking the rendered report';
   const results = await page.locator('#results').innerText();
-  check(results.includes('Source: import'), 'rendered result');
+  const source = await page.locator('#source').innerText();
+  const observation = report.observation;
+  check(source.startsWith('import · v' + observation.harness_version + ' · ' + observation.revision + ' · ')
+    && source.includes(new Date(observation.observed_at_unix_seconds_utc * 1000).toISOString()),
+  'rendered source, version, revision and time');
   check(await page.locator('#report > *').count() === report.checks.length, 'rendered rows');
   check(await page.locator('#tally > *').count() > 0, 'rendered tally');
   inspect(results, 'rendered result');

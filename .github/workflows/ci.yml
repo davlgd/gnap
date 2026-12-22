@@ -360,6 +360,10 @@ jobs:
           python3 tools/smoke_ecosystem.py --demo http://127.0.0.1:18081 --demo-alias http://localhost:18081 --workbench http://127.0.0.1:18082
           PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/gnap-playwright" \
             node apps/delegation-demo/tests/browser/workbench.mjs "$RUNNER_TEMP/gnap-workbench.log"
+          for app in lab workbench; do
+            PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/gnap-playwright" \
+              node apps/delegation-demo/tests/browser/first-steps.mjs "$app"
+          done
           # Exercise the actual HTTP/2 listener, not just synthetic router requests.
           test "$(curl --http2-prior-knowledge --silent --show-error --noproxy '*' --max-time 10 --output /dev/null --write-out '%{http_version} %{http_code}' http://127.0.0.1:18081/api/status)" = '2 200'
           test "$(curl --http2-prior-knowledge --silent --show-error --noproxy '*' --max-time 10 --output /dev/null --write-out '%{http_version} %{http_code}' http://localhost:18081/api/status)" = '2 421'
@@ -395,6 +399,11 @@ jobs:
           # Keep the public admission policy intact; there is no CI bypass.
           sleep 60
           python3 -B tools/smoke_lifecycle.py --demo http://127.0.0.1:18083 --workbench http://127.0.0.1:18084 --choice deny
+          for choice in allow deny; do
+            sleep 60
+            PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/gnap-playwright" \
+              node apps/delegation-demo/tests/browser/first-steps.mjs "$choice"
+          done
 
       - name: Exercise the public Biscuit acceptance driver locally
         shell: bash
@@ -425,6 +434,8 @@ jobs:
           wait_for_role "$RS_ORIGIN" "$rs_pid"
           wait_for_role "$CLIENT_ORIGIN" "$client_pid"
           python3 -B tools/smoke_biscuit.py --as "$AS_ORIGIN" --rs "$RS_ORIGIN" --client "$CLIENT_ORIGIN" --consent
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/gnap-playwright" \
+            node apps/delegation-demo/tests/browser/first-steps.mjs files
 
   registries:
     name: Registry generation and upstream drift

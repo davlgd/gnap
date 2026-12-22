@@ -2,7 +2,7 @@
 
 The GNAP grant-state machine: transitions, guards and response constraints without HTTP, cryptography or storage I/O.
 
-[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+[Follow a grant through approval](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#run-a-grant) or [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) and check what changes after revocation.
 
 Its [API documentation](https://docs.rs/gnap-core) is on docs.rs.
 

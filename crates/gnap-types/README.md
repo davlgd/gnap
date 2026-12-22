@@ -1,10 +1,10 @@
 # gnap-types
 
-Rust types for GNAP requests, responses, access descriptions, tokens and resource-server messages. Use them to parse and serialize protocol messages while retaining extension fields and unregistered values.
+Use these Rust types to parse and serialize GNAP requests, responses, access descriptions, tokens and resource-server messages.
 
 [Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
 
-Its [API documentation](https://docs.rs/gnap-types) is on docs.rs.
+Browse the [API documentation](https://docs.rs/gnap-types) or [see what survives a JSON round trip](https://github.com/davlgd/gnap/blob/main/docs/support-matrix.md#rust-and-json-compatibility).
 
 ## Decode a grant request
 

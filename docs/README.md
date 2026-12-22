@@ -1,48 +1,54 @@
 # Documentation
 
-[Read a protected note](../starters/read/README.md#run-your-first-read) in a new Cargo project with the client, authorization server and resource server. Then try [owner consent and token selection](../starters/next/README.md) or [the same read over local HTTPS](../starters/https/README.md).
+## Try GNAP
 
-[Choose a crate by task](../README.md#use-the-libraries) and [add its dependencies](getting-started.md#add-the-libraries-to-your-application). Use the [architecture guide](architecture.md) to see which checks the SDK performs and which decisions your application makes.
+[Read a protected note](../starters/read/README.md#run-your-first-read) in a new Cargo project. The client obtains a grant, the resource server refuses a write and the note stays unchanged. Then try [owner consent and token selection](../starters/next/README.md) or [repeat the read over local HTTPS](../starters/https/README.md).
+
+To start in a browser, [run the delegation lab](getting-started.md#run-an-http-application). See [GNAP and modern OAuth](gnap-and-modern-oauth.md) for a comparison of the two approaches.
+
+## Build a role
+
+[Choose a crate](../README.md#use-the-libraries) and [add the dependencies](getting-started.md#add-the-libraries-to-your-application) for your role. The [architecture guide](architecture.md) explains which checks the SDK performs and which decisions your application makes. [Build the API reference](../README.md#build-the-api-reference) to explore the modules locally.
+
+Already using the SDK? Check the [upgrade guide](upgrading.md) and [CLI report format](cli-compatibility.md) before changing versions. For project checks and release work, see [Maintain the SDK](#maintain-the-sdk).
 
 ## Applications
 
-- [Delegation lab](../apps/delegation-demo/README.md): consent, token management, and identity in one application
-- [Biscuit files](../apps/biscuit-files/README.md): a separate client, authorization server, and resource server
-- [Biscuit delivery](biscuit-public-delivery.md): deploy the Biscuit example and run its acceptance checks
-- [Diagnostic workbench](../apps/conformance-web/README.md): analyze GNAP messages and probe approved servers
+| Application | What to try |
+| --- | --- |
+| [Delegation lab](../apps/delegation-demo/README.md) | Approve a grant, change its rights and check a retired token |
+| [Biscuit files](../apps/biscuit-files/README.md) | Restrict a token and use it with a separate file server |
+| [Diagnostic workbench](../apps/conformance-web/README.md) | Inspect a message or probe a server with permission |
 
-The root [README](../README.md#try-the-applications) links to the hosted instances, which are synthetic sandboxes with volatile state, not production services.
+The [hosted applications](../README.md#try-the-applications) use synthetic data and lose state on restart. Never submit personal data or production credentials.
 
 ## Build an authorization flow
 
-- [Multiple access tokens](multiple-access-tokens.md): request labelled tokens and manage each one on its own
-- [Secondary-device interaction](secondary-device-interaction.md): let the owner approve with a code on another device
-- [Push finish](push-finish.md): deliver the interaction result from the server to the client
-- [Subject assertions](subject-assertions.md): request and verify identity information about the owner
+Ask for [multiple access tokens](multiple-access-tokens.md) and manage each by label. Use a [second device](secondary-device-interaction.md) to approve with a code or [push finish](push-finish.md) to send the result directly to the client.
+
+For identity information, [request a subject assertion](subject-assertions.md) and check its issuer, audience and session binding.
 
 ## Protect a resource
 
-- [Resource-server SDK](resource-server-sdk.md): check opaque tokens with introspection and local proof checks
-- [Downstream delegation](downstream-delegation.md): exchange a token for a bounded token for another server
-- [Biscuit file profile](../crates/gnap-biscuit/README.md): issue, attenuate, and verify structured tokens
+Check an opaque token through [authenticated introspection](resource-server-sdk.md). To reach a second service, [derive a token](downstream-delegation.md) bound to the first service's key and limited to the parent's remaining lifetime.
+
+The [Biscuit file profile](../crates/gnap-biscuit/README.md) lets a client add restrictions locally. Follow [Biscuit delivery](biscuit-public-delivery.md) to deploy the three roles and check their behavior.
 
 ## Test an integration
 
-- [Measure a first integration](first-integration.md) and compare the results with the 0.18.0 review
-- [Choose an adapter](architecture.md#choose-what-to-copy) for HTTPS calls or durable nonce reservations
-- [Review a change](contract-decisions.md) against callers of all twelve crates
-- [Upgrade a CLI reader](cli-compatibility.md) while producers and reports span releases
-- [Review the profile choices](profile-decisions.md) before extending a support claim
-- [Direction inventory](direction-inventory.md) records how far each call reached with TwigBush, SUNET and Biscuit Go
-- [Grant and policy comparisons](upstream-comparisons.md) prepare SUNET and Biscuit Go
-- [Interoperability matrix](interop.md) lists the comparisons by direction and the gaps that remain
-- [Web-Based Redirection](web-redirection.md) compares the C.1 checks in the CLI, Chromium and both local Node.js exchanges
-- [JOSE comparison](jose-interop.md) checks signatures and key rotation between Rust and Node.js
-- [Authenticated workbench](authenticated-workbench.md): drive a signed lifecycle against an approved server pair
-- [Verification](verification.md): run every check and understand what its result establishes
-- [Releasing](releasing.md): review and approve a release, verify packages, publish, recover and tag
-- [Application-driven development](ecosystem-development.md): turn integration friction into library improvements
-- [GNAP and modern OAuth](gnap-and-modern-oauth.md): compare the design of GNAP with modern OAuth extensions
+[Measure a first integration](first-integration.md) or [choose an adapter](architecture.md#choose-what-to-copy) for HTTPS calls and durable nonce reservations. Use the [authenticated workbench](authenticated-workbench.md) for a signed run against an approved pair of servers.
+
+### Compare implementations
+
+The [interoperability matrix](interop.md) lists each direction and the gaps that remain. Try [Web-Based Redirection](web-redirection.md) in the CLI and Chromium, or compare [JOSE signatures and key rotation](jose-interop.md) between Rust and Node.js.
+
+For third-party code, [prepare the grant and policy comparisons](upstream-comparisons.md). The [direction inventory](direction-inventory.md) records how far each exchange reached with TwigBush, SUNET and Biscuit Go.
+
+## Maintain the SDK
+
+[Run the checks](verification.md) and [review a change](contract-decisions.md) against callers of all twelve crates. Use the [profile decisions](profile-decisions.md) before extending a support claim.
+
+[Application-driven development](ecosystem-development.md) shows how to turn integration problems into library improvements. The [release guide](releasing.md) covers package verification, publication and recovery.
 
 ## Support and evidence
 

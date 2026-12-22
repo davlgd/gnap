@@ -11,18 +11,27 @@ const NEXT = {
   none: 'No token to present',
 };
 const FILES = { notes: 'the notes', draft: 'the draft' };
-// The client's own bound on the restrictive blocks of a token.
-const MAX_BLOCKS_SHOWN = 8;
+// The client's limits per token and per session.
+const MAX_RESTRICTIONS = 8;
+const MAX_KEY_ATTEMPTS = 3;
 const MAX_EVENTS = 20;
+const FILE_REQUESTS = ['read', 'write', 'read-draft', 'write-notes'];
 
 const buttons = [...document.querySelectorAll('button[data-action]')];
 const node = selector => document.querySelector(selector);
 let known = 'unknown';
+let available = new Set();
 let busy = false;
 let generation = 0;
 
 const count = value => Number.isInteger(value) && value >= 0;
-const label = (table, value) => (Object.hasOwn(table, value) ? table[value] : 'Unknown');
+const label = (table, value) => (typeof value === 'string' && Object.hasOwn(table, value) ? table[value] : 'Unknown');
+
+// Failed attempts consume the allowance without increasing the rotations.
+function keyCounts(facts) {
+  return count(facts.key_rotations) && count(facts.key_attempts_left)
+    && facts.key_rotations + facts.key_attempts_left <= MAX_KEY_ATTEMPTS;
+}
 
 function setState(state) {
   known = Object.hasOwn(STATES, state) ? state : 'unknown';
@@ -30,14 +39,28 @@ function setState(state) {
   node('#state').dataset.state = known;
 }
 
+// Offer requests the client can send. Only the file server decides whether
+// a token's rights or restrictions allow them. A retired token stands alone.
+function actions(facts) {
+  const ready = new Set();
+  if (facts.retired_token_testable === true) ready.add('check-retired');
+  if (!['issued', 'restricted'].includes(facts.next_request_uses)) return ready;
+  for (const action of [...FILE_REQUESTS, 'rotate', 'revoke']) ready.add(action);
+  if (facts.previous_key_testable === true) ready.add('check-old-key');
+  if (Array.isArray(facts.restrictions) && facts.restrictions.length < MAX_RESTRICTIONS) ready.add('attenuate');
+  if (keyCounts(facts) && facts.key_attempts_left > 0) ready.add('rotate-key');
+  return ready;
+}
+
 // The facts of a session the client holds, or Unknown for each.
 function renderView(view) {
   const valid = view !== null && typeof view === 'object' && !Array.isArray(view);
   setState(valid ? 'held' : 'unknown');
   const facts = valid ? view : {};
+  available = actions(facts);
   node('#next').textContent = label(NEXT, facts.next_request_uses);
   node('#restrictions').textContent = blocks(facts.restrictions);
-  node('#rotations').textContent = count(facts.key_rotations) && count(facts.key_attempts_left)
+  node('#rotations').textContent = keyCounts(facts)
     ? `${rotations(facts.key_rotations)}; ${facts.key_attempts_left} key-generation ${facts.key_attempts_left === 1 ? 'attempt' : 'attempts'} left`
     : 'Unknown';
   node('#retired').textContent = facts.retired_token_testable === true ? 'Kept, and can be presented'
@@ -50,20 +73,23 @@ const rotations = n => (n === 0 ? 'Never rotated' : n === 1 ? 'Rotated once' : `
 
 function blocks(list) {
   if (!Array.isArray(list)) return 'Unknown';
-  if (list.length === 0) return `None yet, of ${MAX_BLOCKS_SHOWN} at most`;
-  const shown = list.slice(0, MAX_BLOCKS_SHOWN).map(block => {
+  if (list.length === 0) return `None yet, of ${MAX_RESTRICTIONS} at most`;
+  const shown = list.slice(0, MAX_RESTRICTIONS).map(block => {
     const file = block !== null && typeof block === 'object' && Object.hasOwn(FILES, block.file) ? FILES[block.file] : 'an unknown file';
     const until = block !== null && typeof block === 'object' && count(block.until)
       ? new Date(block.until * 1000).toLocaleTimeString() : 'an unknown time';
     return `${file} until ${until}`;
   });
-  const more = list.length > MAX_BLOCKS_SHOWN ? `; and ${list.length - MAX_BLOCKS_SHOWN} more` : '';
-  return `${list.length} of ${MAX_BLOCKS_SHOWN} at most: ${shown.join('; then ')}${more}`;
+  const more = list.length > MAX_RESTRICTIONS ? `; and ${list.length - MAX_RESTRICTIONS} more` : '';
+  return `${list.length} of ${MAX_RESTRICTIONS} at most: ${shown.join('; then ')}${more}`;
 }
 
 // Nothing is known any more: the client may have acted before it failed.
 function unknown(message) {
   renderView(null);
+  // A file request can still reach the server. Check the state before
+  // changing credentials or spending another key-generation attempt.
+  available = new Set(FILE_REQUESTS);
   node('#error').textContent = message;
 }
 
@@ -98,10 +124,11 @@ function renderResource(data, asked) {
   node('#result').textContent = JSON.stringify(data.result ?? null, null, 2);
 }
 
-// A known absence of session leaves only the start and the check.
+// Starting or checking a session needs no token.
 function unlock() {
   for (const button of buttons) {
-    button.disabled = known === 'none' && !['start', 'status'].includes(button.dataset.action);
+    const action = button.dataset.action;
+    button.disabled = !['start', 'status'].includes(action) && !available.has(action);
   }
 }
 
@@ -126,10 +153,66 @@ function show({ status, data }, asked) {
     setState('none');
     node('#error').textContent = 'No session for this browser: start one.';
   } else if (status === 400 && object && typeof data.error === 'string') {
-    unknown(`The client refused: ${data.error}. Check the session state.`);
+    unknown(`The client could not complete this action (${data.error}). Check the session state.`);
   } else {
     unknown('The client gave no usable answer. Check the session state.');
   }
+}
+
+const panels = {
+  start: 'access', status: 'access', read: 'access', write: 'access',
+  'read-draft': 'opposite', 'write-notes': 'opposite', attenuate: 'restrict',
+  rotate: 'renew', 'rotate-key': 'renew', revoke: 'renew',
+  'check-retired': 'retired', 'check-old-key': 'retired',
+};
+const feedback = action => node('#' + panels[action] + '-feedback');
+
+function clearFeedback() {
+  for (const id of new Set(Object.values(panels))) {
+    const message = node('#' + id + '-feedback');
+    message.textContent = '';
+    delete message.dataset.outcome;
+  }
+}
+
+// Never turn a client error or a session update into a file server verdict.
+// File contents have one home, in the last-answer panel.
+function describe(action, response) {
+  const message = feedback(action);
+  const error = node('#error').textContent;
+  if (error) {
+    message.textContent = error;
+    return;
+  }
+  if (Object.hasOwn(response.data, 'status')) {
+    const kind = outcomeOf(response.data.status);
+    if (kind !== 'unknown') message.dataset.outcome = kind;
+    message.textContent = node('#outcome').textContent;
+    return;
+  }
+  const uses = response.data.session?.next_request_uses;
+  if (known !== 'held' || typeof uses !== 'string' || !Object.hasOwn(NEXT, uses)) {
+    message.textContent = 'Session state unknown. Check the session before continuing.';
+    return;
+  }
+  const steps = {
+    start: 'Session started. Try reading the notes.',
+    status: 'The client holds a session.',
+    attenuate: 'Restriction added. Try a file request to test it.',
+    rotate: 'Token rotated. Test the retired token below.',
+    'rotate-key': 'Key and token rotated. Try the previous key below.',
+    revoke: 'Token revoked. The session remains open.',
+  };
+  const next = {
+    issued: 'The next request uses the original rights.',
+    restricted: 'The next request uses the restricted token.',
+    none: available.has('check-retired')
+      ? 'There is no token for a new file request. Present the retired token or start a new session.'
+      : 'There is no token for a new file request. Start a new session.',
+  };
+  message.textContent = Object.hasOwn(steps, action)
+    ? steps[action] + ' ' + next[uses]
+    : 'No file server answer for this request. Check the session state.';
 }
 
 function body(action) {
@@ -144,10 +227,15 @@ function body(action) {
 
 for (const button of buttons) {
   button.addEventListener('click', async () => {
-    if (busy) return;
+    if (busy || button.disabled) return;
     const action = button.dataset.action;
+    clearFeedback();
     let payload;
-    try { payload = body(action); } catch (error) { node('#error').textContent = error.message; return; }
+    try { payload = body(action); } catch (error) {
+      node('#error').textContent = error.message;
+      feedback(action).textContent = error.message;
+      return;
+    }
     busy = true;
     generation += 1;
     for (const item of buttons) item.disabled = true;
@@ -156,18 +244,38 @@ for (const button of buttons) {
         method: 'POST', credentials: 'same-origin',
         headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
       });
-      show(await read(response), button.textContent);
+      const answer = await read(response);
+      if (action === 'start' && answer.status === 200 && answer.data?.session
+          && typeof answer.data.session === 'object' && !Array.isArray(answer.data.session)) {
+        node('#events').replaceChildren();
+        node('#result').textContent = '';
+        node('#outcome').textContent = 'No file request yet.';
+        delete node('#outcome').dataset.outcome;
+      }
+      show(answer, button.textContent);
+      describe(action, answer);
     } catch {
       unknown('The client could not be reached. Check that the three services are available, then check the session state.');
+      feedback(action).textContent = node('#error').textContent;
     } finally {
       busy = false;
       unlock();
+      if (document.body && document.activeElement === document.body) {
+        if (button.disabled) {
+          feedback(action).tabIndex = -1;
+          feedback(action).focus({preventScroll: true});
+        } else {
+          button.focus({preventScroll: true});
+        }
+        feedback(action).scrollIntoView({block: 'nearest'});
+      }
     }
   });
 }
 
 // One status read when the page opens, and none after: each read counts
 // against the session's operations. An action started meanwhile wins.
+unlock();
 (async () => {
   const opened = generation;
   try {
@@ -179,6 +287,7 @@ for (const button of buttons) {
     show(answered, 'Session state');
     // Opening the page without a session isn't an error.
     if (known === 'none') node('#error').textContent = '';
+    if (known === 'held' && answered.data.session.next_request_uses === 'none') describe('status', answered);
   } catch {
     if (opened === generation && !busy) unknown('The client could not be reached. Check the session state.');
   }

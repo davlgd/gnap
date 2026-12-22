@@ -1,14 +1,14 @@
 # Biscuit files
 
-A small GNAP application with three independent processes: an authorization server, a resource server and a browser-facing client. The AS uses the SDK's `TokenEncoder` extension to issue real Biscuit tokens. The client can restrict one locally, then prove possession of its key while presenting that exact descendant to the RS.
+Open the [hosted client](https://gnap-biscuit.cleverapps.io) or [run the three processes locally](#run-locally). Start a session and read the notes. Restrict the token to notes, then try writing the draft. The file server should refuse the write.
 
-Try the [hosted client](https://gnap-biscuit.cleverapps.io), or follow [Run locally](#run-locally) for the three-process setup. The [delivery guide](../../docs/biscuit-public-delivery.md) covers deployment and acceptance; the [documentation index](../../docs/README.md) links other SDK guides.
+The authorization server (AS) grants **read notes** and **write draft** for 20 minutes. These rights are separate. You can't read the draft or write the notes. All files are synthetic. The fixed policy requires neither owner consent nor a human identity.
 
-The files are synthetic. The fixed AS policy immediately grants **read notes** and **write draft** for 1200 seconds, initially bound to one configured client key. It doesn't request resource-owner consent or identify a human user. The two rights remain separate: read notes doesn't grant read draft, and write draft doesn't grant write notes.
+The AS uses the SDK's `TokenEncoder` to issue a Biscuit bound to the client's configured key. The client can add restrictions locally. For each file operation it proves possession of the key and presents the exact token to the resource server (RS).
 
 ## Run locally
 
-This standalone application requires Unix and Rust 1.98; its key-file setup relies on Unix permission modes. It doesn't change the SDK's Rust 1.95 contract. Run these commands from the repository root:
+Use Unix and Rust 1.98 for this application. The local key files rely on Unix permission modes. The SDK itself requires Rust 1.95. Run the setup from the repository root.
 
 ```bash
 cargo build --manifest-path apps/biscuit-files/Cargo.toml --locked
@@ -19,7 +19,7 @@ apps/biscuit-files/target/debug/as --init-config "$KEY_DIRECTORY"
 
 Initialization generates independent RSA client/RS keys and an Ed25519 Biscuit root. It creates a private directory and refuses to overwrite an existing one. It never prints private keys. The directory is ignored by Git.
 
-Set these variables in each of three terminals:
+Open three terminals at the repository root and set these variables in each.
 
 ```bash
 export KEY_DIRECTORY="$PWD/apps/biscuit-files/.local"
@@ -29,7 +29,7 @@ export RS_ORIGIN=http://127.0.0.1:18102
 export CLIENT_ORIGIN=http://127.0.0.1:18103
 ```
 
-Start one process per terminal:
+Start the AS in the first terminal, the RS in the second and the client in the third.
 
 ```bash
 PORT=18101 apps/biscuit-files/target/debug/as
@@ -43,17 +43,43 @@ PORT=18102 apps/biscuit-files/target/debug/rs
 PORT=18103 apps/biscuit-files/target/debug/client
 ```
 
-Open [the local client](http://127.0.0.1:18103). Start a session, try both allowed operations and their forbidden counterparts, then restrict the token to notes for 120 seconds. Reading still works; writing draft no longer does. The **Session** panel shows what the client holds and will present next: its restrictive blocks in order, each with the time written in it, its key rotations and remaining key-generation attempts, and whether a retired token or a previous key can be tested. It doesn't say whether the file server will accept a request; the last file server answer shows that: accepted, refused with 401 or 403, or not decided when the file server answers another status, such as 503 when it can't reach the authorization server. The page reads the session state once when it opens, because each read counts against the session's actions. Rotation replaces the authority and restores the original approved rights on the new token. Test the retired descendant: it is denied. Revocation likewise retires the authority and all its descendants.
+### Try both rights
 
-**Rotate the token** keeps the current presentation key. **Rotate the presentation key** generates a new PS256 key in the client process, stored in this browser session's state, and proves the old and new keys together to the AS. Read again, then use **Sign with the previous key** and **Present the retired token**: both must be refused. The retired-token probe signs with that token's correct old key, so its refusal tests live authority removal, not merely a mismatched signature.
+Open [the local client](http://127.0.0.1:18103) and choose **Start a session**. Try **Read the notes** and **Write the draft**. Both succeed. Try writing the notes and reading the draft. The file server refuses both requests.
 
-Grant requests still authenticate the configured client identity. A key change can bind its token to another proven public PS256 key without changing that identity, the registered RS key or the Biscuit signing root. Both forms of rotation replace the managed parent authority and restore its originally approved rights; they don't carry a selected descendant's local restrictions onto the new parent.
+Choose notes and 120 seconds, then **Add a restrictive block**. Read the notes again and try writing the draft. Only the read still works. A restriction can remove rights without contacting the AS.
 
-Attenuation adds only the profile's typed exact-resource and deadline checks, and takes both a file and a duration from 1 to 600 seconds. Restrictions accumulate, so a later block can't undo an earlier one: a block for the notes, then one for the draft, allows neither. A token takes eight blocks at most. This preserves the client key; it isn't delegation to a new key or RFC 9767 downstream token derivation. Token values, management credentials and private keys stay in the client process, not in browser storage or API results. Browser sessions have separate tokens and runtime-generated replacement keys, but share the initial configured client key and synthetic files. This isn't a multi-user identity model. A bounded set of old key handles stays in session memory for the rejection probes, until the session ends.
+### Read the result
+
+Check the last file response to see what the server decided. HTTP 401 or 403 means refusal. A 503 can mean the AS was unreachable. That leaves the access decision unknown.
+
+The session shows which credential the client will use next. It lists the restrictions in order with their deadlines, key rotations, remaining key attempts and available probes. A session can survive token revocation.
+
+The page checks the session once on opening. After a timeout, choose **Check the session state** to see what the client holds. A status check costs one action and cannot recover a lost file response.
+
+### Rotate or revoke the token
+
+Choose **Rotate the token**. The client keeps its presentation key. The new parent restores the original rights without any local restrictions. Try **Present the retired token**. The server refuses the retired descendant.
+
+**Rotate the presentation key** generates a new PS256 key in the client process and proves both keys to the AS. After a successful read, try **Sign with the previous key** and **Present the retired token**. Both requests should fail.
+
+The second probe signs with the retired token's correct old key. It checks live authority removal. Key rotation preserves the configured client identity, the registered RS key and the Biscuit signing root.
+
+Both rotations replace the managed parent. **Revoke the token** retires the authority and all its descendants. Present the retired token again and check that the server refuses it.
+
+### Combine restrictions
+
+Each block sets an exact file and a deadline between 1 and 600 seconds from creation. All blocks must pass. Restricting to notes and then to the draft allows neither file. You can add up to eight blocks per token.
+
+A local restriction preserves the client key. To request a token for another server with a new binding, see [downstream delegation](../../docs/downstream-delegation.md).
+
+The browser never receives tokens, management credentials or private keys. Sessions share the initial key and test files. Each session has its own tokens and replacement keys.
+
+For the probes, the client retains a limited set of old key handles until the session ends.
 
 ## A live, one-use resource decision
 
-For each proved, locally authorized file request, the RS calls the AS's fixed `/resource-check` endpoint. It sends three fields: the native authority identifier as unpadded base64url, and the nonce and creation time from the resource signature the Biscuit verifier accepted:
+After checking the proof and local rights, the RS calls the AS's fixed `/resource-check` endpoint. It sends the native authority identifier as unpadded base64url, plus the nonce and creation time from the accepted resource signature.
 
 ```json
 {"authority":"<native authority signature>","nonce":"<accepted resource nonce>","created":1800000000}
@@ -61,33 +87,51 @@ For each proved, locally authorized file request, the RS calls the AS's fixed `/
 
 The RS signs this request with its own PS256 key, through the SDK request-signing helper, without an access token. The AS verifies method, exact URI, body digest, timestamp and a one-use signature nonce against that RS key. The client and RS keys must differ.
 
-The response body has just one field:
+A successful response carries one boolean field.
 
 ```json
 {"request_allowed":true}
 ```
 
-The AS also returns `Biscuit-Check-Nonce`, echoing the separate RS-to-AS HTTP signature nonce, and `Biscuit-Check-Request-SHA256`, containing the unpadded base64url SHA-256 digest of the exact request body bytes. The RS checks both headers and the strict response shape. TLS authenticates the AS in public deployments; these correlation headers aren't signatures and don't replace TLS.
+The AS echoes the RS-to-AS signature nonce in `Biscuit-Check-Nonce`. It returns the SHA-256 digest of the exact request body bytes as unpadded base64url in `Biscuit-Check-Request-SHA256`.
 
-A unique, live token record must match the authority identifier. Under the same lock that protects issuance, rotation and removal, the AS checks its lifetime, derives the token's current presentation-key identity from its RSA public modulus/exponent, and reserves the resource nonce for that key. The reservation isn't scoped to `kid`, an authority or an RS instance: changing any of these mustn't reopen that nonce. The AS trusts its configured RS to supply parameters from a successfully proved, locally authorized request; it doesn't reverify a resource signature here. Changing to different RSA material gives the AS a different nonce scope; returning to an earlier key doesn't erase its retained history. The RS also keeps a stricter process-local global nonce filter as an early rejection step.
+The RS checks both headers and the strict response shape. Public deployments use TLS to authenticate the AS. The headers correlate responses and provide no signature.
 
-The SDK owns the native-identifier and credential indexes. Its atomic grant store publishes replacements only against the revision that was read; a stale snapshot can't restore an old authority. The application retains only grant IDs for cleanup and the 64-authority capacity check, both under the same lock. This adapter is intentionally limited to one token per immediately approved grant without continuation. Expired or closed grants are removed on store access, without clearing the client key's resource reservations.
+### Reserve a resource nonce
 
-Unknown, ambiguous, expired or removed authorities, repeated resource nonces, out-of-window creation times and exhausted reservation quotas return false. Failed channel proof, malformed responses, bad correlation, unavailable clocks and transport failure never produce an allowed result. Every response is `no-store`; the RS keeps no positive decision cache. A failed or timed-out file operation can still spend its nonce, so a retry needs a freshly signed request.
+Exactly one live token record must match the authority identifier. Under the lock for issuance, rotation and removal, the AS checks its lifetime and reserves the resource nonce for the current presentation key.
 
-This channel combines a one-use request reservation with **authority-wide revocation**, not selective revocation of individual attenuation blocks. Descendants inherit their verified authority's status. No token, descendant identifier, file content or requested path is sent to the AS. It is an application channel, not GNAP introspection or complete RFC 9767 support.
+The RSA public modulus and exponent identify the key. Changing `kid`, the authority or the RS instance can't reopen a spent nonce. Different key material creates a different scope. Returning to an earlier key preserves its retained nonce history.
+
+The AS trusts the configured RS to send parameters from a proved, locally authorized request. It doesn't verify the resource signature again. The RS also uses a stricter, process-wide nonce filter for early refusal.
+
+The SDK owns native-identifier and credential indexes. Its atomic grant store compares the revision before replacing a record. A stale snapshot can't restore an old authority. The application keeps grant IDs under the same lock for cleanup and the 64-authority limit.
+
+This adapter supports one token per immediately approved grant without continuation. Store access removes expired or closed grants and preserves resource reservations for the client key.
+
+Unknown, ambiguous, expired or removed authorities return false. So do repeated nonces, out-of-window creation times and exhausted quotas. Failed channel proof, malformed replies, bad correlation, unavailable clocks or transport failures can never authorize access.
+
+Every response carries `no-store`. The RS caches no positive decision. An operation that fails or times out can still spend its nonce. Sign a fresh request before retrying.
+
+Revocation covers the whole authority. Every descendant inherits its status. The lab can't revoke an individual restriction. The AS receives no token, descendant identifier, file content or requested path.
+
+Live revocation uses a one-use reservation. The channel omits GNAP introspection and other RFC 9767 mechanisms.
 
 ## Deployment boundaries
 
-Use three distinct canonical HTTPS origins without a trailing slash. HTTP is accepted only when an explicit configured origin is loopback. No outbound redirect is followed, and each transport accepts only its configured origin. Incoming Host and URI authority must agree with the role's canonical origin; aliases are refused with 421, not redirected. `Forwarded` and `X-Forwarded-Host` aren't trusted. A TLS-terminating proxy must preserve the original authority; backend HTTP/HTTPS may differ from the public scheme.
+Use three distinct canonical HTTPS origins without a trailing slash. Only explicit loopback origins may use HTTP. Each transport accepts only its configured origin and refuses redirects.
+
+Incoming Host and URI authority must match the role's origin. Aliases receive 421. The application ignores `Forwarded` and `X-Forwarded-Host`. A TLS proxy must preserve the public authority even when the backend scheme differs.
 
 Set the advertised origins with `AS_ORIGIN`, `RS_ORIGIN` and `CLIENT_ORIGIN`. Omit the default port and use a nonzero value for any explicit port. Set the listening port separately with `PORT`.
 
-A cleartext HTTP origin with `localhost` or `127.0.0.1` binds only `127.0.0.1`; `[::1]` binds only `::1`. No DNS lookup chooses the listening interface. Prefer `127.0.0.1` as in the local examples; clients using `localhost` must support fallback to IPv4 when they try IPv6 first. A local proxy in front of HTTP mode must connect through that loopback interface. There is no environment override for the bind address.
+Over HTTP, `localhost` and `127.0.0.1` use IPv4 loopback. `[::1]` uses IPv6. Prefer an explicit address. A local proxy must also use loopback. DNS and environment overrides cannot select another interface.
 
 An HTTPS origin binds `0.0.0.0`, so Clever Cloud's TLS-terminating proxy can reach the backend. The application itself still serves HTTP: the proxy and deployment firewall must prevent untrusted direct access to that backend. The Host/authority guard isn't a network-access boundary and doesn't turn cleartext backend traffic into TLS.
 
-Distribute only these files to each process, through a private, operator-managed directory identified by `KEY_DIRECTORY`:
+### Distribute keys by role
+
+Use a private directory set by `KEY_DIRECTORY` for each process. Give it only the files for its role.
 
 | Process | Required files |
 | --- | --- |
@@ -95,9 +139,11 @@ Distribute only these files to each process, through a private, operator-managed
 | RS | `rs.pem`, `root.pub` |
 | Client | `client.pem`, `root.pub` |
 
-The shared initialization directory is a local convenience, not a recommendation to mount every key into every deployed process. No role loads another role's private key. Certificate validation remains enabled. Production key custody, registered-client/root/RS key reconfiguration and durable storage remain outside this example; per-token presentation-key rotation is demonstrated here.
+Only the directory is shared for local trials. Each role reads its own private key. The example verifies certificates and rotates the key used to present each token.
 
-For Clever Cloud, select `KEY_SOURCE=environment` and omit `KEY_DIRECTORY`. Configure the three public origin variables as above, using the deployed HTTPS origins. Each application receives only the material listed for its own role:
+Your deployment must protect keys, manage changes to the registered client, root and RS keys, and provide durable storage.
+
+On Clever Cloud, set `KEY_SOURCE=environment`, omit `KEY_DIRECTORY` and supply the three public HTTPS origins. Give each application only the variables for its role.
 
 | Role | Environment variable | Value |
 | --- | --- | --- |
@@ -113,41 +159,102 @@ Supply these values through private deployment configuration, never repository f
 
 Private platform variables are still accessible to authorized platform operators and the application process. They aren't a hardware-backed key store. Keep a protected operator backup and use dedicated demonstration keys, never production credentials. The [public delivery guide](../../docs/biscuit-public-delivery.md) describes the three-role configuration and its acceptance checks.
 
-There is no fallback between sources. `KEY_SOURCE=directory` is the default when the selector is absent and still requires `KEY_DIRECTORY`. Environment mode rejects `KEY_DIRECTORY`; directory mode rejects recognized key environment variables. Both modes reject the presence of a recognized key variable owned by another role, without loading its material into a crypto parser. Missing, empty, malformed or oversized material stops startup. Use a clean configuration per role rather than copying one application's environment to another.
+The default `KEY_SOURCE=directory` requires `KEY_DIRECTORY` and rejects known key environment variables. Environment mode rejects `KEY_DIRECTORY`. Neither mode falls back to the other.
 
-Each AS/RS accepts at most four active jobs, including bounded body reading, without an unbounded CPU queue. A worker permit is retained until its blocking job really finishes, even after client cancellation. Inbound bodies and network responses are capped at 32 KiB; file writes at 4 KiB; resource-check request bodies at 384 bytes and accepted decision responses at 64 bytes. A blocking worker drives the asynchronous HTTP client on a private Tokio runtime for each exchange. The worker must run outside asynchronous tasks. The client allows two seconds to receive response headers and two seconds for each subsequent body read. The [response reader](../../docs/verification.md#destinations-and-recipients) cancels the HTTP exchange after four seconds. Inbound body reads time out after three seconds. An oversized inbound body returns 413, a body-read timeout 408, and another body-read failure 400. These failures release admission without invoking the application or exposing the underlying error. The Biscuit verifier adds its own structural and Datalog limits; those aren't hard CPU preemption.
+Both modes reject key variables for another role before parsing their contents. Missing, empty, malformed or oversized material stops startup. Use separate configuration for each role.
 
-The client has one blocking worker, eight queued commands, at most 64 sessions, 80 actions per session, eight restrictive blocks per token, three key-generation attempts per session and four per minute across sessions, and a 20-minute session lifetime. Each successful answer about a session carries a `session` object of closed values only: `restrictions`, each with a `file` set to `notes` or `draft` and an `until` in Unix seconds; `next_request_uses`, one of `restricted`, `issued` or `none`; `key_rotations`; `key_attempts_left`; `previous_key_testable`; and `retired_token_testable`. It holds no token, key or identifier. Browser mutations require the exact Origin. After session creation, they also require an HttpOnly, SameSite=Strict session cookie, Secure under HTTPS. A timed-out command may still finish; retrying isn't an idempotency guarantee. The AS retains at most 64 live authorities. The AS and RS keep separate atomic proof-nonce stores, each holding at most 4096 entries for 600 seconds. Local proof-nonce stores refuse new proofs when full or rolled back. The AS's additional resource reservations have both a 256-entry per-client-key quota and a 4096-entry global quota. They expire against monotonic `Instant` time after 600 seconds, never by early eviction to make room. Rotation and revocation don't erase that key's reservations. The proxy must also bound connections, headers and ingress rates; these limits aren't a distributed rate-limiting service.
+### Worker and request limits
 
-Runtime key generation allows three attempts per browser session and four attempts per process over a rolling minute, counting failures too. The worker executes commands serially, so generation can delay other sessions. The HTTP wait for a key change is 30 seconds rather than the usual five; a timeout doesn't establish that the AS rejected the change. Check session state before deciding what to do next. These are demonstration limits, not GNAP requirements.
+| Resource | Limit |
+| --- | --- |
+| AS and RS | Four active jobs each, including body reads |
+| Client | One blocking worker, eight queued commands |
+| Browser | 64 sessions, 80 actions per session, 20 minutes each |
+| Request and response bodies | 32 KiB, with 4 KiB for file writes |
+| Resource check | 384 bytes per request, 64 bytes per decision response |
+| Inbound body | Three seconds |
+| Outbound HTTP | Two seconds for headers and each read, four seconds total |
 
-Resource `created` must be within 300 seconds of AS time, with a stricter future bound of 90 seconds. This is application policy, not a GNAP requirement. The deployment budgets at most 60 seconds of AS/RS clock offset; the RS accepts 30 seconds of resource-signature skew, with a further 10-second processing and clock-adjustment margin. The tested retention invariant is `600 > 300 + 30 + 60 + 10`. The RS-to-AS channel allows 70 seconds of signature skew. These choices favor refusal over widening a window.
+A worker holds its permit until the blocking job ends, even if the caller cancels. It drives a private Tokio runtime outside async tasks. The [response reader](../../docs/verification.md#destinations-and-recipients) cancels the HTTP exchange at its deadline. The verifier's structural and Datalog limits can't preempt CPU work.
 
-The AS also compares wall time with a monotonic anchor established by its first resource check while holding the reservation lock. A backwards wall clock or a deviation exceeding 10 seconds latches a refusal until the AS is restarted and **every client obtains a new grant**. A forward clock jump of more than 10 seconds relative to that anchor also triggers this latched refusal. Recovery never clears reservations while leaving authorities active. This guard doesn't eliminate every possible clock fault. Arbitrary AS/RS drift outside the stated budget is unsupported; keep host clocks synchronized rather than treating timestamps as a substitute for clock health.
+An oversized body gets 413, a read timeout gets 408 and other read failures get 400. Each releases admission before application code runs, without exposing the underlying error. The proxy must also bound connections, headers and ingress rates.
 
-All grants, authorities, nonces, sessions and file contents are in memory. An AS restart makes existing authorities unknown and therefore unusable. A restart of the RS loses its local replay history, but not the AS's resource reservations. Two RS instances at the same public origin likewise share that one-use check. Run a single AS: independent AS instances would not share token records or reservations. File contents themselves aren't replicated, and this isn't durable production storage. A live resource check and the subsequent file operation aren't a distributed transaction; there is a residual race with a concurrent revocation. Authorization is used immediately for that one request, never retained as a reusable capability.
+Browser changes require the exact Origin. After session creation they also require an HttpOnly, SameSite=Strict cookie with Secure on HTTPS. A command can finish after the caller times out. Check session state before repeating an operation.
+
+### Inspect the session
+
+Each successful session reply contains only known fields. The `session` object omits tokens, keys and identifiers.
+
+| Field | What it shows |
+| --- | --- |
+| `restrictions` | Each block's `file` (`notes` or `draft`) and `until` in Unix seconds |
+| `next_request_uses` | `restricted`, `issued` or `none` |
+| `key_rotations` and `key_attempts_left` | Successful changes and remaining attempts |
+| `previous_key_testable` and `retired_token_testable` | Which refusal probes are available |
+
+Key generation allows three attempts per session and four per process in a rolling minute, including failures. The serial worker can delay other sessions during generation.
+
+The HTTP wait is 30 seconds for a key change and five seconds otherwise. A timeout leaves the outcome uncertain.
+
+### Replay and clock limits
+
+The AS keeps up to 64 live authorities. The AS and RS each reserve up to 4,096 proof nonces atomically for 600 seconds. Local stores refuse new proofs when full or after clock rollback.
+
+The AS also keeps up to 256 resource reservations per client key and 4,096 globally. They expire after 600 seconds of monotonic time. The AS never evicts them early, even during rotation or revocation.
+
+The AS accepts a resource `created` time up to 300 seconds in the past or 90 seconds in the future. The RS allows 30 seconds of resource-signature skew. The RS-to-AS channel allows 70 seconds of signature skew.
+
+With up to 60 seconds between AS and RS clocks and ten seconds for processing and adjustments, the retention check is `600 > 300 + 30 + 60 + 10`. These limits belong to this deployment.
+
+The AS sets a monotonic reference under the reservation lock on the first resource check. If wall time goes backwards or differs from that reference by more than ten seconds in either direction, it stops approving requests.
+
+Restart the AS and have **every client obtain a fresh grant**. Recovery never clears reservations while leaving authorities active. Keep hosts synchronized. This guard can't cover arbitrary clock faults.
+
+### Restart a service
+
+All state and file contents live in memory. Restarting the AS makes existing authorities unknown. Restarting an RS removes its local replay history but leaves the AS reservations in place. Two RS instances at the same origin share that check.
+
+Run a single AS. Independent instances wouldn't share token records or reservations. File contents aren't replicated. A concurrent revocation can race a file operation after its live check. Each authorization applies immediately to that one request only.
 
 ## Verify the example
 
-The acceptance driver exercises these three applications without loading keys or exposing tokens, cookies or response bodies in its report:
+Run the acceptance driver only with permission to exercise all three services. It creates disposable grants and writes synthetic draft content. Its report omits tokens, cookies and response bodies. It never loads keys.
 
 ```bash
 python3 -B tools/smoke_biscuit.py --as http://127.0.0.1:18101 --rs http://127.0.0.1:18102 --client http://127.0.0.1:18103 --consent
 ```
 
-It creates disposable grants, writes synthetic draft content, checks allowed and forbidden operations, restricts a token locally, rotates its value, changes the presentation key twice and revokes the parent. A second session verifies that new grants still work. Positive descendant reads precede retirement probes; timing limits prevent an expired descendant from being counted as evidence of parent retirement. CI runs the driver against three local processes with fresh ephemeral keys. Its Python tests check the driver itself, not protocol conformance.
+The driver checks allowed and refused operations, adds a restriction, rotates the token, changes its key twice and revokes the parent. A second session confirms new grants still work. Successful descendant reads and timing checks distinguish retirement from expiry.
 
-Only run it with permission to exercise all three services. It stops at the first failed check, doesn't retry mutations, and makes a best-effort revocation attempt for retained sessions. A transport or timing interruption is reported as `inconclusive`, not a protocol refusal. Network operations use a ten-second socket timeout, or forty seconds for key rotation; these aren't hard end-to-end deadlines. Resource outcomes come from the client application's JSON envelope, not an independent capture of its exchange with the RS. See the delivery guide for optional, disruptive `--maintenance` checks and the remaining evidence limits.
+CI uses three local processes with fresh keys. The Python tests check the driver. Its observations come from the client JSON response. It has no independent capture of the RS exchange.
+
+The driver stops at the first failure, never retries mutations and attempts to revoke retained sessions. Timing or transport interruptions give `inconclusive`. Socket timeouts are ten seconds, or forty for key rotation. They don't bound the complete exchange.
+
+See the [delivery guide](../../docs/biscuit-public-delivery.md) before using the disruptive `--maintenance` checks. Run the application tests and linter from the repository root.
 
 ```bash
 cargo test --manifest-path apps/biscuit-files/Cargo.toml --locked
 cargo clippy --manifest-path apps/biscuit-files/Cargo.toml --all-targets --locked -- -D warnings
 ```
 
-The lifecycle tests run the actual AS and client SDK with the native Biscuit encoder, real request signatures, correlated rights, attenuation deadlines, rotation and revocation. A separate test starts all three OS processes and uses HTTP. It checks wrong RS credentials, replay, browser boundaries and an AS outage after a successful read. It also replays an exact request after an RS restart, races it against two RS instances at the same public authority, and verifies that AS restart requires a new grant. Retired-token tests generate a new signature, so nonce replay isn't mistaken for successful revocation. That process flow also changes the presentation key twice, checks reads and writes with each adopted key, and refuses previous-key and retired-token probes. Targeted lifecycle tests distinguish wrong-key refusal before the live callback from retired-authority refusal after it, and preserve nonce history across a key cycle even when both keys use the same `kid`.
+The lifecycle tests run the AS and client SDK with the native Biscuit encoder and real signatures. They check correlated rights, deadlines, rotation and revocation. They distinguish wrong-key refusal before the live callback from retired authority after it.
+
+A separate HTTP test starts all three processes. It checks wrong RS credentials, replay, browser boundaries and AS outage after a successful read. It replays a request after RS restart, races two RS instances at one authority and requires a fresh grant after AS restart.
+
+That test changes the presentation key twice. It checks each new key for reads and writes, then tests previous keys and retired tokens. Fresh signatures distinguish retirement from nonce replay.
+
+Lifecycle tests also track nonce history across a key cycle with matching `kid` values.
 
 The [direct file test](../../docs/support-matrix.md#biscuit-file-decisions) starts only the AS and RS. It reads each status from the file service, checks that refused writes preserve the notes and verifies retirement of both the parent and its restricted descendant.
 
-Additional tests exercise canonical authorities and worker admission after an HTTP waiter is canceled, configuration through injected lookups, and redacted malformed-JSON responses. Storage tests cover rotation during a suspended resource decision, stale writes after revocation or removal, atomic capacity enforcement, and unavailable storage. An explicitly signed empty PUT is supported: its `Content-Digest` preserves an empty body through HTTP dispatch, and the RS clears the selected writable file. A zero Content-Length alone doesn't imply message content for an otherwise bodyless management request. Listener tests inspect real socket addresses and start every role with `localhost` and `[::1]` origins while the other roles use HTTPS. These tests need IPv4 and IPv6 loopback interfaces; a runner without either must report that limitation rather than claim this coverage. Local HTTP tests don't validate a hosted TLS setup or certify conformance. The public RSA fixture used by lifecycle tests is the SDK's RFC 9421 fixture; see its [provenance](../../crates/gnap-crypto/tests/README.md).
+Other tests cover canonical authorities, cancellation, worker admission, configuration lookups and redacted JSON errors.
+
+Storage tests cover rotation during a suspended decision, stale writes after removal or revocation, capacity limits and outages.
+
+A signed empty PUT with `Content-Digest` clears a writable file. A zero Content-Length alone doesn't turn a bodyless management request into one with content.
+
+Listener tests check real socket addresses for each role with `localhost` and `[::1]` while the other roles use HTTPS. Report any missing IPv4 or IPv6 loopback interface as a test limitation. Local HTTP results establish neither hosted TLS behavior nor conformance.
+
+The lifecycle tests use the SDK's public RFC 9421 RSA fixture. See its [provenance and notices](../../crates/gnap-crypto/tests/README.md).
 
 The application uses Biscuit 7 and keeps the Ed25519 root keys in hexadecimal form. See the [Biscuit profile](../../crates/gnap-biscuit/README.md) for the exact supported grammar, trust rules and dependency boundaries.

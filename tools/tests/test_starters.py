@@ -87,6 +87,8 @@ class Recipes(unittest.TestCase):
         read = "starters/read/README.md"
         new, cd = "cargo new --bin first-read", "cd first-read"
         self.rejected(read, f"{new}\n{cd}", f"{cd}\n{new}", "ordered setup")
+        self.rejected(read, "cargo fmt --check\n", "", "ordered setup")
+        self.rejected(read, "[`src/tests.rs`](src/tests.rs)", "`src/tests.rs`", "instructions for src/tests.rs")
         self.rejected(read, "cargo test --locked", "cargo test --locked\ncargo test --locked", "ordered setup")
         self.rejected("starters/https/README.md", "[transport.rs](src/transport.rs)",
                       "[messages.rs](src/transport.rs)", "transport.rs")
@@ -101,6 +103,17 @@ class Recipes(unittest.TestCase):
             recipes.inventory(self.root)
         (self.root / "starters/https").rename(self.root / "https")
         with self.assertRaisesRegex(ValueError, "starter inventory"):
+            recipes.inventory(self.root)
+
+    def test_read_links_the_test_module_before_running(self):
+        page = self.root / "starters/read/README.md"
+        link = "[`src/tests.rs`](src/tests.rs)"
+        text = page.read_text(encoding="utf-8")
+        self.assertIn(link, text)
+        run = "```bash\ncargo run --quiet\n```"
+        self.assertIn(run, text)
+        page.write_text(text.replace(link, "a file").replace(run, run + f"\n\nCopy {link}."), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "instructions for src/tests.rs"):
             recipes.inventory(self.root)
 
     def test_role_links_and_facade_instructions(self):

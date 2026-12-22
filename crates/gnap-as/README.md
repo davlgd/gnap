@@ -2,7 +2,7 @@
 
 The GNAP authorization-server role without a prescribed HTTP framework. It negotiates grants, drives interaction and continuation, issues and manages tokens, and provides opt-in resource-server APIs.
 
-[Grant access to a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+[Grant read access](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) for 60 seconds and refuse writes. [Build a server](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#build-an-authorization-server) with this crate or the `server` feature on `gnap`.
 
 Add it with `cargo add gnap-as`. Its [API documentation](https://docs.rs/gnap-as) is on docs.rs.
 
@@ -10,7 +10,7 @@ Add it with `cargo add gnap-as`. Its [API documentation](https://docs.rs/gnap-as
 
 Create an `AuthorizationServer` with an authorization `Policy`, trusted `KeyResolver`, transactional `Storage`, nonce generator and endpoint URIs. Your HTTP adapter passes the request to the corresponding handler then sends the response back, without changing the signed request bytes along the way.
 
-The API documentation shows a compiled constructor and the storage contract. The [integration guide](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#build-an-authorization-server) connects it to clients and resources.
+The [constructor example](https://docs.rs/gnap-as/#assembling-a-server) shows a refusal. Its key resolver recognizes no clients. The server returns `invalid_client` before the deny-all policy can evaluate the request.
 
 Policy supplies the decisions GNAP leaves to a deployment: owner authentication, consent, approved rights, lifetimes and trust. The included in-memory storage doesn't supply persistence or a production identity system.
 

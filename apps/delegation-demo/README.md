@@ -1,38 +1,90 @@
 # GNAP delegation lab
 
-A real HTTP consumer of this workspace: a web client asks an authorization server for read access to a synthetic folder and archive, the visitor explicitly consents, and a resource server verifies a live key-bound token before returning documents. Rotation and revocation can then be checked by presenting the retired token with a **fresh valid signature**, which the resource server must reject. Approval leaves the grant open: poll it, reduce its rights, request more with new consent, or revoke it through its continuation endpoint.
+Open the [hosted lab](https://gnap-delegation.cleverapps.io) or [run it locally](#run). Approve a request for a folder and an archive. Keep only the folder, then try the archive again. The server should refuse that read.
 
-A public teaching sandbox, not a document service or a conformance claim, with no personal data or private key fixtures.
-
-Try the [hosted lab](https://gnap-delegation.cleverapps.io), or run it locally as described below. The [documentation index](../../docs/README.md) links the library guides for multiple tokens, resource servers, push callbacks, and identity assertions.
+You play the resource owner. The client asks an authorization server (AS) for access and presents a signed request to a resource server (RS). All documents and identities are synthetic. Never submit private data or credentials.
 
 ## Run
 
-From the repository root, with a recent stable Rust toolchain:
+Use a recent stable Rust toolchain from the repository root. Leave `APP_ORIGIN` unset for local use.
 
 ```bash
 cargo run --manifest-path apps/delegation-demo/Cargo.toml --locked
 ```
 
-Open <http://127.0.0.1:8080>. Key generation and resource registration can take a few seconds; the start button stays unavailable until bootstrap succeeds. Approve the request, follow the callback, continue after the AS wait period, and read both resources. Polling the approved grant renews continuation without issuing another access token or extending that token's lifetime. Keep folder access only, then try the archive: the RS refuses it. The previous token is also refused, including for the folder.
+Open <http://127.0.0.1:8080>. If the port is busy, [use another port](../../docs/getting-started.md#run-an-http-application). Key generation and resource registration can take a few seconds. Wait for **Start** to become available.
 
-Request folder and archive again. The reduced token still works for the folder while the new consent is pending. Approval replaces all earlier tokens with the new rights; denial closes continuation but leaves previous tokens under their own expiration and management lifecycle. To test denial and grant revocation, use separate grants: a closed continuation can't later revoke the whole grant. Token revocation remains available for a retained token after denial.
+### Read the folder
 
-The metadata button exercises one-hop downstream derivation (RFC 9767 §4). RS1 first verifies the caller's folder read through introspection, then sends a signed grant request to the configured AS with `existing_access_token` in its body. The AS explicitly maps that task to `archive-metadata:read` at RS2. This doesn't reuse the parent rights or grant archive document access. The child is bound to RS1's own key, expires within 60 seconds and no later than its parent, and is presented to RS2 with a fresh signature. RS2 authenticates its own introspection call with a third key, distinct from the client and RS1. The UI displays only synthetic metadata and the child's advertised lifetime. The introspection registry recognizes both RS keys; the separate derivation requester registry admits only RS1. Enrollment in a role doesn't authorize rights: the AS policy still checks the exact parent and the explicit mapping.
+Choose **Start** under **Consent in this browser**. Review the two rights and choose **Allow this exact request**.
 
-This selected profile accepts only one hop, one opaque child token and no interaction, subject, bearer flag or continuation for that child. The client can't use the child, and neither token works at the other's RS. RS1 makes one signed DELETE attempt against the child's management endpoint after the RS2 attempt, including a refused or failed resource call. An inconclusive cleanup response gives 503, not success; it doesn't prove whether deletion happened. There is no automatic retry. Token-value rotation for children is refused. Removing the exact parent token, including rotation, revokes its children atomically in AS storage. This doesn't make an earlier introspection decision and a later network read atomic: a concurrent retirement can race a read already authorized by the AS. Every new read uses introspection; no positive result is cached. Local Biscuit attenuation is a different mechanism, not this flow.
+Wait for **Continue after the callback** to become available, then select it. Under **Try the access**, choose **Read the folder**. The client should show the synthetic documents.
 
-The two-token button starts a request for several access tokens ([RFC 9635 §2.1.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-2.1.2)) under one consent: a `documents` token for the registered document rights and a `reports` token for `synthetic-reports:read`, served at `/resource/reports` by a third RS with its own key. The resource owner may allow the whole request or only the reports token; in the latter case, the AS issues an array containing one token ([§3.2.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2.2)). The grant is approved or refused as a whole; there is no pending state per label. Each issued token carries its requested label, its own rights and its own management endpoint. The consent display keeps the requested label even when only one slot remains. Rotating or revoking one token leaves its sibling in place, and a token works only at its own RS: the reports token is refused by the documents RS, by the downstream metadata path and by the AS as a source for derivation. Every action names the token it targets; nothing falls back to "the other" token when the named one is missing, and the retired-token check says which token it presents. A later change is compared with the live token carrying the same label, never with the union of the grant's rights: narrowing the documents token needs no new consent, but asking for a label that has no live token sends the owner a new consent request, and approval replaces the lot as a whole. This is the application's policy for two fixed labels, not a general rule of GNAP.
+Choose **Try the archive**. After that read succeeds, select **Keep the folder only** and try both reads again. The folder still opens. The archive is now off limits. Even a fresh signature can't make the previous token work for the folder.
 
-The client worker uses a monotonic clock to time each wait from receipt of the offer. It rounds up the remaining seconds for the browser. Until the wait ends, it blocks polling, changes to rights and grant cancellation.
+### Change or revoke access
 
-The SDK also checks the system clock. If it moves back, the SDK can refuse these actions locally even after the countdown reaches zero. Try again once the clock catches up.
+Choose **Ask for the folder and the archive**. While consent is pending, the current token still opens the folder. Approval replaces all earlier tokens. Denial closes continuation but leaves prior tokens usable until they expire or you revoke them.
 
-The separate token controls demonstrate rotation and token-only revocation. "Revoke the entire grant" instead sends DELETE to continuation and invalidates every token belonging to it. It can also cancel a pending request before consent or the callback: approval isn't required for cancellation. Both cases require an open continuation and respect the AS wait period. Changing rights, unlike cancelling the request, requires an approved grant. Retired-token checks use fresh valid signatures.
+Polling an approved grant renews its continuation without issuing or extending the access token. To rotate or revoke one token, use that token's controls. The retired-token check presents a fresh valid signature with the old token.
 
-Before a start, choose the proof method of the grant. **HTTP message signatures** use the application's one PS256 key, which every visitor shares. **Detached JWS** and **JWS in the request body** use an EdDSA key the session generates for itself when it starts; the key stays on the server and lives as long as the session, and the client presents its public half by value. The method holds for the whole grant, its resource reads included: to change it, start again. A `jws` request without content, such as a resource read, carries its JWS in the `Detached-JWS` field, as RFC 9635 §7.3.4 specifies. Ed25519 signatures are deterministic and a JWS header carries no nonce, so the client waits for the next second before it signs the same read again, which the resource server would otherwise refuse as a replay. It waits two seconds at most, on the monotonic clock: if the system clock went back, the read fails and can be tried again. The identity disclosure and the server-to-client callback scenarios use HTTP message signatures only. The resource servers still prove themselves to the authorization server with HTTP message signatures, for introspection and for the downstream metadata token.
+**Revoke the whole grant** sends DELETE to the continuation endpoint. It invalidates every token in the grant. It can also cancel a pending request before consent or callback. Changes to rights require an approved grant.
 
-The page shows, beside the steps, the grant's state and the events the application recorded. Below them, **Exchanges the client made** draws each request the client attempted on lifelines, with what came back. Open a row to see what the request announced: its proof method, the components its HTTP signature covers, its content digest algorithm, and the GNAP fields and named rights of each body. These are declarations, not a verified proof. The record holds only closed values, such as routes, methods, status codes, registered error codes and the lab's own rights and labels, and no string from an exchange: no token, signature, nonce, handle or error description reaches it. It keeps a session's first 64 attempts and counts the others. The calls a resource server makes on its own, to introspect a token or to reach the metadata server, and the authorization server's push to the client aren't the client's exchanges, so they aren't shown.
+Try denial and whole-grant revocation separately. Once denial closes the continuation, revoke retained tokens individually.
+
+The client measures the wait from receipt on a monotonic clock and rounds remaining seconds up. Until it ends, the client blocks polling, changes to rights and cancellation. The countdown never triggers any of these actions.
+
+The SDK also checks the system clock. If that clock moves back, the SDK can refuse a request after the countdown reaches zero. Try again once the clock catches up.
+
+### Read the exchange trace
+
+Open a row under **Exchanges the client made**. Check the attempted request, response status, declared proof method, signature components, digest algorithm, GNAP fields and named rights. The trace describes what the client sent. It doesn't verify the proof.
+
+The trace keeps the first 64 attempts per session and counts the rest. It records only known routes, methods, status and error codes, rights and labels. It omits free text, token values, signatures, nonces and handles.
+
+Server actions such as introspection, downstream metadata requests and push delivery happen outside the client. See the [SDK guides](../../docs/README.md) to follow those exchanges.
+
+### Request two tokens
+
+Under **More scenarios**, choose **Two tokens in one request**. The client asks for a `documents` token for registered document rights and a `reports` token for `synthetic-reports:read`. A separate server with its own key serves `/resource/reports`.
+
+Allow both or choose **Allow the reports token only**. In the second case, the AS returns an [array with one labelled token](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2.2). One decision covers the [whole request](https://www.rfc-editor.org/rfc/rfc9635.html#section-2.1.2). Individual labels never wait for separate approval.
+
+Each token has its own rights and management endpoint. Rotate or revoke one and the other keeps working. An action names its token and never substitutes another one. The retired-token check identifies which token it presents.
+
+The reports token fails at the documents server, on the metadata path and as the parent of a derived token. The consent view retains each requested label even when a single slot remains.
+
+For a change, the lab compares rights against the live token with the same label. Narrowing document rights needs no new consent. Asking for a label with no live token does. Approval replaces the whole set. This policy applies to the lab's two fixed labels.
+
+### Read metadata through a second server
+
+Select **Read metadata through a second server**. The documents server (RS1) checks your folder right through introspection. It signs a grant request with `existing_access_token`. The AS maps the task to `archive-metadata:read` at the metadata server (RS2).
+
+The page shows synthetic metadata and the child's advertised lifetime. This [one-hop exchange](../../docs/downstream-delegation.md) grants no archive document access. The opaque child token is bound to RS1's own key. It expires within 60 seconds and no later than its parent.
+
+RS1 signs the read of RS2. RS2 signs its introspection call with a third key. Both servers can introspect. Only RS1 can request a child, and the AS still checks the exact parent and mapping.
+
+The client can't use the child. Neither token works at the other's server. The lab permits one child per exchange, with no interaction, subject, bearer flag, continuation or token rotation for that child.
+
+RS1 attempts a single signed DELETE on the child's management endpoint after the RS2 call, even if the call failed. An uncertain cleanup returns 503. It leaves deletion unconfirmed and triggers no automatic retry.
+
+Retiring the exact parent, including through rotation, revokes its children atomically in AS storage. A read already authorized can still race retirement. Every new read repeats introspection. [Local Biscuit restrictions](../biscuit-files/README.md) work differently.
+
+### Choose a proof method
+
+Set **Proof for the next start** before requesting a grant. The method applies to its resource reads too. Start another grant to change methods. Identity disclosure and push callbacks require HTTP Message Signatures.
+
+**HTTP message signatures** use the application's shared PS256 key. **Detached JWS** and **JWS in the request body** use a fresh EdDSA key per session. The private key stays on the server. The client sends its public key by value.
+
+A bodyless `jws` request carries its proof in `Detached-JWS` under RFC 9635 §7.3.4. Ed25519 signatures are deterministic and the JWS header carries no nonce. Repeating an identical read in the same second would look like a replay.
+
+The client waits for the next second before signing the same read again. It waits at most two seconds on a monotonic clock. If the system clock moved back, the read can fail. Try again when the clock catches up.
+
+The resource servers use HTTP Message Signatures for introspection and for the downstream metadata token.
+
+### Check the local lab
+
+Keep the lab on port 8080 for the smoke test. Run these checks in a second terminal at the repository root.
 
 ```bash
 cargo test --manifest-path apps/delegation-demo/Cargo.toml --locked
@@ -40,13 +92,21 @@ node --test apps/ui/tests/*.test.mjs apps/delegation-demo/tests/ui/*.test.mjs
 python3 tools/smoke_ecosystem.py --demo http://127.0.0.1:8080
 ```
 
-The smoke test expects an already running service and creates synthetic sessions. It drives real HTTP, consent/callback, denial, protected reads, token rotation/revocation, cross-browser isolation, callback replay and unsigned resource rejection. The ongoing-grant checks also exercise an approved poll, downscope, expansion with fresh consent, protected reads while consent is pending, and grant-wide revocation. The public browser output doesn't reveal tokens: unchanged value and issuance time after polling are verified by the SDK consumer tests, not inferred from the HTTP smoke output. Neither test suite is a third-party interoperability test.
+The smoke test creates synthetic sessions over HTTP. It checks consent, callback handling, denial, reads, token rotation and revocation. It also checks browser isolation and refusals of replayed callbacks and unsigned requests.
 
-The push tests use OpenSSL 3 or later to create a temporary HTTPS certificate. Listener tests require working IPv4 and IPv6 loopback interfaces. They check actual socket addresses and local HTTP reachability, including `localhost`; an unavailable interface is an explicit test-environment failure. The introspection composition test also starts a real loopback AS/RS router: it checks separate RS/client keys, both replay caches, rotation and revocation with fresh signatures, and a 503 resource response when the AS becomes unreachable.
+For an ongoing grant, it polls, narrows rights, requests more with new consent, reads while consent is pending and revokes the grant. SDK consumer tests check that polling preserves the token value and issuance time. The page never exposes token values.
+
+These checks use this project's own implementations. They don't establish third-party interoperability.
+
+Push tests need OpenSSL 3 or later for a temporary HTTPS certificate. Listener tests need both IPv4 and IPv6 loopback. They check socket addresses and local HTTP reachability, including `localhost`. A missing interface is a test environment failure.
+
+The introspection test runs a loopback AS and RS router. It checks distinct client and RS keys, both replay caches, fresh signatures after rotation and revocation, and a 503 response when the AS becomes unreachable.
 
 ## Secondary-device flow
 
-For polling, choose **Consent on a second screen**. Keep that client page open, then open the displayed code-entry address in another browser profile or private window. Type the eight-symbol code there, read the requested rights, and allow or deny the request. Return to the first page and poll after the displayed wait period. The client can then read the protected resources only if the owner allowed it. An early poll stays pending and doesn't invalidate the consent page.
+Choose **Consent on a second screen** and keep the client page open. Open the code-entry address in another browser profile or private window. Enter the eight-symbol code, review the rights and allow or deny the request.
+
+Return to the first page and poll after the displayed wait. A poll before the owner decides leaves consent pending and the entry page usable. A protected read requires approval.
 
 The **Start** button calls `POST /api/start-code`. It requests only `user_code_uri` and displays the address exactly as returned. A client that knows the entry address can call `POST /api/start-user-code` to request only `user_code`. The lab page displays that code with `/code` at its own origin. Both starts use polling without a finish callback.
 
@@ -54,23 +114,41 @@ The owner's decision reaches the client on its next poll. Until then the first s
 
 The entry page uses a separate `gnap_owner` cookie. Neither the code nor an internal grant handle appears in a form URL. Decisions require an Origin matching the configured application, a session-bound form ticket and an explicit POST. Unknown, malformed and expired codes get the same error message. The page never redirects to a client. The lab makes no constant-time lookup claim.
 
-This is still a fictional owner, not account authentication: anyone using the sandbox may play that role. The code is a locator, not proof of identity. Loopback addresses work only on the machine running the app. A physical second device needs a reachable HTTPS deployment. The [6 September hosted validation](../../docs/validation-2026-09-06.md) exercised this flow with two HTTP cookie stores over HTTPS, not a physical device or a browser engine. Polling here isn't the full C2 profile, which also needs other capabilities.
+Anyone can play the fictional owner. A code locates a request without establishing identity. Loopback addresses work only on the machine running the app. A physical second device needs reachable HTTPS.
 
-Owner state is limited to 64 sessions with a fixed ten-minute lifetime. Each session has five admitted submissions, including malformed input, invalid form tickets and consent decisions. A rolling shared budget admits at most 60 per minute, after checking that the owner session exists and has attempts left. Reloading doesn't extend the lifetime or reset the budget. Requests with the wrong origin or bodies over 1 KiB are refused before code lookup and don't consume those form budgets. Client starts and grant storage retain their own limits. Acquiring 64 owner sessions can saturate the page for ten minutes; there is no eviction or claim of production multi-tenant availability. A public production service needs its own owner authentication and admission policy.
+The [6 September hosted validation](../../docs/validation-2026-09-06.md) used two HTTP cookie stores over HTTPS. It covered neither physical devices nor browser rendering. Polling alone covers only part of the C.2 profile.
 
-Consent is bound to the displayed request and interaction window, not the continuation revision, which changes on an ordinary poll. Completion and decision publication are coordinated so a later poll can't observe a finished interaction without its choice. A poll and completion prepared from the same snapshot can still race: the losing write is refused atomically. No automatic retry occurs. Check the first screen; if the code is still live, explicitly submit it again rather than assuming the refusal cancelled the grant. A lost HTTP response is similarly not proof that an operation didn't happen.
+### Code entry limits
+
+The lab keeps up to 64 owner sessions for ten minutes each. Each allows five submissions, including malformed input, invalid form tickets and consent decisions. A rolling shared budget allows 60 per minute after checking that the session exists and has attempts left.
+
+Reloading preserves the deadline and budget. A wrong origin or a body over 1 KiB fails before code lookup without spending a form attempt. Client starts and grant storage have separate limits.
+
+The lab never evicts sessions. All 64 slots can stay occupied for ten minutes. Before opening a service to the public, decide how to authenticate owners and admit new sessions.
+
+Consent covers the displayed request and interaction window. An ordinary poll changes the continuation revision while keeping consent valid. The worker coordinates completion and publication so a later poll can't see a finished interaction without its decision.
+
+If polling and completion use the same snapshot, one write can lose the race and fail atomically. The lab never retries it automatically. Check the first screen. If the code is live, explicitly submit it again. A lost reply leaves the outcome uncertain.
 
 The lab worker looks up the grant behind a code for cleanup and event displays. A separate client has no access to that lookup. With polling, it signs a continuation request once the wait ends. With push, it also needs a callback receiver. It must validate the callback and include the interaction reference in the signed continuation.
 
-The polling tests use two independent HTTP sessions and check a protected read through introspection. They don't automate browser rendering, prove owner identity or establish interoperability with another implementation. See the [SDK guide](../../docs/secondary-device-interaction.md) for generation, normalization and storage-adapter requirements.
+The polling tests use two independent HTTP sessions and check a protected read through introspection. They don't automate rendering, establish identity or test an independent peer. See the [SDK guide](../../docs/secondary-device-interaction.md) for code generation, normalization and storage.
+
+### Codes with push
 
 On HTTPS, try [codes with push and identity](../../docs/secondary-device-interaction.md#combine-codes-push-and-identity). **Known address** uses the configured entry page. **Address from server** uses the URI from the offer. Both require HTTP message signatures. Choose a fictional owner on the second screen or refuse disclosure.
 
-While waiting for a callback or counting down to continuation, the page refreshes `GET /api/status`. It retries a network failure, a full queue (HTTP 503) or a temporary gateway error (HTTP 502 or 504). If the cookie names a session lost after restart or expiry, the server returns HTTP 410. After twenty minutes the browser normally drops the cookie and receives HTTP 200 with state `new`. Both responses clear the offer and stop the refreshes. If an action failed, its message stays visible until the next action. Start a new request to continue.
+While waiting for a callback or continuation, the page refreshes `GET /api/status`. It retries this status read on network failure, a full queue (503) or temporary gateway errors (502 and 504). This refresh never sends a GNAP continuation.
+
+If the cookie names a lost or expired session, the server returns 410. After twenty minutes the browser normally drops the cookie and receives 200 with state `new`. Both clear the offer and stop refreshes.
+
+An action error stays visible until the next action. Start a new request to continue.
 
 ## HTTP push finish
 
-**Finish with a server-to-client callback** opens consent in the browser, then sends the finish notification directly from the AS to the client over HTTP. The [push guide](../../docs/push-finish.md) explains callback ownership, DNS pinning, bounded delivery and the distinction between consent and receipt. Only this deployment's pre-registered callback paths are eligible. There is one attempt, no automatic retry and no AS polling fallback if it is lost. This flow closes continuation after issuance; the resource token keeps its individual lifecycle. It isn't a general callback relay or a complete C2 implementation.
+Choose **Finish with a server-to-client callback**. After browser consent, the AS sends the finish notification directly to the client. The [push guide](../../docs/push-finish.md) explains callback ownership, DNS pinning, delivery limits and how to distinguish consent from receipt.
+
+Only this deployment's registered callback paths qualify for the single attempt. A lost callback gets no automatic retry or AS polling fallback. Issuance closes continuation. The resource token keeps its own lifecycle. This limited flow covers only part of C.2.
 
 ## Optional subject disclosure
 
@@ -78,7 +156,11 @@ On HTTPS, **Disclose a fictional identity** uses a redirect. The two code option
 
 Identity issuance is restricted to this demo's registered browser-client references, all resolved to its one shared application proof key. A client key supplied by value can't request identity, and presenting a known reference with another key doesn't authenticate it. The separate resource-server identity can't request this subject flow. This demo doesn't offer open client registration.
 
-The AS generates a dedicated assertion key in memory, separate from every HTTP proof key. The client pins its public verifier, exact HTTPS issuer and GNAP endpoint in application configuration. It verifies signature, audience, session nonce, time and issuer/subject consistency through `Session::verify_subject`. The audience is the RFC 7638 thumbprint of the application's actual client proof key; the nonce is the client's retained interaction-finish nonce. These are agreed application conventions, not new GNAP requirements. No key is fetched from the assertion. Only verified claims reach the page, never the assertion, nonce, or key; an ID Token isn't an access token.
+The AS generates a dedicated in-memory assertion key, separate from every HTTP proof key. The client pins the public verifier, exact HTTPS issuer and GNAP endpoint. It never fetches a key from the assertion.
+
+The client calls `Session::verify_subject` to check signature, audience, session nonce, time and issuer/subject consistency. By local convention the audience is the RFC 7638 thumbprint of the client proof key. The nonce comes from the interaction finish.
+
+The page shows only verified claims. The assertion, nonce and key stay private. An ID Token conveys identity. You still need an access token to read a resource.
 
 Every visitor shares one client key. The redirect scenario uses River. Code consent also lets you choose Sky. Each fictional owner has a random identifier that changes on restart. The client checks that the opaque value matches the signed subject under this local convention. The SDK's signature check alone can't establish that link.
 
@@ -103,29 +185,63 @@ The [fixture](src/identity/tests/browser.rs) serves the page, worker and protoco
 
 ## External workbench clients
 
-External clients are disabled by default. To enable the separate workbench lifecycle, set `GNAP_EXTERNAL_CLIENTS` to a JSON array of at most eight objects: each object contains a `jwk` public RSA PS256 key and an exact `callback` URI ending in `/lifecycle/callback`. An empty array also disables this flow. Invalid configuration prevents startup; diagnostics identify the entry index without printing its contents. Supply public keys only: private JWK fields are rejected.
+The [workbench lifecycle](../../docs/authenticated-workbench.md) is off by default. To enable it, set `GNAP_EXTERNAL_CLIENTS` to a JSON array with up to eight entries. Each needs a public RSA PS256 `jwk` and an exact `callback` URI ending in `/lifecycle/callback`.
 
-Each public key must contain `kty`, `n`, `e`, `alg: "PS256"` and `kid`, with a 2048–4096-bit modulus. The resolver checks the actual public key and its metadata, then verifies the client's signature using the configured key. A matching `kid` alone grants no authority, and no remote key resolution occurs. The same key material can't be registered twice under different callbacks. Callbacks must use canonical HTTPS, with no user information, query or fragment. For local tests only, an explicit HTTP-loopback `APP_ORIGIN` permits an HTTP-loopback callback. Other HTTP destinations remain forbidden.
+An empty array disables this flow. Invalid configuration stops startup. Diagnostics name the entry index without printing its contents. The lab rejects private JWK fields.
 
-This profile issues one key-bound, opaque `synthetic-folder:read` token for 300 seconds, after manual consent. The initial request contains a client key by value, a single access-token request and a simple redirect interaction; finish must use the configured callback. Labels, flags, token formats, extensions, subjects, user information, multiple tokens, push finish and codes are outside this profile. It doesn't offer ongoing grants, expansion or downstream derivation. Token rotation and individual revocation remain available. The document RS accepts this exact five-minute lifetime alongside the internal twenty-minute profile; the reports profile is unchanged.
+Each key needs `kty`, `n`, `e`, `alg: "PS256"` and `kid`, with a 2048–4096-bit modulus. The resolver checks the public key and metadata, then verifies the signature with that configured key. A matching `kid` alone grants no authority.
 
-The owner visits the AS's existing `/interact/{handle}` route in a separate browser context. GET displays a fixed synthetic-client consent form and never approves anything. POST requires that owner's separate HttpOnly cookie, a one-use ticket and the exact AS Origin and Host. The recorded choice is bound to the grant, request, AS nonce and original deadline. The SDK completes the interaction transactionally and produces the callback hash and reference; the workbench only receives that callback, it doesn't approve consent. This is still a fictional owner, not a login or a real account-authentication system.
+The lab never fetches a key or registers the same key under a second callback. Use canonical HTTPS callbacks without user information, query or fragment. Only an explicit HTTP loopback `APP_ORIGIN` permits an HTTP loopback callback for local tests.
 
-Local consent expires five minutes after the initial grant, even though the SDK's generic interaction response advertises its ten-minute upper bound. The form states the shorter limit; reloads and replacement owner sessions can't extend it. The workbench also sets a five-minute finish timeout. Admission allows at most 32 live external grants in total and four per public key, including approved grants while their tokens remain live. External owner state is capped at 64 entries, each lasting at most five minutes, with 120 form requests per minute and four concurrent form workers. These are sandbox budgets, not GNAP protocol limits. A POST counts only after finding a live owner session bound to that handle; malformed forms and invalid tickets from that session still count. They don't consume the internal browser's owner-session allowance. Grants, choices and keys live only in this process; a restart invalidates them. No Biscuit keys are used by this flow.
+After manual consent, this profile issues one opaque, key-bound `synthetic-folder:read` token for 300 seconds. Supply a client key by value, a single access-token request and a redirect with the configured callback.
+
+Omit labels, flags, token formats, extensions, subjects and user information. This profile excludes multiple tokens, push finish and codes. It allows rotation and individual revocation, with no ongoing grant, expansion or downstream derivation.
+
+Documents accepts exact lifetimes of five or twenty minutes. Reports requires twenty minutes.
+
+Follow the workbench link to `/interact/{handle}` in the same browser profile. The lab shows a consent form. On submission it checks the exact AS Origin and Host, its HttpOnly owner cookie and a one-use ticket.
+
+Keep the original workbench session open. It needs its own cookie to accept the callback. The [HTTP driver](../../tools/smoke_lifecycle.py) keeps the cookies separate and passes the callback to the initiating session.
+
+The choice covers the grant, request, AS nonce and original deadline. The SDK completes interaction in a transaction and creates the callback hash and reference. The workbench receives the callback. A fictional owner makes the decision.
+
+### External consent limits
+
+The form expires five minutes after the initial grant. The SDK's generic response advertises a ten-minute upper bound. Reloading or replacing the owner session can't extend the shorter deadline. The workbench also allows five minutes for finish.
+
+The lab admits 32 live external grants in total and four per public key. Approved grants count while their tokens remain live. It keeps up to 64 external owner sessions for five minutes each, with 120 form requests per minute and four concurrent workers.
+
+A POST counts after the lab finds a live owner session for that handle. Malformed forms and invalid tickets still count. These limits are separate from the internal browser's budget. Restart discards the grants, choices and keys. No Biscuit key participates.
 
 ## Deployment contract
 
-- `PORT`: listening port, default `8080`.
+Run `gnap-delegation-demo` with `PORT` set to the listening port, 8080 by default. Set `APP_ORIGIN` to the exact public HTTPS origin. Use a lowercase host, omit the default port and supply a nonzero value for any explicit port.
 
-`APP_ORIGIN`: exact externally visible HTTPS origin, no trailing slash, path, userinfo, query or fragment. Use a lowercase host and omit the default port. Any explicit port must be nonzero. HTTP is accepted only for localhost development. In that mode the app explicitly enables nonstandard HTTP-loopback discovery; OPTIONS responses carry `GNAP-Development-Only: insecure-loopback-discovery`. Public HTTPS deployments use the strict RFC 9635 discovery checks. RS discovery has the same explicit local exception to RFC 9767's HTTPS rule; its local responses carry `GNAP-Development-Only: insecure-loopback-discovery`. HTTP origins with `127.0.0.1` or `localhost` bind only `127.0.0.1`; `[::1]` binds only `::1`, without resolving DNS to choose an interface. Prefer the explicit IPv4 address in local examples; `localhost` clients must fall back to IPv4 if they try IPv6 first. A local proxy must connect through loopback. HTTPS origins bind `0.0.0.0` for the upstream TLS proxy. The app itself serves HTTP: the proxy and deployment firewall must block untrusted direct backend access. The Host/authority guard isn't a network-access boundary or TLS. No environment variable overrides this listening policy.
+Omit the trailing slash, path, user information, query and fragment. On Clever Cloud, set `APP_FOLDER` to this app directory. Use a **Build M** instance and one runtime instance.
 
-Binary: `gnap-delegation-demo`; `GET /health` is a liveness probe: HTTP 200 with `status: "ok"` and `bootstrap: "starting"`, `"ready"` or `"failed"`. Readiness needs `bootstrap: "ready"`; until then, `/api/start` returns 503 and creates no cookie or grant.
+The app has its own workspace and lockfile. Building its path dependencies requires the entire repository.
 
-Clever Cloud: use this app directory as `APP_FOLDER`, a **Build M** instance, and exactly one runtime instance. Set `APP_ORIGIN` to its public HTTPS origin. The crate has its own `[workspace]` and lockfile; its path dependencies need the whole repository at build time.
+### Check readiness
+
+`GET /health` returns HTTP 200 with `status: "ok"` and a `bootstrap` value of `"starting"`, `"ready"` or `"failed"`. Wait for `"ready"`. Until then, `/api/start` returns 503 without creating a cookie or grant.
+
+### Configure the listener
+
+For local development only, HTTP loopback relaxes HTTPS discovery under RFCs 9635 and 9767. Both OPTIONS and RS discovery responses carry `GNAP-Development-Only: insecure-loopback-discovery`. Public HTTPS keeps the strict checks.
+
+With HTTP, `127.0.0.1` and `localhost` bind only to IPv4 loopback. `[::1]` binds only to IPv6 loopback. Use an explicit address to avoid relying on fallback from IPv6.
+
+A local proxy must connect over loopback. Neither DNS nor environment overrides can change the interface.
+
+With HTTPS, the app binds `0.0.0.0` for the upstream TLS proxy. The backend still serves HTTP. The proxy and firewall must block untrusted direct access. Host checks alone offer no network isolation.
 
 The app reconstructs signed target URIs from the configured origin and actual request target, never from untrusted `Forwarded`/`X-Forwarded-*` headers. Outbound HTTP only reaches that fixed origin and the protocol's known paths, disables redirects and environmental proxy configuration, and limits response size/time.
 
-The incoming Host (or HTTP/2 authority) must match the configured origin before an API or protocol handler runs. Conflicting or malformed authorities are rejected. Navigation requests to `/`, `/interact/{handle}` and `/callback` on another hostname receive a temporary 307 redirect to the configured origin, preserving the path and query without creating or using a session. Other known routes return 421 on a noncanonical authority, without redirecting signed requests or forwarding credentials. `/health` remains available independently of Host for platform probes. This is deployment policy, not a GNAP requirement.
+API and protocol handlers require a matching Host or HTTP/2 authority. The app rejects malformed or conflicting authorities. For platform probes, `/health` stays available independently of Host.
+
+On another hostname, navigation to `/`, `/interact/{handle}` or `/callback` gets a 307 to the configured origin. It keeps the path and query without using a session.
+
+Other known routes return 421 without redirecting signed requests or forwarding credentials.
 
 A reverse proxy must preserve the original authority. Its backend connection may use HTTP even when the public origin is HTTPS, including HTTP/2 cleartext (h2c) after TLS termination. The app accepts either HTTP scheme on incoming requests, but always derives signed URIs, redirects and the cookie's Secure attribute from `APP_ORIGIN`; forwarded headers don't override that configuration.
 
@@ -141,48 +257,144 @@ After migration, test both the canonical origin and the previous alias:
 python3 tools/smoke_ecosystem.py --demo https://demo.example --demo-alias https://previous.example
 ```
 
-One application contains the client, AS and three RS roles, not independent security administrations. `gnap-client::Session` exchanges actual HTTP requests with `gnap-as::AuthorizationServer`. For each resource request, the RS fetches `/.well-known/gnap-as-rs` from that configured AS, then calls `/introspect` with a signature from its own pre-registered key. This exercises RFC 9767 discovery, opaque-token introspection and resource-set registration. The metadata action adds token derivation, not RS self-enrolment or resource-set management. No RS looks up the token store. The AS returns the key of the token's caller: the browser application's key for a parent, RS1's key for a child. The receiving RS verifies the exact incoming request through `gnap-rs::Authorizer`. The application supplies its HTTP adapter, replay memory and document/metadata/report policies; it no longer implements the introspection-to-authorization sequence itself. The [RS SDK guide](../../docs/resource-server-sdk.md) explains how to reuse that boundary without depending on an AS implementation or its store.
+### Follow the resource checks
 
-Only the configured origin and those two exact AS paths, `/register-resources` for startup registration, `/gnap`, `/resource/archive-metadata` and bounded single-segment `/token/{handle}` management paths are reachable through the RS HTTP adapter. An advertised endpoint elsewhere is refused before credentials are sent. Redirects and environment proxies are disabled; ordinary TLS certificate verification remains enabled. A blocking worker drives the asynchronous HTTP client on a private Tokio runtime for each exchange. The worker must run outside asynchronous tasks. The client allows two seconds to receive response headers and two seconds for each subsequent body read. Responses are limited to 8 KiB. A four-second deadline covers the entire HTTP exchange. An ordinary folder/archive read makes two HTTP round trips: a discovery GET followed by an introspection POST. The metadata action adds a grant POST, an RS2 GET with its own discovery/introspection, then DELETE: seven internal HTTP exchanges in total. AS, RS1 and RS2 use separate admission semaphores, so RS1 waiting on RS2 doesn't occupy an RS2 worker slot. A completed metadata action exceeding 12 seconds is refused; this elapsed-time check isn't cancellation of blocking calls or a hard end-to-end deadline. There is deliberately no metadata cache and no positive-token cache; this simple consumer doesn't optimize connection reuse or claim high throughput.
+One application runs the client, AS and three resource servers. They share administration but exchange real HTTP requests through `gnap_client::Session` and `gnap_as::AuthorizationServer`.
 
-The fixed demo profile requires a public PS256 HTTPSig client key, the exact grant issuer, its two understood read rights and `iat`/`exp` describing a 1,200-second parent lifetime. RS2 instead requires only `archive-metadata:read` and a positive lifetime no greater than 60 seconds. Those timestamps are optional in RFC 9767, but not in this application's profile. Unsupported flags, key parameters and response extensions fail closed. Refusing additional response fields is a restriction of this demonstration: RFC 9767 permits additional fields in an active response. All resource signatures must include a nonempty nonce.
+The metadata action adds token derivation. No server enrolls itself or manages existing sets.
+
+For each eligible request the RS fetches `/.well-known/gnap-as-rs` from the configured AS. It then signs a POST to `/introspect` with its own registered key. No RS reads the token store.
+
+The AS returns the presenting client's key for a parent token and RS1's key for a child token. The receiving server uses `gnap_rs::Authorizer` to verify the exact request.
+
+Follow the [RS SDK guide](../../docs/resource-server-sdk.md) to supply the HTTP adapter, replay memory and resource policies.
+
+### Limit outbound requests
+
+The RS adapter accepts only the configured origin, the two AS paths above, `/register-resources`, `/gnap`, `/resource/archive-metadata` and bounded single-segment `/token/{handle}` paths. It refuses other destinations before sending credentials. It verifies TLS certificates and disables redirects and environment proxies.
+
+A blocking worker drives the HTTP client on a private Tokio runtime outside async tasks. It allows two seconds for headers, two seconds per body read and four seconds for each complete exchange. The response limit is 8 KiB.
+
+A folder or archive read needs two internal exchanges for discovery and introspection. Metadata needs seven. It adds a grant POST, an RS2 GET with its own discovery and introspection, and a DELETE.
+
+Separate admission pools let RS1 call RS2 without consuming RS2's worker slots while waiting. The AS has its own pool too. A completed metadata action that exceeded 12 seconds fails. This check can't cancel blocking work in progress.
+
+The lab caches neither metadata nor positive token decisions. It doesn't optimize connection reuse or measure throughput.
+
+### Check the token profile
+
+The lab requires the exact issuer, supported proof key, rights, `iat` and `exp`. RFC 9767 treats the dates as optional. The [local policy](src/introspection.rs) compares those dates with the lifetime for the receiving server.
+
+| Server | Rights | Token lifetime |
+| --- | --- | --- |
+| Documents | Folder or archive reads | 1,200 seconds internally, 300 for the workbench |
+| Reports | `synthetic-reports:read` | 1,200 seconds |
+| Metadata | `archive-metadata:read` | 1 to 60 seconds, within the parent's lifetime |
+
+Unsupported flags, key parameters and response extensions fail closed. RFC 9767 permits additional active-response fields that this profile refuses. The lab requires a nonce on HTTP Message Signatures and keeps a separate replay history for JOSE proofs.
 
 ### Registering the two resource sets
 
-After the HTTP server starts listening, one internal task discovers the AS and registers `[synthetic-folder:read]` and `[synthetic-folder:read, synthetic-archive:read]` with fresh RS-signed POSTs. The trusted key registry supplies a stable `RsId` for ownership; a caller's `kid` or identity string doesn't establish ownership. Each request requires introspection and omits `token_formats_supported`, leaving the format to this opaque AS. Any explicit list without a common registered format, including `[]`, is refused with HTTP 400; omission and an empty list aren't equivalent.
+After the listener starts, an internal task discovers the AS. It signs two registration POSTs for `[synthetic-folder:read]` and `[synthetic-folder:read, synthetic-archive:read]`. The trusted key registry supplies the stable owner `RsId`. A caller's `kid` or identity string alone can't establish ownership.
 
-The SDK atomically deduplicates immutable sets by owner and content. The demo retains at most two sets, with no updates, deletion, TTL or recursive references. A resource reference is a public name for rights, never an access credential. The client sends the combined reference initially and on expansion, and the folder reference on reduction. Policy resolves them before consent or downscope decisions; issued tokens retain the approved leaf rights, not mutable references. The UI displays those leaves and keeps its existing controls.
+Both requests require introspection. They omit `token_formats_supported` to leave the choice to this opaque-token AS. Any explicit list without a common registered format, including `[]`, gets HTTP 400.
 
-The bootstrap makes at most six attempts within a 120-second monotonic budget, with up to ten seconds between attempts and fresh signature nonces on every POST. Transport failures, HTTP 404/5xx, `invalid_resource_server`, missing capabilities in an otherwise valid discovery document, or an acknowledgement from another instance can be transient during replacement. Other protocol refusals, malformed metadata and unexpected endpoints stop the sequence. Each HTTP exchange has the same two-second header and read limits and four-second total deadline. A response completing after the bootstrap deadline can't publish references. No browser action triggers or restarts registration. Exhaustion or a permanent failure exits the process unsuccessfully with a fixed diagnostic, without logging keys or response bodies.
+The SDK deduplicates immutable sets atomically by owner and content. The lab keeps at most two, with no updates, deletion, expiry or recursive references. A reference names rights publicly and grants no access on its own.
 
-Before publishing the pair, the co-located supervisor checks both references in this AS's resource-set registry, including owner and exact leaves. An old process behind the canonical URL can't supply an acknowledgement that initializes the new client incorrectly. This is explicit application coordination, not a GNAP wire feature: the RS-to-client handoff is in process. The client doesn't look up resource sets; protected RS reads still have no access to the token store.
+The client sends the combined reference at first and on expansion. It uses the folder reference for reduction. Policy resolves both before consent or reduction. Tokens and the page keep the approved leaf rights.
 
-Restart discards keys, grants and sets and reruns the bounded bootstrap. Old references no longer resolve, and visitors must start new sessions. A platform may restart a failed process according to its own policy; the application has no unbounded retry loop. Liveness remains separate from readiness so a proxy can route bootstrap calls to an instance that has begun listening but isn't yet ready for browser starts. Canonical routing and ordinary TLS verification must work; there is no loopback proxy bypass for a public HTTPS deployment.
+Startup allows six attempts within 120 monotonic seconds, with up to ten seconds between attempts. Every POST uses a fresh nonce. Each exchange keeps the two-second header and read limits and four-second total deadline.
+
+During replacement, transport failures, HTTP 404 or 5xx and `invalid_resource_server` can be temporary. The same applies to missing capabilities in otherwise valid discovery or an acknowledgement from another instance. Other protocol refusals, malformed metadata and unexpected endpoints stop registration.
+
+A response past the startup deadline can't publish references. Browser actions never start or restart registration. Exhausted retries or a permanent failure end the process unsuccessfully with a fixed diagnostic that omits keys and response bodies.
+
+Before publishing the pair, the supervisor checks both references in this AS's resource-set registry, including owner and exact leaves. An acknowledgement from an old process behind the canonical URL can't initialize the new client.
+
+The RS hands the references to the client in process. This application step sits outside GNAP. The client never looks up resource sets. Protected RS reads still have no access to the token store.
+
+Restart discards keys, grants and sets and reruns the bounded bootstrap. Old references stop working. Visitors must start new sessions. The platform may restart a failed process under its own policy.
+
+Liveness stays separate from readiness so a proxy can route bootstrap calls while the instance still blocks browser starts. Public HTTPS deployments need canonical routing and ordinary TLS verification. They have no loopback proxy bypass.
 
 ## Security and lifecycle limits
 
-The client accepts interaction callbacks for at most five minutes from each interaction response, or less if the AS announces a shorter duration. This local policy is separate from the AS's ten-minute interaction lifetime and the browser's twenty-minute session. It doesn't discard an already validated reference, revoke a grant or add a polling fallback after a refused callback. Start a fresh request if the finish window has elapsed.
+The client starts its five-minute callback timer before sending the request. A shorter lifetime from the AS takes precedence. The page counts time in transit against the remaining window, so a late reply cannot extend consent.
+
+The AS allows ten minutes for interaction. Browser sessions last twenty minutes.
+
+A refused callback keeps the validated reference and grant intact. It never triggers a polling fallback. Once the finish window expires, the client must start a fresh request.
 
 The callback route returns a generic error to keep untrusted callback data out of the response. The SDK distinguishes client timeout, AS expiry and a callback clock value preceding the interaction response. You must supply a reliable clock.
 
 The [deadline tests](src/finish_timeout_tests.rs) advance the callback clock and check both the SDK and the lab's `/callback` route. A valid callback succeeds at 299 seconds and fails at 300. Both route checks inspect the trace before continuation.
 
-One ephemeral 2048-bit RSA key represents the client application; browser sessions are isolated client references, not independent cryptographic client owners. Three further, distinct ephemeral RSA keys identify RS1, RS2 and the reports RS. RS1 also uses its own key as the client of the downstream grant and resource request; the reports RS never acts as a client. Restart invalidates all keys, grants and tokens. No token values appear in the browser or application logs.
+### Keys and owner decisions
 
-The visitor plays the resource owner; there is no real login, user directory, private document upload or identity assurance. Only two document read rights exist: `synthetic-folder:read` at `/resource/folder` and `synthetic-archive:read` at `/resource/archive`. The separate derived `archive-metadata:read` right exposes only a synthetic document count, and the `reports` token's `synthetic-reports:read` right at `/resource/reports` only a synthetic summary.
+One ephemeral 2048-bit RSA key represents the application for HTTP Message Signatures. Browser sessions use distinct client references with that key. JOSE sessions have their own keys.
 
-Consent is bound to the stable grant ID, exact current request and the interaction reference committed by the AS. Completing the interaction must succeed before that choice is recorded or its finish redirect is returned. Policy reads the choice without consuming it before the grant CAS; a storage conflict can't lose the decision. A previous browser/client approval can't authorize another grant or a later interaction. A PATCH is approved without another prompt only when its requested rights are a subset of rights in the snapshot's still-live tokens. Otherwise it requests fresh interaction.
+Restart invalidates all keys, grants and tokens. No token values appear in the browser or logs.
 
-Browser state uses random 128-bit HttpOnly/SameSite cookies, Secure on HTTPS. Every HTTP `/api/start` creates a fresh browser identity even when a cookie is supplied; older sessions remain subject to their normal retention limits. The worker rejects an internal start reusing a live session ID before calling the AS or changing registries. This doesn't revoke any existing token or discard consent, and grant identifiers are never reused. State-changing POSTs require an exact matching Origin. Callback hashes are verified and a callback is consumed once per browser session.
+Three distinct ephemeral RSA keys identify RS1, RS2 and the reports server. RS1 uses its own key as a client of the downstream grant and resource. The reports server never acts as a client.
 
-At most 64 active sessions, a 32-command worker queue, 40 actions per session, 10 new sessions/minute globally, 16 in-flight AS/protocol operations and four in-flight operations per RS, in separate pools. These let resource workers call the AS in the same process without occupying its worker permits. Storage holds at most 256 grant aggregates: saturation returns HTTP 503, without evicting grants with live rights to make room for new requests. The SDK additionally caps active children at eight per exact parent, and retained derived grants at 256. Successful per-call deletion releases the active-child slot; application maintenance removes retired aggregates. A single client worker serializes session operations. It allows ten seconds for response headers and ten seconds per body read. Each [HTTP exchange](../../docs/verification.md#destinations-and-recipients) has a twelve-second deadline. A timeout leaves the outcome uncertain.
+You play the resource owner. The lab has no login, user directory, private document upload or identity assurance.
 
-The consent policy chooses a 1,200-second access-token lifetime. The AS advertises `expires_in`, records the issuance time and renews it only after successful rotation. The AS enforces that SDK deadline during introspection; its storage adapter removes expired tokens without waiting for the 30-second background sweep. The RS checks the returned expiration before and after client-proof verification, and refuses a clock rollback during a read. Failed rotations don't extend the lifetime. Browser sessions and pending grants retain their separate 20-minute limits; continuation retention starts at aggregate creation and is never renewed by a rewrite or failed CAS. Expiration of that continuation doesn't delete an otherwise live token. Rotating a token doesn't renew the browser session. Session expiration also removes the accepted client reference, so an unexpired token can still become unusable earlier.
+Only two rights open documents. Use `synthetic-folder:read` at `/resource/folder` or `synthetic-archive:read` at `/resource/archive`. The derived `archive-metadata:read` right exposes only a synthetic document count.
 
-The SDK owns all credential indexes. Aggregate creation, revision-checked replacement and maintenance removal are atomic; the application stores only continuation-retention metadata. A bounded sweep removes expired tokens and empty/expired or revoked aggregates. Removed grant IDs are never reused. The AS rechecks the aggregate revision before its introspection decision. A read may still complete when revocation happens after that decision: HTTP introspection isn't a distributed transaction with resource access. The next read always performs a new introspection. No result is cached. Client-to-AS, RS-to-AS and client-to-RS replay stores are distinct. An AS unable to determine activity, including a storage lookup failure, returns only `{"active":false}`; the RS refuses that context with 401 without claiming intrinsic token invalidity. Failed lookups produce only a static operator log message. An incomplete HTTP exchange, malformed response or unsupported response profile yields 503 at the resource. Maintenance failures before the AS handler runs also return 503. RS authentication errors are HTTP 400 at the AS, as required by RFC 9767 §3.5; they aren't a resource 401. No credential values are reflected in these errors. A stale or colliding rotation returns `invalid_rotation`; invalid/colliding write candidates outside rotation remain internal server errors.
+The `reports` token carries `synthetic-reports:read`. It opens only a synthetic summary at `/resource/reports`.
+
+Consent covers the stable grant ID, exact current request and committed interaction reference. The AS must complete interaction before the lab records the choice or returns a finish redirect. Policy reads the choice without consuming it before the revision check, so a storage conflict can't erase it.
+
+An earlier approval can't authorize another grant or interaction. A PATCH skips consent only when the requested rights fit the still-live tokens in the snapshot. For labelled tokens, the comparison uses the matching label.
+
+### Browser and worker limits
+
+The lab uses random 128-bit HttpOnly cookies with SameSite and, on HTTPS, Secure. Each HTTP `/api/start` creates a fresh browser identity. Older sessions keep their own retention limits. State-changing POSTs need the exact Origin. The lab checks callback hashes and consumes each callback once per browser session.
+
+The worker refuses an internal start that reuses a live session ID before calling the AS or changing registries. It preserves existing consent and tokens. Grant identifiers are never reused.
+
+| Resource | Limit |
+| --- | --- |
+| Browser sessions | 64 active, 10 new per minute globally, 40 actions each |
+| Client worker | One serial worker with 32 queued commands |
+| AS and resource workers | 16 AS or protocol operations, four per RS in separate pools |
+| Grant storage | 256 aggregates, then HTTP 503 without evicting live rights |
+| Derived grants | Eight active children per exact parent, 256 retained derived grants |
+
+Successful child deletion frees an active slot. Maintenance removes retired aggregates. The client worker allows ten seconds for headers and each body read, with a twelve-second deadline per [HTTP exchange](../../docs/verification.md#destinations-and-recipients). A timeout leaves the outcome uncertain.
+
+### Expiry and storage
+
+The consent policy grants 1,200 seconds of access. The AS advertises `expires_in` and records issuance time. Only successful rotation renews that time.
+
+The AS enforces expiry during introspection. Storage can remove expired tokens before the next 30-second background sweep.
+
+The RS checks expiry before and after client proof verification and refuses clock rollback during a read. Browser sessions and pending grants have separate 20-minute limits.
+
+Continuation retention starts at aggregate creation. A rewrite or failed revision check never renews it.
+
+An expired continuation leaves a live token intact. Rotation doesn't extend the browser session. When that session expires, the lab drops its client registration, which can make a token unusable before expiry.
+
+The SDK owns all credential indexes. Aggregate creation, revision-checked replacement and maintenance removal are atomic. The application stores only continuation retention metadata.
+
+A bounded sweep removes expired tokens and empty, expired or revoked aggregates.
+
+The AS rechecks the revision before each introspection decision. Later revocation can race the resource read. The next read repeats introspection. Client-to-AS, RS-to-AS and client-to-RS replay stores are separate.
+
+### Interpret a refusal
+
+| Observation | Meaning in this lab |
+| --- | --- |
+| Resource 401 | Introspection returned `{"active":false}`. This includes an AS lookup failure. |
+| Resource 503 | The exchange was incomplete or the response malformed or unsupported. |
+| AS 400 | RS authentication failed under RFC 9767 §3.5. |
+| AS 503 | Maintenance failed before the handler ran. |
+| `invalid_rotation` | The rotation used stale or colliding state. |
+
+A refused read alone can't establish that the token itself was invalid. Failed lookups produce only a static operator message. Invalid or colliding writes outside rotation give internal server errors. These errors omit credential values.
 
 Request/response bodies are limited to 64 KiB. State is in-memory only; there is no durable store, horizontal scaling, rate-limit fairness guarantee or production abuse protection. Never deploy this as a real authorization service.
 
-GNAP capabilities demonstrated here are negotiated interaction/continuation, approved ongoing grants, PATCH modification with re-consent, grant-wide revocation, key-bound requests and token lifecycle management. This isn't a claim that OAuth can't provide consent, fine-grained access or proof-of-possession; an honest comparison must include OAuth extensions and deployment profiles.
+The lab demonstrates grant negotiation, interaction, continuation, changes with renewed consent, revocation and key-bound access. For an OAuth comparison, include [modern extensions and deployment profiles](../../docs/gnap-and-modern-oauth.md).
 
 See [DEVELOPER_FEEDBACK.md](DEVELOPER_FEEDBACK.md) for the consumer experience and the SDK changes this application suggests.

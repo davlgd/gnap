@@ -1,5 +1,8 @@
 //! The GNAP client instance role — RFC 9635.
 //!
+//! [Request access and sign a read](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read), then [continue a grant after consent](https://github.com/davlgd/gnap/blob/main/starters/next/README.md).
+//! With the `gnap` facade, enable `client`.
+//!
 //! Builds, signs and sends grant requests, and validates what comes back. The
 //! HTTP transport is a trait, so this crate forces no runtime on its users and
 //! can be driven with no network at all.
@@ -10,8 +13,8 @@
 //!
 //! # Supplying a transport
 //!
-//! One trait method stands between this crate and the network. Here it answers
-//! with a fixed reply.
+//! `Canned::send` ignores the signed request and returns a scripted approval.
+//! The session checks that response without contacting a server.
 //!
 //! In a new binary project, run `cargo add gnap-client gnap-crypto gnap-types serde_json`.
 //! Replace `src/main.rs` with this code. Run `cargo run` to check the assertions.

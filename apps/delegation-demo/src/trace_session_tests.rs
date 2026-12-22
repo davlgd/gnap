@@ -132,7 +132,8 @@ pub(super) async fn served_lab(
             },
             receiver,
             reqwest::Client::builder(),
-            interaction_time,
+            &interaction_time,
+            &interaction_time,
         )
     });
     let router = application_router(app.clone(), CanonicalOrigin::parse(&origin).unwrap());

@@ -130,10 +130,11 @@ test('a refresh keeps the rows shown, appends new attempts, and a new trace repl
 
 /// The page with its buttons, a fetch whose answers the test gives, and the
 /// timers it schedules.
-function page() {
+function page(clock = Date) {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const buttons = [...html.matchAll(/data-action="([^"]+)"/g)].map(([, action]) => {
     const button = element('button');
+    button.disabled = html.split('data-action="' + action + '"')[1].split('>')[0].includes('disabled');
     button.dataset.action = action;
     button.addEventListener = (type, handler) => { button[type] = handler; };
     nodes.set(`[data-action="${action}"]`, button);
@@ -151,12 +152,12 @@ function page() {
     fetch: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
     setTimeout: (callback, delay) => { timers.push(Object.assign(callback, { delay })); return timers.length; },
     clearTimeout: id => cleared.add(id),
-    location: { origin: 'https://demo.example', assign() {} },
+    location: { origin: 'https://demo.example', assign() {} }, URL, Date: clock,
   };
   runInNewContext(script, context, { timeout: 1000 });
   const answer = (index, data, status = 200) => requests[index].resolve({ status, json: async () => data });
   const routes = () => text(nodes.get('#trace'));
-  return { nodes, requests, timers, cleared, answer, routes };
+  return { nodes, requests, timers, cleared, answer, routes, document: context.document, location: context.location };
 }
 
 const attempt = route => ({ ...known, request: { ...known.request, route } });
@@ -215,7 +216,7 @@ const awaitingPush = {
 
 test('redirect push follows local status past the wait until consent expires', async () => {
   const lab = page();
-  const pending = { ...awaitingPush, state: 'pending', continuation_wait_seconds: 0 };
+  const pending = { ...awaitingPush, state: 'pending', continuation_wait_seconds: 0, requested_rights: ['folder:read'] };
   lab.answer(0, { ...pending, continuation_wait_seconds: 1 });
   await settle();
   lab.timers[0]();
@@ -360,7 +361,7 @@ for (const status of [410, 200]) test(`status ${status} retires the previous ses
   assert.equal(lab.nodes.get('#identity-consent').hidden, true);
   assert.equal(lab.nodes.get('[data-action="start"]').disabled, false);
   assert.equal(lab.nodes.get('[data-action="continue"]').disabled, true);
-  assert.equal(lab.nodes.get('[data-action="continue"]').textContent, 'Continue after callback');
+  assert.equal(lab.nodes.get('[data-action="continue"]').textContent, 'Continue after the callback');
   assert.ok(!lab.routes().includes('/gnap'));
   assert.ok(lab.cleared.has(1) && lab.cleared.has(2));
   for (const queued of lab.timers) queued();
@@ -608,7 +609,8 @@ test('a failure that predates an action never shows as its error', async () => {
   const failing = read.click();
   lab.requests[lab.requests.length - 1].resolve({ json: async () => { throw new Error('unreadable answer'); } });
   await failing;
-  assert.equal(lab.nodes.get('#error').textContent, 'unreadable answer');
+  assert.match(lab.nodes.get('#error').textContent, /could not confirm/);
+  assert.doesNotMatch(lab.nodes.get('#error').textContent, /unreadable answer|obsolete status failure/);
   assert.equal(read.disabled, false);
 });
 
@@ -635,7 +637,7 @@ for (const [name, fail] of [
   lab.answer(recovery, { ...waiting, continuation_wait_seconds: 0, trace: { attempts: [attempt('grant'), attempt('folder')], dropped: 0 } });
   await settle();
   assert.equal(proceed.disabled, false, 'the state read after the failure gives the continuation back');
-  assert.equal(lab.nodes.get('#error').textContent, 'synthetic refusal');
+  assert.equal(lab.nodes.get('#error').textContent, name === 'a refused' ? 'synthetic refusal' : 'The lab could not confirm the action. Check the grant state before trying again.');
   assert.ok(lab.routes().includes('/resource/folder'), 'the attempt the action made shows');
 });
 
@@ -730,5 +732,432 @@ test('changing the proof while an action runs unlocks nothing, and its end keeps
     await started;
     assert.equal(identity.disabled, true, `${ending}: a JOSE choice keeps identity off after the action`);
   }
+});
+
+
+test('a countdown only reads status and leaves the keyboard where the user moved it', async () => {
+  const lab = page();
+  const heading = lab.nodes.get('#consent-title');
+  lab.document.body = lab.document.activeElement = {};
+  let moves = 0;
+  heading.focus = () => { moves++; lab.document.activeElement = heading; };
+  heading.scrollIntoView = () => {};
+  const view = { state: 'ready', continuation_open: true, continuation_wait_seconds: 1 };
+  lab.answer(0, view);
+  await settle();
+  assert.equal(moves, 1);
+  assert.equal(lab.nodes.get('[data-action="continue"]').disabled, true);
+  assert.equal(lab.timers.length, 1);
+  lab.document.activeElement = lab.nodes.get('#trace');
+  lab.timers[0]();
+  lab.answer(1, { ...view, continuation_wait_seconds: 0 });
+  await settle();
+  assert.equal(lab.nodes.get('[data-action="continue"]').disabled, false);
+  assert.deepEqual(lab.requests.map(r => [r.url, r.options.method || 'GET']),
+    [['/api/status', 'GET'], ['/api/status', 'GET']]);
+  assert.equal(lab.timers.length, 1, 'no repeat at zero');
+  assert.equal(moves, 1);
+  assert.equal(lab.document.activeElement, lab.nodes.get('#trace'));
+});
+
+test('return navigation respects a fragment or an early keyboard choice', async () => {
+  for (const fragment of ['', '#grant']) {
+    const lab = page();
+    lab.location.hash = fragment;
+    lab.document.body = {};
+    lab.document.activeElement = fragment ? lab.document.body : lab.nodes.get('#proof-jws');
+    let moved = false;
+    lab.nodes.get('#consent-title').focus = () => { moved = true; };
+    lab.nodes.get('#consent-title').scrollIntoView = () => { moved = true; };
+    lab.answer(0, { state: 'pending', continuation_open: true });
+    await settle();
+    assert.equal(moved, false);
+  }
+});
+
+
+test('consent and token actions stay disabled without a grant snapshot', async () => {
+  const lab = page();
+  const control = id => lab.nodes.get('[data-action="' + id + '"]');
+  for (const id of ['approve', 'approve-reports', 'deny', 'continue', 'read', 'revoke-grant']) {
+    assert.equal(control(id).disabled, true, id + ' unavailable until the first response');
+  }
+  lab.answer(0, {error: 'unavailable'}, 503);
+  await settle();
+  assert.match(lab.nodes.get('#startup').textContent, /Reload/);
+  assert.equal(control('start').disabled, false);
+  assert.equal(control('approve').disabled, true);
+  assert.equal(control('continue').disabled, true);
+  assert.equal(lab.requests.length, 1);
+  const started = control('start').click();
+  lab.answer(1, {state: 'pending', continuation_open: true, requested_rights: ['folder:read']});
+  await started;
+  assert.equal(lab.nodes.get('#startup').textContent, '');
+  assert.equal(control('approve').disabled, false);
+});
+
+
+for (const [label, status, data] of [
+  ['empty response', 200, {}],
+  ['missing action result', 200, { state: 'approved' }],
+  ['non-string state', 200, { state: 42 }],
+  ['proxy error', 502, {}],
+  ['unexpected HTTP status', 502, { state: 'grant_revoked' }],
+  ['proxy redirect', 502, { redirect: 'https://demo.example/callback' }],
+  ['unexpected redirect', 200, { redirect: 'https://demo.example/callback' }],
+  ['invalid JSON', 200, null],
+]) {
+  test(`an unconfirmed grant revocation reads status without claiming success (${label})`, async () => {
+    const lab = page();
+    const view = {state: 'approved', continuation_open: true, token_present: true};
+    lab.answer(0, view);
+    await settle();
+    let navigation;
+    lab.location.assign = url => { navigation = url; };
+    const revoke = lab.nodes.get('[data-action="revoke-grant"]');
+    assert.equal(revoke.disabled, false);
+    const started = revoke.click();
+    assert.equal(lab.requests[1].url, '/api/revoke-grant');
+    if (data) lab.answer(1, data, status);
+    else lab.requests[1].resolve({ status, json: async () => { throw new SyntaxError('unexpected-value'); } });
+    await started;
+    assert.equal(navigation, undefined);
+    assert.equal(lab.nodes.get('#change-feedback').textContent, '');
+    assert.match(lab.nodes.get('#error').textContent, /could not confirm/);
+    assert.doesNotMatch(lab.nodes.get('#error').textContent, /unexpected-value/);
+    assert.equal(lab.requests.length, 3);
+    assert.equal(lab.requests[2].url, '/api/status');
+    lab.answer(2, view);
+    await settle();
+    assert.equal(lab.nodes.get('#state').textContent, 'approved');
+    assert.match(lab.nodes.get('#error').textContent, /could not confirm/);
+  });
+}
+
+test('the lab confirms a grant revocation from a successful action with the matching state', async () => {
+  const lab = page();
+  lab.answer(0, {state: 'approved', continuation_open: true, token_present: true});
+  await settle();
+  const started = lab.nodes.get('[data-action="revoke-grant"]').click();
+  lab.answer(1, {state: 'grant_revoked', continuation_open: false, token_present: false});
+  await started;
+  assert.match(lab.nodes.get('#change-feedback').textContent, /Grant revoked/);
+  assert.equal(lab.requests.length, 2);
+});
+
+for (const status of [200, 502]) test(`a callback without state requires a successful decision (HTTP ${status})`, async () => {
+  const lab = page();
+  lab.answer(0, {state: 'pending', continuation_open: true, requested_rights: ['folder:read']});
+  await settle();
+  let navigation;
+  lab.location.assign = url => { navigation = url; };
+  const action = lab.nodes.get('[data-action="deny"]').click();
+  const redirect = 'https://demo.example/callback';
+  lab.answer(1, {redirect}, status);
+  await action;
+  assert.equal(navigation, status === 200 ? redirect : undefined);
+  assert.equal(lab.requests.length, status === 200 ? 2 : 3);
+});
+
+
+for (const status of [200, 401, 503]) test(`a retired token needs a confirmed HTTP 401 (observed ${status})`, async () => {
+  const lab = page();
+  const view = {state: 'approved', retired_token_present: true, token_present: true};
+  lab.answer(0, view);
+  await settle();
+  const retired = lab.nodes.get('[data-action="check-retired"]');
+  assert.equal(retired.disabled, false);
+  const started = retired.click();
+  lab.answer(1, {...view, last_resource_status: status});
+  await started;
+  assert.equal(lab.nodes.get('#use-feedback').textContent.includes('HTTP 401'), status === 401);
+  assert.equal(lab.requests.length, status === 401 ? 2 : 3);
+});
+
+for (const state of [undefined, '', 42, 'approved']) test(`a read needs a session view (state ${String(state)})`, async () => {
+  const lab = page();
+  lab.answer(0, {state: 'approved', token_present: true});
+  await settle();
+  const started = lab.nodes.get('[data-action="read"]').click();
+  lab.answer(1, {state, last_resource_status: 200});
+  await started;
+  assert.equal(lab.nodes.get('#use-feedback').textContent.includes('HTTP 200'), state === 'approved');
+  assert.equal(lab.requests.length, state === 'approved' ? 2 : 3);
+});
+
+
+test('plain HTTP allows the direct callback without offering identity', async () => {
+  const lab = page();
+  lab.location.origin = 'http://127.0.0.1:8080';
+  lab.answer(0, {state: 'new'});
+  await settle();
+  const control = action => lab.nodes.get(`[data-action="${action}"]`);
+  for (const proof of ['httpsig', 'jws', 'httpsig']) {
+    lab.nodes.get('#proof-jws').checked = proof === 'jws';
+    lab.nodes.get('#proof-' + proof).change();
+    for (const action of ['start-identity', 'start-push-code', 'start-push-user-code']) {
+      assert.equal(control(action).disabled, true, action);
+    }
+    assert.equal(control('start-push').disabled, proof !== 'httpsig');
+    assert.equal(control('start-code').disabled, false);
+  }
+});
+
+const access = {
+  state: 'approved', token_present: true, mode: 'single', continuation_open: true,
+  retired_token_present: false, rights: ['synthetic-folder:read', 'synthetic-archive:read'],
+  trace: {attempts: [attempt('grant')], dropped: 0},
+};
+for (const [label, status, next, kept] of [
+  ['countdown', 200, {}, true],
+  ['missing session', 410, missing, false],
+  ['another session', 200, {state: 'new', folder: null, trace: null}, false],
+  ['new grant', 200, {state: 'pending', folder: null, trace: access.trace}, false],
+  ['changed response', 200, {folder: null}, false],
+  ['another read', 200, {last_resource_status: 401}, false],
+]) test(`a status refresh keeps feedback only with its resource answer (${label})`, async () => {
+  const lab = page();
+  const wait = {...access, continuation_wait_seconds: 3};
+  lab.answer(0, wait);
+  await settle();
+  const read = lab.nodes.get('[data-action="read"]').click();
+  const seen = {...wait, folder: {name: 'synthetic'}, last_resource_status: 200,
+    trace: {attempts: [attempt('grant'), attempt('folder')], dropped: 0}};
+  lab.answer(1, seen);
+  await read;
+  const feedback = lab.nodes.get('#use-feedback');
+  const message = feedback.textContent;
+  assert.match(message, /Read accepted/);
+  lab.timers.at(-1)();
+  assert.equal(lab.requests[2].url, '/api/status');
+  lab.answer(2, {...seen, continuation_wait_seconds: 0, ...next}, status);
+  await settle();
+  assert.equal(feedback.textContent, kept ? message : '');
+});
+
+for (const [action, result] of [
+  ['rotate', {retired_token_present: true}],
+  ['revoke', {retired_token_present: true, token_present: false, state: 'revoked', rights: []}],
+  ['downscope', {rights: ['synthetic-folder:read'], retired_token_present: true}],
+]) test(`${action} needs a matching outcome before reporting success`, async () => {
+  for (const valid of [false, true]) {
+    const lab = page();
+    lab.answer(0, access);
+    await settle();
+    const button = lab.nodes.get(`[data-action="${action}"]`);
+    assert.equal(button.disabled, false);
+    const started = button.click();
+    lab.answer(1, valid ? {...access, ...result} : access);
+    await started;
+    const panel = lab.nodes.get(action === 'downscope' ? '#change-feedback' : '#use-feedback');
+    assert.equal(Boolean(panel.textContent), valid);
+    if (!valid) {
+      assert.match(lab.nodes.get('#error').textContent, /could not confirm/);
+      assert.equal(lab.requests[2].url, '/api/status');
+    }
+  }
+});
+
+
+for (const action of ['rotate-reports', 'revoke-reports']) {
+  test(`${action} confirms the right sibling and preserves documents`, async () => {
+    const documents = {label: 'documents'}, reports = {label: 'reports'};
+    const lots = {...access, mode: 'multiple', tokens: [documents, reports]};
+    for (const [label, tokens, valid] of [
+      ['reports', action === 'rotate-reports' ? [documents, reports] : [documents], true],
+      ['documents', action === 'rotate-reports' ? [documents, reports] : [documents], false],
+      ['reports', action === 'rotate-reports' ? [documents] : [documents, reports], false],
+    ]) {
+      const lab = page();
+      lab.answer(0, lots);
+      await settle();
+      const button = lab.nodes.get(`[data-action="${action}"]`);
+      assert.equal(button.disabled, false);
+      const started = button.click();
+      lab.answer(1, {...lots, retired_token_present: true, retired_token_label: label, tokens});
+      await started;
+      assert.equal(Boolean(lab.nodes.get('#use-feedback').textContent), valid);
+      if (valid) assert.equal(lab.nodes.get('[data-action="read"]').disabled, false);
+    }
+  });
+}
+
+test('an expansion must yield the additional right or lead to another approval', async () => {
+  for (const result of ['approved', 'pending', 'unchanged']) {
+    const lab = page();
+    const old = {...access, rights: ['synthetic-folder:read']};
+    lab.answer(0, old);
+    await settle();
+    let navigation;
+    lab.location.assign = url => { navigation = url; };
+    const uri = 'https://demo.example/interact/offer';
+    const started = lab.nodes.get('[data-action="expand"]').click();
+    lab.answer(1, result === 'approved' ? access : result === 'pending'
+      ? {...old, state: 'pending', interaction_uri: uri} : old);
+    await started;
+    assert.equal(navigation, result === 'pending' ? uri : undefined);
+    assert.equal(Boolean(lab.nodes.get('#change-feedback').textContent), result === 'approved');
+    assert.equal(lab.requests.length, result === 'unchanged' ? 3 : 2);
+  }
+});
+
+
+const awaitingRedirect = {
+  state: 'pending', continuation_open: true, requested_rights: ['synthetic-folder:read'],
+  identity_requested: true, redirect_finish_remaining_seconds: 1,
+};
+
+function checkExpiredDecision(lab) {
+  for (const action of ['approve', 'approve-reports', 'deny']) {
+    const button = lab.nodes.get(`[data-action="${action}"]`);
+    assert.equal(button.hidden, true, action);
+    assert.equal(button.disabled, true, action);
+  }
+  assert.equal(lab.nodes.get('#identity-consent').hidden, true);
+  assert.match(lab.nodes.get('#next-step').textContent, /expired.*new request/);
+  assert.equal(lab.nodes.get('[data-action="start"]').disabled, false);
+}
+
+test('the last second of an ordinary consent offer ends without sending a command', async () => {
+  const lab = page({now: () => 1000});
+  lab.answer(0, awaitingRedirect);
+  await settle();
+  const allow = lab.nodes.get('[data-action="approve"]');
+  assert.equal(allow.disabled, false);
+  assert.equal(lab.nodes.get('#identity-consent').hidden, false);
+  assert.equal(lab.timers.length, 1);
+  assert.equal(lab.timers[0].delay, 1000);
+  lab.timers[0]();
+  checkExpiredDecision(lab);
+  await allow.click();
+  assert.equal(lab.requests.length, 1);
+});
+
+test('returning to an expired consent offer never enables a decision', async () => {
+  const lab = page();
+  lab.answer(0, {...awaitingRedirect, redirect_finish_remaining_seconds: 0});
+  await settle();
+  checkExpiredDecision(lab);
+  assert.equal(lab.timers.length, 0);
+});
+
+test('an old expiry cannot close a new decision in the same page', async () => {
+  const lab = page({now: () => 1000});
+  lab.answer(0, {...awaitingRedirect, interaction_uri: 'https://demo.example/interact/first'});
+  await settle();
+  const old = lab.timers[0];
+  const replace = lab.nodes.get('[data-action="start"]').click();
+  lab.answer(1, {...awaitingRedirect, redirect_finish_remaining_seconds: 299});
+  await replace;
+  assert.ok(lab.cleared.has(1));
+  assert.equal(lab.timers.at(-1).delay, 299000);
+  old();
+  assert.equal(lab.nodes.get('[data-action="approve"]').disabled, false);
+  assert.doesNotMatch(lab.nodes.get('#next-step').textContent, /expired/);
+});
+
+const expanding = {
+  ...awaitingRedirect, interaction_uri: 'https://demo.example/interact/extra',
+  requested_rights: ['synthetic-folder:read', 'synthetic-archive:read'],
+  token_present: true, rights: ['synthetic-folder:read'],
+};
+
+for (const [label, time, fired] of [
+  ['before the deadline', 1700, false],
+  ['after the timer', 2100, true],
+  ['before a delayed timer', 2000, false],
+]) {
+  test(`a read reply cannot extend a pending expansion ${label}`, async () => {
+    let now = 1000;
+    const lab = page({now: () => now});
+    lab.answer(0, expanding);
+    await settle();
+    const read = lab.nodes.get('[data-action="read"]');
+    assert.equal(read.disabled, false);
+    now = 1500;
+    const reading = read.click();
+    assert.equal(lab.requests[1].url, '/api/read');
+    now = time;
+    if (fired) lab.timers[0]();
+    lab.answer(1, {...expanding, last_resource_status: 200, folder: {content: 'Synthetic folder'}});
+    await reading;
+    assert.equal(lab.requests.length, 2);
+    const allow = lab.nodes.get('[data-action="approve"]');
+    if (time < 2000) {
+      assert.equal(allow.disabled, false);
+      assert.equal(lab.timers.at(-1).delay, 2000 - time);
+      now = 2000;
+      lab.timers.at(-1)();
+    }
+    checkExpiredDecision(lab);
+    await allow.click();
+    assert.equal(lab.requests.length, 2);
+  });
+}
+
+test('a clock rollback during the status read cannot extend consent', async () => {
+  let now = 1000;
+  const lab = page({now: () => now});
+  now -= 1;
+  lab.answer(0, expanding);
+  await settle();
+  checkExpiredDecision(lab);
+  assert.equal(lab.timers.length, 0);
+});
+
+test('a late first status spends the last second of consent in transit', async () => {
+  let now = 1000;
+  const lab = page({now: () => now});
+  now += 1000;
+  lab.answer(0, expanding);
+  await settle();
+  checkExpiredDecision(lab);
+  assert.equal(lab.timers.length, 0);
+});
+
+test('a new interaction returned by a status refresh has its own deadline', async () => {
+  let now = 1000;
+  const lab = page({now: () => now});
+  lab.answer(0, expanding);
+  await settle();
+  const read = lab.nodes.get('[data-action="read"]').click();
+  now += 1000;
+  lab.timers[0]();
+  lab.answer(1, {error: 'No result'}, 400);
+  await read;
+  assert.equal(lab.requests[2].url, '/api/status');
+  lab.answer(2, {...expanding, interaction_uri: 'https://demo.example/interact/next'});
+  await settle();
+  assert.equal(lab.nodes.get('[data-action="approve"]').disabled, false);
+  assert.equal(lab.timers.at(-1).delay, 1000);
+});
+
+
+test('a late click cannot beat a delayed timer when the tab wakes', async () => {
+  let now = 1000;
+  const lab = page({now: () => now});
+  lab.answer(0, awaitingRedirect);
+  await settle();
+  const allow = lab.nodes.get('[data-action="approve"]');
+  assert.equal(allow.disabled, false);
+  now = 2000;
+  const click = allow.click();
+  assert.equal(lab.requests.length, 1);
+  await click;
+  checkExpiredDecision(lab);
+});
+
+test('a late reply cannot re-enable a decision when the timer expires during an action', async () => {
+  const lab = page();
+  lab.answer(0, awaitingRedirect);
+  await settle();
+  const allow = lab.nodes.get('[data-action="approve"]');
+  const submit = allow.click();
+  assert.equal(lab.requests[1].url, '/api/approve');
+  lab.timers[0]();
+  lab.answer(1, {error: 'No decision'}, 400);
+  await submit;
+  checkExpiredDecision(lab);
+  assert.equal(lab.requests[2].url, '/api/status');
 });
 

@@ -1,0 +1,264 @@
+// Drive the actual local applications used by CI. Keep callback URLs, codes,
+// file data and Playwright's exception messages out of test output.
+import { chromium } from 'playwright-core';
+
+const consentOrigin = 'http://127.0.0.1:18083';
+const signedOrigin = 'http://127.0.0.1:18084';
+const sites = {
+  allow: signedOrigin,
+  deny: signedOrigin,
+  lab: 'http://127.0.0.1:18081',
+  workbench: 'http://127.0.0.1:18082',
+  files: 'http://127.0.0.1:18087',
+};
+const site = process.argv[2];
+if (!Object.hasOwn(sites, site) || process.argv.length !== 3) throw new Error('Choose lab, workbench, files, allow or deny.');
+const origin = sites[site];
+const timeout = 15_000;
+let stage = 'starting Chromium';
+let unexpected = false;
+let browser;
+
+function check(condition, reason) {
+  if (!condition) {
+    stage = reason;
+    throw new Error();
+  }
+}
+
+async function open(path = '/') {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(timeout);
+  page.on('pageerror', () => { unexpected = true; });
+  await page.route('**/*', route => {
+    const host = new URL(route.request().url()).origin;
+    if (host === origin || (origin === signedOrigin && host === consentOrigin)) return route.continue();
+    unexpected = true;
+    return route.abort();
+  });
+  const result = await page.goto(origin + path);
+  check(result.status() === 200, 'opening a local page');
+  return page;
+}
+
+async function visible(control) {
+  await control.waitFor();
+  check(await control.evaluate(e => {
+    const box = e.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth;
+  }), 'the current step fits on screen');
+}
+
+const action = (page, name) => page.locator('[data-action="' + name + '"]');
+
+async function enter(control) {
+  await control.focus();
+  await control.press('Enter');
+}
+
+async function post(page, path, control) {
+  stage = path;
+  const [delivery] = await Promise.all([page.waitForResponse(origin + path), enter(control)]);
+  check(delivery.status() === 200 && delivery.request().method() === 'POST', 'local action');
+  // A full navigation can discard the response body after its headers
+  // arrive. For redirects the next page is the observation we need.
+  if (['/api/start', '/api/approve', '/api/deny'].includes(path)) return;
+  return delivery.json();
+}
+
+async function lab(choice) {
+  stage = 'opening the lab for ' + choice;
+  const page = await open();
+  const posts = [];
+  page.on('request', request => {
+    if (request.method() === 'POST') posts.push(new URL(request.url()).pathname);
+  });
+  await page.locator('[data-action="start"]:enabled').waitFor();
+  await visible(action(page, 'start'));
+  for (const id of ['start-identity', 'start-push-code', 'start-push-user-code']) {
+    check(await action(page, id).isDisabled(), 'identity needs HTTPS');
+  }
+  check(await action(page, 'start-push').isEnabled(), 'direct callback on loopback');
+  check(await page.locator('#requested-rights').innerText() === 'Start a request to choose rights.', 'initial rights');
+  const code = choice === 'code';
+  const start = code ? 'start-code' : 'start';
+  await post(page, '/api/' + start, action(page, start));
+  stage = 'owner review';
+  await page.locator('#consent-title:focus').waitFor();
+  await visible(page.locator('#consent-title'));
+  const rights = await page.locator('#requested-rights').innerText();
+  check(rights.includes('synthetic-folder:read') && rights.includes('synthetic-archive:read'), 'both requested rights');
+  if (code) {
+    await visible(page.locator('#device-code'));
+    const owner = await open('/code');
+    await owner.locator('#code').fill(await page.locator('#user-code').innerText());
+    await post(owner, '/code/lookup', owner.locator('#lookup button'));
+    await owner.locator('#request-title:focus').waitFor();
+    await post(owner, '/code/consent', owner.locator('[data-choice="allow"]'));
+    await owner.locator('#result:focus').waitFor();
+    await owner.close();
+  } else {
+    await visible(action(page, choice));
+    await post(page, '/api/' + choice, action(page, choice));
+    stage = 'callback';
+    await page.locator('#next-step', { hasText: 'Callback verified' }).waitFor();
+    await visible(page.locator('#consent-title:focus'));
+  }
+  stage = 'waiting for explicit continuation';
+  await page.locator('[data-action="continue"]:enabled').waitFor();
+  await visible(action(page, 'continue'));
+  const expected = code ? ['/api/start-code'] : ['/api/start', '/api/' + choice];
+  check(posts.join() === expected.join(), 'no automatic continuation or decision');
+  const view = await post(page, '/api/continue', action(page, 'continue'));
+  await page.locator('#use-title:focus').waitFor();
+  await visible(page.locator('#decision'));
+  if (choice === 'deny') {
+    check(view.state === 'denied' && !view.token_present && await action(page, 'read').isDisabled()
+      && (await page.locator('#decision').innerText()).includes('denied'), 'explicit denial');
+  } else {
+    check(view.state === 'approved' && view.token_present, 'explicit approval');
+    await visible(action(page, 'read'));
+    const result = await post(page, '/api/read', action(page, 'read'));
+    await visible(page.locator('#use-feedback:focus'));
+    check(result.last_resource_status === 200 && (await page.locator('#use-feedback').innerText()).includes('200')
+      && await page.locator('#trace > li').count() >= 3, 'read and trace');
+    if (choice === 'approve') {
+      await page.locator('[data-action="downscope"]:enabled').waitFor();
+      check((await page.locator('#use-feedback').innerText()).includes('200'), 'read survives the countdown');
+      for (const [command, panel, words] of [
+        ['downscope', 'change', 'Access narrowed'],
+        ['rotate', 'use', 'Token rotated'],
+        ['revoke', 'use', 'Token revoked'],
+        ['check-retired', 'use', 'HTTP 401'],
+      ]) {
+        await post(page, '/api/' + command, action(page, command));
+        await visible(page.locator('#' + panel + '-feedback:focus', {hasText: words}));
+      }
+    }
+  }
+  await page.close();
+}
+
+async function workbench() {
+  const page = await open();
+  stage = 'inspection';
+  await enter(page.locator('#fixture'));
+  const report = await post(page, '/api/analyze', page.locator('#analyze'));
+  const advice = 'Remove client from the continuation request.';
+  await visible(page.locator('#analysis-feedback', { hasText: advice }));
+  check(await page.locator('#analyze:focus').count() === 1, 'focus returns to Analyze');
+  check(report.checks.some(c => c.id === 'message-shape' && c.status === 'fail' && c.remediation === advice),
+    'continuation finding and next step');
+  await enter(page.locator('#filter-fail'));
+  check(await page.locator('#report > :visible').count() === 1, 'one failed check');
+  const [download] = await Promise.all([page.waitForEvent('download'), enter(page.locator('#download'))]);
+  check(!await download.failure() && download.suggestedFilename() === 'gnap-diagnostics.json', 'download');
+  await enter(page.locator('#clear'));
+  check(!(await page.locator('#analysis-feedback').innerText()) && await page.locator('#download').isDisabled(), 'clear');
+  await page.locator('#target-info', { hasText: 'No approved targets' }).waitFor();
+  check(await page.locator('#probe').isDisabled(), 'no approved probe');
+  await page.locator('#headers').fill('{');
+  await enter(page.locator('#analyze'));
+  await visible(page.locator('#analysis-feedback', { hasText: 'Headers must be valid' }));
+  await page.goto(origin + '/lifecycle');
+  await page.locator('#lifecycle-availability', { hasText: 'No approved targets' }).waitFor();
+  check(await page.locator('#lifecycle-start').isDisabled(), 'no approved lifecycle');
+  await page.close();
+}
+
+// These two loopback origins exercise a real form submission and the
+// browser's referrer and form-action policies. The HTTP driver also checks
+// the independent owner cookie and rejects an unbound or repeated callback.
+async function signed(choice) {
+  stage = 'requesting a signed run';
+  const page = await open('/lifecycle');
+  const start = page.locator('#lifecycle-start:enabled');
+  await start.waitFor();
+  await page.locator('#lifecycle-consent').press('Space');
+  await enter(start);
+  const link = page.locator('#lifecycle-redirect');
+  await link.waitFor();
+  stage = 'reading the external consent form';
+  await enter(link);
+  await page.waitForURL(url => url.origin === consentOrigin && url.pathname.startsWith('/interact/'));
+  const button = page.locator('button[name=choice][value=' + choice + ']');
+  await visible(button);
+  stage = 'submitting the external decision and returning to the workbench';
+  const pending = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === consentOrigin && url.pathname.startsWith('/interact/') && response.request().method() === 'POST';
+  });
+  const returned = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === signedOrigin && url.pathname === '/lifecycle/callback';
+  });
+  const [submitted, callback] = await Promise.all([pending, returned, enter(button)]);
+  const headers = await submitted.request().allHeaders();
+  check(submitted.ok() && headers.origin === consentOrigin && headers.referer === consentOrigin + '/',
+    'the decision carries only the lab origin');
+  check(callback.status() === 303 && !(await callback.request().headerValue('referer')), 'bound callback without a referrer');
+  await page.waitForURL(signedOrigin + '/lifecycle');
+  stage = 'checking the signed report';
+  const allowed = choice === 'allow';
+  await page.locator('#lifecycle-status', { hasText: allowed ? 'Scenario: complete.' : 'Scenario: denied.' }).waitFor();
+  const rows = page.locator('#lifecycle-report .check');
+  const ids = await rows.locator('h3').allTextContents();
+  const required = allowed ? ['lifecycle-valid-token-read', 'lifecycle-rotated-token-read', 'lifecycle-revoked-value-refused']
+    : ['lifecycle-owner-denial-no-token'];
+  check(ids.length === (allowed ? 19 : 7) && new Set(ids).size === ids.length &&
+    ['lifecycle-finish-binding-sdk', ...required].every(id => ids.includes(id)) &&
+    await page.locator('#lifecycle-report [data-status=pass]').count() === ids.length,
+    'complete observations for ' + choice);
+  const source = await page.locator('#lifecycle-report-target').innerText();
+  check(source.includes('Target 0') && source.includes(consentOrigin + '/gnap') &&
+    source.includes(consentOrigin + '/resource/folder'), 'target of the signed report');
+  check(await link.isHidden() && await page.locator('#lifecycle-download').isEnabled(), 'report replaces consent');
+  await page.close();
+}
+
+async function files() {
+  const page = await open();
+  for (const [command, panel, words] of [
+    ['start', 'access', 'Session started'],
+    ['read', 'access', 'accepted'],
+    ['attenuate', 'restrict', 'Restriction added'],
+    ['write', 'access', 'refused'],
+    ['rotate', 'renew', 'rotated'],
+    ['revoke', 'renew', 'revoked'],
+    ['check-retired', 'retired', 'refused'],
+  ]) {
+    const answer = await post(page, '/action/' + command, action(page, command));
+    const feedback = page.locator('#' + panel + '-feedback', { hasText: words });
+    await visible(feedback);
+    const focus = command === 'revoke' ? feedback : action(page, command);
+    check(await focus.evaluate(e => e === document.activeElement), 'focus after ' + command);
+    if (command === 'read') check(answer.status === 200, 'allowed read');
+    if (words === 'refused') check([401, 403].includes(answer.status), 'file refusal');
+    if (command === 'revoke') {
+      check((await page.locator('#next').innerText()) === 'No token to present'
+        && (await page.locator('#outcome').innerText()).includes('Write the draft'), 'session after revocation');
+      check(await action(page, 'revoke').isDisabled() && await action(page, 'rotate-key').isDisabled()
+        && await action(page, 'check-retired').isEnabled(), 'only probe the retired token');
+      await page.reload();
+      await page.locator('#access-feedback', { hasText: 'Present the retired token' }).waitFor();
+      check(await action(page, 'rotate-key').isDisabled() && await action(page, 'check-retired').isEnabled(),
+        'no key rotation after reloading the session');
+    }
+  }
+  await page.close();
+}
+
+try {
+  browser = await chromium.launch();
+  if (site === 'lab') for (const choice of ['approve', 'deny', 'code']) await lab(choice);
+  if (site === 'workbench') await workbench();
+  if (site === 'files') await files();
+  if (origin === signedOrigin) await signed(site);
+  check(!unexpected, 'no page errors or unrelated requests');
+  console.log(site + ' first steps passed at 390 × 844');
+} catch {
+  console.error(site + ' first steps failed during ' + stage);
+  process.exitCode = 1;
+} finally {
+  await browser?.close();
+}
