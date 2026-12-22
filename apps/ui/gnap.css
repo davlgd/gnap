@@ -106,7 +106,7 @@ p, label, button, summary { text-wrap: balance; }
 p, label, button, .note { overflow-wrap: anywhere; }
 .subheading { margin-top: 1.5rem; }
 [tabindex="-1"], section[id] { scroll-margin-block-start: 1.25rem; }
-.feedback { margin: 0.75rem 0 0; padding: 0.65rem 0.9rem; background: var(--accent-soft); border-left: 3px solid var(--accent); }
+.feedback { scroll-margin-block: 0.75rem; margin: 0.75rem 0 0; padding: 0.65rem 0.9rem; background: var(--accent-soft); border-left: 3px solid var(--accent); }
 .feedback:empty { margin: 0; padding: 0; border: 0; }
 .feedback[data-outcome="accepted"] { background: var(--pass-soft); border-color: var(--pass); }
 .feedback[data-outcome="refused"] { background: var(--fail-soft); border-color: var(--fail); }

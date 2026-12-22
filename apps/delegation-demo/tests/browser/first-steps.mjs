@@ -142,6 +142,11 @@ async function lab(choice) {
 async function workbench() {
   const page = await open();
   stage = 'inspection';
+  const sample = '{"client":"must-not-be-repeated"}';
+  const body = page.locator('#body');
+  check(await page.locator('#kind').inputValue() === 'continue_request' &&
+    await body.inputValue() === sample, 'the first example is ready');
+  await visible(page.locator('#fixture'));
   await enter(page.locator('#fixture'));
   const report = await post(page, '/api/analyze', page.locator('#analyze'));
   const advice = 'Remove client from the continuation request.';
@@ -150,9 +155,22 @@ async function workbench() {
   check(report.checks.some(c => c.id === 'message-shape' && c.status === 'fail' && c.remediation === advice),
     'continuation finding and next step');
   await enter(page.locator('#filter-fail'));
-  check(await page.locator('#report > :visible').count() === 1, 'one failed check');
+  const failed = page.locator('#report > :visible');
+  check(await failed.count() === 1, 'one failed check');
+  check((await failed.innerText()).includes('initial request already identifies the client') &&
+    !(await failed.innerText()).includes('empty access_token'), 'explanation matches the example');
   const [download] = await Promise.all([page.waitForEvent('download'), enter(page.locator('#download'))]);
   check(!await download.failure() && download.suggestedFilename() === 'gnap-diagnostics.json', 'download');
+  await body.fill('{}');
+  check(await page.locator('#download').isDisabled() && !await page.locator('#report > *').count(),
+    'editing clears the previous report');
+  const corrected = await post(page, '/api/analyze', page.locator('#analyze'));
+  await visible(page.locator('#analysis-feedback', { hasText: '0 failed' }));
+  check(corrected.kind === 'continue_request' &&
+    corrected.checks.some(c => c.id === 'message-shape' && c.status === 'pass') &&
+    corrected.checks.some(c => c.status === 'not_tested') &&
+    !corrected.checks.some(c => c.status === 'fail'), 'corrected continuation and remaining limits');
+  check(await page.locator('#download').isEnabled(), 'only the new report is available');
   await enter(page.locator('#clear'));
   check(!(await page.locator('#analysis-feedback').innerText()) && await page.locator('#download').isDisabled(), 'clear');
   await page.locator('#target-info', { hasText: 'No approved targets' }).waitFor();
@@ -161,7 +179,7 @@ async function workbench() {
   await enter(page.locator('#analyze'));
   await visible(page.locator('#analysis-feedback', { hasText: 'Headers must be valid' }));
   await page.goto(origin + '/lifecycle');
-  await page.locator('#lifecycle-availability', { hasText: 'No approved targets' }).waitFor();
+  await visible(page.locator('#lifecycle-availability', { hasText: 'No approved targets' }));
   check(await page.locator('#lifecycle-start').isDisabled(), 'no approved lifecycle');
   await page.close();
 }

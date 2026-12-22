@@ -177,6 +177,44 @@ const BUTTONS = {
   probe: { url: '/api/probe', start: el => { el('consent').checked = true; return el('probe').emit('click'); } },
 };
 
+for (const field of ['body', 'headers', 'digest', 'rs-context', 'queried-endpoint', 'http-status']) {
+  test(`editing ${field} clears a completed inspection and discards a late one`, async () => {
+    const { el, take, pending } = await loadApp();
+    if (field === 'rs-context') el('kind').value = 'introspection_request';
+    if (['queried-endpoint', 'http-status'].includes(field)) el('kind').value = 'as_discovery';
+    await el('kind').emit('change');
+    assert.equal(el(field).disabled, false);
+    const first = BUTTONS.analyze.start(el);
+    take('/api/analyze').resolve(response(200, report));
+    await first;
+    assert.equal(el('download').disabled, false);
+    await el(field).emit('input');
+    assertPanelCleared(el, 'analyze');
+    const next = BUTTONS.analyze.start(el);
+    const request = take('/api/analyze');
+    await el(field).emit('input');
+    assert.equal(el('analyze').disabled, true);
+    request.resolve(response(200, report));
+    await next;
+    assertPanelCleared(el, 'analyze');
+    assert.equal(pending.length, 0);
+  });
+}
+
+test('editing a capture preserves a probe in flight and its result', async () => {
+  const { el, take } = await loadApp();
+  const run = BUTTONS.probe.start(el);
+  const request = take('/api/probe');
+  await el('body').emit('input');
+  request.resolve(response(200, probeReport));
+  await run;
+  const source = el('source').textContent;
+  assert.ok(source.includes(liveSource));
+  await el('headers').emit('input');
+  assert.equal(el('source').textContent, source);
+  assert.equal(el('download').disabled, false);
+});
+
 // How the panel gets cleared while the request is in flight.
 const INTERRUPTIONS = {
   'Clear button': async el => { await el('clear').emit('click'); },
@@ -373,7 +411,7 @@ test('a rejected request after a completed one keeps the panel consistent', asyn
 
 test('the stub select follows DOM value semantics', async () => {
   const { el } = await loadApp();
-  assert.equal(el('kind').value, 'grant_request');
+  assert.equal(el('kind').value, 'continue_request');
   el('kind').value = 'not-an-option';
   assert.equal(el('kind').value, '');
   assert.deepEqual(el('kind').selectedOptions, []);

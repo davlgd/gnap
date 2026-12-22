@@ -1,6 +1,7 @@
 'use strict';
 const byId = id => document.getElementById(id);
 let currentReport = null;
+let inspecting = false;
 let reportGeneration = 0;
 const kindHelp = {
   continue_request: 'A continuation follows an existing grant. It cannot introduce the client again.',
@@ -47,11 +48,16 @@ function showOnly(status) {
 }
 for (const name of FILTERS) byId(`filter-${name}`).addEventListener('click', () => showOnly(name));
 const clearReport = () => {
-  reportGeneration += 1; currentReport = null; rows = [];
+  reportGeneration += 1; currentReport = null; rows = []; inspecting = false;
   byId('report').replaceChildren(); byId('tally').replaceChildren(); byId('summary').textContent = '';
   for (const id of ['analysis-feedback', 'probe-feedback', 'source']) byId(id).textContent = '';
   byId('report-empty').hidden = false; byId('filters').hidden = true; byId('download').disabled = true; showOnly('all');
 };
+// Editing a capture invalidates its report, even as the response arrives.
+// Live probes use their own inputs and finish independently of these edits.
+for (const id of ['body', 'headers', 'digest', 'rs-context', 'queried-endpoint', 'http-status']) {
+  byId(id).addEventListener('input', () => { if (inspecting) clearReport(); });
+}
 // Browser errors can quote part of a rejected response. Only present
 // messages composed here, alongside the timeout and transport outcomes.
 class FeedbackError extends Error {}
@@ -112,6 +118,7 @@ function renderReport(report, panel, probeSource = '') {
 byId('analyze').addEventListener('click', async () => {
   if (busy) return;
   clearReport();
+  inspecting = true;
   const generation = reportGeneration;
   setBusy(true);
   try {
