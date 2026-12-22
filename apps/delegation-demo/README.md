@@ -128,7 +128,9 @@ Reloading preserves the deadline and budget. A wrong origin or a body over 1 KiB
 
 Save one submission for the decision. You can approve or deny on the fifth attempt. If you spend it looking up the code, wait for the owner session to expire and reload. Check the first screen for a current code.
 
-If a submission returns HTTP 429 with `Retry-After: 60`, wait one minute for the shared limit. A 429 without that header means this owner has used all five attempts.
+If a submission returns HTTP 429 with `Retry-After: 60`, wait one minute for the shared limit. If the rights are still visible, choose again on that page. You keep the attempt. A 429 without that header means this owner has used all five attempts.
+
+An older tab can spend an attempt with a stale form. After a 403, reload to check the remaining count before entering another code.
 
 The lab never evicts sessions. All 64 slots can stay occupied for ten minutes. Before opening a service to the public, decide how to authenticate owners and admit new sessions.
 
@@ -367,7 +369,9 @@ The worker refuses an internal start that reuses a live session ID before callin
 | Grant storage | 256 aggregates, then HTTP 503 without evicting live rights |
 | Derived grants | Eight active children per exact parent, 256 retained derived grants |
 
-A new request starts with all 40 actions. Local status checks cost nothing. Opening the lab's consent link, deciding, returning via the callback and polling each cost one action. A refusal in the session worker also counts.
+A new request starts with all 40 actions. In the redirect flow, opening the consent link, deciding and returning via the callback each cost one. Polls, reads and refusals in the session worker also count.
+
+Local status checks and incoming push callbacks cost no actions. Decisions on a second screen use the [owner's separate allowance](#code-entry-limits).
 
 At 40 actions you can still inspect the last result. Start a new request to try another action. Starting over leaves the previous grant subject to its own expiry and revocation rules.
 
