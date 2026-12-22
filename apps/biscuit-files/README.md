@@ -57,7 +57,7 @@ The session shows which credential the client will use next. It lists the restri
 
 The page checks the session once on opening. After a timeout, choose **Check the session state** to see what the client holds. A status check costs one action and cannot recover a lost file response.
 
-Each session allows 80 actions. When the client reports **Action limit reached**, choose **Start a session**. The last file response stays visible until the new session starts.
+Each session allows 80 actions. When you see **Action limit reached**, choose **Start a session**. The refusal leaves the last file response on the page. Reloading clears it.
 
 ### Rotate or revoke the token
 
