@@ -126,7 +126,7 @@ function show({ status, data }, asked) {
     setState('none');
     node('#error').textContent = 'No session for this browser: start one.';
   } else if (status === 400 && object && typeof data.error === 'string') {
-    unknown(`The client refused: ${data.error}. Check the session state.`);
+    unknown(`The client could not complete this action (${data.error}). Check the session state.`);
   } else {
     unknown('The client gave no usable answer. Check the session state.');
   }
@@ -216,6 +216,13 @@ for (const button of buttons) {
         headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
       });
       const answer = await read(response);
+      if (action === 'start' && answer.status === 200 && answer.data?.session
+          && typeof answer.data.session === 'object' && !Array.isArray(answer.data.session)) {
+        node('#events').replaceChildren();
+        node('#result').textContent = '';
+        node('#outcome').textContent = 'No file request yet.';
+        delete node('#outcome').dataset.outcome;
+      }
       show(answer, button.textContent);
       describe(action, answer);
     } catch {

@@ -13,6 +13,7 @@ const CANARY = 'canary7XQ';
 function element(tag) {
   const node = {
     tag, textContent: '', className: '', value: '', disabled: false, dataset: {}, children: [], parent: null,
+    replaceChildren(...nodes) { this.children = nodes; },
     append(...nodes) { for (const child of nodes) { child.parent = this; this.children.push(child); } },
     remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); },
     addEventListener(type, handler) { this[type] = handler; },
@@ -113,7 +114,8 @@ test("the file server's refusal reads as a refusal, though the client answered 2
 
 test('any answer but a session view leaves every fact unknown', async () => {
   const cases = [
-    [400, { error: 'session missing or expired' }, 'The client refused: session missing or expired. Check the session state.'],
+    [400, { error: 'session missing or expired' }, 'The client could not complete this action (session missing or expired). Check the session state.'],
+    [400, { error: 'RS unavailable' }, 'The client could not complete this action (RS unavailable). Check the session state.'],
     [503, { error: 'request refused' }, 'The client gave no usable answer. Check the session state.'],
     [200, undefined, 'The client gave no usable answer. Check the session state.'],
     [200, [held()], 'The client gave no usable answer. Check the session state.'],
@@ -131,6 +133,8 @@ test('any answer but a session view leaves every fact unknown', async () => {
     }
     assert.equal(lab.nodes.get('#state').textContent, 'Unknown');
     assert.equal(lab.nodes.get('#error').textContent, message);
+    assert.equal(lab.nodes.get('#renew-feedback').textContent, message);
+    assert.equal(lab.nodes.get('#renew-feedback').dataset.outcome, undefined);
     assert.equal(lab.button('read').disabled, false, 'the server decides');
   }
   const lab = page();
@@ -292,5 +296,24 @@ test('session management updates the next token without replaying a file result'
   await issue('check-retired', { ...held({ next_request_uses: 'none' }), status: 503 });
   assert.match(lab.nodes.get('#retired-feedback').textContent, /not decided.*503/);
   assert.doesNotMatch(lab.nodes.get('#retired-feedback').textContent, /refused/);
+});
+
+
+test('only a successful new session clears the previous file and event history', async () => {
+  const lab = page();
+  const read = lab.button('read').click();
+  lab.reply(1, 200, { ...held(), status: 200, result: { content: CANARY } });
+  await read;
+  const failed = lab.button('start').click();
+  lab.reply(2, 503, null);
+  await failed;
+  assert.ok(lab.nodes.get('#result').textContent.includes(CANARY));
+  const started = lab.button('start').click();
+  lab.reply(3, 200, held());
+  await started;
+  assert.equal(lab.nodes.get('#result').textContent, '');
+  assert.equal(lab.nodes.get('#outcome').textContent, 'No file request yet.');
+  assert.equal(lab.nodes.get('#outcome').dataset.outcome, undefined);
+  assert.equal(lab.nodes.get('#events').children.length, 1);
 });
 
