@@ -2,7 +2,7 @@
 
 GNAP ([RFC 9635](https://www.rfc-editor.org/rfc/rfc9635)) and its resource-server connections ([RFC 9767](https://www.rfc-editor.org/rfc/rfc9767)) in one dependency. This crate re-exports the `gnap-*` crates, each under a module, with a feature per protocol role.
 
-[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) with the `client`, `server` and `rs` features. [Choose a role](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#add-the-libraries-to-your-application) for a smaller project.
 
 Add it with the roles you need, for example `cargo add gnap --features client`. Its [API documentation](https://docs.rs/gnap) is on docs.rs.
 

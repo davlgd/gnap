@@ -1,16 +1,17 @@
-//! Selected GNAP checks, for diagnostics rather than certification.
+//! Check selected GNAP messages and server responses.
 //!
-//! This crate checks GNAP ([RFC 9635](https://www.rfc-editor.org/rfc/rfc9635))
-//! and GNAP resource-server ([RFC 9767](https://www.rfc-editor.org/rfc/rfc9767))
-//! messages and servers:
+//! [Run a local redirection check](https://github.com/davlgd/gnap/blob/main/crates/gnap-conformance/README.md#exercise-web-redirection-locally) and inspect the report.
+//! To follow a grant through a resource request, [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read).
 //!
-//! - [`analyze`] checks one captured message, offline, and never fetches what it names;
-//! - [`discovery`] and [`probe`] check an authorization server's discovery
-//!   document and its answer to a malformed grant request;
-//! - [`scenario`] runs one grant's lifecycle against an authorization server,
-//!   through the bounded transport of [`net`];
-//! - [`cli`] selects those checks and reports them, as the `gnap-conformance`
-//!   command line does.
+//! Use [RFC 9635](https://www.rfc-editor.org/rfc/rfc9635) and
+//! [RFC 9767](https://www.rfc-editor.org/rfc/rfc9767) to interpret the results.
+//! [`analyze`] inspects one captured message offline. It never fetches a URL
+//! from the message.
+//!
+//! [`discovery`] and [`probe`] check a server's discovery document and
+//! response to a malformed grant request. [`scenario`] exercises a grant's
+//! lifecycle through the bounded transport in [`net`]. The [`cli`] module
+//! runs the command-line checks and reports their results.
 //!
 //! Use [`cli::c1()`] for Web redirection and [`cli::c2()`] for Secondary Device.
 //! Both simulate approval and denial in memory with a local SDK client

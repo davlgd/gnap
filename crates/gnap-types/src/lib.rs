@@ -1,9 +1,10 @@
 //! Data model for the GNAP protocol.
 //!
-//! This crate performs no network or file I/O and no cryptography: it describes
-//! the messages of
-//! RFC [9635] and RFC [9767], serializes them, and enforces the shape
-//! constraints the RFC imposes.
+//! Parse and serialize messages from RFC [9635] and RFC [9767]. The types
+//! check selected shape constraints without I/O or cryptography.
+//!
+//! [Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read)
+//! with all three roles, or [see what survives a JSON round trip](https://github.com/davlgd/gnap/blob/main/docs/support-matrix.md#rust-and-json-compatibility).
 //!
 //! # Two deliberate choices
 //!

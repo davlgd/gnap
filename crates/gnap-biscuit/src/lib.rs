@@ -1,8 +1,12 @@
 //! A deliberately narrow Biscuit profile for proof-bound GNAP file access.
 //!
+//! [Restrict a Biscuit token](https://github.com/davlgd/gnap/blob/main/apps/biscuit-files/README.md#run-locally) and try a write.
+//! For an opaque token instead, [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in memory.
+//!
 //! The authority fixes the issuer, audience, complete PS256 public JWK and
 //! rights. Holders may add only exact-resource and deadline checks. See the
-//! crate README for the wire contract, resource bounds and deployment duties.
+//! [file profile](https://github.com/davlgd/gnap/blob/main/crates/gnap-biscuit/README.md#access-and-proof-contract)
+//! for the wire contract, resource bounds and deployment duties.
 
 // Explicit internal visibility also satisfies the workspace's unreachable_pub lint.
 #[allow(clippy::redundant_pub_crate)]

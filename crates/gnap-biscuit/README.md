@@ -2,7 +2,7 @@
 
 This crate issues real Biscuit tokens, lets their holders attenuate them locally, and verifies GNAP HTTP Message Signatures before authorizing file requests. It implements the application profile `gnap-biscuit-file-v1`, not the whole Biscuit language.
 
-[Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in a new Cargo project with all three GNAP roles.
+[Restrict a Biscuit token](https://github.com/davlgd/gnap/blob/main/apps/biscuit-files/README.md#run-locally) and try a write. For an opaque token instead, [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in memory.
 
 Add it with `cargo add gnap-biscuit`. Its [API documentation](https://docs.rs/gnap-biscuit) is on docs.rs.
 
@@ -13,11 +13,15 @@ cargo run -p gnap-biscuit --example file_access --locked
 cargo test -p gnap-biscuit --locked
 ```
 
-The example creates fresh root and PS256 client keys, issues one read right, adds resource and deadline checks, signs the attenuated token's request, accepts it, then revokes its parent and rejects a freshly signed descendant request. It has no HTTP server or live deployment. Its in-memory live callback checks revocation and reserves nonces for its single configured client key. Both its reservation set and local nonce filter are limited to that single process and short run. It uses `gnap_client::sign_request` for fresh signature nonces, but doesn't run the `gnap-as` grant flow or the `gnap-client` session API.
+The example creates fresh root and PS256 client keys. It issues one read right, adds resource and deadline checks and accepts a signed read. Once it revokes the parent, a fresh signed request with the descendant fails.
+
+The in-memory callback checks revocation and reserves nonces for one configured client key. Its reservations and the local nonce filter last for this process only. The example uses `gnap_client::sign_request` without an HTTP server, AS grant flow or client session.
 
 ## Access and proof contract
 
-Each `FileRight` is one exact HTTP(S) resource URI paired with `read` (GET) or `write` (PUT). URI strings are never normalized. Fragments and embedded credentials are rejected. A GNAP access description uses this profile's exact `type`, one `locations` value and one `actions` value; every other dimension, extension, reference or unknown action is rejected. Multiple rights remain a union of pairs: read A plus write B never grants write A or read B.
+Each `FileRight` pairs an exact HTTP(S) resource URI with `read` (GET) or `write` (PUT). The verifier preserves URI spelling and rejects fragments and embedded credentials. Read A plus write B never grants write A or read B.
+
+Each access description needs this profile's exact `type`, one `locations` value and one `actions` value. The verifier rejects other dimensions, extensions, references and unknown actions.
 
 These URI checks validate syntax, not network transport. HTTP strings are accepted so local examples can describe their endpoints; this isn't an HTTPS exception in GNAP. A hosted adapter must require HTTPS for public GNAP endpoints and reconstruct the public request URI correctly behind TLS termination.
 
@@ -42,43 +46,61 @@ check if resource("https://files.example/notes/demo.txt");
 check if time($now), $now < 1800000000;
 ```
 
-Checks intersect; even a later, more generous deadline can't undo an earlier one. The client's key and authority rights don't change. Added facts, rules, explicit trust scopes, third-party blocks and arbitrary expressions are rejected, including otherwise valid Biscuit features. This prevents authority claims from being confused with facts contributed by a holder. The authorizer uses request-derived resource/action facts and an authority-trusting allow rule.
+Every check must pass. A later deadline can't undo an earlier one. The client's key and authority rights stay fixed. Added facts, rules, explicit trust scopes, third-party blocks and arbitrary expressions all fail.
 
-`VerifiedToken` isn't an authorization decision. On each `authorize` call it requires exactly one `Authorization: GNAP <value>` matching its own encoded token value, then verifies the actual request and its proof coverage. Signing a parent while presenting a descendant, or vice versa, fails. This profile requires a nonce. The caller must supply an atomic, correctly scoped nonce store; follow the retention requirements in `gnap_crypto::NonceMemory`. The nonce requirement participates in signature selection: a nonce-less first signature doesn't hide a later signature that satisfies the profile.
+This prevents a holder's claims from passing as authority facts. The authorizer takes resource and action facts from the request and trusts the authority in its allow rule.
+
+To authorize a request, call `VerifiedToken::authorize`. It requires exactly one `Authorization: GNAP <value>` matching the verified token, then checks the request and proof coverage. Signing a parent while presenting a descendant, or vice versa, fails.
+
+Each accepted signature needs a nonce. A first signature without one doesn't hide a later signature that satisfies the profile. Supply an atomic nonce store with the scope and retention required by `gnap_crypto::NonceMemory`.
 
 The authentication scheme is case-insensitive and accepts HTTP's one-or-more space separator. The encoded token itself remains an exact, case-sensitive comparison, including any final base64 padding.
 
-The caller independently configures expected issuer and audience. A fallible clock is read before proof verification and again after evaluation and the live decision. The final check rejects backwards time, expired authority or attenuation deadlines, and signatures that became stale during processing. Applications must use the authorization result immediately for the same request; it isn't a capability to cache or reuse for another operation.
+Configure the expected issuer and audience independently. Supply a fallible clock. The verifier reads it before proof verification and again after evaluation and the live decision.
+
+The final check rejects backwards time, expired authority or attenuation deadlines, and signatures that became stale during processing. Use the result immediately for the same request. Never cache or reuse it.
 
 ## Revocation and boundaries
 
-After cryptographic and Datalog checks, `VerifiedToken::authorize` calls the mandatory callback with `(&[Vec<u8>], &gnap_biscuit::ReceivedParams)`.
+After cryptographic and Datalog checks, `VerifiedToken::authorize` calls your callback with two arguments. Use `&[Vec<u8>]` for the revocation identifiers and `&gnap_biscuit::ReceivedParams` for the signature parameters.
 
 The first argument lists one revocation identifier per block, from the authority to the newest block, followed by any alternate ECDSA signatures. The list can contain more entries than the token has blocks. Check every identifier for revocation. The last entry may be an alternate signature for an ancestor.
 
 The second argument contains the authenticated parameters of the signature the verifier accepted. Use its nonce and timestamp directly. The verifier may reject the first signature and accept a later one, so don't reconstruct these parameters from the first signature header.
 
-The callback returns `LiveDecision::Allowed`, `Denied` or `Unavailable`. `Denied` covers both revocation and a refused central one-use nonce reservation, and maps to `Error::Denied`. Unknown state must return `Unavailable`. The callback receives no access token. Its authenticated parameters let a deployment combine live revocation checks with an atomic, correctly scoped central replay decision. Scope a shared reservation store by the trusted resolved client key, not by the `keyid` string alone: different keys can use the same identifier, and the same key can be configured under more than one identifier.
+The callback returns `LiveDecision::Allowed`, `Denied` or `Unavailable`. Revocation and a refused one-use reservation both give `Denied`, which maps to `Error::Denied`. Return `Unavailable` for unknown state.
 
-The local nonce memory remains the first replay filter. On its own, a volatile store loses protection when the RS restarts; durable/shared state or a central one-use decision must retain that protection for the full signature acceptance window. This crate supplies the callback boundary, not that persistent service. It caches no positive decision. A proved nonce or central reservation may be consumed even if a later availability or final-clock check denies access.
+The callback receives authenticated parameters without the token. To combine revocation with an atomic replay check, scope shared reservations by the trusted client key. Different keys can share a `keyid`, and one key can have several identifiers.
 
-A deployed RS needs an authenticated, current revocation channel and must retain state at least through the corresponding token lifetime. The callback is only an integration boundary, not an implementation of GNAP introspection. Local attenuation is also **not** [RFC 9767 downstream token derivation](https://www.rfc-editor.org/rfc/rfc9767.html#section-4): that flow asks an AS for a new token bound to the requesting RS for another RS. Local attenuation here preserves the original client key. This crate doesn't implement that exchange, mTLS, JWTs, token management or AS grant policy.
+Local nonce memory filters replays first. A volatile store loses its history on restart. Use durable or shared state, or a central one-use decision, to cover the full signature acceptance window.
+
+You supply that service. The crate caches no positive decision. An availability or final clock check can still deny access after a nonce or central reservation has been consumed.
+
+Use a current, authenticated revocation channel and retain state at least through the token's lifetime. The callback leaves that channel to your application. This crate doesn't implement GNAP introspection, mTLS, JWTs, token management or AS grant policy.
+
+Local attenuation preserves the original client key. In [RFC 9767 downstream token derivation](https://www.rfc-editor.org/rfc/rfc9767.html#section-4), a resource server asks the AS for a new token bound to its own key for use at another server. This crate doesn't implement that exchange.
 
 ## Resource limits and dependencies
 
 `inspect` performs bounded decoding and profile checks without signature verification or Datalog evaluation. Its result is unauthenticated. The same preflight runs before `VerifiedToken` invokes Biscuit verification.
 
-- At most 16 KiB decoded token bytes; the encoded length is capped before decode
-- At most 16 blocks including authority; block format version 3 only
-- At most 39 authority facts: 7 singletons and 32 rights
-- No authority checks, and no facts or rules in added blocks
-- At most 2 checks per added block
-- At most 128 custom symbols across the token, 4096 bytes per symbol, and 2048 bytes per resource, issuer or audience URI
-- At most two terms per authority fact, and one body predicate or term per check
-- Exactly three operations for a deadline
-- Explicit Datalog limits: 128 facts, 10 iterations, 1,000 steps and 20 ms
+| Input or operation | Limit |
+| --- | --- |
+| Token | 16 KiB decoded, with an encoded length cap before decoding |
+| Blocks | 16 including the authority, format version 3 only |
+| Authority | 7 singleton facts and up to 32 rights, 39 facts in total, no checks |
+| Added block | Up to two checks, no facts or rules |
+| Custom symbols | 128 per token, 4,096 bytes per symbol |
+| Resource, issuer or audience URI | 2,048 bytes each |
+| Terms | Two per authority fact, one body predicate or term per check |
+| Deadline | Exactly three operations |
+| Datalog | 128 facts, 10 iterations, 1,000 steps and 20 ms |
 
-Only the expected scalar terms are accepted: nested terms, closures, external calls, and arbitrary expressions are refused. The protobuf decoder's own recursion limit remains enabled. Byte bounds apply before protobuf parsing; counts and term restrictions are checked after bounded decoding and before conversion/evaluation. Datalog time limits are checked by the engine and **aren't hard preemption**. A network service must bound ingress, worker count and queue length, and hold its worker permit until execution really finishes; a response timeout alone doesn't stop CPU work. TLS, request-body limits, canonical reverse-proxy URI reconstruction and persistent nonce and revocation storage belong to that service.
+Only the expected scalar terms pass. The profile rejects nested terms, closures, external calls and arbitrary expressions. The protobuf recursion limit stays on. Byte limits apply before parsing. Count and term checks follow decoding and precede conversion and evaluation.
+
+The Datalog engine checks its own deadline. A response timeout can't stop CPU work. Bound ingress, queue length and worker count. Hold each worker permit until execution ends.
+
+Your service handles TLS and request-body limits. Reconstruct the canonical URI behind a reverse proxy and keep persistent records for nonces and revocation.
 
 This profile uses `biscuit-auth` 7.0.0 with default features disabled. The `datalog-macro` feature binds parameters in checks. The profile rejects regex checks even though the library enables `regex-full`. We enable `unsafe-protobuf-access` to inspect the raw schema with `prost` 0.14 before verifying the signature chain. Decoding the schema alone establishes no trust.
 

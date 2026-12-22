@@ -2,9 +2,11 @@
 //! resource-server connections ([RFC 9767](https://www.rfc-editor.org/rfc/rfc9767))
 //! in one dependency.
 //!
-//! This crate only re-exports the `gnap-*` crates, each under a module. The
-//! message types, the registries, the request proofs and the grant-state
-//! machine are always there; each protocol role is behind a feature:
+//! [Read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) with the `client`, `server` and `rs` features.
+//! [Choose a role](https://github.com/davlgd/gnap/blob/main/docs/getting-started.md#add-the-libraries-to-your-application) for a smaller project.
+//!
+//! Each module re-exports a crate. The four shared modules are available
+//! by default. Choose a feature for each additional role.
 //!
 //! | Module          | Crate              | Feature       |
 //! | --------------- | ------------------ | ------------- |

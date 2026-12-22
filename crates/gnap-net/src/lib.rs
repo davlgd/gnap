@@ -1,5 +1,8 @@
 //! Small network-address policies shared by the GNAP example applications.
 //!
+//! [Check destinations before sending a request](https://github.com/davlgd/gnap/blob/main/docs/verification.md#destinations-and-recipients).
+//! For a GNAP example without networking, [read a protected note](https://github.com/davlgd/gnap/blob/main/starters/read/README.md#run-your-first-read) in memory.
+//!
 //! This crate supplies address classification only, not an SSRF-safe HTTP
 //! client. Callers must also constrain URLs, inspect and pin all resolved
 //! addresses, disable redirects and enforce their own time and size limits.
