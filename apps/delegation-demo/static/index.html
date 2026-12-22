@@ -40,9 +40,9 @@
 </section>
 
 <section id="consent" class="panel step" aria-labelledby="consent-title">
-<h2 id="consent-title" tabindex="-1"><span class="step-number">2</span>Review the request</h2>
+<h2 id="consent-title" tabindex="-1"><span class="step-number">2</span>Review access</h2>
 <p id="next-step" role="status"></p>
-<p><strong>Requested rights</strong><br><code id="requested-rights">Loading…</code></p>
+<p><strong>Requested rights</strong><br><code id="requested-rights" class="requested-rights">Loading…</code></p>
 <div id="device-code" class="note" hidden>
 <p>Open <strong id="code-uri"></strong> in a private window or another browser profile. For a local lab, stay on this machine.</p>
 <p>Enter <strong id="user-code"></strong> in the form. Keep it out of the address. Decide there, then return here.</p>
@@ -60,8 +60,8 @@
 <h2 id="use-title" tabindex="-1"><span class="step-number">3</span>Try the access</h2>
 <p id="decision"></p>
 <p id="identity-approved" class="hint" hidden>Approval closed continuation. You can no longer change or poll this grant. You can still use or revoke the resource token while it remains valid.</p>
-<div class="actions"><button data-action="read" disabled class="primary">Read the folder</button><button data-action="read-archive" disabled>Try the archive</button><button data-action="read-metadata" disabled>Read metadata through a second server</button><button data-action="read-reports" disabled>Read the reports</button></div>
-<div class="actions"><button data-action="rotate" disabled>Rotate the token</button><button data-action="revoke" disabled>Revoke the token</button><button data-action="rotate-reports" disabled>Rotate the reports token</button><button data-action="revoke-reports" disabled>Revoke the reports token</button><button data-action="check-retired" disabled>Prove the retired token is refused</button><a class="to-report" href="#grant">Go to the grant state</a></div>
+<div class="actions"><button data-action="read" disabled class="primary">Read the folder</button><button data-action="read-archive" disabled>Try the archive</button><button data-action="read-metadata" disabled>Read metadata through a second server</button><button data-action="read-reports" disabled hidden>Read the reports</button></div>
+<div class="actions"><button data-action="rotate" disabled>Rotate the token</button><button data-action="revoke" disabled>Revoke the token</button><button data-action="rotate-reports" disabled hidden>Rotate the reports token</button><button data-action="revoke-reports" disabled hidden>Revoke the reports token</button><button data-action="check-retired" disabled>Prove the retired token is refused</button><a class="to-report" href="#grant">Go to the grant state</a></div>
 <p class="feedback" id="use-feedback" tabindex="-1" role="status"></p>
 <pre id="resource" class="output">No resource has been read yet.</pre>
 <details><summary>What each action does</summary>

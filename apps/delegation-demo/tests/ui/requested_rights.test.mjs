@@ -127,15 +127,24 @@ test('verified identity display expires locally and never exposes a raw assertio
   assert.doesNotMatch(expired.get('#identity').textContent, /stale/);
 });
 
+test('only an empty lab has no request yet', () => {
+  const rights = state => renderSnapshot({state}).get('#requested-rights').textContent;
+  assert.equal(rights('new'), 'No request yet.');
+  assert.match(rights('ready'), /unavailable/);
+});
+
 for (const [name, mode, tokens, expected] of [
   ['single unlabelled token', 'single', [{ rights: ['folder:read'] }], 'folder:read'],
+  ['one row per requested right', 'single', [
+    { rights: ['synthetic-folder:read', 'synthetic-archive:read'] },
+  ], 'synthetic-folder:read\nsynthetic-archive:read'],
   ['two labelled tokens', 'multiple', [
-    { label: 'documents', rights: ['folder:read'] },
+    { label: 'documents', rights: ['folder:read', 'archive:read'] },
     { label: 'reports', rights: ['reports:read'] },
-  ], 'documents: folder:read | reports: reports:read'],
+  ], 'documents:\nfolder:read\narchive:read\n\nreports:\nreports:read'],
   ['one remaining labelled token', 'multiple', [
     { label: 'documents', rights: ['folder:read'] },
-  ], 'documents: folder:read'],
+  ], 'documents:\nfolder:read'],
 ]) {
   test(name, () => {
     assert.equal(renderSnapshot({

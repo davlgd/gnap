@@ -138,9 +138,9 @@ function requestedRights(data) {
   const slots = data.requested_tokens;
   if (data.mode === 'multiple' || slots?.length > 1) {
     if (!Array.isArray(slots) || !slots.length || !slots.every(t => name(t?.label) && readable(t.rights))) return '';
-    return slots.map(t => `${t.label}: ${t.rights.join(', ')}`).join(' | ');
+    return slots.map(t => `${t.label}:\n${t.rights.join('\n')}`).join('\n\n');
   }
-  return readable(data.requested_rights) ? data.requested_rights.join(', ') : '';
+  return readable(data.requested_rights) ? data.requested_rights.join('\n') : '';
 }
 
 function render(data, requestedAt = Date.now()) {
@@ -175,7 +175,7 @@ function render(data, requestedAt = Date.now()) {
     : data.identity_requested ? 'No currently verified identity. Consent, a bound callback and signed continuation are required; expired assertions are not displayed.' : 'Identity was not requested.';
   const request = requestedRights(data);
   document.querySelector('#requested-rights').textContent = request ||
-    (data.state === 'pending' ? 'The requested rights are unavailable.' : 'Start a request to choose rights.');
+    (data.state === 'new' ? 'No request yet.' : 'The requested rights are unavailable.');
   document.querySelector('[data-action="check-retired"]').textContent = data.retired_token_label ? `Prove the retired ${data.retired_token_label} token is refused` : 'Prove the retired token is refused';
   document.querySelector('#current-rights').textContent = (data.rights || []).join(', ') || 'No live token.';
   document.querySelector('#tokens').textContent = (data.tokens || []).map(t => `${t.label || 'unlabelled'}: ${(t.rights || []).join(', ')}`).join(' | ') || 'None';
@@ -206,6 +206,9 @@ function render(data, requestedAt = Date.now()) {
   const changeable = ['approved', 'revoked'].includes(data.state) && data.continuation_open && wait === 0;
   // Cancellation also applies before approval; unlike changing rights, it only needs live continuation and an elapsed wait.
   const lot = data.mode === 'multiple';
+  for (const action of ['read-reports', 'rotate-reports', 'revoke-reports']) {
+    document.querySelector(`[data-action="${action}"]`).hidden = !lot;
+  }
   document.querySelector('[data-action="expand"]').textContent = lot
     ? 'Ask for the folder, archive and reports'
     : 'Ask for the folder and the archive';

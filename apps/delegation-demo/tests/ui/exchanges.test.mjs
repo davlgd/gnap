@@ -134,7 +134,9 @@ function page(clock = Date) {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const buttons = [...html.matchAll(/data-action="([^"]+)"/g)].map(([, action]) => {
     const button = element('button');
-    button.disabled = html.split('data-action="' + action + '"')[1].split('>')[0].includes('disabled');
+    const attributes = html.split('data-action="' + action + '"')[1].split('>')[0];
+    button.disabled = attributes.includes('disabled');
+    button.hidden = attributes.includes('hidden');
     button.dataset.action = action;
     button.addEventListener = (type, handler) => { button[type] = handler; };
     nodes.set(`[data-action="${action}"]`, button);
@@ -958,6 +960,29 @@ for (const [action, result] of [
   }
 });
 
+
+test('report controls follow the scenario on reload and when switching grants', async () => {
+  const lab = page();
+  const control = action => lab.nodes.get('[data-action="' + action + '"]');
+  const check = (hidden, disabled) => {
+    for (const action of ['read-reports', 'rotate-reports', 'revoke-reports']) {
+      assert.equal(control(action).hidden, hidden, action + ' visibility');
+      assert.equal(control(action).disabled, disabled, action + ' availability');
+    }
+  };
+  check(true, true);
+  lab.answer(0, {state: 'approved', mode: 'multiple', tokens: [{label: 'reports'}]});
+  await settle();
+  check(false, false);
+  const single = control('start-code').click();
+  lab.answer(1, {state: 'pending', mode: 'single', user_code: 'ABCD2345', continuation_open: true});
+  await single;
+  check(true, true);
+  const multiple = control('start-multiple').click();
+  lab.answer(2, {state: 'pending', mode: 'multiple', continuation_open: true, tokens: []});
+  await multiple;
+  check(false, true);
+});
 
 for (const action of ['rotate-reports', 'revoke-reports']) {
   test(`${action} confirms the right sibling and preserves documents`, async () => {
