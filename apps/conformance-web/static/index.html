@@ -44,7 +44,7 @@
 <option value="resource_registration_response">Resource registration response (RFC 9767)</option>
 <option value="derivation_request">Downstream token derivation request (RFC 9767)</option>
 <option value="derivation_response">Grant response to a derivation request (RFC 9767)</option>
-<option value="token_exchange">Token labels: request/response pair (local diagnostic)</option>
+<option value="token_exchange">Compare token labels on the workbench server</option>
 </select>
 <p id="kind-help" class="hint">Select the message actually captured. Request and response checks are distinct.</p>
 <div id="discovery-context" hidden><label for="queried-endpoint">Exact URL queried for discovery (optional, never fetched)</label><input id="queried-endpoint" class="code" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="https://test-as.example/gnap"><label for="http-status">Captured HTTP status (optional)</label><input id="http-status" type="number" min="100" max="599" inputmode="numeric"><p class="hint">Missing context isn't tested, and optional capability lists may be omitted. HTTP on loopback is a development deviation, not a conformant discovery endpoint.</p></div>
@@ -102,7 +102,7 @@
 <p>Imports and unsigned probes cannot establish consent, signatures, replay protection, effective rights or a token’s lifecycle. A refusal says nothing about whether a valid grant works.</p>
 <p>The inspector uses the SDK’s validators for core messages and <code>gnap-crypto</code> for optional digest checks. Discovery and RFC 9767 checks use separate assertions and shared registry data.</p>
 <p>Discovery lists advertised features. An import cannot prove that a token is active, a registered reference resolves or a derived token works.</p>
-<p>The workbench compares the token request and response locally. The pair is not a GNAP wire message.</p>
+<p>The workbench server compares the token labels in the request and response you send. The pair is not a GNAP wire message.</p>
 <p>Some optional fields and registry names may go untested. Probes check TLS certificates, without a full audit. Signed runs use the client SDK.</p>
 <p class="fine">References: <a href="https://www.rfc-editor.org/rfc/rfc9635.html" rel="noreferrer">RFC 9635</a>, <a href="https://www.rfc-editor.org/rfc/rfc9767.html" rel="noreferrer">RFC 9767</a>, the <a href="https://www.iana.org/assignments/gnap/" rel="noreferrer">IANA GNAP registries</a>, and the <a href="https://www.iana.org/assignments/secevent/#subject-identifier-formats" rel="noreferrer">IANA Subject Identifier Formats</a>.</p>
 </section>

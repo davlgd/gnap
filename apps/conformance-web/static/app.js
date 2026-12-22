@@ -14,7 +14,7 @@ const kindHelp = {
   resource_registration_response: 'Requires a resource_reference string, not an access token. Optional instance_id and introspection_endpoint are checked as strings only. No reference resolution, URL fetch or actual registration is verified. No comparison context is accepted.',
   derivation_request: 'Selected token request: existing_access_token, client and access_token are required. RS1 must sign with its own key; JSON cannot prove that or the parent token validity. Interaction and extensions are not forbidden. No comparison context is accepted.',
   derivation_response: 'Selected grant-response fields only. A missing token, continuation, interaction or error does not prove issuance. Token value checks are string-shape only, not token68 encoding. No effective rights, audience or revocation linkage is verified. No comparison context is accepted.',
-  token_exchange: 'Local pair: {"request":{...},"response":{...}}. Compares token field shape and requested/issued labels, allowing partial approval. The pair is supplied by you, not authenticated. Rights, tokens and lifecycle are not verified. Headers and digest do not apply.'
+  token_exchange: 'The workbench server compares token fields and labels in {"request":{...},"response":{...}}. Partial approval is allowed. It cannot verify the source, rights or tokens. Omit headers and digest.'
 };
 const contextHelp = {
   rs_discovery: 'Allowed: grant_request_endpoint (expected exact client endpoint), discovery_url (declared publication URL). Example: {"grant_request_endpoint":"https://as.example/gnap","discovery_url":"https://as.example/.well-known/gnap-as-rs"}',
@@ -142,7 +142,16 @@ byId('analyze').addEventListener('click', async () => {
       envelope.http_status = httpStatus;
     }
     const response = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', credentials: 'omit', body: JSON.stringify(envelope), signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw new FeedbackError(`Import rejected (HTTP ${response.status}). Check JSON, field and size limits.`);
+    if (!response.ok) {
+      const status = response.status;
+      if (status === 408 || status === 429 || status >= 500) {
+        throw new FeedbackError(`Inspection unavailable (HTTP ${status}). Try again later.`);
+      }
+      const advice = status === 413 ? 'Reduce the size of your message and headers.'
+        : status === 400 ? 'Check JSON, field and size limits.'
+        : 'Check access to this workbench.';
+      throw new FeedbackError(`Import rejected (HTTP ${status}). ${advice}`);
+    }
     const report = await response.json();
     if (generation === reportGeneration) renderReport(report, 'analysis');
   } catch (error) { if (generation === reportGeneration) feedback('analysis', failure('analysis', error)); }
