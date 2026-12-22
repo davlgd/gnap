@@ -243,7 +243,19 @@ fn a_new_interaction_reply_needs_the_new_servers_nonce() {
     assert!(
         matches!(session.continue_grant(103), Err(ClientError::Usage(msg)) if msg.contains("callback"))
     );
-    let next = InteractCallback {
+    let next = next_callback();
+    session.accept_callback(&next, 104).unwrap();
+    assert!(matches!(session.continue_grant(105), Ok(Step::Approved(_))));
+    let sent = transport.seen.borrow();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(
+        sent[2].body.as_deref(),
+        Some(br#"{"interact_ref":"next-ref"}"#.as_slice())
+    );
+}
+
+fn next_callback() -> InteractCallback {
+    InteractCallback {
         hash: interaction_hash(
             &InteractionHashInput {
                 client_nonce: "client-nonce",
@@ -255,13 +267,87 @@ fn a_new_interaction_reply_needs_the_new_servers_nonce() {
         )
         .unwrap(),
         interact_ref: "next-ref".into(),
-    };
-    session.accept_callback(&next, 104).unwrap();
-    assert!(matches!(session.continue_grant(105), Ok(Step::Approved(_))));
+    }
+}
+
+#[test]
+fn approval_retires_the_finish_before_a_later_pending_patch() {
+    let key = signer();
+    for (accepted, now) in [(false, 104), (false, 140), (true, 104), (true, 140)] {
+        let transport = Script::new(vec![
+            Ok(response(200, PENDING)),
+            Ok(response(200, APPROVED)),
+            Ok(response(200, POLL)),
+            Ok(response(200, APPROVED)),
+        ]);
+        let mut session = Session::new(&transport, &key, ENDPOINT);
+        session.start(&request(), 100).unwrap();
+        let method = session.protocol.hash_method;
+        if accepted {
+            session.accept_callback(&callback(), 101).unwrap();
+        }
+        let changes = ContinueRequest::default();
+        assert!(matches!(
+            session.modify_grant(&changes, 102),
+            Ok(Step::Approved(_))
+        ));
+        assert!(matches!(
+            session.modify_grant(&changes, now),
+            Ok(Step::Pending(_))
+        ));
+        assert!(
+            matches!(session.accept_callback(&callback(), now), Err(ClientError::Usage(msg)) if msg.contains("no interaction finish")),
+            "old finish still active at {now}, accepted = {accepted}"
+        );
+        assert_eq!(
+            session.protocol.client_nonce.as_deref(),
+            Some("client-nonce")
+        );
+        assert_eq!(session.protocol.hash_method, method);
+        assert!(session.protocol.interaction_window.is_none());
+        assert!(!session.protocol.interaction_finished);
+        assert!(matches!(
+            session.continue_grant(now + 1),
+            Ok(Step::Approved(_))
+        ));
+        let sent = transport.seen.borrow();
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[3].method, "POST");
+        assert!(sent[3].body.is_none());
+    }
+}
+
+#[test]
+fn a_new_finish_after_approval_can_use_the_original_client_offer() {
+    let key = signer();
+    let next = PENDING.replace("as-nonce", "next-as");
+    let transport = Script::new(vec![
+        Ok(response(200, PENDING)),
+        Ok(response(200, APPROVED)),
+        Ok(response(200, &next)),
+        Ok(response(200, APPROVED)),
+    ]);
+    let mut session = Session::new(&transport, &key, ENDPOINT);
+    session.start(&request(), 100).unwrap();
+    let changes = ContinueRequest::default();
+    assert!(matches!(
+        session.modify_grant(&changes, 102),
+        Ok(Step::Approved(_))
+    ));
+    assert!(matches!(
+        session.modify_grant(&changes, 140),
+        Ok(Step::Pending(_))
+    ));
+    assert!(matches!(
+        session.accept_callback(&callback(), 141),
+        Err(ClientError::Interaction(_))
+    ));
+    session.accept_callback(&next_callback(), 141).unwrap();
+    assert!(matches!(session.continue_grant(142), Ok(Step::Approved(_))));
     let sent = transport.seen.borrow();
-    assert_eq!(sent.len(), 3);
+    assert_eq!(sent.len(), 4);
     assert_eq!(
-        sent[2].body.as_deref(),
+        sent[3].body.as_deref(),
         Some(br#"{"interact_ref":"next-ref"}"#.as_slice())
     );
 }

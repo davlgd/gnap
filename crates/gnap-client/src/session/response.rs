@@ -167,6 +167,10 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             self.protocol.interaction_window = interaction_window;
             self.protocol.interaction_finished = false;
             self.protocol.validated_ref = None;
+        } else if self.protocol.grant.state() == State::Approved {
+            // A later modification can return to pending without asking
+            // for a new callback. The approved interaction is over.
+            self.protocol.retire_interaction();
         }
 
         // A newly issued lot binds its tokens to the grant request's key

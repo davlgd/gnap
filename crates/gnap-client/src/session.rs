@@ -199,6 +199,17 @@ struct SessionState {
     key: Option<KeyObject>,
 }
 
+impl SessionState {
+    // End the AS offer. The client's nonce and hash method still belong to
+    // its request and can be used to verify a subject or a later offer.
+    fn retire_interaction(&mut self) {
+        self.as_nonce = None;
+        self.interaction_window = None;
+        self.interaction_finished = false;
+        self.validated_ref = None;
+    }
+}
+
 /// The proof method of the session's key (§7.3): the one its `client.key`
 /// declares, and `httpsig` for a key named by reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -783,20 +794,11 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
             } else {
                 self.protocol.grant = inferred_grant;
             }
-        } else {
-            // A replacement request supersedes the whole interaction (§5.3).
-            // Without a new response, no previous callback can complete it.
-            if changes.interact.is_some() && step.response().interact.is_none() {
-                self.protocol.as_nonce = None;
-                self.protocol.interaction_window = None;
-                self.protocol.interaction_finished = false;
-            }
-            // PATCH cannot carry the reference (§5.3). If the interaction
-            // survives, the next POST must still send it once (§5.1).
-            // A new interaction response already cleared it in absorb.
-            if changes.interact.is_some() || !matches!(step, Step::Pending(_)) {
-                self.protocol.validated_ref = None;
-            }
+        } else if changes.interact.is_some() && step.response().interact.is_none() {
+            // PATCH replaces the interaction request as a whole (§5.3).
+            // Otherwise a pending, unchanged offer keeps its reference
+            // until the next POST (§5.1). absorb handles new offers.
+            self.protocol.retire_interaction();
         }
         Ok(step)
     }
@@ -860,12 +862,9 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
         self.protocol.continuation_received = None;
         self.protocol.issued = None;
         self.protocol.subject = None;
-        self.protocol.as_nonce = None;
+        self.protocol.retire_interaction();
         self.protocol.client_nonce = None;
         self.protocol.hash_method = None;
-        self.protocol.validated_ref = None;
-        self.protocol.interaction_window = None;
-        self.protocol.interaction_finished = false;
         Ok(())
     }
 
