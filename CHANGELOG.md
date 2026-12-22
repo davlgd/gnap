@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.23.0
+
+The public SDK API is unchanged from 0.22.0. Review the [compatibility decisions for each crate](docs/contract-decisions.md) and the [nine profile choices](docs/profile-decisions.md) before upgrading. These decisions cover 0.23.x. Guarantees for 1.0 remain open.
+
+The [migration exercise](docs/getting-started.md#keep-the-lockfile-and-previous-data) upgrades one sample application from 0.9.0 through 0.22.0. For each SDK version from 0.18.0 onward, the application saves a request, a refusal code and a terminal grant checkpoint in `export.json`. Each later build reads the earlier records and checks how the restored grant behaves.
+
+The [CLI reader guide](docs/cli-compatibility.md) shows which report fields consumers can rely on, how to handle unfamiliar observations and how to overlap producer and reader upgrades. The compatibility checks also compile calls through direct dependencies and the facade for all three protocol roles.
+
 ## 0.22.0
 
 The public SDK API is unchanged from 0.21.0. You can [rehearse an upgrade](docs/getting-started.md#keep-the-lockfile-and-previous-data) from 0.9.0 through 0.21.0 with one lockfile.
