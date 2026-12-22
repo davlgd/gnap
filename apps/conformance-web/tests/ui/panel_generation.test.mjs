@@ -43,6 +43,7 @@ function element(tagName, id, attrs = '') {
   const resetSelection = () => { if (isSelect && state.selectedIndex === -1 && state.children.length) state.selectedIndex = 0; };
   const api = {
     get id() { return state.id; },
+    validity: tagName === 'input' ? { badInput: false } : undefined,
     get tagName() { return state.tagName.toUpperCase(); },
     get dataset() { return state.dataset; },
     get children() { return state.children; },
@@ -216,6 +217,34 @@ for (const [field, group, kind, property, firstValue, edited] of [
     assert.equal(pending.length, 0);
   });
 }
+
+test('a malformed discovery status is not a deliberately omitted status', async () => {
+  const { el, take, pending } = await loadApp();
+  await el('discovery-fixture').emit('click');
+  assert.equal(el('kind').value, 'as_discovery');
+  const status = el('http-status');
+  for (const [value, badInput] of [['', true], ['99', false], ['600', false], ['200.5', false]]) {
+    status.value = value;
+    status.validity.badInput = badInput;
+    await status.emit('input');
+    const attempt = BUTTONS.analyze.start(el);
+    assert.equal(pending.length, 0, 'an invalid status must stop before transport');
+    await attempt;
+    assert.match(el('analysis-feedback').textContent, /integer from 100 to 599/);
+    assert.equal(el('download').disabled, true);
+  }
+  for (const value of ['', '100', '599']) {
+    status.value = value;
+    status.validity.badInput = false;
+    await status.emit('input');
+    const attempt = BUTTONS.analyze.start(el);
+    const sent = take('/api/analyze');
+    assert.equal(JSON.parse(sent.options.body).http_status, value === '' ? null : Number(value));
+    sent.resolve(response(200, report));
+    await attempt;
+    assert.equal(el('download').disabled, false);
+  }
+});
 
 test('editing a capture preserves a probe in flight and its result', async () => {
   const { el, take } = await loadApp();

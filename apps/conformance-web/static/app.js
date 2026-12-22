@@ -136,8 +136,12 @@ byId('analyze').addEventListener('click', async () => {
       try { envelope.rs_context = JSON.parse(byId('rs-context').value); } catch { throw new FeedbackError('Context must be a JSON object with fields appropriate to this message type.'); }
     }
     if (discovery) {
-      const httpStatus = byId('http-status').value !== '' ? Number(byId('http-status').value) : null;
-      if (httpStatus !== null && (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599)) throw new FeedbackError('HTTP status must be an integer from 100 to 599.');
+      const field = byId('http-status');
+      // A number input exposes an empty value for unfinished numbers like 200e.
+      const httpStatus = field.value === '' ? null : Number(field.value);
+      if (field.validity.badInput || (httpStatus !== null && (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599))) {
+        throw new FeedbackError('HTTP status must be an integer from 100 to 599. Leave it empty to skip this check.');
+      }
       envelope.queried_endpoint = byId('queried-endpoint').value || null;
       envelope.http_status = httpStatus;
     }
