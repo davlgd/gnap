@@ -562,6 +562,63 @@ async fn shared_limit_blocks_a_valid_code_until_the_window_reopens() {
     owner.decide(&app, false).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shared_limit_keeps_the_fifth_attempt_for_the_pending_decision() {
+    let (app, router, _) = crate::trace_session_tests::lab(SESSION_LIFETIME).await;
+    let live = start(&app, &router, "start-code").await;
+    let mut owner = Browser::open(&live.entry).await;
+    for remaining in [4, 3, 2] {
+        let reply = owner
+            .submit(
+                &app,
+                "lookup",
+                json!({"code":"bad"}),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        assert_eq!(reply["remaining"], remaining);
+    }
+    owner.lookup(&app, &live).await;
+    let ticket = owner.ticket.clone();
+    {
+        let mut entries = app.code_entries.lock().unwrap();
+        assert_eq!(entries.attempts.len(), 4);
+        entries.attempts.resize(GLOBAL_ATTEMPTS, Instant::now());
+    }
+    let reply = owner
+        .submit(
+            &app,
+            "consent",
+            json!({"choice":"allow"}),
+            StatusCode::TOO_MANY_REQUESTS,
+        )
+        .await;
+    assert_eq!(
+        reply,
+        json!({"error":"The shared attempt budget is exhausted. Wait one minute."})
+    );
+    assert!(app.decisions.lock().unwrap().grants.is_empty());
+    {
+        let mut entries = app.code_entries.lock().unwrap();
+        let form = &entries.owners[owner.id()];
+        assert_eq!(form.attempts, 4);
+        assert_eq!(form.ticket, ticket);
+        assert!(form.pending.is_some());
+        for at in &mut entries.attempts {
+            *at -= Duration::from_secs(60);
+        }
+    }
+    // The owner can still change their mind. The refused choice never ran.
+    let result = owner
+        .submit(&app, "consent", json!({"choice":"deny"}), StatusCode::OK)
+        .await;
+    assert_eq!(result["complete"], true);
+    assert_eq!(result["remaining"], 0);
+    let view = after_wait(&router, &app.origin, &live, "continue").await;
+    assert_eq!(view["state"], "denied");
+    assert_eq!(view["token_present"], false);
+}
+
 fn assert_closed_offer(view: &Value) {
     for name in [
         "user_code",

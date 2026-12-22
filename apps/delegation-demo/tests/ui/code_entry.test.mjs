@@ -200,6 +200,61 @@ test('only the shared limit permits a retry after HTTP 429', async () => {
   await checkLocked(ui);
 });
 
+test('a shared 429 during another lookup hides the previous request', async () => {
+  const ui = entry([
+    {ok: true, json: async () => ({remaining: 3, ticket: 'second', rights: [{rights: ['folder:read']}]})},
+    {ok: false, status: 429, headers: new Headers({'retry-after': '60'}), json: async () => ({error: 'Wait one minute.'})},
+  ]);
+  await ui.submit('/code/lookup', {code: 'ABCD2345'});
+  assert.equal(ui.nodes.get('#consent').hidden, false);
+  await ui.submit('/code/lookup', {code: 'BCDE3456'});
+  assert.equal(ui.requests.length, 2);
+  assert.equal(ui.nodes.get('#error').textContent, 'Wait one minute.');
+  assert.equal(ui.nodes.get('#consent').hidden, true);
+  assert.equal(ui.nodes.get('#lookup').hidden, false);
+  assert.match(ui.nodes.get('#remaining').textContent, /^3 attempts/);
+});
+
+test('a stale form closes until reload, even when its old count showed attempts left', async () => {
+  const ui = entry([
+    {ok: true, json: async () => ({remaining: 2, ticket: 'second', rights: [{rights: ['folder:read']}]})},
+    {ok: false, status: 403, json: async () => ({error: 'Invalid form ticket or content type. Reload the page.'})},
+  ]);
+  await ui.submit('/code/lookup', {code: 'ABCD2345'});
+  assert.match(ui.nodes.get('#remaining').textContent, /^2 attempts/);
+  assert.equal(ui.nodes.get('#consent').hidden, false);
+  await ui.submit('/code/consent', {choice: 'allow'});
+  assert.equal(ui.requests.length, 2);
+  assert.match(ui.nodes.get('#error').textContent, /Reload the page/);
+  assert.equal(ui.nodes.get('#remaining').textContent, '');
+  await checkLocked(ui);
+});
+
+test('a shared 429 leaves the last decision available without repeating the lookup', async () => {
+  const ui = entry([
+    {ok: true, json: async () => ({remaining: 1, ticket: 'current', rights: [{rights: ['folder:read']}]})},
+    {ok: false, status: 429, headers: new Headers({'retry-after': '60'}), json: async () => ({error: 'Wait one minute.'})},
+    {ok: true, json: async () => ({remaining: 0, complete: true})},
+  ], 2);
+  await ui.submit('/code/lookup', {code: 'ABCD2345'});
+  await ui.submit('/code/consent', {choice: 'allow'});
+  assert.equal(ui.requests.length, 2);
+  assert.equal(ui.nodes.get('#error').textContent, 'Wait one minute.');
+  assert.equal(ui.nodes.get('#consent').hidden, false);
+  assert.equal(ui.nodes.get('[data-choice="deny"]').disabled, false);
+  assert.match(ui.nodes.get('#remaining').textContent, /^1 attempt/);
+  assert.equal(ui.nodes.get('#rights').children[0].textContent, 'Access token:\nfolder:read');
+  assert.equal(ui.nodes.get('#result').textContent, '');
+  await ui.submit('/code/consent', {choice: 'deny'});
+  assert.deepEqual(ui.requests.map(r => [r.path, r.body.ticket, r.body.choice]), [
+    ['/code/lookup', 'first-ticket', undefined],
+    ['/code/consent', 'current', 'allow'],
+    ['/code/consent', 'current', 'deny'],
+  ]);
+  assert.equal(ui.nodes.get('#result').textContent, 'Your decision is recorded. Check the first screen for the next step.');
+  await checkLocked(ui);
+});
+
 test('finding the right code on the last attempt leaves no decision to submit', async () => {
   const ui = entry([
     {ok: true, json: async () => ({remaining: 1, rights: [{rights: ['folder:read']}]})},

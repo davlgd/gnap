@@ -3,14 +3,16 @@ let ticket = document.body.dataset.ticket;
 let busy = false;
 let decided = false;
 let exhausted = document.body.dataset.remaining === '0';
+let stale = false;
 const consent = document.querySelector('#consent');
 const lookup = document.querySelector('#lookup');
 const failureMessage = 'The request could not be completed. Reload before trying again.';
 const noAttempts = 'No attempts remain. Wait for this ten-minute owner session to expire, then reload.';
 function lockForm() {
-  for (const button of document.querySelectorAll('button')) button.disabled = busy || exhausted;
-  document.querySelector('#code').disabled = exhausted;
-  lookup.hidden = exhausted || decided;
+  const blocked = exhausted || stale;
+  for (const button of document.querySelectorAll('button')) button.disabled = busy || blocked;
+  document.querySelector('#code').disabled = blocked;
+  lookup.hidden = blocked || decided;
 }
 if (exhausted) document.querySelector('#error').textContent = noAttempts;
 lockForm();
@@ -20,7 +22,7 @@ function focusStep(selector) {
   }
 }
 async function submit(path, payload) {
-  if (busy || exhausted || decided) return;
+  if (busy || exhausted || stale || decided) return;
   busy = true;
   document.querySelector('#error').textContent = '';
   lockForm();
@@ -30,14 +32,26 @@ async function submit(path, payload) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(failureMessage);
     if (data.ticket) ticket = data.ticket;
     // Another tab can use the last attempt. Only the shared limit sends Retry-After.
-    const remaining = response.status === 429 && !response.headers.has('retry-after') ? 0 : data.remaining;
+    const shared = response.status === 429 && response.headers.get('retry-after') === '60';
+    const remaining = response.status === 429 && !shared ? 0 : data.remaining;
     if (Number.isInteger(remaining)) {
       exhausted = remaining === 0;
       const count = remaining === 1 ? '1 attempt remains.' : `${remaining} attempts remain.`;
       document.querySelector('#remaining').textContent = count + ' Invalid submissions and decisions count too.';
     }
     if (!response.ok) {
-      consent.hidden = true;
+      if (response.status === 403) {
+        // A stale ticket can spend an attempt without returning a new count.
+        stale = true;
+        document.querySelector('#remaining').textContent = '';
+      }
+      if (shared && path === '/code/consent') {
+        // The AS still holds the offer and the ticket. Let the owner choose
+        // again without spending another attempt looking up the same code.
+        document.querySelector('#error').textContent = data.error || 'Wait one minute before deciding.';
+        focusStep('#error');
+        return;
+      }
       throw new Error(exhausted ? noAttempts : data.error || failureMessage);
     }
     if (path === '/code/lookup') {
@@ -66,7 +80,7 @@ async function submit(path, payload) {
       if (data.complete !== true || data.rights) throw new Error(failureMessage);
       decided = true;
       consent.hidden = true;
-      document.querySelector('#result').textContent = data.push ? 'Your decision is recorded. Wait for the callback on the first screen.' : 'Your decision is recorded. Return to the first screen and poll for the result.';
+      document.querySelector('#result').textContent = data.push ? 'Your decision is recorded. Check the first screen for the callback status.' : 'Your decision is recorded. Check the first screen for the next step.';
       focusStep('#result');
     }
   } catch (e) { consent.hidden = true; document.querySelector('#error').textContent = e.message; focusStep('#error'); }
