@@ -399,6 +399,11 @@ jobs:
           # Keep the public admission policy intact; there is no CI bypass.
           sleep 60
           python3 -B tools/smoke_lifecycle.py --demo http://127.0.0.1:18083 --workbench http://127.0.0.1:18084 --choice deny
+          for choice in allow deny; do
+            sleep 60
+            PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/gnap-playwright" \
+              node apps/delegation-demo/tests/browser/first-steps.mjs "$choice"
+          done
 
       - name: Exercise the public Biscuit acceptance driver locally
         shell: bash

@@ -2,13 +2,17 @@
 // file data and Playwright's exception messages out of test output.
 import { chromium } from 'playwright-core';
 
+const consentOrigin = 'http://127.0.0.1:18083';
+const signedOrigin = 'http://127.0.0.1:18084';
 const sites = {
+  allow: signedOrigin,
+  deny: signedOrigin,
   lab: 'http://127.0.0.1:18081',
   workbench: 'http://127.0.0.1:18082',
   files: 'http://127.0.0.1:18087',
 };
 const site = process.argv[2];
-if (!Object.hasOwn(sites, site) || process.argv.length !== 3) throw new Error('Choose lab, workbench or files.');
+if (!Object.hasOwn(sites, site) || process.argv.length !== 3) throw new Error('Choose lab, workbench, files, allow or deny.');
 const origin = sites[site];
 const timeout = 15_000;
 let stage = 'starting Chromium';
@@ -27,7 +31,8 @@ async function open(path = '/') {
   page.setDefaultTimeout(timeout);
   page.on('pageerror', () => { unexpected = true; });
   await page.route('**/*', route => {
-    if (new URL(route.request().url()).origin === origin) return route.continue();
+    const host = new URL(route.request().url()).origin;
+    if (host === origin || (origin === signedOrigin && host === consentOrigin)) return route.continue();
     unexpected = true;
     return route.abort();
   });
@@ -144,6 +149,53 @@ async function workbench() {
   await page.close();
 }
 
+// These two loopback origins exercise a real form submission and the
+// browser's referrer and form-action policies. The HTTP driver also checks
+// the independent owner cookie and rejects an unbound or repeated callback.
+async function signed(choice) {
+  stage = 'requesting a signed run';
+  const page = await open('/lifecycle');
+  const start = page.locator('#lifecycle-start:enabled');
+  await start.waitFor();
+  await page.locator('#lifecycle-consent').press('Space');
+  await enter(start);
+  const link = page.locator('#lifecycle-redirect');
+  await link.waitFor();
+  stage = 'reading the external consent form';
+  await enter(link);
+  await page.waitForURL(url => url.origin === consentOrigin && url.pathname.startsWith('/interact/'));
+  const button = page.locator('button[name=choice][value=' + choice + ']');
+  await visible(button);
+  stage = 'submitting the external decision and returning to the workbench';
+  const pending = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === consentOrigin && url.pathname.startsWith('/interact/') && response.request().method() === 'POST';
+  });
+  const returned = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === signedOrigin && url.pathname === '/lifecycle/callback';
+  });
+  const [submitted, callback] = await Promise.all([pending, returned, enter(button)]);
+  const headers = await submitted.request().allHeaders();
+  check(submitted.ok() && headers.origin === consentOrigin && headers.referer === consentOrigin + '/',
+    'the decision carries only the lab origin');
+  check(callback.status() === 303 && !(await callback.request().headerValue('referer')), 'bound callback without a referrer');
+  await page.waitForURL(signedOrigin + '/lifecycle');
+  stage = 'checking the signed report';
+  const allowed = choice === 'allow';
+  await page.locator('#lifecycle-status', { hasText: allowed ? 'Scenario: complete.' : 'Scenario: denied.' }).waitFor();
+  const rows = page.locator('#lifecycle-report .check');
+  const ids = await rows.locator('h3').allTextContents();
+  const required = allowed ? ['lifecycle-valid-token-read', 'lifecycle-rotated-token-read', 'lifecycle-revoked-value-refused']
+    : ['lifecycle-owner-denial-no-token'];
+  check(ids.length === (allowed ? 19 : 7) && new Set(ids).size === ids.length &&
+    ['lifecycle-finish-binding-sdk', ...required].every(id => ids.includes(id)) &&
+    await page.locator('#lifecycle-report [data-status=pass]').count() === ids.length,
+    'complete observations for ' + choice);
+  check(await link.isHidden() && await page.locator('#lifecycle-download').isEnabled(), 'report replaces consent');
+  await page.close();
+}
+
 async function files() {
   const page = await open();
   for (const [command, panel, words] of [
@@ -173,6 +225,7 @@ try {
   if (site === 'lab') for (const choice of ['approve', 'deny', 'code']) await lab(choice);
   if (site === 'workbench') await workbench();
   if (site === 'files') await files();
+  if (origin === signedOrigin) await signed(site);
   check(!unexpected, 'no page errors or unrelated requests');
   console.log(site + ' first steps passed at 390 × 844');
 } catch {
