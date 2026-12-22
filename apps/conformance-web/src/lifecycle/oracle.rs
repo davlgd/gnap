@@ -11,23 +11,66 @@ pub fn assertion(id: &'static str, outcome: bool, detail: &'static str) -> Check
     Check::new(id, Some(outcome), detail, RFC)
 }
 
-fn json(response: &HttpResponse) -> Option<Value> {
-    let media: Vec<_> = response
-        .headers
-        .iter()
-        .filter(|(n, _)| n.eq_ignore_ascii_case("content-type"))
-        .collect();
-    if media.len() != 1
-        || !media[0]
-            .1
-            .split(';')
-            .next()?
-            .trim()
-            .eq_ignore_ascii_case("application/json")
-    {
-        return None;
+// A local parser limit says nothing about the syntax of the remote message.
+// Keep the media type independent so a bad header still fails its own check.
+struct Json {
+    media: bool,
+    value: Result<Value, ParseError>,
+}
+
+enum ParseError {
+    Invalid,
+    Limit,
+}
+
+impl Json {
+    fn capture(response: &HttpResponse) -> Self {
+        let mut types = response
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+        let media = types.next().is_some_and(|(_, value)| {
+            value
+                .split(';')
+                .next()
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"))
+        }) && types.next().is_none();
+        let value = serde_json::from_slice(&response.body).map_err(|error| {
+            let reason = error.to_string();
+            if reason.starts_with("number out of range")
+                || reason.starts_with("recursion limit exceeded")
+            {
+                ParseError::Limit
+            } else {
+                ParseError::Invalid
+            }
+        });
+        Self { media, value }
     }
-    serde_json::from_slice(&response.body).ok()
+
+    fn check(
+        &self,
+        id: &'static str,
+        prerequisites: bool,
+        test: impl FnOnce(&Value) -> bool,
+        detail: &'static str,
+    ) -> Check {
+        if prerequisites && matches!(self.value, Err(ParseError::Limit)) {
+            let mut check = Check::new(
+                id,
+                None,
+                "The workbench reached its JSON number or nesting limit. It couldn't check this part of the response.",
+                RFC,
+            );
+            check.undecided = true;
+            return check;
+        }
+        assertion(
+            id,
+            prerequisites && self.value.as_ref().is_ok_and(test),
+            detail,
+        )
+    }
 }
 
 fn token_value(value: &Value) -> Option<&str> {
@@ -69,14 +112,14 @@ fn management(token: &Value, target: &Target) -> bool {
 }
 
 #[derive(Clone, Copy)]
-pub enum Phase {
+enum Phase {
     Pending,
     Issued,
     Rotated,
     Denied,
 }
 
-pub fn headers(response: &HttpResponse, checks: &mut Vec<Check>, phase: Phase) {
+fn headers(response: &HttpResponse, checks: &mut Vec<Check>, phase: Phase) -> Json {
     let (cache_id, json_id) = match phase {
         Phase::Pending => ("lifecycle-pending-no-store", "lifecycle-pending-json"),
         Phase::Issued => ("lifecycle-issued-no-store", "lifecycle-issued-json"),
@@ -89,18 +132,25 @@ pub fn headers(response: &HttpResponse, checks: &mut Vec<Check>, phase: Phase) {
         .filter(|(n, _)| n.eq_ignore_ascii_case("cache-control"))
         .flat_map(|(_, v)| v.split(','))
         .any(|v| v.trim().eq_ignore_ascii_case("no-store"));
-    checks.push(assertion(cache_id, no_store,
-        "Observed AS response includes Cache-Control: no-store; checked directly from captured headers."));
-    checks.push(assertion(json_id, json(response).is_some(),
-        "Observed AS response has one application/json Content-Type and valid JSON. This does not validate every message member."));
+    checks.push(assertion(
+        cache_id,
+        no_store,
+        "The workbench checks the Cache-Control header for no-store.",
+    ));
+    let body = Json::capture(response);
+    checks.push(body.check(
+        json_id,
+        body.media,
+        |_| true,
+        "The response must contain valid JSON and exactly one application/json Content-Type.",
+    ));
+    body
 }
 
 pub fn pending(response: &HttpResponse, target: &Target, checks: &mut Vec<Check>) -> bool {
-    headers(response, checks, Phase::Pending);
-    let body = json(response);
-    let valid = body.as_ref().is_some_and(|b| {
-        response.status == 200
-            && b.get("error").is_none()
+    let body = headers(response, checks, Phase::Pending);
+    let check = body.check("lifecycle-manual-consent-required", response.status == 200 && body.media, |b| {
+        b.get("error").is_none()
             && b.get("access_token").is_none()
             && b.pointer("/continue/uri").and_then(Value::as_str)
                 == Some(target.continuation.as_str())
@@ -110,10 +160,21 @@ pub fn pending(response: &HttpResponse, target: &Target, checks: &mut Vec<Check>
             && b.pointer("/interact/finish")
                 .and_then(Value::as_str)
                 .is_some_and(|nonce| !nonce.is_empty())
-    });
-    checks.push(assertion("lifecycle-manual-consent-required", valid,
-        "Selected scenario: initial HTTP 200 response requests redirect consent at the configured AS, with the exact continuation endpoint and no issued access token. HTTP 200 and this interaction shape are scenario expectations, not universal GNAP requirements."));
+    }, "This scenario needs HTTP 200, a redirect and finish nonce, the configured continuation endpoint and no access token or error.");
+    let valid = check.status == crate::Status::Pass;
+    checks.push(check);
     valid
+}
+
+pub fn denied(response: &HttpResponse, checks: &mut Vec<Check>) -> Result<(), ()> {
+    let body = headers(response, checks, Phase::Denied);
+    checks.push(body.check("lifecycle-owner-denial-no-token", true, |b| {
+        let error = b.get("error");
+        let denied = error.and_then(Value::as_str) == Some("user_denied")
+            || error.and_then(|e| e.get("code")).and_then(Value::as_str) == Some("user_denied");
+        denied && b.get("access_token").is_none() && b.get("continue").is_none()
+    }, "This scenario expects user_denied without a token or continuation. The workbench skips the resource checks."));
+    body.value.map(|_| ()).map_err(|_| ())
 }
 
 pub fn token(
@@ -122,48 +183,51 @@ pub fn token(
     previous: Option<&str>,
     checks: &mut Vec<Check>,
 ) -> bool {
-    headers(
-        response,
-        checks,
-        if previous.is_some() {
-            Phase::Rotated
-        } else {
-            Phase::Issued
-        },
-    );
-    let body = json(response);
-    let token = body
-        .as_ref()
-        .and_then(|b| b.get("access_token"))
-        .filter(|v| v.is_object());
-    let profile = token.is_some_and(|t| {
-        management(t, target)
-            && t.get("access") == Some(&serde_json::json!([RIGHT]))
-            && t.get("expires_in")
-                .and_then(Value::as_u64)
-                .is_some_and(|n| (1..=300).contains(&n))
-            && t.get("key").is_none()
-            && t.get("flags")
-                .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
-    }) && response.status == 200
-        && body
-            .as_ref()
-            .is_some_and(|b| b.get("error").is_none() && b.get("continue").is_none());
-    checks.push(assertion(if previous.is_some() { "lifecycle-rotated-token-profile" } else { "lifecycle-issued-token-profile" }, profile,
-        "Selected scenario: one managed token with token68 values, a distinct protecting token absent from the management URI, implicit binding, no flags, the exact synthetic read right, lifetime 1–300 seconds and closed continuation. Exact rights, lifetime bounds, no flags and closed continuation are profile choices; management credential constraints come from RFC 9635 §3.2.1."));
+    let (phase, profile) = if previous.is_some() {
+        (Phase::Rotated, "lifecycle-rotated-token-profile")
+    } else {
+        (Phase::Issued, "lifecycle-issued-token-profile")
+    };
+    let body = headers(response, checks, phase);
+    let check = body.check(profile, response.status == 200 && body.media, |b| {
+        b.get("error").is_none() && b.get("continue").is_none()
+            && b.get("access_token").is_some_and(|t| {
+                management(t, target)
+                    && t.get("access") == Some(&serde_json::json!([RIGHT]))
+                    && t.get("expires_in")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|n| (1..=300).contains(&n))
+                    && t.get("key").is_none()
+                    && t.get("flags")
+                        .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
+            })
+    }, "This scenario needs one managed token with implicit binding, no flags and just the requested right for 1–300 seconds. The two token68 values must differ and stay out of the management URI. Expect HTTP 200 without an error or continuation.");
+    let valid = check.status == crate::Status::Pass;
+    checks.push(check);
     if let Some(previous) = previous {
-        checks.push(assertion("lifecycle-rotation-changes-value", token.and_then(|t| t.get("value")).and_then(Value::as_str).is_some_and(|s| s != previous),
-            "Rotation returned a different access-token value; neither value is included in the report."));
+        checks.push(body.check(
+            "lifecycle-rotation-changes-value",
+            body.media,
+            |b| {
+                b.pointer("/access_token/value")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s != previous)
+            },
+            "Rotation must change the access token value. The report omits both values.",
+        ));
     }
-    profile
+    valid
 }
 
-pub fn read(response: &HttpResponse, id: &'static str, checks: &mut Vec<Check>) {
-    let body = json(response);
-    checks.push(assertion(id, response.status == 200 && body.as_ref().is_some_and(|b| {
+pub fn read(response: &HttpResponse, id: &'static str, checks: &mut Vec<Check>) -> Result<(), ()> {
+    let body = Json::capture(response);
+    let check = body.check(id, response.status == 200 && body.media, |b| {
         b.get("granted_right").and_then(Value::as_str) == Some(RIGHT)
             && b.get("documents").and_then(Value::as_array).is_some_and(|v| !v.is_empty())
-    }), "Selected synthetic resource returned HTTP 200 and its declared read result to a freshly signed request. This positive control prevents a deny-all service from passing the negative tests."));
+    }, "A fresh signed request must return HTTP 200 with the expected right and at least one document. This checks that the service can grant access.");
+    let undecided = check.undecided;
+    checks.push(check);
+    if undecided { Err(()) } else { Ok(()) }
 }
 
 pub fn refusal(response: &HttpResponse, id: &'static str, checks: &mut Vec<Check>) {
@@ -181,19 +245,15 @@ pub fn revoked(response: &HttpResponse, checks: &mut Vec<Check>) {
 }
 
 #[cfg(test)]
+mod limits;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn managed_token_uses_an_object_with_a_separate_protecting_token() {
-        let target = Target {
-            name: "fixture".into(),
-            grant: "https://as.example/gnap".into(),
-            continuation: "https://as.example/continue".into(),
-            interaction: "https://as.example/interact/".into(),
-            management: "https://as.example/token/".into(),
-            resource: "https://rs.example/resource/folder".into(),
-        };
+        let target = crate::lifecycle::tests::target();
         let body = serde_json::json!({"access_token":{
             "value":"synthetic-resource-token", "access":[RIGHT], "expires_in":300,
             "manage":{"uri":"https://as.example/token/management-id", "access_token":{"value":"synthetic-management-token"}}
@@ -251,7 +311,7 @@ mod tests {
         };
         let mut checks = Vec::new();
         headers(&response, &mut checks, Phase::Pending);
-        read(&response, "lifecycle-valid-token-read", &mut checks);
+        read(&response, "lifecycle-valid-token-read", &mut checks).unwrap();
         refusal(&response, "lifecycle-replay-refused", &mut checks);
         revoked(&response, &mut checks);
         assert!(checks.iter().all(|c| c.status == crate::Status::Fail));
