@@ -929,6 +929,43 @@ const access = {
   retired_token_present: false, rights: ['synthetic-folder:read', 'synthetic-archive:read'],
   trace: {attempts: [attempt('grant')], dropped: 0},
 };
+
+test('polling after revoking the last token leaves access subject to fresh consent', async () => {
+  const lab = page();
+  const control = action => lab.nodes.get('[data-action="' + action + '"]');
+  lab.answer(0, access);
+  await settle();
+  const revoked = {...access, state: 'revoked', token_present: false, rights: [], retired_token_present: true};
+  const revoke = control('revoke').click();
+  lab.answer(1, revoked);
+  await revoke;
+  const check = () => {
+    assert.equal(control('continue').hidden, false);
+    assert.equal(control('continue').disabled, false);
+    assert.equal(control('continue').textContent, 'Poll without reissuing tokens');
+    assert.match(lab.nodes.get('#decision').textContent, /No live token remains\. Polling does not restore access\./);
+    assert.match(lab.nodes.get('#next-step').textContent, /ask for access again in step 4/i);
+    assert.match(lab.nodes.get('#change-guide').textContent, /owner must approve.*new token/);
+    assert.equal(control('read').disabled, true);
+    assert.equal(control('expand').disabled, false);
+    assert.equal(control('revoke-grant').disabled, false);
+  };
+  check();
+  const poll = control('continue').click();
+  assert.equal(lab.requests[2].url, '/api/continue');
+  const polled = {...revoked, state: 'approved'};
+  lab.answer(2, {...polled, continuation_wait_seconds: 1});
+  await poll;
+  assert.equal(control('continue').disabled, true);
+  assert.equal(control('expand').disabled, true);
+  assert.match(lab.nodes.get('#next-step').textContent, /Wait for the timer/);
+  lab.timers.at(-1)();
+  assert.equal(lab.requests[3].url, '/api/status');
+  lab.answer(3, polled);
+  await settle();
+  check();
+});
+
 for (const [label, status, next, kept] of [
   ['countdown', 200, {}, true],
   ['missing session', 410, missing, false],

@@ -97,18 +97,36 @@ function displayCode(code, uri) {
   document.querySelector('#code-uri').textContent = uri;
   document.querySelector('#user-code').textContent = code;
 }
-function decisionSummary(state, documents, reports) {
+// Revoking the last token does not close an open continuation. A poll can
+// return "approved" without issuing a token.
+function isGrantPoll(state) {
+  return state === 'approved' || state === 'revoked';
+}
+
+function decisionSummary(data, documents, reports) {
+  const {state} = data;
   if (state === 'denied') {
     return documents || reports ? 'The owner denied the change. Earlier tokens still work.'
       : 'The owner denied access. Start again to ask for a new grant.';
   }
-  if (state === 'approved') {
+  if (isGrantPoll(state)) {
     if (documents) return 'Access approved. Read the folder to try it.';
     if (reports) return 'Only the reports token is active. Try reading the reports.';
-    return 'Access approved, but no live token remains.';
+    if (!data.continuation_open) return 'No live token remains. Start a new request to ask for access.';
+    const next = data.continuation_wait_seconds > 0
+      ? 'Wait for the timer, then ask for access again in step 4.'
+      : 'Ask for access again in step 4.';
+    return 'No live token remains. Polling does not restore access. ' + next;
   }
   return documents || reports ? 'The client still has access from an earlier request.'
     : 'You need a live token to read a resource.';
+}
+
+function changeGuide(continuationClosed, documents, reports) {
+  if (continuationClosed) return 'Changes are closed. Start a new request to ask for different rights.';
+  if (documents) return 'You can still read while the owner decides. Approval replaces your access. A refusal keeps it and closes changes.';
+  if (reports) return 'The owner must approve folder access. A folder-only grant replaces the reports token. You can still read reports while you decide.';
+  return 'The owner must approve access before the client can get a new token.';
 }
 
 function nextStep(data, {push, codes, wait, canDecide, continuable, decision}) {
@@ -125,7 +143,7 @@ function nextStep(data, {push, codes, wait, canDecide, continuable, decision}) {
   if (data.state === 'pending' && data.continuation_open && !canDecide) return 'Reload to check the requested rights before deciding.';
   if (canDecide) return 'As the owner, allow or deny read access. Nothing can be written or deleted.';
   if (data.state === 'awaiting_push' && push) return 'The client is waiting for the server’s callback.';
-  if (['approved', 'denied'].includes(data.state)) return decision;
+  if (isGrantPoll(data.state) || data.state === 'denied') return decision;
   if (data.state === 'new') return 'Start a scenario to see the request.';
   if (data.state === 'starting') return 'Waiting for the server to open the request.';
   if (data.continuation_open === false) return 'This request is closed. Start a new one to ask again.';
@@ -202,14 +220,15 @@ function render(data, requestedAt = Date.now()) {
   }
   const wait = data.continuation_wait_seconds || 0;
   const pollCode = !push && ((codes && data.state === 'pending') || data.state === 'code_expired');
-  const continuable = data.continuation_open && (['ready', 'approved', 'revoked'].includes(data.state) || pollCode);
+  const pollGrant = isGrantPoll(data.state);
+  const continuable = data.continuation_open && (data.state === 'ready' || pollGrant || pollCode);
   document.querySelector('[data-action="continue"]').textContent =
     continuationClosed ? 'Continuation closed'
     : continuable && wait > 0 ? `Continue in ${wait}s`
-    : data.state === 'approved' ? 'Poll without reissuing tokens'
+    : pollGrant ? 'Poll without reissuing tokens'
     : pollCode ? 'Poll for the owner’s decision' : 'Continue after the callback';
   document.querySelector('[data-action="continue"]').hidden = !continuable && !continuationClosed;
-  const changeable = ['approved', 'revoked'].includes(data.state) && data.continuation_open && wait === 0;
+  const changeable = pollGrant && data.continuation_open && wait === 0;
   // Cancellation also applies before approval; unlike changing rights, it only needs live continuation and an elapsed wait.
   const lot = data.mode === 'multiple';
   for (const action of ['read-reports', 'rotate-reports', 'revoke-reports']) {
@@ -225,12 +244,8 @@ function render(data, requestedAt = Date.now()) {
   const folderHeld = documents && documentRights?.includes('synthetic-folder:read');
   document.querySelector('[data-action="downscope"]').textContent = folderHeld
     ? 'Keep the folder only' : 'Ask for the folder only';
-  document.querySelector('#change-guide').textContent = continuationClosed
-    ? 'Changes are closed. Start a new request to ask for different rights.'
-    : reports && !documents
-      ? 'The owner must approve folder access. A folder-only grant replaces the reports token. You can still read reports while you decide.'
-      : 'The owner must approve new rights. Old tokens work while you decide. Approval replaces them. Denial ends changes and keeps those tokens.';
-  const decision = decisionSummary(data.state, documents, reports);
+  document.querySelector('#change-guide').textContent = changeGuide(continuationClosed, documents, reports);
+  const decision = decisionSummary(data, documents, reports);
   document.querySelector('#decision').textContent = decision;
   const complete = (!lot || (documents && reports)) && (data.rights || []).includes('synthetic-archive:read');
   const startable = !['starting', 'failed'].includes(data.state);

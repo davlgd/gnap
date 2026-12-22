@@ -301,6 +301,41 @@ test('only a requested reports token offers a reports-only decision', () => {
   }
 });
 
+test('revoking one token keeps the other available, revoking both requires fresh consent', () => {
+  const documents = {label: 'documents', rights: ['synthetic-folder:read', 'synthetic-archive:read']};
+  const reports = {label: 'reports', rights: ['synthetic-reports:read']};
+  const lot = {
+    mode: 'multiple', continuation_open: true, retired_token_present: true,
+    requested_tokens: [documents, reports],
+  };
+  for (const token of [documents, reports]) {
+    const view = renderSnapshot({...lot, state: 'approved', token_present: true, tokens: [token], rights: token.rights});
+    assert.equal(view.get('[data-action="read"]').disabled, token !== documents);
+    assert.equal(view.get('[data-action="read-reports"]').disabled, token !== reports);
+    assert.match(view.get('#next-step').textContent, token === documents ? /Read the folder/ : /reading the reports/);
+    assert.match(view.get('#change-guide').textContent, token === documents ? /still read while the owner decides/ : /still read reports/);
+  }
+  const empty = {...lot, token_present: false, tokens: [], rights: []};
+  for (const state of ['revoked', 'approved', 'pending']) {
+    const view = renderSnapshot({...empty, state});
+    assert.equal(view.get('#change-guide').textContent, 'The owner must approve access before the client can get a new token.');
+    assert.equal(view.get('[data-action="read"]').disabled, true);
+    assert.equal(view.get('[data-action="read-reports"]').disabled, true);
+    assert.equal(view.get('[data-action="expand"]').disabled, state === 'pending');
+    assert.match(view.get('#next-step').textContent, state === 'pending' ? /allow or deny/ : /ask for access again in step 4/i);
+  }
+});
+
+test('a closed grant with no live token directs the client to a new request', () => {
+  for (const state of ['revoked', 'approved']) {
+    const view = renderSnapshot({state, token_present: false, continuation_open: false});
+    assert.equal(view.get('[data-action="continue"]').textContent, 'Continuation closed');
+    assert.match(view.get('#next-step').textContent, /Start a new request/);
+    assert.match(view.get('#change-guide').textContent, /Changes are closed/);
+    assert.equal(view.get('[data-action="expand"]').disabled, true);
+  }
+});
+
 test('a reports-only grant asks the owner for the folder even during the countdown', () => {
   for (const wait of [0, 3]) {
     const view = renderSnapshot({

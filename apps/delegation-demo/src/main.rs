@@ -1492,7 +1492,14 @@ fn run_worker(
                     session.requested = multiple::requested(session.mode, both);
                     session.requested_rights = multiple::requested_leaves(&session.requested);
                     session.received(&step, requested_at, before)?;
-                    session.events.push(if session.state == "pending" { "Signed PATCH requested additional rights. A new interaction is required; previous tokens remain live while consent is pending." } else { "Signed PATCH reduced access to a subset of live approved rights. New tokens replaced the entire previous set without another consent prompt." }.into());
+                    let event = if session.state != "pending" {
+                        "Signed PATCH reduced access to a subset of live approved rights. New tokens replaced the entire previous set without another consent prompt."
+                    } else if session.client.usable_tokens(now()).is_some() {
+                        "Signed PATCH requested additional rights. The new consent step left existing access in place."
+                    } else {
+                        "Signed PATCH requested access again. No token was active when the new consent step began."
+                    };
+                    session.events.push(event.into());
                 }
                 "rotate" | "rotate-reports" => {
                     let purpose = if command.action == "rotate-reports" {

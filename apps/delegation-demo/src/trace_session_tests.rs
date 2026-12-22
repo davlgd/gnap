@@ -420,6 +420,45 @@ async fn approved_poll_reports_whether_continuation_remains_open() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renewed_consent_reports_only_access_left_after_revocation() {
+    let (app, router, origin) = lab(SESSION_LIFETIME).await;
+    for (keep_reports, event) in [
+        (
+            true,
+            "Signed PATCH requested additional rights. The new consent step left existing access in place.",
+        ),
+        (
+            false,
+            "Signed PATCH requested access again. No token was active when the new consent step began.",
+        ),
+    ] {
+        let id = start_with(&router, &origin, "start-multiple").await;
+        approve_and_callback(&app, &id).await;
+        tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+        let (code, approved) = post(&router, &origin, &id, "continue").await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(approved["tokens"].as_array().unwrap().len(), 2);
+        let (code, partial) = post(&router, &origin, &id, "revoke").await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(partial["state"], "approved");
+        assert_eq!(partial["rights"], json!([multiple::REPORTS_READ]));
+        if !keep_reports {
+            let (code, revoked) = post(&router, &origin, &id, "revoke-reports").await;
+            assert_eq!(code, StatusCode::OK);
+            assert_eq!(revoked["state"], "revoked");
+            assert_eq!(revoked["continuation_open"], true);
+            assert_eq!(revoked["token_present"], false);
+        }
+        tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
+        let (code, pending) = post(&router, &origin, &id, "expand").await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(pending["state"], "pending");
+        assert_eq!(pending["token_present"], keep_reports);
+        assert_eq!(pending["events"].as_array().unwrap().last().unwrap(), event);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn terminal_poll_refusal_closes_continuation() {
     let (app, router, origin, id) = ready_session().await;
     let grant = only_grant(&app);
