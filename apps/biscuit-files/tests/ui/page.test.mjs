@@ -159,9 +159,8 @@ test('a rotation suggests only a probe that the client can send', async () => {
   }
 });
 
-test('any answer but a session view leaves every fact unknown', async () => {
+test('a failed action without a session decision leaves every fact unknown', async () => {
   const cases = [
-    [400, { error: 'session missing or expired' }, 'The client could not complete this action (session missing or expired). Check the session state.'],
     [400, { error: 'RS unavailable' }, 'The client could not complete this action (RS unavailable). Check the session state.'],
     [503, { error: 'request refused' }, 'The client gave no usable answer. Check the session state.'],
     [200, undefined, 'The client gave no usable answer. Check the session state.'],
@@ -212,6 +211,43 @@ test('a missing session offers a fresh start after an uncertain rotation', async
   assert.equal(lab.nodes.get('#access-guide').textContent, '');
   assert.equal(lab.button('start').disabled, false);
   assert.equal(lab.button('write').disabled, true);
+});
+
+test('a lost session offers a fresh start on a status check and on reload', async () => {
+  const lost = { error: 'session missing or expired' };
+  for (const reload of [false, true]) {
+    const lab = page();
+    if (reload) {
+      lab.reply(0, 401, lost);
+      await settle();
+      assert.equal(lab.nodes.get('#error').textContent, '');
+    } else {
+      lab.reply(0, 200, held({ next_request_uses: 'restricted', restrictions: [{ file: 'notes', until: 1 }] }));
+      await settle();
+      const check = lab.button('status').click();
+      lab.reply(1, 401, lost);
+      await check;
+      assert.match(lab.nodes.get('#error').textContent, /Start a session/);
+    }
+    assert.equal(lab.nodes.get('#state').textContent, 'No session');
+    assert.equal(lab.nodes.get('#next').textContent, 'No token to present');
+    assert.equal(lab.nodes.get('#initial-rights').hidden, false);
+    assert.equal(lab.nodes.get('#access-guide').textContent, '');
+    assert.match(lab.nodes.get('#access-feedback').textContent, /Start a session/);
+    assert.equal(lab.button('status').disabled, false);
+    assert.equal(lab.button('start').disabled, false);
+    const sent = lab.requests.length;
+    for (const name of ['read', 'write', 'read-draft', 'write-notes', 'rotate', 'rotate-key', 'revoke', 'attenuate', 'check-old-key', 'check-retired']) {
+      assert.equal(lab.button(name).disabled, true, name);
+      await lab.button(name).click();
+    }
+    assert.equal(lab.requests.length, sent);
+    const start = lab.button('start').click();
+    lab.reply(sent, 200, held());
+    await start;
+    assert.equal(lab.nodes.get('#state').textContent, 'Held by the client');
+    assert.equal(lab.button('read').disabled, false);
+  }
 });
 
 test('a value the page does not know shows as unknown, prototype names included', async () => {

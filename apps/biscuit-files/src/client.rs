@@ -36,7 +36,16 @@ struct Command {
     id: String,
     action: String,
     args: Action,
-    reply: tokio::sync::oneshot::Sender<Result<Value, String>>,
+    reply: tokio::sync::oneshot::Sender<Result<Value, ActionError>>,
+}
+enum ActionError {
+    MissingSession,
+    Failed(String),
+}
+impl From<&str> for ActionError {
+    fn from(message: &str) -> Self {
+        Self::Failed(message.into())
+    }
 }
 struct Browser<'a> {
     session: Session<&'a Network, &'a Ps256Signer>,
@@ -134,7 +143,7 @@ fn worker(
         };
         // One instant for the action and for the view of its result.
         let clock = crate::now();
-        let result = (|| -> Result<Value, String> {
+        let result = (|| -> Result<Value, ActionError> {
             let now = clock.ok_or("clock unavailable")?;
             if command.action == "start" {
                 if sessions.len() >= MAX_RECORDS {
@@ -145,8 +154,10 @@ fn worker(
                     &signer,
                     format!("{}/gnap", config.as_origin.value),
                 );
+                let request =
+                    grant(&signer, &config.rs_origin.value).map_err(ActionError::Failed)?;
                 session
-                    .start(&grant(&signer, &config.rs_origin.value)?, now)
+                    .start(&request, now)
                     .map_err(|_| "AS refused or unavailable")?;
                 sessions.insert(
                     command.id.clone(),
@@ -170,7 +181,7 @@ fn worker(
             }
             let s = sessions
                 .get_mut(&command.id)
-                .ok_or("session missing or expired")?;
+                .ok_or(ActionError::MissingSession)?;
             s.operations += 1;
             if s.operations > 80 {
                 return Err("session action limit reached; start again".into());
@@ -422,7 +433,10 @@ async fn action(
     }
     let response = match tokio::time::timeout(Duration::from_secs(response_wait), receive).await {
         Ok(Ok(Ok(result))) => http::answer(200, result),
-        Ok(Ok(Err(error))) => http::answer(400, json!({"error":error})),
+        Ok(Ok(Err(ActionError::MissingSession))) => {
+            http::answer(401, json!({"error": "session missing or expired"}))
+        }
+        Ok(Ok(Err(ActionError::Failed(error)))) => http::answer(400, json!({"error": error})),
         _ => http::denied(503),
     };
     let success = response.status == 200;

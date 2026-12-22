@@ -73,10 +73,10 @@ function restrictedGuide(list) {
 // The facts of a session the client holds, or Unknown for each.
 function renderView(view, noSession = false) {
   const valid = view !== null && typeof view === 'object' && !Array.isArray(view);
-  setState(valid ? 'held' : 'unknown');
+  setState(noSession ? 'none' : valid ? 'held' : 'unknown');
   const facts = valid ? view : {};
   available = actions(facts);
-  const uses = facts.next_request_uses;
+  const uses = noSession ? 'none' : facts.next_request_uses;
   const initial = noSession || uses === 'issued';
   node('#initial-rights').hidden = !initial;
   node('#access-guide').textContent = initial ? ''
@@ -176,8 +176,7 @@ function show({ status, data }, action, asked) {
     else event(`${asked} — ${node('#next').textContent}`);
   } else if (status === 401) {
     renderView(null, true);
-    setState('none');
-    node('#error').textContent = 'No session for this browser: start one.';
+    node('#error').textContent = 'No session for this browser. Start a session.';
   } else if (status === 400 && object && typeof data.error === 'string') {
     unknown(`The client could not complete this action (${data.error}). Check the session state.`);
   } else {
@@ -314,7 +313,10 @@ unlock();
     if (opened !== generation || busy) return;
     show(answered, 'status', 'Session state');
     // Opening the page without a session isn't an error.
-    if (known === 'none') node('#error').textContent = '';
+    if (known === 'none') {
+      node('#access-feedback').textContent = node('#error').textContent;
+      node('#error').textContent = '';
+    }
     if (known === 'held' && answered.data.session.next_request_uses === 'none') describe('status', answered);
   } catch {
     if (opened === generation && !busy) unknown('The client could not be reached. Check the session state.');

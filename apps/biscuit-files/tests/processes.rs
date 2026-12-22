@@ -630,6 +630,36 @@ fn call(
     )
 }
 
+#[test]
+fn restarting_the_client_loses_the_session_but_allows_a_fresh_start() {
+    let (mut processes, ports, origins, client) = launch(3);
+    let origin = &origins[2];
+    let (cookie, _) = action(&client, origin, "", "start", json!({}));
+    let (_, read) = action(&client, origin, &cookie, "read", json!({}));
+    assert_eq!(read["status"], 200);
+
+    let process = &mut processes.children[2];
+    process.kill().unwrap();
+    process.wait().unwrap();
+    *process = start(
+        env!("CARGO_BIN_EXE_client"),
+        ports[2],
+        &origins,
+        &processes.keys,
+    );
+    ready(&client, origin);
+
+    for name in ["status", "read"] {
+        let (code, lost) = call(&client, origin, &cookie, name, json!({}));
+        assert_eq!(code, 401, "{name}: {lost}");
+        assert_eq!(lost, json!({"error": "session missing or expired"}));
+    }
+    let (fresh, _) = action(&client, origin, &cookie, "start", json!({}));
+    assert!(!fresh.is_empty() && fresh != cookie);
+    let (_, read) = action(&client, origin, &fresh, "read", json!({}));
+    assert_eq!(read["status"], 200);
+}
+
 /// The session view of an answer, checked against its closed schema.
 fn view(answer: &Value) -> &Value {
     let view = &answer["session"];
