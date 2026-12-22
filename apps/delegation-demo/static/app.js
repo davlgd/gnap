@@ -132,13 +132,17 @@ function nextStep(data, {push, codes, wait, canDecide, continuable, decision}) {
   return 'Check the grant state for the latest step.';
 }
 
+function labelledRights(slots) {
+  return slots.map(t => `${t.label}:\n${(t.rights || []).join('\n')}`).join('\n\n');
+}
+
 function requestedRights(data) {
   const name = value => typeof value === 'string' && value.trim().length > 0;
   const readable = rights => Array.isArray(rights) && rights.length > 0 && rights.every(name);
   const slots = data.requested_tokens;
   if (data.mode === 'multiple' || slots?.length > 1) {
     if (!Array.isArray(slots) || !slots.length || !slots.every(t => name(t?.label) && readable(t.rights))) return '';
-    return slots.map(t => `${t.label}:\n${t.rights.join('\n')}`).join('\n\n');
+    return labelledRights(slots);
   }
   return readable(data.requested_rights) ? data.requested_rights.join('\n') : '';
 }
@@ -177,8 +181,10 @@ function render(data, requestedAt = Date.now()) {
   document.querySelector('#requested-rights').textContent = request ||
     (data.state === 'new' ? 'No request yet.' : 'The requested rights are unavailable.');
   document.querySelector('[data-action="check-retired"]').textContent = data.retired_token_label ? `Prove the retired ${data.retired_token_label} token is refused` : 'Prove the retired token is refused';
-  document.querySelector('#current-rights').textContent = (data.rights || []).join(', ') || 'No live token.';
-  document.querySelector('#tokens').textContent = (data.tokens || []).map(t => `${t.label || 'unlabelled'}: ${(t.rights || []).join(', ')}`).join(' | ') || 'None';
+  document.querySelector('#current-rights').textContent = (data.rights || []).join('\n') || 'No live token.';
+  const live = data.tokens || [];
+  document.querySelector('#tokens').textContent = live.length === 1 && !live[0].label
+    ? 'One unlabelled token' : labelledRights(live) || 'None';
   const events = document.querySelector('#events'); events.replaceChildren();
   for (const event of data.events || []) { const item = document.createElement('li'); item.textContent = event; events.append(item); }
   renderTrace(data.trace);

@@ -38,7 +38,12 @@ async function submit(path, payload) {
         throw new Error(failureMessage);
       }
       const list = document.querySelector('#rights'); list.replaceChildren();
-      for (const slot of data.rights) { const item = document.createElement('li'); item.textContent = `${slot.label || 'Access token'}: ${slot.rights.join(', ')}`; list.append(item); }
+      for (const slot of data.rights) {
+        const item = document.createElement('li');
+        item.className = 'right-lines';
+        item.textContent = `${slot.label || 'Access token'}:\n${slot.rights.join('\n')}`;
+        list.append(item);
+      }
       const identity = data.identity === true;
       document.querySelector('#identity').hidden = !identity;
       for (const choice of ['allow-river', 'allow-sky']) document.querySelector(`[data-choice="${choice}"]`).hidden = !identity;

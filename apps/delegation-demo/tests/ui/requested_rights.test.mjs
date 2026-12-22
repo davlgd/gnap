@@ -133,6 +133,28 @@ test('only an empty lab has no request yet', () => {
   assert.match(rights('ready'), /unavailable/);
 });
 
+test('live rights keep their own lines and token labels after partial approval', () => {
+  const tokens = [
+    { label: 'documents', rights: ['synthetic-folder:read', 'synthetic-archive:read'] },
+    { label: 'reports', rights: ['synthetic-reports:read'] },
+  ];
+  const live = chosen => renderSnapshot({
+    state: 'approved', token_present: true, mode: 'multiple', tokens: chosen,
+    rights: chosen.flatMap(token => token.rights),
+  });
+  const all = live(tokens);
+  assert.equal(all.get('#current-rights').textContent, 'synthetic-folder:read\nsynthetic-archive:read\nsynthetic-reports:read');
+  assert.equal(all.get('#tokens').textContent, 'documents:\nsynthetic-folder:read\nsynthetic-archive:read\n\nreports:\nsynthetic-reports:read');
+  const partial = live([tokens[1]]);
+  assert.equal(partial.get('#current-rights').textContent, 'synthetic-reports:read');
+  assert.equal(partial.get('#tokens').textContent, 'reports:\nsynthetic-reports:read');
+  const single = renderSnapshot({
+    state: 'approved', token_present: true, tokens: [{rights: ['synthetic-folder:read']}], rights: ['synthetic-folder:read'],
+  });
+  assert.equal(single.get('#tokens').textContent, 'One unlabelled token');
+  assert.equal(single.get('#current-rights').textContent, 'synthetic-folder:read');
+});
+
 for (const [name, mode, tokens, expected] of [
   ['single unlabelled token', 'single', [{ rights: ['folder:read'] }], 'folder:read'],
   ['one row per requested right', 'single', [

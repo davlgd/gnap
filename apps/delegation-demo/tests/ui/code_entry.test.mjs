@@ -77,6 +77,19 @@ for (const [name, response] of [
   });
 }
 
+test('the owner can read each right under the token it belongs to', async () => {
+  const rights = [
+    {label: 'documents', rights: ['synthetic-folder:read', 'synthetic-archive:read']},
+    {label: 'reports', rights: ['synthetic-reports:read']},
+  ];
+  const ui = entry([{ok: true, json: async () => ({rights})}]);
+  await ui.submit('/code/lookup', {code: 'ABCD2345'});
+  assert.equal(ui.nodes.get('#consent').hidden, false);
+  assert.deepEqual(ui.nodes.get('#rights').children.map(item => item.textContent), [
+    'documents:\nsynthetic-folder:read\nsynthetic-archive:read', 'reports:\nsynthetic-reports:read',
+  ]);
+});
+
 test('valid lookup, JSON refusal and consent preserve ticket rotation and completion', async () => {
   const ui = entry([
     { ok: true, json: async () => ({ ticket: 'second-ticket', remaining: 4, rights: [{ rights: ['folder:read'] }] }) },
@@ -85,7 +98,7 @@ test('valid lookup, JSON refusal and consent preserve ticket rotation and comple
   ]);
   await ui.submit('/code/lookup', { code: 'ABCD2345' });
   assert.equal(ui.nodes.get('#consent').hidden, false);
-  assert.equal(ui.nodes.get('#rights').children[0].textContent, 'Access token: folder:read');
+  assert.equal(ui.nodes.get('#rights').children[0].textContent, 'Access token:\nfolder:read');
   await ui.submit('/code/lookup', { code: 'BAD' });
   assert.equal(ui.nodes.get('#consent').hidden, true);
   assert.equal(ui.nodes.get('#error').textContent, 'Code is unavailable.');

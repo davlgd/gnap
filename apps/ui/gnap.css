@@ -115,7 +115,7 @@ p, label, button, .note { overflow-wrap: anywhere; }
 
 a { color: var(--accent); text-underline-offset: 0.15em; }
 code, pre, textarea.code, input.code, .mono { font-family: var(--mono); font-size: 0.9em; }
-.requested-rights { white-space: pre-line; }
+.right-lines { white-space: pre-line; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
@@ -234,6 +234,10 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.5rem 1rem; margin: 0 0 1rem; }
 .facts dt { color: var(--muted); font-size: var(--step--1); padding-top: 0.15rem; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 30rem) {
+  #grant .facts { grid-template-columns: minmax(0, 1fr); row-gap: 0.125rem; }
+  #grant .facts dd { margin-bottom: 0.5rem; }
+}
 .state { display: inline-block; padding: 0.1rem 0.6rem; border-radius: 999px; background: var(--skip-soft); color: var(--ink); font-weight: 600; }
 .state[data-state="approved"] { background: var(--pass-soft); color: var(--pass); }
 .state[data-state="pending"], .state[data-state="awaiting_callback"], .state[data-state="awaiting_push"], .state[data-state="ready"], .state[data-state="starting"] { background: var(--unsure-soft); color: var(--unsure); }
