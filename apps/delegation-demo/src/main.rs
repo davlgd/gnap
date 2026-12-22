@@ -34,7 +34,7 @@ use std::{
 const MAX_SESSIONS: usize = 64;
 const MAX_SESSION_ACTIONS: usize = 40;
 const SESSION_GONE: &str = "Session missing or expired; start again";
-const QUEUE_FULL: &str = "Demo queue full; retry shortly";
+const QUEUE_FULL: &str = "The demo queue is full.";
 const MAX_GRANTS: usize = 256;
 const SESSION_LIFETIME: Duration = Duration::from_secs(1200);
 const FINISH_TIMEOUT: NonZeroU64 = NonZeroU64::new(300).unwrap();
@@ -1385,7 +1385,9 @@ fn run_worker(
                             .iter()
                             .any(|slot| slot.label.as_deref() == Some(multiple::REPORTS))
                         {
-                            return Err("The current request does not ask for a reports token; approve or deny it as a whole".into());
+                            return Err(
+                                "The current request does not ask for a reports token.".into()
+                            );
                         }
                     }
                     if session.push.is_some() {

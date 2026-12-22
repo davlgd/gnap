@@ -197,7 +197,10 @@ async fn status_distinguishes_a_missing_session_from_a_busy_or_stopped_worker() 
     let busy = application_router(app, CanonicalOrigin::parse(&origin).unwrap());
     let (code, view) = status_response(&busy, &origin, live).await;
     assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(view["error"], "Demo queue full; retry shortly");
+    assert_eq!(view["error"], "The demo queue is full.");
+    let (code, view) = post(&busy, &origin, &session, "approve").await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(view, json!({"error":"The demo queue is full."}));
     drop(receiver);
     let (code, view) = status_response(&busy, &origin, live).await;
     assert_eq!(code, StatusCode::BAD_REQUEST);

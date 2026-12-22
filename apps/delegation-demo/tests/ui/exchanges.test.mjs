@@ -295,7 +295,7 @@ for (const [failure, fail] of [
     status: 502, json: async () => { throw new SyntaxError('HTML gateway response'); },
   })],
   ['gateway 504', (lab, i) => lab.answer(i, { error: 'gateway timeout' }, 504)],
-  ['queue', (lab, i) => lab.answer(i, { error: 'Demo queue full; retry shortly' }, 503)],
+  ['queue', (lab, i) => lab.answer(i, { error: 'The demo queue is full.' }, 503)],
 ]) {
   test(`a ${failure} failure while waiting for push retries only the status read`, async () => {
     const lab = page();
@@ -456,10 +456,10 @@ for (const status of [200, 400, 500]) test(`status error ${status} stops refresh
   await settle();
   lab.timers.find(timer => timer.delay === 1000)();
   // Only the HTTP status distinguishes a busy queue from a permanent error.
-  lab.answer(1, { error: 'Demo queue full; retry shortly' }, status);
+  lab.answer(1, { error: 'The demo queue is full.' }, status);
   await settle();
   assert.equal(lab.timers.length, 2, 'no automatic retry');
-  assert.equal(lab.nodes.get('#error').textContent, 'Demo queue full; retry shortly');
+  assert.equal(lab.nodes.get('#error').textContent, 'The demo queue is full.');
   lab.timers.find(timer => timer.delay === 60000)();
   assert.equal(lab.nodes.get('#user-code').textContent, '');
   assert.equal(lab.requests.length, 2);
@@ -1062,6 +1062,42 @@ test('a lost reply followed by an exhausted status never suggests a retry', asyn
   assert.equal(lab.nodes.get('#error').textContent, 'The lab could not confirm the action. Review the grant and exchanges.');
   assert.equal(lab.requests.length, 3);
 });
+
+for (const [source, reason] of [
+  ['stale choice', 'The current request does not ask for a reports token.'],
+  ['queue', 'The demo queue is full.'],
+]) {
+  for (const exhausted of [false, true]) test(`a ${source} refusal follows the recovered action limit (${exhausted})`, async () => {
+    const lab = page();
+    const documents = {label: 'documents', rights: ['synthetic-folder:read']};
+    const reports = {label: 'reports', rights: ['synthetic-reports:read']};
+    const first = {state: 'pending', mode: 'multiple', continuation_open: true, requested_tokens: [documents, reports]};
+    lab.answer(0, first);
+    await settle();
+    const partial = lab.nodes.get('[data-action="approve-reports"]');
+    assert.equal(partial.hidden, false);
+    assert.equal(partial.disabled, false);
+    const attempt = partial.click();
+    assert.equal(lab.requests[1].url, '/api/approve-reports');
+    // A full queue has no session view. A choice can itself spend action 40.
+    lab.answer(1, source === 'stale choice' && exhausted
+      ? {error: reason, actions_exhausted: true} : {error: reason}, 400);
+    await attempt;
+    assert.equal(lab.requests[2].url, '/api/status');
+    lab.answer(2, {...first, requested_tokens: [documents], tokens: [reports], rights: reports.rights,
+      token_present: true, actions_exhausted: exhausted});
+    await settle();
+    assert.equal(lab.nodes.get('#error').textContent, reason);
+    assert.equal(partial.hidden, true);
+    if (exhausted) checkActionLimit(lab);
+    else for (const action of ['approve', 'deny']) {
+      const button = lab.nodes.get(`[data-action="${action}"]`);
+      assert.equal(button.hidden, false);
+      assert.equal(button.disabled, false);
+    }
+    assert.equal(lab.requests.length, 3);
+  });
+}
 
 test('a change spending the last action leaves approval pending without opening another interaction', async () => {
   const lab = page();
