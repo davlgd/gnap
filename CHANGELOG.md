@@ -14,6 +14,8 @@ In `gnap-client`, `Step::Pending` now requires a validated continuation. After a
 
 The client refuses an unrequested `interact.finish` or an unusable nonce. Approval or a new interaction retires the old callback. An unchanged pending interaction keeps its [unused reference](docs/contract-decisions.md#upgrade-from-0230) for the next POST.
 
+A late callback after approval can now give `ClientError::Usage` on a direct call or redirect. A push endpoint using `accept_push` still gets an [error to send back](docs/contract-decisions.md#upgrade-from-0230) even without a current offer.
+
 Use `Session::usable_token(Some(label), now)` to borrow an unexpired token by exact label. Pass `None` only when the session holds a single token. Check its rights and choose the signer separately.
 
 With `Session::with_continuation_clock`, `Session::continuation_wait_remaining()` reports the [wait since receipt](docs/getting-started.md#run-a-grant). No offer gives `Ok(None)`. An offer without a clock gives `ClientError::Usage`. At zero, Unix time and callback checks still apply.

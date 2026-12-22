@@ -14,6 +14,8 @@ Approval ends the current interaction. A successful modification that replaces `
 
 If neither side replaces the interaction and the grant stays pending, the next POST still sends any unused callback reference. The PATCH never carries that reference.
 
+On a well-formed callback without a current offer, `accept_callback` and `accept_redirect` return `ClientError::Usage`. This includes late arrivals after approval. Use `accept_push` for a push endpoint. It returns `ClientError::Interaction` so `as_callback_error()` can supply `unknown_interaction` even after approval.
+
 The workspace adds two `Session` methods. Both run locally. Existing calls stay available without deprecation. If your own trait defines the same method name, qualify the trait call explicitly.
 
 | Method | When to use it | What to check separately |
