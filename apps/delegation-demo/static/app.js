@@ -252,6 +252,15 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
   };
   // A new grant starts a new record.
   if (button.dataset.action.startsWith('start')) { shownAttempts = []; document.querySelector('#trace').replaceChildren(); }
+  const failed = message => {
+    busy = false;
+    generation += 1;
+    unlock();
+    error.textContent = message;
+    showStep('#error');
+    recover(message);
+  };
+  const unknown = 'The lab could not confirm the action. Check the grant state before trying again.';
   try {
     // A start carries the proof method chosen for its grant.
     const start = button.dataset.action.startsWith('start');
@@ -259,28 +268,38 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
       ? {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}, body: JSON.stringify({proof: chosenProof()})}
       : {method: 'POST', credentials: 'same-origin'});
     const data = await response.json();
+    if (typeof data?.error === 'string' && data.error) return failed(data.error);
+    if (response.status !== 200 || !data || Object.hasOwn(data, 'error')) return failed(unknown);
+    const action = button.dataset.action;
+    const decision = ['approve', 'approve-reports', 'deny'].includes(action);
+    // Only the owner's decision may return a callback instead of a view.
+    if (data.redirect) {
+      if (!decision) return failed(unknown);
+      const target = new URL(data.redirect);
+      if (target.origin !== location.origin) return failed(unknown);
+      location.assign(target.href);
+      return;
+    }
+    if (typeof data.state !== 'string' || !data.state ||
+        (action === 'revoke-grant' && data.state !== 'grant_revoked') ||
+        (action === 'check-retired' && data.last_resource_status !== 401)) return failed(unknown);
+    if (['start', 'start-identity', 'start-push', 'start-multiple', 'expand', 'downscope'].includes(action) &&
+        data.state === 'pending' && data.interaction_uri) {
+      const target = new URL(data.interaction_uri);
+      if (target.origin !== location.origin) return failed(unknown);
+      location.assign(target.href);
+      return;
+    }
     busy = false;
     generation += 1;
-    if (['start', 'start-identity', 'start-push', 'start-multiple', 'expand', 'downscope'].includes(button.dataset.action) && data.state === 'pending' && data.interaction_uri) { const target = new URL(data.interaction_uri); if (target.origin !== location.origin) throw new Error('Unexpected interaction origin'); location.assign(target.href); return; }
-    if (data.redirect) { const target = new URL(data.redirect); if (target.origin !== location.origin) throw new Error('Unexpected callback origin'); location.assign(target.href); return; }
     render(data);
-    const action = button.dataset.action;
-    if (data.error) {
-      unlock();
-      showStep('#error');
-      recover(data.error);
-    } else if (start || action === 'continue' || ['approve', 'approve-reports', 'deny'].includes(action)) {
+    if (start || action === 'continue' || decision) {
       showStep(['approved', 'denied'].includes(data.state) ? '#use-title' : '#consent-title');
     } else {
       showOutcome(action, data);
     }
-  } catch (e) {
-    busy = false;
-    generation += 1;
-    unlock();
-    error.textContent = e.message;
-    showStep('#error');
-    recover(e.message);
+  } catch {
+    failed(unknown);
   }
 });
 // A failed action answers with its error only, and the status read it may

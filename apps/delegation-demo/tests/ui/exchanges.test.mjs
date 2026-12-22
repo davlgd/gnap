@@ -152,7 +152,7 @@ function page() {
     fetch: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
     setTimeout: (callback, delay) => { timers.push(Object.assign(callback, { delay })); return timers.length; },
     clearTimeout: id => cleared.add(id),
-    location: { origin: 'https://demo.example', assign() {} },
+    location: { origin: 'https://demo.example', assign() {} }, URL,
   };
   runInNewContext(script, context, { timeout: 1000 });
   const answer = (index, data, status = 200) => requests[index].resolve({ status, json: async () => data });
@@ -609,7 +609,8 @@ test('a failure that predates an action never shows as its error', async () => {
   const failing = read.click();
   lab.requests[lab.requests.length - 1].resolve({ json: async () => { throw new Error('unreadable answer'); } });
   await failing;
-  assert.equal(lab.nodes.get('#error').textContent, 'unreadable answer');
+  assert.match(lab.nodes.get('#error').textContent, /could not confirm/);
+  assert.doesNotMatch(lab.nodes.get('#error').textContent, /unreadable answer|obsolete status failure/);
   assert.equal(read.disabled, false);
 });
 
@@ -636,7 +637,7 @@ for (const [name, fail] of [
   lab.answer(recovery, { ...waiting, continuation_wait_seconds: 0, trace: { attempts: [attempt('grant'), attempt('folder')], dropped: 0 } });
   await settle();
   assert.equal(proceed.disabled, false, 'the state read after the failure gives the continuation back');
-  assert.equal(lab.nodes.get('#error').textContent, 'synthetic refusal');
+  assert.equal(lab.nodes.get('#error').textContent, name === 'a refused' ? 'synthetic refusal' : 'The lab could not confirm the action. Check the grant state before trying again.');
   assert.ok(lab.routes().includes('/resource/folder'), 'the attempt the action made shows');
 });
 
@@ -793,5 +794,94 @@ test('consent and token actions stay disabled without a grant snapshot', async (
   await started;
   assert.equal(lab.nodes.get('#startup').textContent, '');
   assert.equal(control('approve').disabled, false);
+});
+
+
+for (const [label, status, data] of [
+  ['empty response', 200, {}],
+  ['missing action result', 200, { state: 'approved' }],
+  ['non-string state', 200, { state: 42 }],
+  ['proxy error', 502, {}],
+  ['unexpected HTTP status', 502, { state: 'grant_revoked' }],
+  ['proxy redirect', 502, { redirect: 'https://demo.example/callback' }],
+  ['unexpected redirect', 200, { redirect: 'https://demo.example/callback' }],
+  ['invalid JSON', 200, null],
+]) {
+  test(`an unconfirmed grant revocation reads status without claiming success (${label})`, async () => {
+    const lab = page();
+    const view = {state: 'approved', continuation_open: true, token_present: true};
+    lab.answer(0, view);
+    await settle();
+    let navigation;
+    lab.location.assign = url => { navigation = url; };
+    const revoke = lab.nodes.get('[data-action="revoke-grant"]');
+    assert.equal(revoke.disabled, false);
+    const started = revoke.click();
+    assert.equal(lab.requests[1].url, '/api/revoke-grant');
+    if (data) lab.answer(1, data, status);
+    else lab.requests[1].resolve({ status, json: async () => { throw new SyntaxError('unexpected-value'); } });
+    await started;
+    assert.equal(navigation, undefined);
+    assert.equal(lab.nodes.get('#change-feedback').textContent, '');
+    assert.match(lab.nodes.get('#error').textContent, /could not confirm/);
+    assert.doesNotMatch(lab.nodes.get('#error').textContent, /unexpected-value/);
+    assert.equal(lab.requests.length, 3);
+    assert.equal(lab.requests[2].url, '/api/status');
+    lab.answer(2, view);
+    await settle();
+    assert.equal(lab.nodes.get('#state').textContent, 'approved');
+    assert.match(lab.nodes.get('#error').textContent, /could not confirm/);
+  });
+}
+
+test('the lab confirms a grant revocation from a successful action with the matching state', async () => {
+  const lab = page();
+  lab.answer(0, {state: 'approved', continuation_open: true, token_present: true});
+  await settle();
+  const started = lab.nodes.get('[data-action="revoke-grant"]').click();
+  lab.answer(1, {state: 'grant_revoked', continuation_open: false, token_present: false});
+  await started;
+  assert.match(lab.nodes.get('#change-feedback').textContent, /Grant revoked/);
+  assert.equal(lab.requests.length, 2);
+});
+
+for (const status of [200, 502]) test(`a callback without state requires a successful decision (HTTP ${status})`, async () => {
+  const lab = page();
+  lab.answer(0, {state: 'pending', continuation_open: true});
+  await settle();
+  let navigation;
+  lab.location.assign = url => { navigation = url; };
+  const action = lab.nodes.get('[data-action="deny"]').click();
+  const redirect = 'https://demo.example/callback';
+  lab.answer(1, {redirect}, status);
+  await action;
+  assert.equal(navigation, status === 200 ? redirect : undefined);
+  assert.equal(lab.requests.length, status === 200 ? 2 : 3);
+});
+
+
+for (const status of [200, 401, 503]) test(`a retired token needs a confirmed HTTP 401 (observed ${status})`, async () => {
+  const lab = page();
+  const view = {state: 'approved', retired_token_present: true, token_present: true};
+  lab.answer(0, view);
+  await settle();
+  const retired = lab.nodes.get('[data-action="check-retired"]');
+  assert.equal(retired.disabled, false);
+  const started = retired.click();
+  lab.answer(1, {...view, last_resource_status: status});
+  await started;
+  assert.equal(lab.nodes.get('#use-feedback').textContent.includes('HTTP 401'), status === 401);
+  assert.equal(lab.requests.length, status === 401 ? 2 : 3);
+});
+
+for (const state of [undefined, '', 42, 'approved']) test(`a read needs a session view (state ${String(state)})`, async () => {
+  const lab = page();
+  lab.answer(0, {state: 'approved', token_present: true});
+  await settle();
+  const started = lab.nodes.get('[data-action="read"]').click();
+  lab.answer(1, {state, last_resource_status: 200});
+  await started;
+  assert.equal(lab.nodes.get('#use-feedback').textContent.includes('HTTP 200'), state === 'approved');
+  assert.equal(lab.requests.length, state === 'approved' ? 2 : 3);
 });
 
