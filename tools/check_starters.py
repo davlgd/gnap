@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import check_migration as migration
 from tools.check_consumers import CRATES_IO_INDEXES, PUBLISHED, REGISTRY, ROOT, SDK
 from tools.check_published import verify_package
-from tools.reader_recipes import STARTERS, inventory, package
+from tools.reader_recipes import STARTERS, Recipe, inventory, package
 
 CALLER = "tests::guide_helper_requires_an_agreed_subject"
 TESTS = {
@@ -183,8 +183,7 @@ class Builder:
         manifest = manifest_for(recipe.manifest, migration.CANDIDATE if self.stage else None)
         path = self.project(recipe.name, manifest, library=recipe.library)
         for file, text in recipe.sources.items():
-            if recipe.name != "read" or file != "tests.rs":
-                (path / "src" / file).write_text(text, encoding="utf-8")
+            (path / "src" / file).write_text(text, encoding="utf-8")
         self.run(path, "generate-lockfile")
         data = json.loads(self.run(path, "metadata", "--locked", "--format-version", "1"))
         count = verify_graph(path, data, self.stage, self.revision)
@@ -200,12 +199,12 @@ class Builder:
             action = "ran program"
         if recipe.name in STARTERS:
             if recipe.name == "read":
-                (path / "src/tests.rs").write_text(recipe.sources["tests.rs"], encoding="utf-8")
+                self.run(path, "fmt", "--check")
+                action += ", checked formatting"
             tests = self.run(path, "test", "--locked", "--", "--color", "never")
             passed = exercises(recipe.name, tests)
             if recipe.name == "read":
-                # First execution above used just Cargo.toml and main.rs. Exercise the
-                # actual guide function in this separate test, through the SDK AS.
+                # Exercise the actual guide function separately, through the SDK AS.
                 control = (ROOT / "compatibility/read_helper.rs").read_text(encoding="utf-8")
                 (path / "src/tests.rs").write_text(
                     recipe.sources["tests.rs"] + "\nmod guide {\n" + helper + "\n}\n" + control,
@@ -242,6 +241,11 @@ def main():
         builder.check_reuse()
         for recipe in recipes:
             builder.execute(recipe, helper)
+            if recipe.name == "read":
+                # Keep the original program-only run separate from the documented project.
+                control = Recipe("read-two-files", recipe.manifest, {"main.rs": recipe.sources["main.rs"]},
+                                 recipe.output)
+                builder.execute(control, helper)
 
 
 if __name__ == "__main__":

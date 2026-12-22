@@ -160,14 +160,15 @@ def copy_steps(name, text, files):
     """Keep instructions in execution order and match each filename to its link."""
     commands = list(re.finditer(r"^```bash\n(.*?)^```$", text, re.S | re.M))
     expected = [f"cargo new --bin {NEW[name]}\ncd {NEW[name].split()[-1]}\n", "cargo run --quiet\n"]
-    if name in ("read", "https"):
+    if name == "read":
+        expected.append("cargo fmt --check\ncargo test --locked\n")
+    elif name == "https":
         expected.append("cargo test --locked\n")
     if [block[1] for block in commands] != expected:
         raise ValueError(f"{name}: check the ordered setup, run and test commands")
     setup = text[commands[0].end():commands[1].start()]
     for link in ["Cargo.toml", *("src/" + f for f in sorted(files))]:
-        instructions = text[commands[1].end():commands[2].start()] if link == "src/tests.rs" else setup
-        labels = re.findall(rf"\[([^\]\n]+)\]\({re.escape(link)}\)", instructions)
+        labels = re.findall(rf"\[([^\]\n]+)\]\({re.escape(link)}\)", setup)
         if len(labels) != 1 or labels[0].strip("`") not in (link, link.split("/")[-1]):
             raise ValueError(f"{name}: missing instructions for {link}")
 
