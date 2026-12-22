@@ -65,7 +65,6 @@ impl Json {
             .value
             .as_ref()
             .ok()
-            .filter(|_| self.media)
             .and_then(|b| b.pointer("/access_token/value"))
             .and_then(token_value);
         match current {
@@ -76,7 +75,7 @@ impl Json {
             ),
             None => undecided(
                 ID,
-                "The workbench needs a readable application/json response with a new token value to compare.",
+                "The workbench needs a readable token value in the JSON body to compare with the previous one.",
             ),
         }
     }

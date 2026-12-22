@@ -194,7 +194,8 @@ fn comparing_rotation_values_requires_readable_json() {
     let target = crate::lifecycle::tests::target();
     for (extra, media, previous, expected) in [
         ("1e309", "text/plain", "previous", NotTested),
-        ("42", "text/plain", "previous", NotTested),
+        ("42", "text/plain", "synthetic-value", Fail),
+        ("42", "text/plain", "previous", Pass),
         ("42", "application/json", "previous", Pass),
         ("42", "application/json", "synthetic-value", Fail),
     ] {
