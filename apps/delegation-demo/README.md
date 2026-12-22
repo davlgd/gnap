@@ -128,7 +128,7 @@ Reloading preserves the deadline and budget. A wrong origin or a body over 1 KiB
 
 Save one submission for the decision. You can approve or deny on the fifth attempt. If you spend it looking up the code, wait for the owner session to expire and reload. Check the first screen for a current code.
 
-If the page cannot confirm a submission, check the first screen. Reload the form to get the current ticket and attempt count without spending another attempt.
+If a reply is lost, check the first screen. Reloading recovers the ticket and count without using an attempt.
 
 If a submission returns HTTP 429 with `Retry-After: 60`, wait one minute for the shared limit. If the rights are still visible, choose again on that page. You keep the attempt. A 429 without that header means this owner has used all five attempts.
 
