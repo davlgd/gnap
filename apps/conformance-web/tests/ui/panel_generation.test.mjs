@@ -107,6 +107,7 @@ function buildDocument() {
   }
   for (const m of html.matchAll(/<textarea id="([^"]+)"[^>]*>([^<]*)<\/textarea>/g)) byId.get(m[1]).value = m[2];
   const doc = {
+    body: {}, activeElement: null,
     getElementById(id) {
       if (!byId.has(id)) throw new Error(`stub: index.html has no id="${id}" but app.js asked for it`);
       return byId.get(id);
@@ -156,7 +157,9 @@ async function loadApp() {
 
 function assertPanelCleared(el, button) {
   assert.equal(el('report').children.length, 0, 'stale report must not be rendered');
-  assert.equal(el('summary').textContent, '', 'stale summary must not be written');
+  for (const id of ['summary', 'analysis-feedback', 'probe-feedback', 'source']) {
+    assert.equal(el(id).textContent, '', id + ' must not contain a stale result');
+  }
   assert.equal(el('download').disabled, true, 'Download must stay disabled');
   assert.equal(el(button).disabled, false, `${button} button must be re-enabled`);
 }
@@ -211,7 +214,9 @@ test('an uninterrupted analysis and probe still render normally', async () => {
   take('/api/analyze').resolve(response(200, report));
   await inFlight;
   assert.equal(el('report').children.length, 1);
-  assert.match(el('summary').textContent, /^1 passed checks; 0 failed checks; 0 not tested\./);
+  assert.match(el('summary').textContent, /^Message inspection · 1 check\. 1 passed, 0 failed, 0 not tested\./);
+  assert.equal(el('analysis-feedback').textContent, el('summary').textContent);
+  assert.match(el('source').textContent, /0\.0\.0-test/);
   assert.equal(el('download').disabled, false);
 
   el('consent').checked = true;
@@ -221,6 +226,8 @@ test('an uninterrupted analysis and probe still render normally', async () => {
   assert.equal(el('report').children.length, 1, 'a new run replaces the previous report');
   assert.equal(el('download').disabled, false);
   assert.equal(el('consent').checked, false);
+  assert.equal(el('analysis-feedback').textContent, '');
+  assert.match(el('probe-feedback').textContent, /^Endpoint probe · 1 check\./);
 });
 
 test('a rejected request after a completed one keeps the panel consistent', async () => {
@@ -233,6 +240,7 @@ test('a rejected request after a completed one keeps the panel consistent', asyn
   await inFlight;
   assert.equal(el('report').children.length, 0);
   assert.match(el('summary').textContent, /^Import rejected \(HTTP 400\)/);
+  assert.equal(el('analysis-feedback').textContent, el('summary').textContent);
   assert.equal(el('download').disabled, true);
 });
 
@@ -320,4 +328,23 @@ test('the status filter shows one status, says when none matches, and resets wit
   assert.equal(el('filters').hidden, true);
   assert.equal(el('filter-all').ariaPressed, 'true');
   assert.equal(el('filter-empty').hidden, true);
+});
+
+test('the inspector counts zero or several checks and gives one next step', async () => {
+  const { el, take } = await loadApp();
+  const failed = { ...report.checks[0], status: 'fail', remediation: 'Remove client.' };
+  const skipped = { ...report.checks[0], status: 'not_tested' };
+  for (const [checks, expected] of [
+    [[], 'No checks returned. Check the input and try again.'],
+    [[failed], '1 check. 0 passed, 1 failed, 0 not tested. Remove client.'],
+    [[skipped, failed, ...report.checks], '3 checks. 1 passed, 1 failed, 1 not tested. Remove client.'],
+  ]) {
+    const pending = el('analyze').emit('click');
+    take('/api/analyze').resolve(response(200, { ...report, checks }));
+    await pending;
+    assert.equal(el('analysis-feedback').textContent, 'Message inspection · ' + expected);
+    assert.equal(el('filters').hidden, !checks.length);
+    assert.equal(el('report').children.length, checks.length);
+    assert.equal(el('download').disabled, false);
+  }
 });

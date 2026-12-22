@@ -116,6 +116,7 @@ test('only an explicit consent starts the selected operator-approved target', as
 
 test('an unavailable target list leaves start disabled', async () => {
   const { el } = await ready({ targets: [] });
+  assert.match(el('availability').textContent, /No approved targets/);
   assert.equal(el('target').disabled, true);
   assert.equal(el('start').disabled, true);
 });
@@ -220,4 +221,12 @@ test('a refused start keeps any earlier report and redirect cleared', async () =
   assert.equal(el('report').children.length, 0);
   assert.equal(el('download').disabled, true);
   assert.equal(el('redirect').hidden, true);
+});
+
+test('an earlier completed report cannot enable a run with no targets', async () => {
+  const { el, take } = await loadApp({ targets: [] });
+  take('/api/lifecycle/status').resolve(response(200, state('complete')));
+  await flush();
+  assert.equal(el('download').disabled, false);
+  assert.equal(el('start').disabled, true);
 });

@@ -2,16 +2,21 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Signed lifecycle · GNAP workbench</title><link rel="stylesheet" href="/assets/gnap.css"><script src="/assets/gnap.js" defer></script><script src="/lifecycle.js" defer></script></head>
 <body>
 <header class="site-header">
-<a class="wordmark" href="/">GNAP workbench<small>for authorization servers, resource servers and clients</small></a>
+<a class="wordmark" href="/">GNAP workbench</a>
 <nav class="site-nav" aria-label="Workbench"><a href="/inspect">Inspect a message</a><a href="/probe">Probe an endpoint</a><a href="/lifecycle" aria-current="page">Run a lifecycle</a><a href="/#cli">Command line</a></nav>
 </header>
 <main>
-<h1>Run a signed grant from request to revocation</h1>
-<p class="lede">The workbench requests access to a synthetic resource with its own key, and you decide at the authorization server. After an approval, it reads the resource, then checks replay rejection, a foreign key, rotation, and revocation. A denial checks the refusal path only.</p>
+<h1>Run a signed grant</h1>
+<p class="lede">The workbench signs a request for a test resource. You decide at the authorization server.</p>
+<p>Approval lets the workbench read, test replay and a different key, then rotate and revoke the token. Denial tests only the refusal.</p>
 
 <section class="panel" aria-labelledby="start-title">
 <h2 id="start-title">Start a run</h2>
-<div class="note"><p>The operator has to approve the workbench's <a href="/api/lifecycle/key">current public key</a> at the authorization server first. The key changes on every restart, and nothing approves it automatically. Only operator-approved targets are offered, and no production data or private key is ever asked for.</p></div>
+<div class="note"><p>The operator must approve the <a href="/api/lifecycle/key">current public key</a> at the authorization server after each restart. Only approved targets appear here.</p>
+<p>Use synthetic data. Never provide a private key. Closing this page will not cancel an authorized run.</p></div>
+<p class="hint">Runs and probes share one start per minute. Up to four runs can be active. Consent and network activity expire after five minutes.</p>
+<p class="hint">The workbench keeps up to eight reports for ten minutes. An outage may prevent cleanup and leave results inconclusive.</p>
+<p class="hint" id="lifecycle-availability" role="status"></p>
 <label for="lifecycle-target">Authorization server and resource</label><select id="lifecycle-target" disabled><option>No targets configured</option></select>
 <label class="inline"><input type="checkbox" id="lifecycle-consent"> I authorize this whole synthetic run, including its refused requests, its rotation, and its revocation.</label>
 <div class="actions"><button type="button" id="lifecycle-start" class="primary" disabled>Start, then decide at the authorization server</button></div>
@@ -21,14 +26,11 @@
 
 <section class="panel" aria-labelledby="report-title">
 <h2 id="report-title">Observed checks</h2>
-<p class="hint">These checks describe this bounded run, not GNAP conformance as a whole. The client SDK builds the messages and verifies the finish; the HTTP and JSON outcome checks are separate from it.</p>
+<p class="hint">Only this run is covered. The SDK builds the messages and verifies the finish. Separate checks inspect HTTP and JSON outcomes.</p>
 <section id="lifecycle-report" class="checks" aria-label="Observed checks"></section>
 <div class="actions"><button type="button" id="lifecycle-download" disabled>Download the redacted report</button></div>
 </section>
 
-<section aria-labelledby="limits-title">
-<h2 id="limits-title">Limits of a run</h2>
-<p>One run starts every 60 seconds, shared with the probes, with at most four running and eight reports kept. Consent and network work expire after five minutes, and reports after ten. Closing this page doesn't cancel a run you already authorized. Network failures leave a check inconclusive, and cleanup can't be guaranteed during an outage.</p>
-</section>
+
 </main>
 </body></html>

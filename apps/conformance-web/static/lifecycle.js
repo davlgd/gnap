@@ -14,7 +14,7 @@ async function refresh() {
     const state = await response.json();
     if (requestedGeneration !== generation) return;
     element('lifecycle-status').textContent = `Scenario: ${state.status}. A completed scenario can still contain failed checks.`;
-    element('lifecycle-start').disabled = ['pending', 'running'].includes(state.status);
+    element('lifecycle-start').disabled = element('lifecycle-target').disabled || ['pending', 'running'].includes(state.status);
     const link = element('lifecycle-redirect');
     link.hidden = true;
     if (state.status === 'pending' && typeof state.redirect === 'string') {
@@ -61,7 +61,7 @@ element('lifecycle-download').addEventListener('click', () => {
 (async () => {
   try {
     const response = await fetch('/api/lifecycle/targets', { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(5000) });
-    if (!response.ok) return;
+    if (!response.ok) throw new Error();
     const targets = await response.json();
     if (targets.length) {
       element('lifecycle-target').replaceChildren();
@@ -71,7 +71,9 @@ element('lifecycle-download').addEventListener('click', () => {
       }
       element('lifecycle-target').disabled = false;
       element('lifecycle-start').disabled = false;
+    } else {
+      element('lifecycle-availability').textContent = 'No approved targets are configured. You can inspect a message instead.';
     }
     await refresh();
-  } catch { element('lifecycle-status').textContent = 'Lifecycle configuration unavailable.'; }
+  } catch { element('lifecycle-availability').textContent = 'The list of approved targets is unavailable. Reload to try again.'; }
 })();
