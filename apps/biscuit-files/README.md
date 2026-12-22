@@ -57,6 +57,8 @@ The session shows which credential the client will use next. It lists the restri
 
 The page checks the session once on opening. After a timeout, choose **Check the session state** to see what the client holds. A status check costs one action and cannot recover a lost file response.
 
+Each session allows 80 actions. When the client reports **Action limit reached**, choose **Start a session**. The last file response stays visible until the new session starts.
+
 ### Rotate or revoke the token
 
 Choose **Rotate the token**. The client keeps its presentation key. The new parent restores the original rights without any local restrictions. Try **Present the retired token**. The server refuses the retired descendant.
