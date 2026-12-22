@@ -1,0 +1,183 @@
+// Drive the actual local applications used by CI. Keep callback URLs, codes,
+// file data and Playwright's exception messages out of test output.
+import { chromium } from 'playwright-core';
+
+const sites = {
+  lab: 'http://127.0.0.1:18081',
+  workbench: 'http://127.0.0.1:18082',
+  files: 'http://127.0.0.1:18087',
+};
+const site = process.argv[2];
+if (!Object.hasOwn(sites, site) || process.argv.length !== 3) throw new Error('Choose lab, workbench or files.');
+const origin = sites[site];
+const timeout = 15_000;
+let stage = 'starting Chromium';
+let unexpected = false;
+let browser;
+
+function check(condition, reason) {
+  if (!condition) {
+    stage = reason;
+    throw new Error();
+  }
+}
+
+async function open(path = '/') {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(timeout);
+  page.on('pageerror', () => { unexpected = true; });
+  await page.route('**/*', route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue();
+    unexpected = true;
+    return route.abort();
+  });
+  const result = await page.goto(origin + path);
+  check(result.status() === 200, 'opening a local page');
+  return page;
+}
+
+async function visible(control) {
+  await control.waitFor();
+  check(await control.evaluate(e => {
+    const box = e.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth;
+  }), 'the current step fits on screen');
+}
+
+const action = (page, name) => page.locator('[data-action="' + name + '"]');
+
+async function enter(control) {
+  await control.focus();
+  await control.press('Enter');
+}
+
+async function post(page, path, control) {
+  stage = path;
+  const [delivery] = await Promise.all([page.waitForResponse(origin + path), enter(control)]);
+  check(delivery.status() === 200 && delivery.request().method() === 'POST', 'local action');
+  // A full navigation can discard the response body after its headers
+  // arrive. For redirects the next page is the observation we need.
+  if (['/api/start', '/api/approve', '/api/deny'].includes(path)) return;
+  return delivery.json();
+}
+
+async function lab(choice) {
+  stage = 'opening the lab for ' + choice;
+  const page = await open();
+  const posts = [];
+  page.on('request', request => {
+    if (request.method() === 'POST') posts.push(new URL(request.url()).pathname);
+  });
+  await page.locator('[data-action="start"]:enabled').waitFor();
+  await visible(action(page, 'start'));
+  check(!(await page.locator('#requested-rights').innerText()).endsWith('..'), 'initial rights');
+  const code = choice === 'code';
+  const start = code ? 'start-code' : 'start';
+  await post(page, '/api/' + start, action(page, start));
+  stage = 'owner review';
+  await page.locator('#consent-title:focus').waitFor();
+  await visible(page.locator('#consent-title'));
+  const rights = await page.locator('#requested-rights').innerText();
+  check(rights.includes('synthetic-folder:read') && rights.includes('synthetic-archive:read'), 'both requested rights');
+  if (code) {
+    await visible(page.locator('#device-code'));
+    const owner = await open('/code');
+    await owner.locator('#code').fill(await page.locator('#user-code').innerText());
+    await post(owner, '/code/lookup', owner.locator('#lookup button'));
+    await owner.locator('#request-title:focus').waitFor();
+    await post(owner, '/code/consent', owner.locator('[data-choice="allow"]'));
+    await owner.locator('#result:focus').waitFor();
+    await owner.close();
+  } else {
+    await visible(action(page, choice));
+    await post(page, '/api/' + choice, action(page, choice));
+    stage = 'callback';
+    await page.locator('#next-step', { hasText: 'Callback verified' }).waitFor();
+    await visible(page.locator('#consent-title:focus'));
+  }
+  stage = 'waiting for explicit continuation';
+  await page.locator('[data-action="continue"]:enabled').waitFor();
+  await visible(action(page, 'continue'));
+  const expected = code ? ['/api/start-code'] : ['/api/start', '/api/' + choice];
+  check(posts.join() === expected.join(), 'no automatic continuation or decision');
+  const view = await post(page, '/api/continue', action(page, 'continue'));
+  await page.locator('#use-title:focus').waitFor();
+  await visible(page.locator('#decision'));
+  if (choice === 'deny') {
+    check(view.state === 'denied' && !view.token_present && await action(page, 'read').isDisabled()
+      && (await page.locator('#decision').innerText()).includes('denied'), 'explicit denial');
+  } else {
+    check(view.state === 'approved' && view.token_present, 'explicit approval');
+    await visible(action(page, 'read'));
+    const result = await post(page, '/api/read', action(page, 'read'));
+    await visible(page.locator('#use-feedback:focus'));
+    check(result.last_resource_status === 200 && (await page.locator('#use-feedback').innerText()).includes('200')
+      && await page.locator('#trace > li').count() >= 3, 'read and trace');
+  }
+  await page.close();
+}
+
+async function workbench() {
+  const page = await open();
+  stage = 'inspection';
+  await enter(page.locator('#fixture'));
+  const report = await post(page, '/api/analyze', page.locator('#analyze'));
+  const advice = 'Remove client from the continuation request.';
+  await visible(page.locator('#analysis-feedback', { hasText: advice }));
+  check(await page.locator('#analyze:focus').count() === 1, 'focus returns to Analyze');
+  check(report.checks.some(c => c.id === 'message-shape' && c.status === 'fail' && c.remediation === advice),
+    'continuation finding and next step');
+  await enter(page.locator('#filter-fail'));
+  check(await page.locator('#report > :visible').count() === 1, 'one failed check');
+  const [download] = await Promise.all([page.waitForEvent('download'), enter(page.locator('#download'))]);
+  check(!await download.failure() && download.suggestedFilename() === 'gnap-diagnostics.json', 'download');
+  await enter(page.locator('#clear'));
+  check(!(await page.locator('#analysis-feedback').innerText()) && await page.locator('#download').isDisabled(), 'clear');
+  await page.locator('#target-info', { hasText: 'No approved targets' }).waitFor();
+  check(await page.locator('#probe').isDisabled(), 'no approved probe');
+  await page.locator('#headers').fill('{');
+  await enter(page.locator('#analyze'));
+  await visible(page.locator('#analysis-feedback', { hasText: 'Headers must be valid' }));
+  await page.goto(origin + '/lifecycle');
+  await page.locator('#lifecycle-availability', { hasText: 'No approved targets' }).waitFor();
+  check(await page.locator('#lifecycle-start').isDisabled(), 'no approved lifecycle');
+  await page.close();
+}
+
+async function files() {
+  const page = await open();
+  for (const [command, panel, words] of [
+    ['start', 'access', 'Session started'],
+    ['read', 'access', 'accepted'],
+    ['attenuate', 'restrict', 'Restriction added'],
+    ['write', 'access', 'refused'],
+    ['rotate', 'renew', 'rotated'],
+    ['revoke', 'renew', 'revoked'],
+    ['check-retired', 'retired', 'refused'],
+  ]) {
+    const answer = await post(page, '/action/' + command, action(page, command));
+    await visible(page.locator('#' + panel + '-feedback', { hasText: words }));
+    check(await action(page, command).evaluate(b => b === document.activeElement), 'focus stays on ' + command);
+    if (command === 'read') check(answer.status === 200, 'allowed read');
+    if (words === 'refused') check([401, 403].includes(answer.status), 'file refusal');
+    if (command === 'revoke') {
+      check((await page.locator('#next').innerText()) === 'No token to present'
+        && (await page.locator('#outcome').innerText()).includes('Write the draft'), 'session after revocation');
+    }
+  }
+  await page.close();
+}
+
+try {
+  browser = await chromium.launch();
+  if (site === 'lab') for (const choice of ['approve', 'deny', 'code']) await lab(choice);
+  if (site === 'workbench') await workbench();
+  if (site === 'files') await files();
+  check(!unexpected, 'no page errors or unrelated requests');
+  console.log(site + ' first steps passed at 390 × 844');
+} catch {
+  console.error(site + ' first steps failed during ' + stage);
+  process.exitCode = 1;
+} finally {
+  await browser?.close();
+}
