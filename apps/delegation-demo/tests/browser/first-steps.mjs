@@ -135,7 +135,11 @@ async function reloadAfterRevocation() {
 }
 
 async function changeAfterBack(command) {
-  const page = await open();
+  // Keep a real earlier page so we can tell exactly where Back lands.
+  const page = await open('/#scenario');
+  await page.locator('[data-action="start"]:enabled').waitFor();
+  await enter(page.locator('a.wordmark'));
+  await page.waitForURL(origin + '/');
   await page.locator('[data-action="start"]:enabled').waitFor();
   await enter(page.locator('nav a[href="#grant"]'));
   await page.waitForURL(origin + '/#grant');
@@ -156,12 +160,27 @@ async function changeAfterBack(command) {
   await page.waitForURL(origin + '/');
   await page.locator('[data-action="' + command + '"]:enabled').waitFor();
   check(await page.evaluate(() => navigation.canGoForward), 'the lab section is still ahead');
+  const home = await page.evaluate(() => navigation.currentEntry.index);
   await post(page, '/api/' + command, action(page, command));
   const next = command === 'start-code' ? '#device-code' : '#state[data-state="grant_revoked"]';
   await page.locator(next).waitFor();
   check(!await page.evaluate(() => navigation.canGoForward), command + ' leaves no retired consent ahead');
   await page.goForward();
   check(page.url() === origin + '/' && await page.locator(next).isVisible(), 'stay with the new grant state');
+  let revisited = false;
+  page.on('request', request => {
+    if (request.method() === 'POST' || new URL(request.url()).pathname.startsWith('/interact/')) revisited = true;
+  });
+  check(await page.evaluate(() => navigation.currentEntry.index) === home + 1, 'one extra lab entry');
+  await page.goBack();
+  check(await page.evaluate(() => navigation.currentEntry.index) === home && page.url() === origin + '/',
+    'one Back reaches the original lab entry');
+  check(await page.locator(next).isVisible() && await action(page, 'approve').isDisabled(),
+    'the first Back preserves the new grant state');
+  await page.goBack();
+  check(page.url() === origin + '/#scenario', 'two Back steps reach the earlier page');
+  await page.locator(next).waitFor();
+  check(!revisited && await action(page, 'approve').isDisabled(), 'go back without returning to consent or posting');
   await page.close();
 }
 
