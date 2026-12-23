@@ -602,7 +602,7 @@ async fn assert_unavailable(response: Response, expected: StatusCode, id: &str, 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn history_marks_only_the_current_consent_page() {
     let (_app, router, origin) = lab(SESSION_LIFETIME).await;
-    let mut previous = None;
+    let mut previous_session_marker = None;
     for action in ["start", "start", "start-push"] {
         let id = start_with(&router, &origin, action).await;
         let view = status(&router, &origin, Some(&id)).await;
@@ -610,10 +610,10 @@ async fn history_marks_only_the_current_consent_page() {
         let uri = view["interaction_uri"].as_str().unwrap();
         assert!(!marker.is_empty() && !uri.contains(marker) && marker != id);
         assert!(
-            previous.as_deref() != Some(marker),
-            "new start reused the marker"
+            previous_session_marker.as_deref() != Some(marker),
+            "two consecutive sessions shared an offer marker"
         );
-        previous = Some(marker.to_owned());
+        previous_session_marker = Some(marker.to_owned());
         let response = consent_visit(&router, &origin, Some(&id), uri).await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
