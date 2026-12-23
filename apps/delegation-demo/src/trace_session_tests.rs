@@ -599,6 +599,36 @@ async fn assert_unavailable(response: Response, expected: StatusCode, id: &str, 
     assert!(!page.contains(id) && !page.contains(uri.rsplit('/').next().unwrap()));
 }
 
+async fn check_consent_page<'a>(
+    router: &Router,
+    origin: &str,
+    id: &str,
+    view: &'a Value,
+) -> (&'a str, &'a str) {
+    let uri = view["interaction_uri"].as_str().unwrap();
+    let marker = view["offer_marker"].as_str().expect("missing offer marker");
+    assert!(!marker.is_empty() && !uri.contains(marker) && marker != id);
+    let response = consent_visit(router, origin, Some(id), uri).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let page = std::str::from_utf8(&body).unwrap();
+    assert!(page.contains(&format!("data-offer-marker=\"{marker}\"")));
+    assert!(!page.contains(id) && !page.contains(uri.rsplit('/').next().unwrap()));
+    let (code, reloaded) = status_response(router, origin, Some(id)).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(
+        reloaded["interaction_uri"] == uri,
+        "visiting the page changed the consent address"
+    );
+    assert!(
+        reloaded["offer_marker"] == marker,
+        "visiting the page changed the marker"
+    );
+    (uri, marker)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn history_marks_only_the_current_consent_page() {
     let (_app, router, origin) = lab(SESSION_LIFETIME).await;
@@ -606,27 +636,12 @@ async fn history_marks_only_the_current_consent_page() {
     for action in ["start", "start", "start-push"] {
         let id = start_with(&router, &origin, action).await;
         let view = status(&router, &origin, Some(&id)).await;
-        let marker = view["offer_marker"].as_str().expect("missing offer marker");
-        let uri = view["interaction_uri"].as_str().unwrap();
-        assert!(!marker.is_empty() && !uri.contains(marker) && marker != id);
+        let (_, marker) = check_consent_page(&router, &origin, &id, &view).await;
         assert!(
             previous_session_marker.as_deref() != Some(marker),
             "two consecutive sessions shared an offer marker"
         );
         previous_session_marker = Some(marker.to_owned());
-        let response = consent_visit(&router, &origin, Some(&id), uri).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let page = std::str::from_utf8(&body).unwrap();
-        assert!(page.contains(&format!("data-offer-marker=\"{marker}\"")));
-        assert!(!page.contains(&id) && !page.contains(uri.rsplit('/').next().unwrap()));
-        let reloaded = status(&router, &origin, Some(&id)).await;
-        assert!(
-            reloaded["offer_marker"] == marker,
-            "visiting the page changed the marker"
-        );
     }
     let id = start_with(&router, &origin, "start-code").await;
     let code = status(&router, &origin, Some(&id)).await;
@@ -649,7 +664,8 @@ async fn renewed_consent_reports_only_access_left_after_revocation() {
     ] {
         let id = start_with(&router, &origin, "start-multiple").await;
         let initial = status(&router, &origin, Some(&id)).await;
-        assert!(initial["offer_marker"].is_string());
+        let (initial_uri, initial_marker) =
+            check_consent_page(&router, &origin, &id, &initial).await;
         approve_and_callback(&app, &id).await;
         tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
         let (code, approved) = post(&router, &origin, &id, "continue").await;
@@ -671,13 +687,15 @@ async fn renewed_consent_reports_only_access_left_after_revocation() {
         let (code, pending) = post(&router, &origin, &id, "expand").await;
         assert_eq!(code, StatusCode::OK);
         assert_eq!(pending["state"], "pending");
-        assert!(pending["offer_marker"].is_string());
+        let (uri, marker) = check_consent_page(&router, &origin, &id, &pending).await;
+        assert!(uri != initial_uri, "renewed consent reused its address");
         assert!(
-            pending["offer_marker"] != initial["offer_marker"],
+            marker != initial_marker,
             "renewed consent reused its marker"
         );
         assert_eq!(pending["token_present"], keep_reports);
         assert_eq!(pending["events"].as_array().unwrap().last().unwrap(), event);
+        approve_and_callback(&app, &id).await;
     }
 }
 
