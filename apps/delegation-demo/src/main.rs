@@ -888,10 +888,10 @@ impl<'a> BrowserSession<'a> {
         {
             self.finish_window = FinishWindow::new(requested_at, interaction.expires_in);
             let handle = uri.rsplit('/').next().ok_or("Missing interaction handle")?;
-            if self.handle != handle {
-                self.handle = handle.into();
-                self.offer_marker = fresh_nonce().ok();
-            }
+            // The lab AS issues a fresh handle for each redirect. A poll that
+            // keeps the current offer returns no redirect.
+            self.handle = handle.into();
+            self.offer_marker = fresh_nonce().ok();
             self.state = "pending";
         } else if self.code.is_some() && response.access_token.is_none() && self.state == "pending"
         {
