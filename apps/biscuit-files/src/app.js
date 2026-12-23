@@ -10,7 +10,7 @@ const NEXT = {
   issued: 'The token as issued',
   none: 'No token to present',
 };
-const FILES = { notes: 'the notes', draft: 'the draft' };
+const FILES = { notes: 'The notes', draft: 'The draft' };
 // The client's limits per token and per session.
 const MAX_RESTRICTIONS = 8;
 const MAX_KEY_ATTEMPTS = 3;
@@ -86,7 +86,7 @@ function renderView(view, noSession = false) {
   node('#next').textContent = label(NEXT, uses);
   node('#restrictions').textContent = blocks(facts.restrictions);
   node('#rotations').textContent = keyCounts(facts)
-    ? `${rotations(facts.key_rotations)}; ${facts.key_attempts_left} key-generation ${facts.key_attempts_left === 1 ? 'attempt' : 'attempts'} left`
+    ? `${rotations(facts.key_rotations)}. ${facts.key_attempts_left} ${facts.key_attempts_left === 1 ? 'attempt' : 'attempts'} left.`
     : 'Unknown';
   node('#retired').textContent = facts.retired_token_testable === true ? 'Kept, and can be presented'
     : facts.retired_token_testable === false ? 'None yet' : 'Unknown';
@@ -98,15 +98,17 @@ const rotations = n => (n === 0 ? 'Never rotated' : n === 1 ? 'Rotated once' : `
 
 function blocks(list) {
   if (!Array.isArray(list)) return 'Unknown';
-  if (list.length === 0) return `None yet, of ${MAX_RESTRICTIONS} at most`;
-  const shown = list.slice(0, MAX_RESTRICTIONS).map(block => {
-    const file = knownFile(block?.file) ? FILES[block.file] : 'an unknown file';
+  const total = list.length === 0 ? 'None yet' : `${list.length} ${list.length === 1 ? 'block' : 'blocks'}`;
+  const lines = [`${total} (limit ${MAX_RESTRICTIONS})`];
+  for (const block of list.slice(0, MAX_RESTRICTIONS)) {
+    const file = knownFile(block?.file) ? FILES[block.file] : 'An unknown file';
+    // Keep the local time together, including a separate AM or PM.
     const until = block !== null && typeof block === 'object' && count(block.until)
-      ? new Date(block.until * 1000).toLocaleTimeString() : 'an unknown time';
-    return `${file} until ${until}`;
-  });
-  const more = list.length > MAX_RESTRICTIONS ? `; and ${list.length - MAX_RESTRICTIONS} more` : '';
-  return `${list.length} of ${MAX_RESTRICTIONS} at most: ${shown.join('; then ')}${more}`;
+      ? new Date(block.until * 1000).toLocaleTimeString().replaceAll(' ', '\u00a0') : 'an unknown time';
+    lines.push(`${file} until ${until}`);
+  }
+  if (list.length > MAX_RESTRICTIONS) lines.push(`${list.length - MAX_RESTRICTIONS} more`);
+  return lines.join('\n');
 }
 
 // Nothing is known any more: the client may have acted before it failed.

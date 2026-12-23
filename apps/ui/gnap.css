@@ -234,9 +234,11 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.5rem 1rem; margin: 0 0 1rem; }
 .facts dt { color: var(--muted); font-size: var(--step--1); padding-top: 0.15rem; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
+#session .facts dd { text-wrap: balance; }
+#restrictions { white-space: pre-line; word-break: keep-all; }
 @media (max-width: 30rem) {
-  #grant .facts { grid-template-columns: minmax(0, 1fr); row-gap: 0.125rem; }
-  #grant .facts dd { margin-bottom: 0.5rem; }
+  #grant .facts, #session .facts { grid-template-columns: minmax(0, 1fr); row-gap: 0.125rem; }
+  #grant .facts dd, #session .facts dd { margin-bottom: 0.5rem; }
 }
 .state { display: inline-block; padding: 0.1rem 0.6rem; border-radius: 999px; background: var(--skip-soft); color: var(--ink); font-weight: 600; }
 .state[data-state="approved"] { background: var(--pass-soft); color: var(--pass); }

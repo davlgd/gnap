@@ -68,14 +68,14 @@ async function post(page, path, control) {
 }
 
 // A newline in the source doesn't guarantee a line break on the page.
-// Check each identifier occupies a single, distinct line on the small screen.
-async function checkRights(page, selector, expected) {
+// Check each entry occupies a single, distinct line on the small screen.
+async function checkLines(page, selector, expected) {
   await page.setViewportSize({width: 320, height: 844});
   const intact = await page.locator(selector).evaluate((element, names) => {
     const text = element.firstChild;
     if (text?.nodeType !== Node.TEXT_NODE || document.documentElement.scrollWidth > innerWidth) return false;
     const lines = element.innerText.split('\n');
-    const tops = new Set();
+    const rows = [];
     const range = document.createRange();
     for (const name of names) {
       if (!lines.includes(name)) return false;
@@ -83,13 +83,18 @@ async function checkRights(page, selector, expected) {
       if (start < 0) return false;
       range.setStart(text, start);
       range.setEnd(text, start + name.length);
-      const boxes = range.getClientRects();
-      if (boxes.length !== 1 || boxes[0].left < 0 || boxes[0].right > innerWidth) return false;
-      tops.add(boxes[0].top);
+      // Localized times can mix text directions and have several rectangles
+      // on one line. They must overlap vertically, away from the other rows.
+      const boxes = [...range.getClientRects()].filter(box => box.width > 0);
+      if (!boxes.length || boxes.some(box => box.left < 0 || box.right > innerWidth)) return false;
+      const top = Math.max(...boxes.map(box => box.top));
+      const bottom = Math.min(...boxes.map(box => box.bottom));
+      if (top >= bottom || rows.some(row => row.top < bottom && top < row.bottom)) return false;
+      rows.push({ top, bottom });
     }
-    return tops.size === names.length;
+    return rows.length === names.length;
   }, expected);
-  check(intact, 'whole rights on separate lines in ' + selector + ' at 320 px');
+  check(intact, 'whole entries on separate lines in ' + selector + ' at 320 px');
   await page.setViewportSize({width: 390, height: 844});
 }
 
@@ -213,13 +218,13 @@ async function lab(choice) {
     check(await action(page, id).isHidden(), 'no reports token in this scenario');
   }
   if (code) {
-    await checkRights(page, '#requested-rights', lines);
+    await checkLines(page, '#requested-rights', lines);
     await visible(page.locator('#device-code'));
     const owner = await open('/code');
     await owner.locator('#code').fill(await page.locator('#user-code').innerText());
     await post(owner, '/code/lookup', owner.locator('#lookup button'));
     await owner.locator('#request-title:focus').waitFor();
-    await checkRights(owner, '#rights li', lines);
+    await checkLines(owner, '#rights li', lines);
     await post(owner, '/code/consent', owner.locator('[data-choice="allow"]'));
     await owner.locator('#result:focus').waitFor();
     await owner.close();
@@ -283,7 +288,7 @@ async function lab(choice) {
     check(result.last_resource_status === 200 && (await page.locator('#use-feedback').innerText()).includes('200')
       && await page.locator('#trace > li').count() >= 3, 'read and trace');
     if (choice === 'approve') {
-      await checkRights(page, '#current-rights', lines);
+      await checkLines(page, '#current-rights', lines);
       await page.locator('[data-action="downscope"]:enabled').waitFor();
       check(await action(page, 'downscope').innerText() === 'Keep the folder only', 'keep the granted folder');
       check((await page.locator('#use-feedback').innerText()).includes('200'), 'read survives the countdown');
@@ -350,7 +355,7 @@ async function partialApproval() {
   await page.locator('#use-title:focus').waitFor();
   check(partial.state === 'approved' && partial.tokens.length === 1 && partial.tokens[0].label === 'reports',
     'reports approved alone');
-  await checkRights(page, '#tokens', ['synthetic-reports:read']);
+  await checkLines(page, '#tokens', ['synthetic-reports:read']);
   check(await action(page, 'read').isDisabled() && await action(page, 'read-reports').isEnabled(),
     'only reports may be read');
   await page.reload();
@@ -610,6 +615,9 @@ async function files() {
       check(await page.locator('#initial-rights').isHidden() &&
         (await page.locator('#access-guide').innerText()).includes('restricted to the notes'),
       'the current restriction replaces the starting rights');
+      const expiry = answer.session.restrictions[0].until;
+      const time = await page.evaluate(seconds => new Date(seconds * 1000).toLocaleTimeString(), expiry);
+      await checkLines(page, '#restrictions', ['1 block (limit 8)', 'The notes until ' + time.replaceAll(' ', '\u00a0')]);
       const events = await page.locator('#events > li').allTextContents();
       check(events.includes('Read the notes — HTTP 200 (accepted)') &&
         events.includes('Write the draft — HTTP ' + answer.status + ' (refused)'), 'file decisions in history');
