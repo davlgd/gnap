@@ -21,7 +21,7 @@ function element(tag) {
   return node;
 }
 
-function page() {
+function page(Clock = Date) {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   nodes.get('#seconds').value = '120';
   nodes.get('#file').value = 'notes';
@@ -34,6 +34,7 @@ function page() {
   });
   const requests = [];
   const context = {
+    Date: Clock,
     document: {
       querySelector: selector => nodes.get(selector),
       querySelectorAll: () => buttons,
@@ -138,7 +139,7 @@ test('the access guide follows the blocks on reload, independently of the select
     assert.equal(lab.nodes.get('#initial-rights').hidden, true);
     assert.match(guide.textContent, expected);
     assert.doesNotMatch(guide.textContent, /you can|will accept|canary7XQ/);
-    if (unknownFile) assert.match(lab.nodes.get('#restrictions').textContent, /an unknown file/);
+    if (unknownFile) assert.match(lab.nodes.get('#restrictions').textContent, /An unknown file/);
   }
 });
 
@@ -375,21 +376,29 @@ test('a value the page does not know shows as unknown, prototype names included'
   assert.equal(lab.nodes.get('#retired').textContent, 'Unknown');
   assert.equal(lab.nodes.get('#previous').textContent, 'Unknown');
   assert.equal(lab.button('check-retired').disabled, true);
-  const blocks = lab.nodes.get('#restrictions').textContent;
-  assert.match(blocks, /^3 of 8 at most: an unknown file until /);
-  assert.match(blocks, /the notes until an unknown time/);
-  assert.equal(blocks.split('; then ').length, 3);
+  const lines = lab.nodes.get('#restrictions').textContent.split('\n');
+  assert.equal(lines.length, 4);
+  assert.equal(lines[0], '3 blocks (limit 8)');
+  assert.match(lines[1], /^An unknown file until /);
+  assert.equal(lines[2], 'The notes until an unknown time');
+  assert.equal(lines[3], 'An unknown file until an unknown time');
 });
 
 test('the blocks show in order, eight at most, and the rest is counted', async () => {
-  const lab = page();
+  // Exercise the spacing independently of the test machine's clock format.
+  const lab = page(class extends Date {
+    toLocaleTimeString() { return `3:12:0${this.getUTCSeconds()} AM`; }
+  });
   const restrictions = Array.from({ length: 10 }, (_, i) => ({ file: i % 2 ? 'draft' : 'notes', until: 1_800_000_000 + i }));
   lab.reply(0, 200, held({ restrictions }));
   await settle();
-  const blocks = lab.nodes.get('#restrictions').textContent;
-  assert.equal(blocks.split('; then ').length, 8);
-  assert.ok(blocks.startsWith('10 of 8 at most: the notes until '));
-  assert.ok(blocks.endsWith('; and 2 more'));
+  const lines = lab.nodes.get('#restrictions').textContent.split('\n');
+  assert.equal(lines.length, 10);
+  assert.equal(lines[0], '10 blocks (limit 8)');
+  for (let i = 0; i < 8; i++) {
+    assert.equal(lines[i + 1], `The ${i % 2 ? 'draft' : 'notes'} until 3:12:0${i}\u00a0AM`);
+  }
+  assert.equal(lines[9], '2 more');
 });
 
 test('a restriction is sent only with a whole number of seconds from 1 to 600', async () => {
@@ -465,9 +474,9 @@ test('the timeline uses local labels and never treats a session check as a file 
 
 test('the key line counts rotations and attempts in words', async () => {
   for (const [rotated, left, line] of [
-    [0, 3, 'Never rotated; 3 key-generation attempts left'],
-    [1, 1, 'Rotated once; 1 key-generation attempt left'],
-    [2, 0, 'Rotated 2 times; 0 key-generation attempts left'],
+    [0, 3, 'Never rotated. 3 attempts left.'],
+    [1, 1, 'Rotated once. 1 attempt left.'],
+    [2, 0, 'Rotated 2 times. 0 attempts left.'],
   ]) {
     const lab = page();
     lab.reply(0, 200, held({ key_rotations: rotated, key_attempts_left: left }));
@@ -480,7 +489,7 @@ test('the panel says how many blocks a token may still take', async () => {
   const lab = page();
   lab.reply(0, 200, held());
   await settle();
-  assert.equal(lab.nodes.get('#restrictions').textContent, 'None yet, of 8 at most');
+  assert.equal(lab.nodes.get('#restrictions').textContent, 'None yet (limit 8)');
 });
 
 test('the last block stops further restrictions, leaving the server to decide file requests', async () => {
