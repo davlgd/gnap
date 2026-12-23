@@ -63,7 +63,7 @@ async function post(page, path, control) {
   check(delivery.status() === 200 && delivery.request().method() === 'POST', 'local action');
   // A full navigation can discard the response body after its headers
   // arrive. For redirects the next page is the observation we need.
-  if (['/api/start', '/api/start-multiple', '/api/approve', '/api/approve-reports', '/api/deny', '/api/downscope'].includes(path)) return;
+  if (['/api/start', '/api/start-multiple', '/api/approve', '/api/approve-reports', '/api/deny', '/api/downscope', '/api/expand'].includes(path)) return;
   return delivery.json();
 }
 
@@ -93,6 +93,20 @@ async function checkRights(page, selector, expected) {
   await page.setViewportSize({width: 390, height: 844});
 }
 
+async function returnFromConsent(page, consent, status, state) {
+  stage = 'returning from an unavailable consent page';
+  let posts = 0;
+  page.on('request', request => { if (request.method() === 'POST') posts++; });
+  const response = await page.goto(consent);
+  check(response.status() === status, 'consent address still returns ' + status);
+  const back = page.getByRole('link', {name: 'Return to the lab'});
+  check(await back.isVisible(), 'the ' + status + ' page offers a way back');
+  await enter(back);
+  await page.waitForURL(origin + '/');
+  await page.locator('#state[data-state="' + state + '"]').waitFor();
+  check(posts === 0 && await action(page, 'approve').isDisabled(), 'return without sending a decision');
+}
+
 async function reloadAfterRevocation() {
   const page = await open();
   await page.locator('[data-action="start"]:enabled').waitFor();
@@ -100,6 +114,11 @@ async function reloadAfterRevocation() {
   await page.locator('[data-action="approve"]:enabled').waitFor();
   const consent = page.url();
   check(new URL(consent).pathname.startsWith('/interact/'), 'consent address');
+  // A separate browser context has no session for this active offer.
+  const visitor = await open();
+  await returnFromConsent(visitor, consent, 401, 'new');
+  await visitor.locator('[data-action="start"]:enabled').waitFor();
+  await visitor.close();
   const pending = await page.reload();
   await page.locator('[data-action="approve"]:enabled').waitFor();
   check(pending.status() === 200 && page.url() === consent, 'pending consent can reload');
@@ -111,6 +130,57 @@ async function reloadAfterRevocation() {
   check(closed.status() === 200, 'reload the revoked grant');
   await page.locator('#state', { hasText: 'grant_revoked' }).waitFor();
   check(await action(page, 'approve').isDisabled(), 'no new decision on the revoked grant');
+  await returnFromConsent(page, consent, 404, 'grant_revoked');
+  await page.close();
+}
+
+async function changeAfterBack(command) {
+  // Keep a real earlier page so we can tell exactly where Back lands.
+  const page = await open('/#scenario');
+  await page.locator('[data-action="start"]:enabled').waitFor();
+  await enter(page.locator('a.wordmark'));
+  await page.waitForURL(origin + '/');
+  await page.locator('[data-action="start"]:enabled').waitFor();
+  await enter(page.locator('nav a[href="#grant"]'));
+  await page.waitForURL(origin + '/#grant');
+  await post(page, '/api/start', action(page, 'start'));
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  const offer = page.url();
+  check(new URL(offer).pathname.startsWith('/interact/'), 'new consent address');
+  await enter(page.locator('nav a[href="#consent"]'));
+  await page.waitForURL(offer + '#consent');
+  await page.goBack();
+  await page.waitForURL(origin + '/#grant');
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  const active = await page.goForward();
+  check(active?.status() === 200 && page.url() === offer + '#consent', 'Forward keeps the pending offer');
+  await page.goBack();
+  await page.waitForURL(origin + '/#grant');
+  await page.goBack();
+  await page.waitForURL(origin + '/');
+  await page.locator('[data-action="' + command + '"]:enabled').waitFor();
+  check(await page.evaluate(() => navigation.canGoForward), 'the lab section is still ahead');
+  const home = await page.evaluate(() => navigation.currentEntry.index);
+  await post(page, '/api/' + command, action(page, command));
+  const next = command === 'start-code' ? '#device-code' : '#state[data-state="grant_revoked"]';
+  await page.locator(next).waitFor();
+  check(!await page.evaluate(() => navigation.canGoForward), command + ' leaves no retired consent ahead');
+  await page.goForward();
+  check(page.url() === origin + '/' && await page.locator(next).isVisible(), 'stay with the new grant state');
+  let revisited = false;
+  page.on('request', request => {
+    if (request.method() === 'POST' || new URL(request.url()).pathname.startsWith('/interact/')) revisited = true;
+  });
+  check(await page.evaluate(() => navigation.currentEntry.index) === home + 1, 'one extra lab entry');
+  await page.goBack();
+  check(await page.evaluate(() => navigation.currentEntry.index) === home && page.url() === origin + '/',
+    'one Back reaches the original lab entry');
+  check(await page.locator(next).isVisible() && await action(page, 'approve').isDisabled(),
+    'the first Back preserves the new grant state');
+  await page.goBack();
+  check(page.url() === origin + '/#scenario', 'two Back steps reach the earlier page');
+  await page.locator(next).waitFor();
+  check(!revisited && await action(page, 'approve').isDisabled(), 'go back without returning to consent or posting');
   await page.close();
 }
 
@@ -130,6 +200,7 @@ async function lab(choice) {
   check(await page.locator('#requested-rights').innerText() === 'No request yet.', 'initial rights');
   const code = choice === 'code';
   const start = code ? 'start-code' : 'start';
+  let consent;
   await post(page, '/api/' + start, action(page, start));
   stage = 'owner review';
   await page.locator('#consent-title:focus').waitFor();
@@ -154,10 +225,44 @@ async function lab(choice) {
     await owner.close();
   } else {
     await visible(action(page, choice));
+    consent = page.url();
+    check(new URL(consent).pathname.startsWith('/interact/'), 'decision at the consent address');
+    const navigations = [];
+    page.on('response', response => {
+      if (response.request().isNavigationRequest()) {
+        const path = new URL(response.url()).pathname;
+        const name = path === '/callback' ? 'callback' : path === '/' ? 'lab' : 'other';
+        navigations.push(name + ' ' + response.status());
+      }
+    });
+    if (choice === 'deny') {
+      // Chromium can open another tab for Control+Enter outside macOS.
+      const entries = await page.evaluate(() => history.length);
+      await enter(page.locator('nav a[href="#grant"]'));
+      await page.waitForURL(consent + '#grant');
+      stage = 'jumping to the consent section by keyboard';
+      const key = process.platform === 'darwin' ? 'Control+Enter' : 'Enter';
+      await page.locator('nav a[href="#consent"]').press(key);
+      await page.waitForURL(consent + '#consent');
+      check(page.context().pages().length === 1 && await page.evaluate(() => history.length) === entries,
+        'the keyboard stays on the same consent entry');
+      // Exercise a push without a click on every platform.
+      stage = 'changing the consent fragment from script';
+      await page.evaluate(() => { location.hash = 'grant'; });
+      await page.waitForURL(consent + '#grant');
+      check(await page.evaluate(() => history.length) === entries, 'the hash change replaces the consent entry');
+    }
     await post(page, '/api/' + choice, action(page, choice));
     stage = 'callback';
     await page.locator('#next-step', { hasText: 'Callback verified' }).waitFor();
     await visible(page.locator('#consent-title:focus'));
+    for (const move of ['goBack', 'goForward']) {
+      const result = await page[move]();
+      check(result?.status() === 200 && page.url() === origin + '/', move + ' shows the lab after ' + choice);
+      await page.locator('#state[data-state="ready"]').waitFor();
+      check(await action(page, 'approve').isHidden() && await action(page, 'deny').isHidden(), 'decision stays closed');
+    }
+    check(navigations.join(', ') === 'callback 303, lab 200, lab 200, lab 200', 'one callback and no return to consent');
   }
   stage = 'waiting for explicit continuation';
   await page.locator('[data-action="continue"]:enabled').waitFor();
@@ -217,6 +322,10 @@ async function lab(choice) {
         'polling cannot restore a revoked token');
     }
   }
+  if (consent) {
+    const expired = await page.goto(consent);
+    check(expired.status() === 404, 'the retired consent address still refuses direct visits');
+  }
   await page.close();
 }
 
@@ -229,6 +338,12 @@ async function partialApproval() {
   const requested = page.locator('#requested-rights');
   const initial = await requested.innerText();
   check(initial.includes('documents:') && initial.includes('reports:'), 'both labels requested');
+  await enter(page.locator('a.wordmark'));
+  await page.waitForURL(origin + '/');
+  await page.locator('[data-action="approve-reports"]:enabled').waitFor();
+  const back = await page.goBack();
+  check(back?.status() === 200 && page.url() === origin + '/', 'the lab title leaves no earlier consent entry');
+  await page.locator('[data-action="approve-reports"]:enabled').waitFor();
   await post(page, '/api/approve-reports', action(page, 'approve-reports'));
   await page.locator('[data-action="continue"]:enabled').waitFor();
   const partial = await post(page, '/api/continue', action(page, 'continue'));
@@ -260,7 +375,40 @@ async function partialApproval() {
     'approval replaces reports with documents');
   const read = await post(page, '/api/read', action(page, 'read'));
   check(read.last_resource_status === 200, 'the new token reads the folder');
+  await restartAfterBack(page);
   await page.close();
+}
+
+async function restartAfterBack(page) {
+  stage = 'requesting both tokens again';
+  await page.locator('[data-action="expand"]:enabled').waitFor();
+  await post(page, '/api/expand', action(page, 'expand'));
+  await page.locator('[data-action="approve-reports"]:enabled').waitFor();
+  await page.locator('[data-action="revoke-grant"]:enabled').waitFor();
+  // Return without a copy of the previous offer in memory.
+  await page.route(origin + '/api/status', route =>
+    route.fulfill({status: 503, json: {error: 'Status unavailable'}}), {times: 1});
+  await page.goBack();
+  await page.locator('#startup', {hasText: 'current grant is unavailable'}).waitFor();
+  check(page.url() === origin + '/' && await action(page, 'start').isEnabled() &&
+    await action(page, 'approve').isDisabled() && await page.evaluate(() => navigation.canGoForward),
+    'Forward leads to the new consent page');
+  // Let the new request succeed, then truncate the reply after its headers.
+  await page.route(origin + '/api/start', async route => {
+    const response = await route.fetch({maxRedirects: 0});
+    await route.fulfill({response, body: '{'});
+  }, {times: 1});
+  await post(page, '/api/start', action(page, 'start'));
+  stage = 'recovering the new request from status';
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  await page.locator('#state[data-state="pending"]').waitFor();
+  await page.locator('#error', {hasText: 'could not confirm'}).waitFor();
+  await page.locator('#tokens', {hasText: 'None'}).waitFor();
+  check(await action(page, 'approve-reports').isHidden() && !await page.evaluate(() => navigation.canGoForward),
+    'the recovered offer retires the earlier consent page');
+  await page.reload();
+  await page.locator('[data-action="approve"]:enabled').waitFor();
+  check(!await page.evaluate(() => navigation.canGoForward), 'the replacement survives a reload');
 }
 
 async function compareLineEndings(page) {
@@ -505,6 +653,8 @@ try {
   if (site === 'lab') {
     await partialApproval();
     await reloadAfterRevocation();
+    await changeAfterBack('revoke-grant');
+    await changeAfterBack('start-code');
   }
   if (site === 'workbench') await workbench();
   if (site === 'files') await files();

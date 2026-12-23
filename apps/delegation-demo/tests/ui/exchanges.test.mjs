@@ -21,6 +21,7 @@ function element(tag) {
 function render(trace) {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const context = {
+    location: { pathname: '/' },
     document: {
       querySelector(selector) {
         assert.ok(nodes.has(selector), `unknown selector: ${selector}`);
@@ -104,6 +105,7 @@ test('an absent or malformed trace renders an empty list', () => {
 test('a refresh keeps the rows shown, appends new attempts, and a new trace replaces them', () => {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const context = {
+    location: { pathname: '/' },
     document: { querySelector: selector => nodes.get(selector), querySelectorAll: () => [], createElement: element },
     fetch: () => new Promise(() => {}), setTimeout: () => {},
   };
@@ -130,7 +132,7 @@ test('a refresh keeps the rows shown, appends new attempts, and a new trace repl
 
 /// The page with its buttons, a fetch whose answers the test gives, and the
 /// timers it schedules.
-function page(clock = Date) {
+function page(clock = Date, pathname = '/', navigation, marker) {
   const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [`#${id}`, element('')]));
   const buttons = [...html.matchAll(/data-action="([^"]+)"/g)].map(([, action]) => {
     const button = element('button');
@@ -143,24 +145,34 @@ function page(clock = Date) {
     return button;
   });
   const requests = [];
+  const link = { ...element('a'), href: 'https://demo.example' + pathname + '#grant', hasAttribute: () => false };
+  const visits = [];
   const timers = [];
   const cleared = new Set();
   const context = {
+    navigation,
     document: {
+      body: marker ? {dataset: {offerMarker: marker}} : undefined,
       querySelector: selector => nodes.get(selector),
-      querySelectorAll: () => buttons,
+      querySelectorAll: selector => selector === '[data-action]' ? buttons : [link],
       createElement: element,
     },
     fetch: (url, options) => new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })),
     setTimeout: (callback, delay) => { timers.push(Object.assign(callback, { delay })); return timers.length; },
     clearTimeout: id => cleared.add(id),
-    location: { origin: 'https://demo.example', assign() {} }, URL, Date: clock,
-    history: { replaceState(_state, _title, path) { context.location.pathname = path; } },
+    location: {
+      origin: 'https://demo.example', pathname,
+      assign: url => visits.push(['assign', url]), replace: url => visits.push(['replace', url]),
+    }, URL, Date: clock,
+    history: {
+      replaceState(_state, _title, path) { context.location.pathname = path; },
+      pushState(state, title, path) { visits.push(['push', state, title, path]); },
+    },
   };
   runInNewContext(script, context, { timeout: 1000 });
   const answer = (index, data, status = 200) => requests[index].resolve({ status, json: async () => data });
   const routes = () => text(nodes.get('#trace'));
-  return { nodes, requests, timers, cleared, answer, routes, document: context.document, location: context.location };
+  return { nodes, requests, timers, cleared, answer, routes, document: context.document, location: context.location, link, visits };
 }
 
 const attempt = route => ({ ...known, request: { ...known.request, route } });
@@ -862,6 +874,225 @@ for (const status of [200, 502]) test(`a callback without state requires a succe
   assert.equal(lab.requests.length, status === 200 ? 2 : 3);
 });
 
+test('only the consent page is replaced by a callback or a fresh offer', async () => {
+  const offer = '/interact/current';
+  const current = { ...awaitingRedirect, interaction_uri: 'https://demo.example' + offer };
+  for (const [action, response, destination] of [
+    ['approve', {redirect: 'https://demo.example/callback'}, 'https://demo.example/callback'],
+    ['start', expanding, expanding.interaction_uri],
+  ]) {
+    for (const [path, method] of [['/', 'assign'], [offer, 'replace']]) {
+      for (const status of [200, 502]) {
+        const lab = page(Date, path);
+        lab.answer(0, current);
+        await settle();
+        const button = lab.nodes.get(`[data-action="${action}"]`);
+        assert.equal(button.disabled, false);
+        const run = button.click();
+        lab.answer(1, response, status);
+        await run;
+        assert.deepEqual(lab.visits, status === 200 ? [[method, destination]] : [], action);
+        assert.equal(lab.requests.length, status === 200 ? 2 : 3);
+      }
+    }
+  }
+});
+
+test('only same-tab jumps and returns to the lab replace consent on navigation', async () => {
+  const nav = element('navigation');
+  const marked = [];
+  nav.updateCurrentEntry = entry => marked.push(JSON.stringify(entry));
+  const lab = page(Date, '/interact/current', nav);
+  assert.deepEqual(marked, ['{"state":{"labOffer":true}}']);
+  const home = lab.location.origin + '/';
+  const section = lab.location.origin + lab.location.pathname + '#grant';
+  assert.equal(lab.link.click, undefined, 'the browser handles keyboard modifiers');
+  const navigate = options => {
+    let prevented = false;
+    nav.navigate?.({
+      navigationType: 'push', cancelable: true, downloadRequest: null,
+      destination: {url: home}, preventDefault() { prevented = true; }, ...options,
+    });
+    return prevented;
+  };
+  for (const other of [
+    {navigationType: 'traverse'}, {navigationType: 'replace'}, {navigationType: 'reload'},
+    {defaultPrevented: true}, {cancelable: false}, {downloadRequest: ''},
+    {destination: {url: home + 'callback'}},
+  ]) assert.equal(navigate(other), false);
+  assert.deepEqual(lab.visits, []);
+  assert.equal(navigate({hashChange: true, destination: {url: section}}), true);
+  assert.equal(navigate({}), true);
+  assert.deepEqual(lab.visits, [['replace', section], ['replace', home]]);
+  lab.answer(0, {state: 'grant_revoked'});
+  await settle();
+  assert.equal(lab.location.pathname, '/');
+  assert.equal(navigate({}), false);
+  assert.equal(lab.visits.length, 2);
+});
+
+test('Forward loses a retired offer even past another lab section', async () => {
+  const address = 'https://demo.example/#change';
+  const offer = { ...awaitingRedirect, interaction_uri: 'https://demo.example/interact/current' };
+  const closed = { state: 'grant_revoked' };
+  for (const [view, marker, forward, drop] of [
+    [closed, true, true, true],
+    [closed, undefined, true, false],
+    [closed, false, true, false],
+    [closed, 'yes', true, false],
+    [closed, true, false, false],
+    [offer, true, true, false],
+    [{ ...offer, actions_exhausted: true }, true, true, true],
+    [{ ...awaitingRedirect, user_code: 'ABCD2345' }, true, true, true],
+  ]) {
+    const nav = {
+      currentEntry: { index: 1, getState: () => ({labOffer: false}) }, canGoForward: forward,
+      entries: () => [
+        { index: 0, getState: () => ({ labOffer: true }) },
+        { index: 1, getState: () => ({ labOffer: true }) },
+        { index: 2, getState: () => undefined },
+        { index: 3, getState: () => ({ labOffer: marker }) },
+      ],
+    };
+    const lab = page(Date, '/', nav);
+    lab.location.href = address;
+    lab.answer(0, view);
+    await settle();
+    assert.deepEqual(lab.visits, drop ? [['push', null, '', address]] : []);
+    assert.equal(lab.requests.length, 1, 'only a status read');
+  }
+});
+
+test('consent marks the offer before the first status read can finish', () => {
+  const nav = element('navigation');
+  const marked = [];
+  nav.updateCurrentEntry = entry => marked.push(JSON.stringify(entry));
+  page(Date, '/interact/current', nav, 'first');
+  assert.deepEqual(marked, ['{"state":{"labOffer":true,"marker":"first"}}']);
+});
+
+test('only opening consent marks the departure from the lab', async () => {
+  for (const [action, response, opens] of [
+    ['start', expanding, true],
+    ['approve', {redirect: 'https://demo.example/callback'}, false],
+    ['start', {error: 'Try again later'}, false],
+  ]) {
+    const marked = [];
+    const nav = {
+      currentEntry: {getState: () => undefined},
+      updateCurrentEntry: entry => marked.push(JSON.stringify(entry.state)),
+    };
+    const lab = page(Date, '/', nav);
+    lab.answer(0, awaitingRedirect);
+    await settle();
+    assert.deepEqual(marked, ['{"labOffer":false}']);
+    const sent = lab.nodes.get(`[data-action="${action}"]`).click();
+    lab.answer(1, response, response.error ? 429 : 200);
+    await sent;
+    assert.deepEqual(marked.slice(1), opens ? ['{"opensConsent":true}'] : []);
+  }
+});
+
+test('Back before the script loads keeps other pages and retires only a changed offer', async () => {
+  const address = 'https://demo.example/';
+  const closed = {state: 'grant_revoked'};
+  const changed = {...expanding, interaction_uri: address + 'interact/next'};
+  for (const [opens, sameDocument, state, initial, next, drop] of [
+    [true, false, undefined, expanding, closed, true],
+    [true, false, undefined, expanding, changed, true],
+    [true, false, undefined, expanding, expanding, false],
+    [true, false, undefined, expanding, {...expanding, actions_exhausted: true}, true],
+    [true, true, undefined, expanding, closed, false],
+    [true, false, {labOffer: false}, expanding, closed, false],
+    [false, false, undefined, expanding, closed, false],
+    ['yes', false, undefined, expanding, closed, false],
+    [true, false, undefined, {state: 'new'}, closed, false],
+  ]) {
+    const currentEntry = {index: 0, getState: () => ({opensConsent: opens})};
+    const nav = {
+      currentEntry, canGoForward: true,
+      entries: () => [currentEntry, {index: 1, sameDocument, getState: () => state}],
+    };
+    const lab = page(Date, '/', nav);
+    lab.location.href = address;
+    lab.answer(0, initial);
+    await settle();
+    assert.deepEqual(lab.visits, []);
+    const sent = lab.nodes.get('[data-action="start"]').click();
+    lab.answer(1, {}, 502);
+    await sent;
+    lab.answer(2, next);
+    await settle();
+    assert.deepEqual(lab.visits, drop ? [['push', null, '', address]] : []);
+  }
+});
+
+test('Forward keeps the same offer and drops a replacement after an unreadable start', async () => {
+  const address = 'https://demo.example/#grant';
+  const offer = (name, marker) => ({
+    ...awaitingRedirect, interaction_uri: 'https://demo.example/interact/' + name, offer_marker: marker,
+  });
+  const first = offer('a', 'first');
+  const second = offer('b', 'second');
+  for (const [initial, marker, recovered, drop, refused] of [
+    [first, 'first', first, false, true],
+    [first, 'first', first, false],
+    [first, 'first', second, true],
+    [null, 'first', first, false],
+    [null, 'first', second, true],
+    [first, undefined, first, false],
+    [first, undefined, second, true],
+    [first, 'first', offer('a', null), false],
+    [first, 'first', offer('b', null), true],
+  ]) {
+    const nav = {
+      currentEntry: {index: 0, getState: () => ({labOffer: false})}, canGoForward: true,
+      entries: () => [{index: 1, getState: () => ({labOffer: true, marker})}],
+    };
+    const lab = page(Date, '/', nav);
+    lab.location.href = address;
+    lab.answer(0, initial, initial ? 200 : 503);
+    await settle();
+    const start = lab.nodes.get('[data-action="start"]');
+    assert.equal(start.disabled, false);
+    const sent = start.click();
+    if (refused) lab.answer(1, {error: 'Try again later'}, 429);
+    else lab.requests[1].resolve({status: 200, json: async () => { throw new SyntaxError(); }});
+    await sent;
+    assert.deepEqual(lab.visits, [], 'an unreadable reply alone does not retire the offer');
+    lab.answer(2, recovered);
+    await settle();
+    assert.deepEqual(lab.visits, drop ? [['push', null, '', address]] : []);
+    assert.equal(lab.nodes.get('#state').textContent, 'pending');
+    assert.match(lab.nodes.get('#error').textContent, refused ? /Try again later/ : /could not confirm/);
+    assert.deepEqual(lab.requests.map(r => [r.options.method || 'GET', r.url]),
+      [['GET', '/api/status'], ['POST', '/api/start'], ['GET', '/api/status']]);
+  }
+});
+
+test('without the Navigation API only ordinary clicks replace the consent entry', async () => {
+  const lab = page(Date, '/interact/current');
+  const { link, visits } = lab;
+  const native = options => link.click?.({ button: 0, preventDefault: () => assert.fail('keep native navigation'), ...options });
+  for (const key of ['defaultPrevented', 'metaKey', 'ctrlKey', 'shiftKey', 'altKey']) native({[key]: true});
+  native({button: 1});
+  link.target = '_blank';
+  native({});
+  link.target = '';
+  link.hasAttribute = name => name === 'download';
+  native({});
+  link.hasAttribute = () => false;
+  assert.deepEqual(visits, []);
+  let prevented = false;
+  link.click?.({ button: 0, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(visits, [['replace', link.href]]);
+  lab.answer(0, {state: 'grant_revoked'});
+  await settle();
+  assert.equal(lab.location.pathname, '/');
+  native({});
+  assert.equal(visits.length, 1);
+});
 
 test('checking a retired token leaves the previous read under its own heading', async () => {
   const lab = page();
@@ -1119,14 +1350,12 @@ test('a change spending the last action leaves approval pending without opening 
 
 test('a final decision returns to status without trying to send the callback', async () => {
   const lab = page();
-  const destinations = [];
-  lab.location.assign = lab.location.replace = path => destinations.push(path);
   lab.answer(0, awaitingRedirect);
   await settle();
   const approve = lab.nodes.get('[data-action="approve"]').click();
   lab.answer(1, {redirect: 'https://demo.example/callback', actions_exhausted: true});
   await approve;
-  assert.deepEqual(destinations, ['/']);
+  assert.deepEqual(lab.visits, [['replace', '/']]);
   assert.equal(lab.requests.length, 2);
 });
 

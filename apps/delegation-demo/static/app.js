@@ -10,6 +10,44 @@ let redirectDeadline;
 let redirectOffer;
 const ownerDecisions = ['approve', 'approve-reports', 'deny'];
 
+// Back should return to the lab. A consent address stops working once
+// the owner decides or a new request replaces the offer.
+function onConsentPage() {
+  return location.pathname?.startsWith('/interact/');
+}
+function follow(url) {
+  if (onConsentPage()) location.replace(url);
+  else location.assign(url);
+}
+if (onConsentPage() && globalThis.navigation) {
+  // The marker is independent of the consent address and session cookie.
+  const marker = document.body?.dataset?.offerMarker;
+  navigation.updateCurrentEntry({ state: { labOffer: true, marker } });
+  // Let the browser decide which shortcuts open another tab. Only a
+  // navigation in this tab can leave a second copy of the consent entry.
+  navigation.addEventListener('navigate', event => {
+    if (!onConsentPage() || event.navigationType !== 'push' || !event.cancelable ||
+        event.downloadRequest !== null || event.defaultPrevented) return;
+    if (!event.hashChange && event.destination.url !== location.origin + '/') return;
+    event.preventDefault();
+    location.replace(event.destination.url);
+  });
+} else if (onConsentPage()) {
+  // Older browsers can still replace the entry for ordinary clicks.
+  for (const link of document.querySelectorAll('a[href^="#"], a[href="/"]')) {
+    link.addEventListener('click', event => {
+      if (!onConsentPage() || event.defaultPrevented || event.button !== 0 ||
+          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+          link.target || link.hasAttribute('download')) return;
+      event.preventDefault();
+      location.replace(link.href);
+    });
+  }
+} else if (globalThis.navigation && navigation.currentEntry.getState() === undefined) {
+  // The lab title replaces a consent page with a valid visit to the lab.
+  navigation.updateCurrentEntry({ state: { labOffer: false } });
+}
+
 function closeRedirect() {
   redirectDeadline = 0;
   for (const action of ownerDecisions) {
@@ -166,15 +204,36 @@ function requestedRights(data) {
   return readable(data.requested_rights) ? data.requested_rights.join('\n') : '';
 }
 
-function render(data, requestedAt = Date.now()) {
-  if (data.error) { error.textContent = data.error; return; }
-  lastView = data;
-  const exhausted = data.actions_exhausted === true;
+function updateConsentHistory(data, exhausted) {
   // Only an active consent page can be reloaded, and doing so costs an action.
-  if (location.pathname?.startsWith('/interact/') &&
+  if (onConsentPage() &&
       (exhausted || data.interaction_uri !== location.origin + location.pathname)) {
     history.replaceState(null, '', '/');
   }
+  // A start can replace an offer even if its reply never reaches the page.
+  // Wait for a view that shows which offer is live before dropping Forward.
+  if (!globalThis.navigation?.canGoForward) return;
+  const retired = navigation.entries().some((entry, index, entries) => {
+    if (entry.index <= navigation.currentEntry.index) return false;
+    const state = entry.getState();
+    // Back can interrupt the consent page before its script runs. Recognize
+    // that visit only after seeing the pending offer back at the lab.
+    const loading = state === undefined && entry.sameDocument === false &&
+      entries[index - 1]?.getState()?.opensConsent === true && lastView?.interaction_uri;
+    if (state?.labOffer !== true && !loading) return false;
+    if (exhausted || !data.interaction_uri) return true;
+    if (state?.marker && data.offer_marker) return state.marker !== data.offer_marker;
+    // Without a marker, compare only addresses already in memory.
+    return lastView?.interaction_uri && lastView.interaction_uri !== data.interaction_uri;
+  });
+  if (retired) history.pushState(null, '', location.href);
+}
+
+function render(data, requestedAt = Date.now()) {
+  if (data.error) { error.textContent = data.error; return; }
+  const exhausted = data.actions_exhausted === true;
+  updateConsentHistory(data, exhausted);
+  lastView = data;
   error.textContent = actionError;
   if (outcomeView !== null && outcomeView !== resultContext(data)) clearOutcome();
   document.querySelector('#startup').textContent = exhausted ? 'Session action limit reached. Start a new request.' : '';
@@ -423,7 +482,7 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
       if (target.origin !== location.origin) return failed();
       // Following the callback also costs one action. Status at / is free.
       if (exhausted) location.replace('/');
-      else location.assign(target.href);
+      else follow(target.href);
       return;
     }
     if (typeof data.state !== 'string' || !data.state) return failed();
@@ -432,7 +491,10 @@ for (const button of actionButtons) button.addEventListener('click', async () =>
     if (interaction && !exhausted) {
       const target = new URL(data.interaction_uri);
       if (target.origin !== location.origin) return failed();
-      location.assign(target.href);
+      if (globalThis.navigation && !onConsentPage()) {
+        navigation.updateCurrentEntry({ state: { opensConsent: true } });
+      }
+      follow(target.href);
       return;
     }
     if (!interaction && !confirmsChange(action, data)) return failed();

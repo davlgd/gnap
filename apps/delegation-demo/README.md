@@ -36,6 +36,14 @@ The client measures the wait from receipt on a monotonic clock and rounds remain
 
 The SDK also checks the system clock. If that clock moves back, the SDK can refuse a request after the countdown reaches zero. Try again once the clock catches up.
 
+### Go back during consent
+
+Press **Back** before you decide. While the request is pending, **Forward** can reopen it.
+
+Go back and revoke the grant or start a request with a code. In browsers with the Navigation API, the lab can then remove the old consent page and any sections leading to it from **Forward**.
+
+This leaves an extra copy of the current section in your history. If **Back** shows the same section again, press it once more to reach the previous page. If you see **This consent page is unavailable**, choose **Return to the lab**.
+
 ### Read the exchange trace
 
 Open a row under **Exchanges the client made**. Check the attempted request, response status, declared proof method, signature components, digest algorithm, GNAP fields and named rights. The trace describes what the client sent. It doesn't verify the proof.

@@ -520,6 +520,135 @@ async fn approved_poll_reports_whether_continuation_remains_open() {
     }
 }
 
+#[test]
+fn only_the_lab_label_alphabet_reaches_the_consent_page() {
+    let plain = include_str!("../static/index.html");
+    for marker in [None, Some(""), Some("a/"), Some("a\""), Some("é")] {
+        assert_eq!(consent_page(marker).0, plain);
+    }
+    let page = consent_page(Some("Az1-_")).0;
+    assert_eq!(page.replace(" data-offer-marker=\"Az1-_\"", ""), plain);
+    assert_eq!(page.matches("data-offer-marker").count(), 1);
+}
+
+async fn consent_visit(router: &Router, origin: &str, id: Option<&str>, uri: &str) -> Response {
+    let mut request = Request::builder()
+        .uri(uri.strip_prefix(origin).unwrap())
+        .header("host", origin.strip_prefix("http://").unwrap());
+    if let Some(id) = id {
+        request = request.header("cookie", format!("gnap_demo={id}"));
+    }
+    router
+        .clone()
+        .oneshot(request.body(axum::body::Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unavailable_consent_keeps_the_refusal_and_shows_a_way_back() {
+    let (app, router, origin) = lab(SESSION_LIFETIME).await;
+    let id = start(&router, &origin).await;
+    let view = status(&router, &origin, Some(&id)).await;
+    let uri = view["interaction_uri"].as_str().unwrap();
+    assert_eq!(
+        consent_visit(&router, &origin, Some(&id), uri)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    approve_and_callback(&app, &id).await;
+    let response = consent_visit(&router, &origin, Some(&id), uri).await;
+    assert_unavailable(response, StatusCode::NOT_FOUND, &id, uri).await;
+    assert_eq!(status(&router, &origin, Some(&id)).await["state"], "ready");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn consent_without_a_session_offers_a_way_back() {
+    let (_app, router, origin) = lab(SESSION_LIFETIME).await;
+    let id = start(&router, &origin).await;
+    let view = status(&router, &origin, Some(&id)).await;
+    let uri = view["interaction_uri"].as_str().unwrap();
+    for cookie in [None, Some("invalid")] {
+        let response = consent_visit(&router, &origin, cookie, uri).await;
+        assert_unavailable(response, StatusCode::UNAUTHORIZED, &id, uri).await;
+    }
+    assert_eq!(
+        consent_visit(&router, &origin, Some(&id), uri)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+}
+
+async fn assert_unavailable(response: Response, expected: StatusCode, id: &str, uri: &str) {
+    assert_eq!(response.status(), expected);
+    let (parts, body) = response.into_parts();
+    let headers = parts.headers;
+    for header in ["location", "set-cookie", "refresh"] {
+        assert!(!headers.contains_key(header), "{header}");
+    }
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let page = std::str::from_utf8(&body).unwrap();
+    assert!(page.contains(r#"<a href="/">Return to the lab</a>"#));
+    assert!(page == include_str!("../static/unavailable.html"));
+    assert_eq!(headers["content-type"], "text/html; charset=utf-8");
+    assert!(!page.contains("<script") && !page.contains("<form") && !page.contains("http-equiv"));
+    assert!(!page.contains(id) && !page.contains(uri.rsplit('/').next().unwrap()));
+}
+
+async fn check_consent_page<'a>(
+    router: &Router,
+    origin: &str,
+    id: &str,
+    view: &'a Value,
+) -> (&'a str, &'a str) {
+    let uri = view["interaction_uri"].as_str().unwrap();
+    let marker = view["offer_marker"].as_str().expect("missing offer marker");
+    assert!(!marker.is_empty() && !uri.contains(marker) && marker != id);
+    let response = consent_visit(router, origin, Some(id), uri).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let page = std::str::from_utf8(&body).unwrap();
+    assert!(page.contains(&format!("data-offer-marker=\"{marker}\"")));
+    assert!(!page.contains(id) && !page.contains(uri.rsplit('/').next().unwrap()));
+    let (code, reloaded) = status_response(router, origin, Some(id)).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(
+        reloaded["interaction_uri"] == uri,
+        "visiting the page changed the consent address"
+    );
+    assert!(
+        reloaded["offer_marker"] == marker,
+        "visiting the page changed the marker"
+    );
+    (uri, marker)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_marks_only_the_current_consent_page() {
+    let (_app, router, origin) = lab(SESSION_LIFETIME).await;
+    let mut previous_session_marker = None;
+    for action in ["start", "start", "start-push"] {
+        let id = start_with(&router, &origin, action).await;
+        let view = status(&router, &origin, Some(&id)).await;
+        let (_, marker) = check_consent_page(&router, &origin, &id, &view).await;
+        assert!(
+            previous_session_marker.as_deref() != Some(marker),
+            "two consecutive sessions shared an offer marker"
+        );
+        previous_session_marker = Some(marker.to_owned());
+    }
+    let id = start_with(&router, &origin, "start-code").await;
+    let code = status(&router, &origin, Some(&id)).await;
+    assert!(code["user_code_uri"].is_object());
+    assert!(code["offer_marker"].is_null());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn renewed_consent_reports_only_access_left_after_revocation() {
     let (app, router, origin) = lab(SESSION_LIFETIME).await;
@@ -534,11 +663,15 @@ async fn renewed_consent_reports_only_access_left_after_revocation() {
         ),
     ] {
         let id = start_with(&router, &origin, "start-multiple").await;
+        let initial = status(&router, &origin, Some(&id)).await;
+        let (initial_uri, initial_marker) =
+            check_consent_page(&router, &origin, &id, &initial).await;
         approve_and_callback(&app, &id).await;
         tokio::time::sleep(Duration::from_secs(announced_wait(&app, &id).await)).await;
         let (code, approved) = post(&router, &origin, &id, "continue").await;
         assert_eq!(code, StatusCode::OK);
         assert_eq!(approved["tokens"].as_array().unwrap().len(), 2);
+        assert!(approved["offer_marker"].is_null());
         let (code, partial) = post(&router, &origin, &id, "revoke").await;
         assert_eq!(code, StatusCode::OK);
         assert_eq!(partial["state"], "approved");
@@ -554,8 +687,15 @@ async fn renewed_consent_reports_only_access_left_after_revocation() {
         let (code, pending) = post(&router, &origin, &id, "expand").await;
         assert_eq!(code, StatusCode::OK);
         assert_eq!(pending["state"], "pending");
+        let (uri, marker) = check_consent_page(&router, &origin, &id, &pending).await;
+        assert!(uri != initial_uri, "renewed consent reused its address");
+        assert!(
+            marker != initial_marker,
+            "renewed consent reused its marker"
+        );
         assert_eq!(pending["token_present"], keep_reports);
         assert_eq!(pending["events"].as_array().unwrap().last().unwrap(), event);
+        approve_and_callback(&app, &id).await;
     }
 }
 
