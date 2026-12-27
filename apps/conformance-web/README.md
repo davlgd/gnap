@@ -58,6 +58,8 @@ The browser form converts line breaks to LF. For a message with CRLF, send the e
 
 Choose `grant_request`, `grant_response` or `continue_request` for core messages. The workbench also checks AS discovery, eight RFC 9767 messages and pairs of token requests and responses.
 
+For core messages, each name should appear only once per JSON object. If the SDK can read the message but the analyzer can't verify unique names, `message-shape` stays `not_tested`. Read the check for details.
+
 Omit `headers` if you didn't capture them. Send `[]` if none arrived. Keep repeated fields separate. The analyzer doesn't infer a signed request from the headers.
 
 Supply the exact combined digest field in `content_digest`. The `as_discovery` profile skips this check. For `token_exchange`, omit both `headers` and `content_digest`.
