@@ -12,7 +12,7 @@ CI runs these first, and starts the costly jobs only once they pass. They use th
 cargo fmt --all --check
 rustfmt --edition 2024 --check compatibility/registry.rs compatibility/wire.rs
 rustfmt --edition 2024 --check compatibility/recovery.rs compatibility/calls.rs
-rustfmt --edition 2024 --check compatibility/read_helper.rs crates/gnap-{as,client,rs}/src/intro.rs
+rustfmt --edition 2024 --check compatibility/read_{helper,approval}.rs crates/gnap-{as,client,rs}/src/intro.rs
 for starter in read next https; do
   cargo fmt --manifest-path "starters/$starter/Cargo.toml" --check
 done
@@ -157,7 +157,9 @@ Run the [three SQLite tests](durable-consumers.md) against the SDK in your check
 
 The [starter check](../tools/check_starters.py) reads the [installation guide](getting-started.md#add-the-libraries-to-your-application), crate introductions, READMEs and standalone projects. CI checks the inventory and compiles both RS imports at the compiler floor.
 
-For the [first read](../starters/read/README.md#run-your-first-read), the checker copies all three files, runs the program, checks formatting and runs ten tests. A separate test [calls the guide function](../compatibility/read_helper.rs) with and without a synthetic subject.
+For the [first read](../starters/read/README.md#run-your-first-read), the checker copies all three files, runs the program, checks formatting and runs ten tests. It then tries two extensions separately.
+
+The [two approval tests](../compatibility/read_approval.rs) exercise the [policy from the guide](multiple-access-tokens.md#add-a-second-right-to-your-first-read). They check label and right pairs, partial approval, a write and a read after revoking the write token. The other extension [calls the RS helper](../compatibility/read_helper.rs) with and without a synthetic subject.
 
 Install both Rust toolchains with rustfmt and the [local HTTPS prerequisites](../starters/https/README.md#run-the-example). Use Cargo's standard crates.io sources. The full check resolves third-party dependencies afresh and verifies the published SDK archives and their recorded revisions.
 
@@ -166,7 +168,7 @@ python3 -B tools/check_starters.py --toolchain 1.95.0
 python3 -B tools/check_starters.py --toolchain 1.98.0
 ```
 
-Expect 19 recipes per toolchain. Three check the RS function as a library. Thirteen run assertions from the examples. The three starters compare their output with the guides and run 11, 3 and 7 tests respectively.
+Expect 19 recipes per toolchain. Three check the RS function as a library. Thirteen run assertions from the examples. The three starters compare their output with the guides and run 13, 3 and 7 tests respectively.
 
 Both CI and the full check also run the first read with only `Cargo.toml` and `src/main.rs` in a separate project. Two more projects share a Cargo package name and must print different results to rule out reuse of a cached executable.
 
