@@ -147,7 +147,7 @@ In `reopen-before`, the AS rolls back the transaction. In `reopen-after`, it com
 
 In all four cases the [client](../compatibility/rotation/client.rs) sees a transport error and keeps the old value. Stop before retrying. The local token alone can't tell you whether the AS committed the change.
 
-Each lost reply follows a single rotation request. The test checks the database separately. Before commit, the old value still works. After commit, the AS holds a replacement the client never received. The test retires the writer and leaves that replacement in the temporary store until cleanup.
+The test checks the database after one rotation request. Before commit, the old value still works. After commit, the AS holds a replacement the client never received. The test retires the writer and leaves that replacement in the temporary store until cleanup.
 
 When rotation is enabled, two connections compete to reserve the same pair of proof nonces. One succeeds and the other reports a repeat. The [reservation test](../compatibility/rotation/storage.rs) covers HTTP message signatures. JOSE persistence and [CLI results](cli-compatibility.md) require separate checks.
 
