@@ -25,6 +25,9 @@ def git_checkout():
         git("init", "--quiet", "--template=")
         # Background maintenance can write pack files during temporary directory cleanup.
         git("config", "--local", "maintenance.auto", "false")
+        # Git also looks for these files under XDG_CONFIG_HOME without a global config.
+        git("config", "--local", "core.excludesFile", os.devnull)
+        git("config", "--local", "core.attributesFile", os.devnull)
         (root / ".git/info").mkdir(exist_ok=True)
         yield root, git
 
