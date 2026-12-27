@@ -186,7 +186,12 @@ class Imports(unittest.TestCase):
             self.assertEqual(report["recorded_sdk_revision"], sdk)
             script = Path(reader.__file__).read_bytes()
             self.assertEqual(report["adapter_sha256"], hashlib.sha256(script).hexdigest())
-            compare.side_effect = lambda *_: binary.write_bytes(b"second")
+
+            def replace_binary(*_):
+                binary.write_bytes(b"second")
+                return {"imports": {}}
+
+            compare.side_effect = replace_binary
             with self.assertRaisesRegex(reader.ComparisonRefused, "changed"):
                 reader.run(binary, folder, revision, sdk)
 
