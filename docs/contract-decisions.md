@@ -1,6 +1,6 @@
 # Review an SDK change for 0.24
 
-Use these [proposed contracts](compatibility.md) to review the step from 0.23.0 to 0.24.0 and each patch in 0.24.x. The maintainer decides whether to release 0.24.0 and which guarantees to adopt for 1.0.
+Use these [proposed contracts](compatibility.md) to review the step from 0.23.0 to 0.24.0 and each patch in 0.24.x. The maintainer decides which patches to release and which guarantees to adopt for 1.0.
 
 ## Upgrade from 0.23.0
 
@@ -22,7 +22,7 @@ On a well-formed callback without a current offer, `accept_callback` and `accept
 
 Send a JSON object with `hash` and `interact_ref` to a push endpoint. [The push reader](../crates/gnap-types/tests/push_object.rs) accepts extra fields. It rejects duplicate required fields and arrays, even if both values are present.
 
-The workspace adds two `Session` methods. Both run locally. Existing calls stay available without deprecation. If your own trait defines the same method name, qualify the trait call explicitly.
+Version 0.24.0 adds two `Session` methods. Both run locally. Existing calls stay available without deprecation. If your own trait defines the same method name, qualify the trait call explicitly.
 
 | Method | When to use it | What to check separately |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ Keep all SDK crates at the same resolved version. Preserve public paths, constru
 
 The [inventory check](../tools/check_contract_decisions.py) matches each decision to the consumer matrix. Keep the [0.3.0 baseline](../compatibility/0.3.0.txt) fixed and review the [delta](../compatibility/changes.txt). The [declaration comparison](releasing.md#compare-the-sdk) misses some caller constraints.
 
-Run the [downstream tests](../tools/check_contracts.py) separately. From 0.18, four cases in `calls.rs` check owned messages, a borrowed transport error, a stale grant write and the content returned after authorization. The workspace adds a fifth case for a labelled read after partial approval.
+Run the [downstream tests](../tools/check_contracts.py) separately. From 0.18, four cases in `calls.rs` check owned messages, a borrowed transport error, a stale grant write and the content returned after authorization. Version 0.24.0 adds a fifth case for a labelled read after partial approval.
 
 ## Compare types before you upgrade
 

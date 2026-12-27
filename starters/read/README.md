@@ -13,7 +13,7 @@ cd first-read
 
 Copy **three files** in full. Replace [`Cargo.toml`](Cargo.toml) and [`src/main.rs`](src/main.rs), then add [`src/tests.rs`](src/tests.rs) beside `main.rs`. Both rustfmt and the test runner need the third file.
 
-Cargo downloads `gnap` 0.23.0 with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
+Cargo downloads `gnap` 0.24.0 with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
 
 ```bash
 cargo run --quiet

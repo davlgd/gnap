@@ -37,7 +37,7 @@ python3 -B tools/check_upgrade.py
 cargo +1.95.0 run --locked -p gnap-conformance -- c1 --json
 ```
 
-The [runner](../tools/check_upgrade.py) checks 22 consumers across 0.3.0 through 0.23.0 and the workspace. Each consumer resolves third-party dependencies afresh. Its own lockfile pins the direct and transitive SDK packages.
+The [runner](../tools/check_upgrade.py) checks 23 consumers across 0.3.0 through 0.24.0 and the workspace. Each consumer resolves third-party dependencies afresh. Its own lockfile pins the direct and transitive SDK packages.
 
 In newer versions both Serde calls must fail without the trait. A separate project combines the 0.8.0 facade with `gnap-types` 0.3.0. That build must fail at the assignment.
 
@@ -57,7 +57,7 @@ Check the producer version in each saved `gnap-conformance/1` report against the
 
 Enable `checkpoint` from 0.10.0 onward. The example stores a pending grant, restores it and checks the five-second wait. A checkpoint omits the surrounding storage records. See [store recovery](architecture.md#store-recovery) for the application responsibilities. There is no 0.9.0 checkpoint reader. Keep backups and plan how to preserve newer decisions before any downgrade.
 
-Repeat both edits for each release from 0.11.0 through 0.23.0. The command below checks all fifteen versions with Rust 1.95.0. Save its results outside the checkout.
+Repeat both edits for each release from 0.11.0 through 0.24.0. The command below checks all sixteen versions with Rust 1.95.0. Save its results outside the checkout.
 
 ```bash
 logs=$(mktemp -d)
@@ -82,7 +82,7 @@ The envelope belongs to this application. It excludes live keys, token storage, 
 
 ## Rehearse a private candidate
 
-The [migration runner](../tools/check_migration.py) checks published versions through 0.23.0. No later candidate is configured. The runner rejects `--stage` until you select a candidate in `CANDIDATE`. The [inventory tests](../tools/tests/test_migration_lock.py) keep any future candidate separate from the published sequence.
+The [migration runner](../tools/check_migration.py) checks published versions through 0.24.0. No later candidate is configured. The runner rejects `--stage` until you select a candidate in `CANDIDATE`. The [inventory tests](../tools/tests/test_migration_lock.py) keep any future candidate separate from the published sequence.
 
 Once you select a candidate, repeat both edits against the [prepared directory source](releasing.md#test-the-unpacked-crates). Use a stage outside the checkout with `build/package/*.crate`, `vendor/` and `inventory.json`.
 
@@ -94,14 +94,14 @@ In another copy, the runner adds the verified `gnap-types` and `gnap-registry` p
 
 The runner then aligns the direct dependency and checks the same program in the same offline Cargo environment. This diagnostic leaves your original stage and the application history untouched.
 
-Keep all fifteen lockfiles from the same published run. The candidate run starts from its 0.9.0 lockfile with `--locked` and verifies that the file stays byte-identical through that first step. Use the same seed with both toolchains.
+Keep all sixteen lockfiles from the same published run. The candidate run starts from its 0.9.0 lockfile with `--locked` and verifies that the file stays byte-identical through that first step. Use the same seed with both toolchains.
 
 Prepare a private copy of the stage for the migration. Set `stage` to that copy. Add any missing third-party packages from the published consumer’s lockfile without replacing existing files. Run these commands from the repository root after the published run above.
 
 ```bash
 consumer=$(mktemp -d)
 mkdir "$consumer/src"
-cp "$logs/published/0.23.0/Cargo.toml" "$logs/published/0.23.0/Cargo.lock" "$consumer/"
+cp "$logs/published/0.24.0/Cargo.toml" "$logs/published/0.24.0/Cargo.lock" "$consumer/"
 cp compatibility/migration.rs "$consumer/src/main.rs"
 cargo +1.95.0 vendor --offline --locked --versioned-dirs \
   --manifest-path "$consumer/Cargo.toml" "$consumer/vendor"
@@ -116,6 +116,6 @@ python3 -B tools/check_migration.py --stage "$stage" --revision "$revision" \
   --seed-lock "$logs/published/0.9.0/Cargo.lock" --output "$logs/candidate"
 ```
 
-Repeat with `--toolchain 1.98.0` and a new output directory. Both runs replay the fifteen published steps and build the candidate offline with a fresh Cargo home and target directory. The consumer must resolve all ten SDK dependencies from the prepared source.
+Repeat with `--toolchain 1.98.0` and a new output directory. Both runs replay the sixteen published steps and build the candidate offline with a fresh Cargo home and target directory. The consumer must resolve all ten SDK dependencies from the prepared source.
 
 These observations cover the synthetic application and its saved forms. Test your own adapters and data before switching.

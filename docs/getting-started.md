@@ -128,13 +128,13 @@ Copy the [client example](../crates/gnap-client/src/intro.rs) into `src/main.rs`
 
 ```toml
 [dependencies]
-gnap-client = "0.23"
-gnap-crypto = "0.23"
-gnap-types = "0.23"
+gnap-client = "0.24"
+gnap-crypto = "0.24"
+gnap-types = "0.24"
 serde_json = "1"
 ```
 
-For the facade, replace the three SDK lines with `gnap = { version = "0.23", features = ["client"] }`. Keep `serde_json`. Replace the import prefixes `gnap_client`, `gnap_crypto` and `gnap_types` with `gnap::client`, `gnap::crypto` and `gnap::types`.
+For the facade, replace the three SDK lines with `gnap = { version = "0.24", features = ["client"] }`. Keep `serde_json`. Replace the import prefixes `gnap_client`, `gnap_crypto` and `gnap_types` with `gnap::client`, `gnap::crypto` and `gnap::types`.
 
 Implement `HttpTransport::send`, provide a signer, and create a `Session` for the grant endpoint of the authorization server. The [`jwk_client` example](../crates/gnap-as/examples/jwk_client.rs) connects it to a real authorization server without a network.
 
@@ -148,13 +148,13 @@ Copy the [constructor example](../crates/gnap-as/src/intro.rs) into `src/main.rs
 
 ```toml
 [dependencies]
-gnap-as = "0.23"
-gnap-crypto = "0.23"
-gnap-types = "0.23"
-gnap-registry = "0.23"
+gnap-as = "0.24"
+gnap-crypto = "0.24"
+gnap-types = "0.24"
+gnap-registry = "0.24"
 ```
 
-For the facade use `gnap = { version = "0.23", features = ["server"] }`. Change `gnap_as` to `gnap::server`, including imports. Use `gnap::crypto`, `gnap::types` and `gnap::registry` for the other components.
+For the facade use `gnap = { version = "0.24", features = ["server"] }`. Change `gnap_as` to `gnap::server`, including imports. Use `gnap::crypto`, `gnap::types` and `gnap::registry` for the other components.
 
 Supply the policy, key resolver, storage, nonce generator and endpoint URIs to `AuthorizationServer`. Route requests without changing the signed method, URI, headers or body. Read the [storage contract](https://docs.rs/gnap-as) before replacing the in-memory store.
 
@@ -172,13 +172,13 @@ The AS in the first read omits `sub`. The [helper test](../compatibility/read_he
 
 ```toml
 [dependencies]
-gnap-rs = "0.23"
-gnap-client = "0.23"
-gnap-crypto = "0.23"
-gnap-types = "0.23"
+gnap-rs = "0.24"
+gnap-client = "0.24"
+gnap-crypto = "0.24"
+gnap-types = "0.24"
 ```
 
-For the facade use `gnap = { version = "0.23", features = ["client", "rs"] }`. Use `gnap::rs`, `gnap::client`, `gnap::crypto` and `gnap::types` throughout. The helper imports `gnap::client::HttpTransport`, so enabling only `rs` won't compile it.
+For the facade use `gnap = { version = "0.24", features = ["client", "rs"] }`. Use `gnap::rs`, `gnap::client`, `gnap::crypto` and `gnap::types` throughout. The helper imports `gnap::client::HttpTransport`, so enabling only `rs` won't compile it.
 
 Use the [resource-server SDK](resource-server-sdk.md) for opaque tokens with authenticated introspection. For Biscuit tokens, see the [file-profile verifier](../crates/gnap-biscuit/README.md) and its [example application](../apps/biscuit-files/README.md).
 
