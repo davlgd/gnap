@@ -67,7 +67,8 @@ def observe(reader, envelope):
     if result.returncode not in (0, 1, 2) or result.stderr:
         raise ValueError("the reader did not produce an import report")
     report = json.loads(result.stdout)
-    if (report["schema_version"] != 1 or report["observation"]["source"] != "import"
+    if (type(report["schema_version"]) is not int or report["schema_version"] != 1
+            or report["observation"]["source"] != "import"
             or report["profile"] != PROFILES[envelope["kind"]]
             or report["kind"] != envelope["kind"] or report["certification"] is not False):
         raise ValueError("unexpected import report")
@@ -150,7 +151,7 @@ def fingerprint(path):
 
 
 def run(reader, directory, revision, sdk):
-    if not re.fullmatch("[0-9a-f]{40}", sdk):
+    if not re.fullmatch("[0-9a-f]{40}", sdk) or not sdk.strip("0"):
         raise ValueError("supply the full SDK commit")
     adapter = fingerprint(Path(__file__))
     binary = fingerprint(reader) if reader.is_file() else None

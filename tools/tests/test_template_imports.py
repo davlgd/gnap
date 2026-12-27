@@ -127,8 +127,9 @@ class Imports(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             binary = folder / "test-reader"
-            with self.assertRaisesRegex(ValueError, "full SDK"):
-                reader.run(binary, folder, revision, "unpublished")
+            for invalid in ("unpublished", "0" * 40):
+                with self.assertRaisesRegex(ValueError, "full SDK"):
+                    reader.run(binary, folder, revision, invalid)
             sdk = "f" * 40
             self.assertIsNone(reader.run(binary, folder, revision, sdk)["reader_sha256"])
             binary.write_bytes(b"first")
@@ -157,6 +158,10 @@ class Imports(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ["cli", "analyze", "--json"])
         self.assertEqual(json.loads(run.call_args.kwargs["input"]), envelope)
         self.assertGreater(run.call_args.kwargs["timeout"], 0)
+        report["schema_version"] = True
+        with self.assertRaisesRegex(ValueError, "unexpected import"):
+            observe()
+        report["schema_version"] = 1
         report["profile"] = "gnap-conformance/1"
         with self.assertRaisesRegex(ValueError, "unexpected import"):
             observe()
