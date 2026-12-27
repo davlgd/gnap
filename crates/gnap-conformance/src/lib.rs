@@ -130,9 +130,11 @@ pub struct Check {
     pub reference: &'static str,
     /// What to change, for a failed or undecided check. It never repeats the examined values.
     pub remediation: Option<&'static str>,
-    /// A check the oracle couldn't decide, as opposed to one it had nothing
-    /// to examine for: both are `NotTested` to the web view, which shows
-    /// their detail, and the command line tells them apart.
+    /// True when the check examined input but couldn't decide the outcome.
+    /// Both this case and a missing observation have status [`Status::NotTested`].
+    /// Rust callers can read this flag. The text output of `analyze` marks
+    /// undecided checks. The import JSON used by the workbench and
+    /// `analyze --json` omits the flag and reports `not_tested` for both.
     #[serde(skip)]
     pub undecided: bool,
 }
