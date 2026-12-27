@@ -48,6 +48,8 @@ Removing a direction invalidates the matrix even if its reverse passed. A succes
 
 Run the [direction inventory](direction-inventory.md) to compare the SDK with TwigBush, SUNET Auth Server and Eclipse Biscuit Go. The project supplies the inputs, controls and adapters. Each receiver uses code maintained outside this repository.
 
+For gnap.net and iya-sts, follow the [grant requests](grant-exchanges.md) and [resource checks](resource-exchanges.md). See which requests reached consent and how Files handled a denial or a missing reply.
+
 The [router](router-comparison.md) answers AS discovery. The Rust resource authorizer gets a 404 and stops before introspection. The [interaction models](interaction-comparison.md) leave C.1 and C.2 decisions open.
 
 The [file receiver](biscuit-comparison.md) checks Rust tokens and policy. We still need independent comparisons for JOSE rotation and for the complete file exchange with live status checks.

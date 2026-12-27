@@ -137,7 +137,7 @@ Both discovery and introspection normally succeed. With a two-second delay on ea
 
 Each child rejects a previous listener's configuration. The supervisor checks certificate isolation and waits for each child on shutdown. Children read the control pipe between commands and exit on EOF without draining incoming requests.
 
-The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. Interoperability with an independent server remains unverified.
+The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository’s crates. The [trials with other servers](resource-exchanges.md) left the child read and retirement at Metadata open.
 
 ## Compare Files with the Node peer
 
