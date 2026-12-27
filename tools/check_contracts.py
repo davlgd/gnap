@@ -38,7 +38,7 @@ def consumers(published):
     """Keep earlier releases on the checks for their own public contract."""
     version = tuple(map(int, published.split("."))) if published else None
     wire = WIRE
-    if published == "0.24.0":
+    if version is not None and version[:2] == (0, 24):
         wire += (WIRE_024,)
     elif version is None or version >= (0, 25, 0):
         wire += (WIRE_NAMED,)

@@ -30,7 +30,9 @@ class ContractRun(unittest.TestCase):
             self.assertEqual(contracts.consumers(version), {"wire": contracts.WIRE, "calls": ORIGINAL})
         for version in ("0.18.0", "0.18.1", "0.22.0", "0.23.0", "0.23.1"):
             self.assertEqual(contracts.consumers(version), {"wire": contracts.WIRE, "calls": EXTENDED})
-        self.assertEqual(contracts.consumers("0.24.0"), {"wire": PREVIOUS, "calls": SESSION})
+        for version in ("0.24.0", "0.24.1", "0.24.12"):
+            with self.subTest(version=version):
+                self.assertEqual(contracts.consumers(version), {"wire": PREVIOUS, "calls": SESSION})
         for version in (None, "0.25.0", "0.25.1", "1.0.0"):
             self.assertEqual(contracts.consumers(version), {"wire": CURRENT, "calls": SESSION})
         self.assertCountEqual(contracts.WIRE, [
