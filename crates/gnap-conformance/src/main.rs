@@ -71,8 +71,10 @@ Only these kinds accept an optional rs_context object:
 For rs_error_response with HTTP 400, add \"rs_context\":{\"http_status\":400}.
 
 For discover, probe and lifecycle, use an HTTPS URL for <grant-endpoint>.
-Use a public DNS name. Omit the port, even :443. Leave out credentials,
-the query string and the fragment.
+Use a public DNS name and a path, as in https://as.example/gnap.
+Use / for the root. Omit the port, even :443.
+HTTPS parsing adds a missing / and removes :443. The CLI rejects both changes.
+Leave out credentials, the query string and the fragment.
 
 If a check fails, the command exits with 1. If none fails, it exits with 2
 when any check is inconclusive or none passed. Otherwise it exits with 0.

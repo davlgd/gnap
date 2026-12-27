@@ -446,8 +446,10 @@ impl<D: Destinations> HttpTransport for Bounded<D> {
 
 const MAX_ENDPOINT_BYTES: usize = 2048;
 
-/// A canonical endpoint: no credentials, query, or fragment, and HTTPS on
-/// port 443 to a public DNS name, or HTTP loopback when `local` allows it.
+/// A canonical endpoint without credentials, query or fragment.
+///
+/// Include a path (`/` for the root). For HTTPS, use a public DNS name and
+/// omit the port, even `:443`. HTTP is limited to loopback when `local` allows it.
 ///
 /// # Errors
 ///
@@ -468,7 +470,9 @@ pub fn endpoint(raw: &str, local: bool) -> Result<Url, &'static str> {
         || url.fragment().is_some()
     {
         return Err(
-            "Use a canonical URL without credentials, query or fragment. Omit :443 for HTTPS.",
+            "Use a canonical URL with a path (/ for the root). Omit :443 for HTTPS. \
+             Parsing adds a missing / and removes the default port. \
+             Leave out credentials, query and fragment.",
         );
     }
     if url.scheme() == "http" && loopback(&url) {
