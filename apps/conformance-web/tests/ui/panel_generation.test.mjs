@@ -508,7 +508,8 @@ test('RS discovery shows the URL limit and restores its context help after a pro
   el('rs-context').value = example;
 
   const errorHelp = await select('rs_error_response');
-  assert.match(errorHelp, /http_status/);
+  assert.match(errorHelp, /integer from 100 through 599 for http_status/);
+  assert.ok(errorHelp.includes('{"http_status":400}'), errorHelp);
   assert.doesNotMatch(errorHelp, /UTF-8|discovery_url/);
   assert.equal(el('rs-context').value, '');
   assert.equal(await select('as_discovery'), '');
