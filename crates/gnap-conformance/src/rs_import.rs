@@ -25,7 +25,7 @@ pub struct Context {
     pub discovery_url: Option<String>,
     /// For `introspection_response`, whether the token is bound to a key or is a bearer token.
     pub token_binding: Option<Binding>,
-    /// For `rs_error_response`, the captured HTTP status (100..599).
+    /// For `rs_error_response`, the captured HTTP status (100 through 599).
     pub http_status: Option<u16>,
 }
 
