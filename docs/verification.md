@@ -195,7 +195,7 @@ CI runs the copied note test with `--ci`. The workspace checks cover the process
 
 ### Test a rotation across restarts
 
-Install the [HTTPS prerequisites](../starters/https/README.md#run-the-example) on Unix. Run each command from the repository root. The [runner](../tools/check_https_rotation.py) creates a separate project and checks its dependencies against the published SDK.
+On Unix, install Rust 1.95.0 and 1.98.0 through rustup with rustfmt for both. Check the [HTTPS prerequisites](../starters/https/README.md#run-the-example). Run each command from the repository root. The [runner](../tools/check_https_rotation.py) creates a separate project and checks its dependencies against the published SDK.
 
 ```bash
 python3 -B tools/check_https_rotation.py --toolchain 1.95.0

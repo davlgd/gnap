@@ -133,9 +133,11 @@ Give each token a finite lifetime so the resource server can check its expiry. T
 | --- | --- |
 | `disabled` | Discovery says rotation is off. The AS refuses the request. |
 | `refused` | Discovery advertises rotation, but the policy refuses it for this token. |
-| `allowed` | The replacement works with the new key. The old value and the previous key both fail. |
+| `allowed` | The reader gets a replacement with a new key. The same policy refuses the writer a new key. |
 
-Both refusals return `KeyRotationNotSupported`. Check the discovery flag and your local policy to tell them apart. Keep messages, credentials, rights and endpoint addresses out of the diagnostic.
+Each refusal returns `KeyRotationNotSupported`. Check the discovery flag and your local policy to see why. Keep messages, credentials, rights and endpoint addresses out of the diagnostic.
+
+In `allowed`, the client sends one rotation request for each token. The reader needs both its new token and its new key. The writer still writes with its original token and key.
 
 For introspection, return the key bound to the current token. Fall back to the client's original key only when the token has no explicit binding. A successful rotation changes the binding while the original client stays on the grant.
 
@@ -145,7 +147,7 @@ In `reopen-before`, the AS rolls back the transaction. In `reopen-after`, it com
 
 In all four cases the [client](../compatibility/rotation/client.rs) sees a transport error and keeps the old value. Stop before retrying. The local token alone can't tell you whether the AS committed the change.
 
-The test sends one rotation request and checks the database separately. Before commit, the old value still works. After commit, the AS holds a replacement the client never received. The test retires the writer and leaves that replacement in the temporary store until cleanup.
+Each lost reply follows a single rotation request. The test checks the database separately. Before commit, the old value still works. After commit, the AS holds a replacement the client never received. The test retires the writer and leaves that replacement in the temporary store until cleanup.
 
 When rotation is enabled, two connections compete to reserve the same pair of proof nonces. One succeeds and the other reports a repeat. The [reservation test](../compatibility/rotation/storage.rs) covers HTTP message signatures. JOSE persistence and [CLI results](cli-compatibility.md) require separate checks.
 
