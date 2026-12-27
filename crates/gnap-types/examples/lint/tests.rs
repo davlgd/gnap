@@ -201,9 +201,23 @@ fn manage_must_be_an_object_on_each_issued_token() {
             );
         }
     }
-    token["manage"] = json!({"uri":uri});
-    for response in responses(&token) {
-        check("response", &response, 1, "missing field `access_token`");
+    for (incomplete, missing) in [
+        (json!({"uri":uri}), "access_token"),
+        (json!({"access_token":bound}), "uri"),
+        (
+            json!({"uri":uri,"access_token":{"extension":"PRIVATE"}}),
+            "value",
+        ),
+    ] {
+        token["manage"] = incomplete;
+        for response in responses(&token) {
+            check(
+                "response",
+                &response,
+                1,
+                &format!("missing field `{missing}`"),
+            );
+        }
     }
     for field in [
         json!({"flags":["bearer"]}),
@@ -246,6 +260,8 @@ fn user_code_uri_must_be_an_object_when_present() {
     }
     response["interact"]["user_code_uri"] = json!({"uri":uri});
     check("response", &response, 1, "missing field `code`");
+    response["interact"]["user_code_uri"] = json!({"code":"PRIVATE"});
+    check("response", &response, 1, "missing field `uri`");
 }
 
 #[test]
