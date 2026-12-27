@@ -66,9 +66,11 @@ In 0.25.0, `manage` and `interact.user_code_uri` must be objects whenever presen
 
 ### If the client cannot read the reply
 
-With either form, `Session::continue_grant` and `Session::modify_grant` return `ClientError::Parse` and keep the previous local state. The server may already have processed the request and replaced the continuation token.
+If a reply uses either of these forms, `Session::continue_grant` and `Session::modify_grant` return `ClientError::Parse`. The session keeps its previous state. The server may already have processed the request and replaced the continuation token.
 
-A [token or key rotation](../crates/gnap-client/tests/key_rotation.rs) requires a new management offer. If `manage` is an array or `null`, `Session::rotate_token` and `Session::rotate_key` return `ClientError::Parse`. In 0.24.0 the pair could work. A null value already failed with `ClientError::Protocol`.
+A successful [token or key rotation](../crates/gnap-client/tests/key_rotation.rs) requires a `manage` object in the reply. The [management URI](https://www.rfc-editor.org/rfc/rfc9635.html#section-6.1-7) can stay the same.
+
+If `manage` is an array or `null`, `Session::rotate_token` and `Session::rotate_key` return `ClientError::Parse`. In 0.24.0 a pair could work. A null value already failed with `ClientError::Protocol`.
 
 After a decoding error, the session keeps the old token, management offer and signing key. It has no replacement values. Even if `usable_token` still returns the old token, the server may already have replaced it.
 
