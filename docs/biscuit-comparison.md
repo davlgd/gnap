@@ -42,4 +42,23 @@ Expect 13 observations. Go decodes three tokens, verifies each one and decides s
 
 The report marks proof of possession, parent retirement and live status as `unsupported`. Expect exit status 1 even when all 13 observations match. The next step needs a file server that checks signed reads before and after parent retirement.
 
-One [Go-only control](../tools/interop/upstream/biscuit/cmd/bytes/main_test.go) also checks what happens when Go appends a restriction itself. In this release, [`Append`](https://github.com/eclipse-biscuit/biscuit-go/blob/8c959b915620ec55e672fdf90bd769c874e70257/biscuit.go#L222-L227) leaves out the optional root key ID. The receiver decodes those children but cannot select their key by ID. Both Rust children retain the ID.
+One [Go-only control](../tools/interop/upstream/biscuit/cmd/bytes/main_test.go) also checks what happens when Go appends a restriction itself. In v2.2.2, [`Append`](https://github.com/eclipse-biscuit/biscuit-go/blob/8c959b915620ec55e672fdf90bd769c874e70257/biscuit.go#L222-L227) leaves out the optional root key ID. The receiver decodes those children but cannot select their key by ID. Both Rust children retain the ID.
+
+## Compare the two Go releases
+
+We compared v2.2.2 and [v2.2.3](https://github.com/eclipse-biscuit/biscuit-go/tree/d7eaa59abbf5993d9824aacf0c5818ebf8eca905) locally with Go 1.27.5 and the [Rust SDK 0e71ecd2](https://github.com/davlgd/gnap/tree/0e71ecd20cabbb5fbbadaf7bcf346f97a6b09587) on Rust 1.98.0.
+
+Each Go release issued its own parent and appended two restrictions to separate copies. We first asked the receiver to select a key by ID, with no default key. Then we supplied the known key directly as a control.
+
+| On values issued by Go | v2.2.2 | v2.2.3 |
+| --- | --- | --- |
+| Root key ID after decoding | Parent only | Parent and both children |
+| Values verified by ID | 1 of 3 | 3 of 3 |
+| Reads evaluated after selection by ID | 2 of 7 | 7 of 7 |
+| Reads evaluated with the known key | 7 of 7 | 7 of 7 |
+
+In v2.2.2 the receiver could not select the key for either child. Five reads never reached the policy. In v2.2.3 [`Append`](https://github.com/eclipse-biscuit/biscuit-go/blob/d7eaa59abbf5993d9824aacf0c5818ebf8eca905/biscuit.go#L222-L228) preserves the ID and the receiver evaluates all seven reads.
+
+One Rust issuer then supplied identical bytes to both Go readers. Each decoded and verified all three values. For the child with the shorter deadline, both readers refused the photo at the start and the notes at the deadline. Each allowed the other five reads.
+
+The version difference affected Go issuance in this trial. We did not test Go issuance to a Rust reader or a complete GNAP exchange.
