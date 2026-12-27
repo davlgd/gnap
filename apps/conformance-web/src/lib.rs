@@ -135,7 +135,9 @@ async fn import_handler(headers: axum::http::HeaderMap, body: Bytes) -> Response
              For headers, use an array of [name, value] pairs.\n\
              Provide content_digest as a string if known.\n\
              Use top-level queried_endpoint and http_status only for as_discovery.\n\
-             Use rs_context only for rs_discovery, introspection_response or rs_error_response.",
+             Use rs_context only for rs_discovery, introspection_response or rs_error_response.\n\
+             Write http_status as an integer from 100 through 599, without quotes.\n\
+             Set token_binding to \"bound\" or \"bearer\" in lowercase.",
         )
             .into_response();
     };
@@ -382,6 +384,11 @@ mod tests {
             r#"{"kind":"rs_error","body":"{}"}"#,
             r#"{"kind":"grant_response","body":"{}","header":[]}"#,
             r#"{"kind":"grant_response","body":"{}","body":"{}"}"#,
+            r#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":65536}}"#,
+            r#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":-1}}"#,
+            r#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":"400"}}"#,
+            r#"{"kind":"as_discovery","body":"{}","http_status":"400"}"#,
+            r#"{"kind":"introspection_response","body":"{}","rs_context":{"token_binding":"Bound"}}"#,
         ] {
             let response = app()
                 .oneshot(
@@ -408,6 +415,14 @@ mod tests {
             );
             assert!(advice.contains("Use a known kind and a body string."));
             assert!(advice.contains("Check for unknown or repeated fields in the JSON object."));
+            assert!(advice.contains("For headers, use an array of [name, value] pairs."));
+            assert!(advice.contains("Provide content_digest as a string if known."));
+            assert!(
+                advice.contains(
+                    "Write http_status as an integer from 100 through 599, without quotes."
+                )
+            );
+            assert!(advice.contains(r#"Set token_binding to "bound" or "bearer" in lowercase."#));
         }
     }
 

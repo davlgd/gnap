@@ -10,7 +10,9 @@ Check for unknown or repeated fields in the JSON object.
 If known, add headers as an array of [name, value] pairs.
 You can also supply content_digest as a string.
 Use top-level queried_endpoint and http_status only for as_discovery.
-Use rs_context only for rs_discovery, introspection_response or rs_error_response.";
+Use rs_context only for rs_discovery, introspection_response or rs_error_response.
+Write http_status as an integer from 100 through 599, without quotes.
+Set token_binding to \"bound\" or \"bearer\" in lowercase.";
 
 fn read_import(reader: impl Read) -> Result<Import, String> {
     // One extra byte distinguishes an exact fit from a truncated envelope.

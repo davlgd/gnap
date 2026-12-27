@@ -120,6 +120,22 @@ fn invalid_envelopes_have_no_report_or_parser_diagnostics() {
             "invalid import envelope. Use a known kind and a body string.",
         );
     }
+    for input in [
+        br#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":65536}}"#
+            .as_slice(),
+        br#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":-1}}"#,
+        br#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":"400"}}"#,
+        br#"{"kind":"as_discovery","body":"{}","http_status":"400"}"#,
+    ] {
+        refused(
+            input,
+            "Write http_status as an integer from 100 through 599, without quotes.",
+        );
+    }
+    refused(
+        br#"{"kind":"introspection_response","body":"{}","rs_context":{"token_binding":"Bound"}}"#,
+        r#"Set token_binding to "bound" or "bearer" in lowercase."#,
+    );
     let typo = br#"{"kind":"grant_response","body":"{}","header":[]}"#;
     for hint in [
         "headers as an array of [name, value] pairs",
