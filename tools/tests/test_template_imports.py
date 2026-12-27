@@ -43,6 +43,10 @@ class Imports(unittest.TestCase):
             self.assertEqual(json.loads(samples[name + ".reference"]["body"]),
                              dict(template, client="reader"))
         opaque, biscuit = samples["format.opaque"], samples["format.biscuit"]
+        self.assertEqual(opaque["rs_context"], {
+            "grant_request_endpoint": "https://as.example.test/tx",
+            "discovery_url": "https://as.example.test/.well-known/gnap-as-rs",
+        })
         self.assertEqual(opaque["rs_context"], biscuit["rs_context"])
         self.assertEqual(json.loads(opaque["body"]), {
             "grant_request_endpoint": "https://as.example.test/tx",
@@ -121,7 +125,7 @@ class Imports(unittest.TestCase):
     def test_keep_each_stopping_point(self, observe):
         wanted = reader.expected("tx-subject-only.template")
         for failure, status in (
-            (subprocess.TimeoutExpired("private", 1), "unavailable"), (FileNotFoundError(), "missing"),
+            (subprocess.TimeoutExpired("private", 1), "unavailable"),
             (OSError("private"), "unavailable"), (ValueError("private"), "mismatched"),
             (RecursionError("private"), "mismatched"),
         ):
@@ -129,6 +133,14 @@ class Imports(unittest.TestCase):
             result = reader.outcome("cli", {}, wanted)
             self.assertEqual(result["status"], status)
             self.assertNotIn("private", str(result))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reader"
+            observe.side_effect = FileNotFoundError("private")
+            self.assertEqual(reader.outcome(path, {}, wanted),
+                             {"status": "missing", "reason": "reader absent"})
+            path.touch()
+            self.assertEqual(reader.outcome(path, {}, wanted),
+                             {"status": "unavailable", "reason": "could not run reader"})
         observe.side_effect = None
         observe.return_value = (2, {})
         self.assertEqual(reader.outcome("cli", {}, wanted)["expected"],
@@ -214,6 +226,24 @@ class Imports(unittest.TestCase):
                                      (2, "", f"Could not compare the imports ({type(error).__name__})\n"))
 
     @patch.object(reader.subprocess, "run")
+    def test_discovery_requires_its_own_profile(self, run):
+        wanted = reader.expected("format.biscuit")
+        envelope = {"kind": "rs_discovery", "body": "{}"}
+        report = {"schema_version": 1, "observation": {"source": "import"},
+                  "kind": "rs_discovery", "certification": False,
+                  "checks": [{"id": name, "status": status} for name, status in wanted[1].items()]}
+
+        def result(profile):
+            output = json.dumps(dict(report, profile=profile)).encode()
+            run.return_value = subprocess.CompletedProcess([], wanted[0], output, b"")
+            return reader.outcome("cli", envelope, wanted)
+
+        self.assertEqual(result("gnap-import-diagnostics-v1"),
+                         {"status": "mismatched", "reason": "unexpected import report"})
+        self.assertEqual(result("gnap-rs-discovery-import-v1"),
+                         {"status": "observed", "exit": 0, "checks": wanted[1]})
+
+    @patch.object(reader.subprocess, "run")
     def test_ambiguous_or_invalid_reader_output_cannot_match_the_control(self, run):
         wanted = reader.expected("tx-subject-only.template")
         code, checks = wanted
@@ -239,6 +269,8 @@ class Imports(unittest.TestCase):
             "invalid identifier": valid.replace('"id": "message-shape"', '"id": 42').encode(),
             "empty identifier": valid.replace('"id": "message-shape"', '"id": ""').encode(),
             "invalid container": json.dumps(dict(report, checks={})).encode(),
+            "missing checks": json.dumps({k: v for k, v in report.items() if k != "checks"}).encode(),
+            "non-object root": b"[]",
         }
         for case, raw in invalid.items():
             with self.subTest(case=case):

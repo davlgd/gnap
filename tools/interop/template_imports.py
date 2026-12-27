@@ -141,11 +141,12 @@ def expected(case):
 def outcome(reader, envelope, wanted):
     try:
         code, checks = observe(reader, envelope)
-    except FileNotFoundError:
-        return {"status": "missing", "reason": "reader absent"}
     except subprocess.TimeoutExpired:
         return {"status": "unavailable", "reason": "reader timeout"}
-    except OSError:
+    except OSError as error:
+        # A missing interpreter or loader can also raise FileNotFoundError.
+        if isinstance(error, FileNotFoundError) and not Path(reader).exists():
+            return {"status": "missing", "reason": "reader absent"}
         return {"status": "unavailable", "reason": "could not run reader"}
     except (ValueError, KeyError, TypeError, RecursionError):
         return {"status": "mismatched", "reason": "unexpected import report"}
