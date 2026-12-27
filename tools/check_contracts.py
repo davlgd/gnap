@@ -96,6 +96,10 @@ biscuit-auth = { version = "=7.0.0", default-features = false, features = ["rege
     for target, (owner, _) in ADAPTERS.items():
         name = target + ".rs"
         shutil.copyfile(ROOT / "crates" / owner / "tests" / name, tests / name)
+    # Cargo compiles the entire scenario target even when we select three tests.
+    module = Path("scenario/reply_shapes.rs")
+    (tests / module.parent).mkdir()
+    shutil.copyfile(ROOT / "crates/gnap-conformance/tests" / module, tests / module)
 
 
 def run(path, target, cases, show_failures=False):

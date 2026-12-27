@@ -5,6 +5,7 @@ from io import StringIO
 from pathlib import Path
 from subprocess import CompletedProcess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -57,6 +58,23 @@ class ContractRun(unittest.TestCase):
             "id_token": ("gnap-subject", ("issuance_verification_and_redacted_identity_agree",)),
             "file_profile": ("gnap-biscuit", ("mint_attenuate_sign_authorize_then_revoke_parent",)),
         })
+
+    def test_downstream_scenario_includes_its_reply_tests(self):
+        def project(path, dependencies, features):
+            imports.project(path, dependencies, features, seed_lock=b"")
+
+        with tempfile.TemporaryDirectory() as work:
+            for published in (None, "0.24.0"):
+                with self.subTest(published=published):
+                    path = Path(work) / (published or "workspace")
+                    with (patch.object(contracts, "project", project),
+                          patch.object(contracts, "resolved"), redirect_stdout(StringIO())):
+                        contracts.prepare(path, published)
+                    source = contracts.ROOT / "crates/gnap-conformance/tests"
+                    for name in ("scenario.rs", "scenario/reply_shapes.rs"):
+                        copy = path / "tests" / name
+                        self.assertTrue(copy.is_file(), name)
+                        self.assertEqual(copy.read_bytes(), (source / name).read_bytes())
 
     def test_selected_cargo_covers_resolution_and_each_binary(self):
         for version, toolchain, wire, expected in (
