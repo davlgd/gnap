@@ -522,6 +522,11 @@ async function workbench() {
   stage = 'checking the offline command for the corrected continuation';
   await enter(page.getByRole('link', { name: 'Command line', exact: true }));
   await page.waitForURL(origin + '/#cli');
+  const explanation = await page.locator('#cli').innerText();
+  check(explanation.includes('request-proof lacks evidence and shows not_tested. The command still exits with 0.') &&
+    explanation.includes('JSON also uses not_tested for undecided checks.') &&
+    explanation.includes('Omit --json to see which checks say not_tested (undecided).'),
+    'the offline example distinguishes missing evidence from an undecided check');
   const saved = JSON.parse(await page.locator('#cli-import').innerText());
   check(saved.kind === corrected.kind && saved.body === '{}' && Object.keys(saved).length === 2,
     'the terminal example uses the corrected continuation');
