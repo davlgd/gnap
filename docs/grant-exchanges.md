@@ -65,4 +65,4 @@ The Rust client accepted discovery and received a bound token for a direct grant
 
 We tried each of the three interaction starts twice with separate clients. All six grants reached the pending state. The owner sign-in route returned 400 each time, before consent, callback or continuation. The cause remains unknown.
 
-Of 44 checks, 10 matched and 7 differed. The early stops left 21 checks without a result. The six exclusions cover four code callbacks, a separate push receiver and a signed subject. The code requests omitted a finish. The client never reached its first poll.
+Of 44 checks, 10 matched and 7 differed. The six sign-in failures left 21 checks without a result. The six exclusions cover four code callbacks, a separate push receiver and a signed subject. The code requests omitted a finish. The client never reached its first poll.
