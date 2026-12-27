@@ -38,8 +38,20 @@ fn guide_approval_selects_each_live_token_by_label() -> Result<(), Error> {
                 assert_eq!(files.serve(&link, &signed), (204, vec![]));
                 assert_eq!(link.active.take(), Some(true));
                 assert_eq!(files.note, b"42");
+                // Keep a synthetic copy only to exercise the resource server.
+                let retired = token.value.clone();
                 session.revoke_token(Some("edit"), NOW)?;
                 assert!(session.usable_token(Some("edit"), NOW).is_none());
+                let put = HttpRequest::new("PUT", FILE).json_body(b"13".to_vec());
+                let later = sign_request(put, &client, Some(&retired), NOW)?;
+                assert!(
+                    signed
+                        .header_values("Signature-Input")
+                        .ne(later.header_values("Signature-Input"))
+                );
+                assert_eq!(files.serve(&link, &later), (403, vec![]));
+                assert_eq!(link.active.take(), Some(false));
+                assert_eq!(files.note, b"42");
             } else {
                 assert!(!allow_edit);
                 let only = session.usable_token(None, NOW).ok_or("missing view")?;
@@ -76,6 +88,52 @@ fn guide_approval_selects_each_live_token_by_label() -> Result<(), Error> {
             assert!(session.signer_for(Some("view")).is_ok());
         }
     }
+    Ok(())
+}
+
+#[test]
+fn guide_approval_revokes_view_before_edit() -> Result<(), Error> {
+    let client = Ed25519Signer::generate("reader")?;
+    let mut files = Files::new()?;
+    let link = Local::new(Notes { allow_edit: true }, &files.signer)?;
+    let mut session = Session::new(&link, &client, GRANT);
+    let slots = json!([
+        {"label": "view", "access": [READ]},
+        {"label": "edit", "access": [WRITE]}
+    ]);
+    let req = note_request(&client, slots)?;
+    assert!(matches!(session.start(&req, NOW)?, Step::Approved(_)));
+
+    let view = session
+        .usable_token(Some("view"), NOW)
+        .ok_or("missing view")?
+        .value
+        .clone();
+    let get = || sign_request(HttpRequest::new("GET", FILE), &client, Some(&view), NOW);
+    let first = get()?;
+    assert_eq!(files.serve(&link, &first), (200, b"original".to_vec()));
+    assert_eq!(link.active.take(), Some(true));
+    session.revoke_token(Some("view"), NOW)?;
+    assert!(session.usable_token(Some("view"), NOW).is_none());
+    let later = get()?;
+    assert!(
+        first
+            .header_values("Signature-Input")
+            .ne(later.header_values("Signature-Input"))
+    );
+    assert_eq!(files.serve(&link, &later), (403, vec![]));
+    assert_eq!(link.active.take(), Some(false));
+    assert_eq!(files.note, b"original");
+
+    let edit = session
+        .usable_token(Some("edit"), NOW)
+        .ok_or("missing edit")?;
+    let put = HttpRequest::new("PUT", FILE).json_body(b"42".to_vec());
+    let signer = session.signer_for(Some("edit"))?;
+    let signed = sign_request(put, signer, Some(&edit.value), NOW)?;
+    assert_eq!(files.serve(&link, &signed), (204, vec![]));
+    assert_eq!(link.active.take(), Some(true));
+    assert_eq!(files.note, b"42");
     Ok(())
 }
 

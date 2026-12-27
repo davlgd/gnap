@@ -222,13 +222,18 @@ class Recipes(unittest.TestCase):
                     recipes.approval_exercise(self.root)
                 self.assertEqual(str(caught.exception), error)
 
-    def test_both_approval_tests_must_run(self):
+    def test_all_three_approval_tests_must_run(self):
         first = "test tests::guide_approval_selects_each_live_token_by_label ... ok\n"
         second = "test tests::guide_approval_requires_both_label_and_right_pairs ... ok\n"
-        summary = "test result: ok. 2 passed; 0 failed; 0 ignored;"
-        self.assertEqual(check.exercises("read", second + first + summary, expected=check.APPROVALS), 2)
-        for output in (first + summary, first + first + summary, first + second, summary):
-            with self.assertRaisesRegex(ValueError, "incomplete exercise"):
+        third = "test tests::guide_approval_revokes_view_before_edit ... ok\n"
+        summary = "test result: ok. 3 passed; 0 failed; 0 ignored;"
+        complete = second + third + first
+        self.assertEqual(check.exercises("read", complete + summary, expected=check.APPROVALS), 3)
+        for output in (
+            first + second + summary, first + third + summary, second + third + summary,
+            first + first + third + summary, complete, summary, complete + summary.replace("3 passed", "2 passed"),
+        ):
+            with self.subTest(output=output), self.assertRaisesRegex(ValueError, "incomplete exercise"):
                 check.exercises("read", output, expected=check.APPROVALS)
 
     def test_repeat_name_isolates_both_output_directories(self):

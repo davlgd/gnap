@@ -19,6 +19,7 @@ from tools.reader_recipes import STARTERS, Recipe, approval_exercise, inventory,
 CALLER = "tests::guide_helper_requires_an_agreed_subject"
 APPROVALS = {
     "tests::guide_approval_selects_each_live_token_by_label",
+    "tests::guide_approval_revokes_view_before_edit",
     "tests::guide_approval_requires_both_label_and_right_pairs",
 }
 TESTS = {
