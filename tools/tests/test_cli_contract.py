@@ -142,15 +142,15 @@ class CliContract(unittest.TestCase):
         ready = ([], [7], [])
         for result, reason in [(([child.stderr], [], []), "before terminal EOF"),
                                (([], [], []), "Timed out writing")]:
-            with patch.object(cli.select, "select", return_value=result), patch.object(cli.os, "write") as write, \
+            with patch.object(cli.select, "select", return_value=result), \
+                    patch.object(cli.os, "write", side_effect=AssertionError("write before terminal was ready")), \
                     self.assertRaisesRegex(cli.LedgerError, reason):
                 cli.terminal_write(7, child, b"{\n")
-            write.assert_not_called()
         with patch.object(cli.select, "select", return_value=ready), \
                 patch.object(cli.time, "monotonic", side_effect=[0, 0, cli.TIMEOUT]), \
-                patch.object(cli.os, "write", return_value=1), self.assertRaisesRegex(cli.LedgerError, "Timed out writing"):
+                patch.object(cli.os, "write", side_effect=[1, 2]), self.assertRaisesRegex(cli.LedgerError, "Timed out writing"):
             cli.terminal_write(7, child, b"{\n")
-        with patch.object(cli.select, "select", return_value=ready), patch.object(cli.os, "write", return_value=0), \
+        with patch.object(cli.select, "select", return_value=ready), patch.object(cli.os, "write", side_effect=[0, 3]), \
                 self.assertRaisesRegex(cli.LedgerError, "Incomplete terminal write"):
             cli.terminal_write(7, child, b"{\n")
         child.poll.return_value = 2
@@ -185,6 +185,7 @@ class CliContract(unittest.TestCase):
             child = start.return_value.__enter__.return_value
             child.poll.return_value = 2
             child.communicate.return_value = (b"", b"")
+
             def leave_input(master, _, data):
                 slave = start.call_args.kwargs["stdin"]
                 self.assertEqual(cli.os.write(master, data), len(data))
