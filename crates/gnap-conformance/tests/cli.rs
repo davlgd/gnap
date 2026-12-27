@@ -294,12 +294,9 @@ fn only_lifecycle_accepts_scenario_options_even_with_default_values() {
         .find(|f| f["id"] == "grant-request")
         .unwrap();
     assert_eq!(grant["outcome"], "inconclusive");
-    assert!(
-        grant["detail"]
-            .as_str()
-            .unwrap()
-            .contains("couldn't complete the grant exchange")
-    );
+    let detail = grant["detail"].as_str().unwrap();
+    assert!(detail.contains("couldn't complete the grant exchange"));
+    assert!(detail.contains("including any issued tokens"), "{detail}");
     assert_eq!(output.status.code(), Some(2));
 }
 

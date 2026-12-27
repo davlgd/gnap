@@ -968,7 +968,8 @@ pub fn lifecycle<T: HttpTransport>(
         ),
         Err(_) => (
             Outcome::Inconclusive,
-            "The client couldn't complete the grant exchange. Check the grant status at the AS.",
+            "The client couldn't complete the grant exchange. \
+             Check the grant status at the AS, including any issued tokens.",
         ),
     };
     run.push("grant-request", answered, GRANT, detail);
