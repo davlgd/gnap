@@ -19,13 +19,13 @@ const ACCESS: &str = "https://www.rfc-editor.org/rfc/rfc9635.html#section-8";
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Context {
-    /// The grant endpoint the caller expects the AS to announce.
+    /// For `rs_discovery`, the grant endpoint the caller expects the AS to announce.
     pub grant_request_endpoint: Option<String>,
-    /// The URL the discovery document was read from.
+    /// For `rs_discovery`, the URL the discovery document was read from.
     pub discovery_url: Option<String>,
-    /// Whether the examined token is bound to a key or a bearer token.
+    /// For `introspection_response`, whether the token is bound to a key or is a bearer token.
     pub token_binding: Option<Binding>,
-    /// The captured HTTP status of the message.
+    /// For `rs_error_response`, the captured HTTP status (100..599).
     pub http_status: Option<u16>,
 }
 

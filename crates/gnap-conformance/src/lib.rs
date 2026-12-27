@@ -66,7 +66,7 @@ pub enum MessageKind {
     IntrospectionRequest,
     /// A token introspection response (RFC 9767 §3.3).
     IntrospectionResponse,
-    /// A resource server's error response (RFC 9767).
+    /// An error the authorization server returns to the resource server (RFC 9767 §3.5).
     RsErrorResponse,
     /// A resource-set registration request (RFC 9767 §3.4).
     ResourceRegistrationRequest,
@@ -95,11 +95,13 @@ pub struct Import {
     pub headers: Option<Vec<(String, String)>>,
     /// The captured `Content-Digest` field, checked against the exact body.
     pub content_digest: Option<String>,
-    /// Caller-declared comparison context for the RFC 9767 kinds only.
+    /// Optional comparison fields for `rs_discovery`, `introspection_response`
+    /// or `rs_error_response`. See [`RsContext`] for the fields each kind accepts.
     pub rs_context: Option<RsContext>,
-    /// Captured discovery context only. This value is never fetched.
+    /// The queried endpoint for `as_discovery` only. This URL is never fetched.
     pub queried_endpoint: Option<String>,
-    /// The captured HTTP status of a discovery response.
+    /// The captured HTTP status for `as_discovery` only. For `rs_error_response`,
+    /// put the status in [`RsContext::http_status`] instead.
     pub http_status: Option<u16>,
 }
 
