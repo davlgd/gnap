@@ -43,7 +43,7 @@ On `Step::Recoverable`, keep the same session. It adopts the replacement URI and
 
 Install a monotonic clock with `with_continuation_clock`. Four seconds after receipt, `session.continuation_wait_remaining()?` reports one second left. The client refuses an early poll locally.
 
-At five seconds the wait reaches zero and the client sends the third request. This approval has no new continuation, so the same method returns `None`.
+At five seconds the wait reaches zero. The next reply approves the grant without a new offer, so the method returns `None`.
 
 A separate run loses the last reply. A `ClientError::Transport` leaves the outcome unknown. The AS may already have acted, so the example stops without retrying.
 
