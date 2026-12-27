@@ -259,6 +259,33 @@ fn malformed_message_fails_a_check_and_unobserved_grant_stays_untested() {
 }
 
 #[test]
+fn repeated_names_leave_the_shape_undecided_without_hiding_a_header_failure() {
+    let mut input = json!({
+        "kind":"grant_response",
+        "body":r#"{"extension":{"SYNTHETIC":1,"SYNTHETIC":2}}"#,
+        "headers":[["Cache-Control","no-store"]]
+    });
+    let bytes = serde_json::to_vec(&input).unwrap();
+    let wire = report(&bytes, 2);
+    assert_eq!(status(&wire, "message-shape"), "not_tested");
+    assert_eq!(status(&wire, "response-no-store"), "pass");
+    let plain = analyze(&bytes, false, 2);
+    let text = std::str::from_utf8(&plain.stdout).unwrap();
+    assert!(text.contains("not_tested (undecided)  message-shape"));
+    assert!(text.contains("Repeated member names"));
+
+    input["headers"] = json!([]);
+    let wire = report(&serde_json::to_vec(&input).unwrap(), 1);
+    assert_eq!(status(&wire, "message-shape"), "not_tested");
+    assert_eq!(status(&wire, "response-no-store"), "fail");
+
+    input["headers"] = Value::Null;
+    input["body"] = json!(r#"{"extension":[{"n":1},{"n":2}]}"#);
+    let wire = report(&serde_json::to_vec(&input).unwrap(), 0);
+    assert_eq!(status(&wire, "message-shape"), "pass");
+}
+
+#[test]
 fn an_undecided_check_or_no_pass_gives_two_but_failure_has_priority() {
     let body = json!({
         "grant_request_endpoint":"https://as.example/gnap",
