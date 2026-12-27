@@ -611,6 +611,7 @@ fn c2_accepts_no_endpoint_or_network_or_lifecycle_option() {
 fn refuse_unrelated_options(profile: &str) {
     for args in [
         vec!["https://as.example/PRIVATE_SENTINEL"],
+        vec!["PRIVATE_SENTINEL.json"],
         vec!["--allow-loopback-http"],
         vec!["--access=PRIVATE_SENTINEL"],
         vec!["--wait", "120"],
@@ -624,6 +625,12 @@ fn refuse_unrelated_options(profile: &str) {
         assert!(output.stdout.is_empty(), "a usage error printed a report");
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(error.contains(&format!("{profile} runs locally and accepts only --json")));
+        if profile == "analyze" {
+            assert!(error.contains("standard input"));
+            assert!(error.contains("analyze < import.json"));
+        } else {
+            assert!(!error.contains("import.json"));
+        }
         assert!(!error.contains("PRIVATE_SENTINEL"));
     }
 }

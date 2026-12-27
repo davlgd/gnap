@@ -73,7 +73,8 @@ pub(super) fn run(json: bool) -> Result<u8, String> {
             "Ctrl-D"
         };
         super::diagnostic(&format!(
-            "Paste one JSON import. Finish with {eof} on an empty line."
+            "Terminals can cut long lines. Redirect a file or paste a short JSON import, \
+             then press {eof} on an empty line."
         ));
     }
     let input = read_import(stdin.lock())?;

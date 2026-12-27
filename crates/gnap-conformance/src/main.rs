@@ -206,7 +206,14 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
     }
     if let Some(command @ ("analyze" | "c1" | "c2")) = positional.first().map(String::as_str) {
         if positional.len() != 1 || local || options.is_some() {
-            return Err(format!("{command} runs locally and accepts only --json"));
+            let hint = if command == "analyze" {
+                ". Use standard input, for example gnap-conformance analyze < import.json"
+            } else {
+                ""
+            };
+            return Err(format!(
+                "{command} runs locally and accepts only --json{hint}"
+            ));
         }
         if command == "analyze" {
             return import::run(json);
