@@ -57,8 +57,8 @@ async function enter(control) {
   await control.press('Enter');
 }
 
-async function post(page, path, control) {
-  stage = path;
+async function post(page, path, control, label = path) {
+  stage = label;
   const [delivery] = await Promise.all([page.waitForResponse(origin + path), enter(control)]);
   check(delivery.status() === 200 && delivery.request().method() === 'POST', 'local action');
   // A full navigation can discard the response body after its headers
@@ -509,8 +509,9 @@ async function workbench() {
     [{access_token: {...issued, manage: reused}}, 'issued-token-constraints', 'distinct token'],
     [{interact: {user_code_uri: null}}, 'message-shape', 'object with code and uri'],
   ]) {
+    stage = 'analyzing the response that needs ' + remedy;
     await body.fill(JSON.stringify(message));
-    const reply = await post(page, '/api/analyze', page.locator('#analyze'));
+    const reply = await post(page, '/api/analyze', page.locator('#analyze'), stage);
     const failures = reply.checks.filter(row => row.status === 'fail');
     check(failures.length === 1 && failures[0].id === id && failures[0].remediation.includes(remedy),
       'response finding for ' + id);
@@ -518,6 +519,7 @@ async function workbench() {
     stage = 'showing the response repair beside Analyze for ' + remedy;
     await visible(page.locator('#analysis-feedback', { hasText: failures[0].remediation }));
   }
+  stage = 'returning to grant request analysis';
   await page.locator('#kind').selectOption('grant_request');
   await compareLineEndings(page);
   await enter(page.locator('#clear'));
