@@ -141,7 +141,7 @@ The analyzer never queries IANA. Review unknown names against the [GNAP registri
 | Import | `gnap-as-discovery-diagnostics-v1` | `Report` with `kind` and `independence` |
 | Live OPTIONS | `gnap-as-discovery-probe-v1` | `ProbeReport` with `target_id`, `role`, `operation` and `limitations` |
 
-Both paths use the same discovery checks. Neither exercises the advertised capabilities or the SDK's discovery helper.
+Both paths use the same discovery checks. Neither exercises advertised capabilities or the SDK's discovery helper. The [eight RFC 9767 imports](#rfc-9767-imported-message-diagnostics) cover discovery, introspection, errors, registration and derivation.
 
 A [dated network test](LIVE_SMOKE.md) records a local workbench calling a deployed HTTPS AS. It records individual results, the shared cooldown, reproduction commands and remaining fixture limits. It doesn't attest to a revision or certify a deployment.
 
