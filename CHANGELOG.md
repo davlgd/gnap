@@ -8,6 +8,8 @@ For grant requests, grant responses and continuations, the [reader](docs/cli-com
 
 For token pairs and RFC 9767 imports, `Check::undecided` now distinguishes parser limits and ambiguous names from missing observations. RFC 9767 checks also flag unresolved URLs and unknown registry names. Both cases keep the JSON status `not_tested`.
 
+Resource server discovery and active introspection now [fail malformed IP literals](crates/gnap-conformance/tests/analyze.rs) in endpoint URLs. A valid IPvFuture address still leaves the check undecided.
+
 ## 0.24.0
 
 ### Try your first grant
