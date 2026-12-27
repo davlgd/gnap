@@ -17,7 +17,7 @@
 <tr><td><a href="#inspect">Inspect a captured message</a><p>Paste a request, response or discovery document.</p></td><td><span class="sends" data-sends="nothing">Paste to this workbench</span></td></tr>
 <tr><td><a href="#probe-endpoint">Probe an approved endpoint</a><p>Check rejection or discovery at a listed test server.</p></td><td><span class="sends" data-sends="unsigned">One unsigned request</span></td></tr>
 <tr><td><a href="/lifecycle">Run a signed lifecycle</a><p>Decide at the authorization server. Approval leads to a read, rotation and revocation.</p></td><td><span class="sends" data-sends="signed">Signed requests</span></td></tr>
-<tr><td><a href="#cli">Use the command line</a><p>Run discovery, rejection and signed tests against your own server.</p></td><td><span class="sends" data-sends="signed">Command-specific requests</span></td></tr>
+<tr><td><a href="#cli">Use the command line</a><p>Inspect a file offline or test your server.</p></td><td><span class="sends" data-sends="signed">Depends on the command</span></td></tr>
 </tbody>
 </table>
 </details>
@@ -87,14 +87,22 @@
 </div>
 
 <section id="cli" aria-labelledby="cli-title">
-<h2 id="cli-title">Test your server from a terminal</h2>
-<p>Use <code>gnap-conformance</code> for discovery, malformed grants and signed runs against servers you have permission to test. Replace the example address with yours.</p>
-<p>The web tools also let you inspect pasted messages and probe a resource server anonymously. The CLI has no equivalent for those two actions.</p>
-<p>Choose text or JSON. A failed check gives exit code 1. Otherwise, an inconclusive check or no passes gives 2. Usage and output errors can also give 2.</p>
-<pre class="command">cargo install --locked gnap-conformance</pre>
+<h2 id="cli-title">Run a check from a terminal</h2>
+<pre class="command">cargo install <span>--locked</span> gnap-conformance</pre>
+<h3>Inspect a file offline</h3>
+<p>Check that <code>gnap-conformance --help</code> lists <code>analyze</code>. If it’s missing, update the CLI.</p>
+<p>Save this example as <code>import.json</code>. The envelope names the message type and keeps the original body as a string.</p>
+<pre class="command" id="cli-import">{"kind": "continue_request", "body": "{}"}</pre>
+<pre class="command" id="cli-analyze">gnap-conformance analyze <span>--json</span> &lt; import.json</pre>
+<p>Look for <code>pass</code> on <code>message-shape</code>. The command sends nothing and can’t tell you whether the grant is active.</p>
+<h3>Contact a server</h3>
+<p>Replace the example address with one you have permission to test. For an anonymous resource server probe, use the web form above.</p>
 <pre class="command">gnap-conformance discover https://as.example/gnap</pre>
-<pre class="command">gnap-conformance probe https://as.example/gnap --json</pre>
-<pre class="command">gnap-conformance lifecycle https://as.example/gnap --proof jwsd --alg EdDSA --access read</pre>
+<pre class="command">gnap-conformance probe <span>--json</span> https://as.example/gnap</pre>
+<pre class="command">gnap-conformance lifecycle https://as.example/gnap <span>--proof jwsd</span> <span>--alg EdDSA</span> <span>--access read</span></pre>
+<h3>Read the exit code</h3>
+<p>A failed check gives 1. With no failures, the command returns 2 if a check is inconclusive or none passed. Otherwise it returns 0.</p>
+<p>Check stderr for input or output errors. These also give exit code 2.</p>
 <p>The <a href="https://github.com/davlgd/gnap/blob/main/crates/gnap-conformance/README.md" rel="noreferrer">command guide</a> lists every option and what each command sends.</p>
 </section>
 

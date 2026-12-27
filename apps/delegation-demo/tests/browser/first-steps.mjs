@@ -519,6 +519,17 @@ async function workbench() {
   check(sent.length === 1 && sent[0] === null &&
     skipped.checks.some(c => c.id === 'discovery-http-200' && c.status === 'not_tested'),
     'a missing status skips the status check');
+  stage = 'checking the offline command for the corrected continuation';
+  await enter(page.getByRole('link', { name: 'Command line', exact: true }));
+  await page.waitForURL(origin + '/#cli');
+  const saved = JSON.parse(await page.locator('#cli-import').innerText());
+  check(saved.kind === corrected.kind && saved.body === '{}' && Object.keys(saved).length === 2,
+    'the terminal example uses the corrected continuation');
+  check(await page.locator('#cli-analyze').innerText() === 'gnap-conformance analyze --json < import.json',
+    'the command reads the envelope from standard input');
+  check(await page.locator('#cli .command').evaluateAll(commands =>
+    commands.length > 0 && commands.every(el => el.scrollWidth <= el.clientWidth)),
+    'terminal commands fit without scrolling sideways');
   await page.goto(origin + '/lifecycle');
   await visible(page.locator('#lifecycle-availability', { hasText: 'No approved targets' }));
   check(await page.locator('#lifecycle-start').isDisabled() && await page.locator('#lifecycle-consent').isDisabled(),
