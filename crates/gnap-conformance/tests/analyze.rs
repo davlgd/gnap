@@ -5,9 +5,6 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-const CONTEXT_HINT: &str =
-    "Use rs_context only for rs_discovery, introspection_response or rs_error_response.";
-
 fn analyze(input: &[u8], json: bool, code: i32) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_gnap-conformance"));
     command.arg("analyze");
@@ -57,7 +54,11 @@ fn refused(input: &[u8], reason: &str) {
             result.stdout.is_empty(),
             "a refused import must leave stdout empty"
         );
-        assert!(String::from_utf8(result.stderr).unwrap().contains(reason));
+        let diagnostic = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            diagnostic.contains(reason),
+            "expected {reason:?} in {diagnostic:?}"
+        );
     }
 }
 
@@ -123,8 +124,8 @@ fn invalid_envelopes_have_no_report_or_parser_diagnostics() {
     for hint in [
         "headers as an array of [name, value] pairs",
         "content_digest as a string",
-        "queried_endpoint and http_status only for as_discovery",
-        CONTEXT_HINT,
+        "top-level queried_endpoint and http_status only for as_discovery",
+        "Use rs_context only for rs_discovery, introspection_response or rs_error_response.",
         "unknown or repeated fields",
     ] {
         refused(typo, hint);
@@ -134,23 +135,61 @@ fn invalid_envelopes_have_no_report_or_parser_diagnostics() {
 }
 
 #[test]
-fn help_limits_rs_context_to_the_three_kinds_that_accept_it() {
+fn help_lists_the_analyze_kinds_and_their_context_fields() {
     let help = Command::new(env!("CARGO_BIN_EXE_gnap-conformance"))
         .arg("--help")
         .output()
         .unwrap();
     assert!(help.status.success());
-    assert!(
-        String::from_utf8(help.stdout)
-            .unwrap()
-            .contains(CONTEXT_HINT)
+    let text = String::from_utf8(help.stdout).unwrap();
+    let (_, kinds) = text
+        .split_once("Kinds without extra context fields:")
+        .expect("missing kind list");
+    let (list, _) = kinds.split_once("For token_exchange,").unwrap();
+    let names: Vec<_> = list
+        .split_whitespace()
+        .map(|name| name.trim_end_matches(','))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "grant_request",
+            "grant_response",
+            "continue_request",
+            "introspection_request",
+            "resource_registration_request",
+            "resource_registration_response",
+            "derivation_request",
+            "derivation_response",
+            "token_exchange",
+        ]
     );
-
-    for kind in [
-        "rs_discovery",
-        "introspection_response",
-        "rs_error_response",
+    assert!(
+        kinds.contains(
+            "Only as_discovery accepts queried_endpoint and http_status at the top level."
+        )
+    );
+    let (_, fields) = kinds
+        .split_once("Only these kinds accept an optional rs_context object:")
+        .expect("missing rs_context fields");
+    for (kind, allowed) in [
+        (
+            "rs_discovery",
+            "grant_request_endpoint, discovery_url or both",
+        ),
+        (
+            "introspection_response",
+            r#"token_binding ("bound" or "bearer")"#,
+        ),
+        ("rs_error_response", "http_status (integer 100..599)"),
     ] {
+        assert!(
+            fields.lines().any(|line| line
+                .trim_start()
+                .strip_prefix(kind)
+                .is_some_and(|rest| rest.trim() == allowed)),
+            "wrong rs_context fields for {kind}"
+        );
         let input = json!({"kind":kind, "body":"{}", "rs_context":{}});
         // The envelope is accepted. The empty message fails a check.
         assert_eq!(
@@ -158,6 +197,7 @@ fn help_limits_rs_context_to_the_three_kinds_that_accept_it() {
             kind
         );
     }
+    assert!(fields.contains(r#""rs_context":{"http_status":400}"#));
     for kind in [
         "introspection_request",
         "resource_registration_request",
@@ -171,6 +211,42 @@ fn help_limits_rs_context_to_the_three_kinds_that_accept_it() {
             "rs_context fields are not applicable to this message kind.",
         );
     }
+}
+
+#[test]
+fn misplaced_context_points_to_the_fields_for_the_selected_kind() {
+    let error = r#"{"error":"invalid_resource_server"}"#;
+    for (kind, body, misplaced, hint) in [
+        (
+            "rs_error_response",
+            error,
+            json!({"token_binding":"bearer"}),
+            "rs_context.http_status",
+        ),
+        (
+            "introspection_response",
+            r#"{"active":false}"#,
+            json!({"http_status":400}),
+            "rs_context.token_binding",
+        ),
+        (
+            "rs_discovery",
+            "{}",
+            json!({"http_status":400}),
+            "rs_context.grant_request_endpoint and rs_context.discovery_url",
+        ),
+    ] {
+        for input in [
+            json!({"kind":kind,"body":body,"http_status":400}),
+            json!({"kind":kind,"body":body,"rs_context":misplaced}),
+        ] {
+            refused(&serde_json::to_vec(&input).unwrap(), hint);
+        }
+    }
+    refused(
+        br#"{"kind":"as_discovery","body":"{}","rs_context":{"http_status":200}}"#,
+        "queried_endpoint and http_status at the top level",
+    );
 }
 
 #[test]

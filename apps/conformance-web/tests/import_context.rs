@@ -7,6 +7,23 @@ use gnap_conformance_web::{Import, analyze, app};
 use serde_json::json;
 use tower::ServiceExt;
 
+fn top_level_error(kind: &str) -> &'static str {
+    match kind {
+        "rs_discovery" => {
+            "For rs_discovery, the only optional context fields are rs_context.grant_request_endpoint and rs_context.discovery_url."
+        }
+        "introspection_response" => {
+            r#"For introspection_response, use only rs_context.token_binding ("bound" or "bearer") if known."#
+        }
+        "rs_error_response" => {
+            r#"For rs_error_response, put the captured status in rs_context.http_status, e.g. "rs_context":{"http_status":400}."#
+        }
+        _ => "Top-level queried_endpoint and http_status are only supported for kind as_discovery.",
+    }
+}
+
+const AS_CONTEXT: &str = "For as_discovery, omit rs_context. Put queried_endpoint and http_status at the top level if known.";
+
 #[test]
 fn discovery_and_rs_comparison_contexts_are_not_interchangeable() {
     for kind in [
@@ -35,7 +52,7 @@ fn discovery_and_rs_comparison_contexts_are_not_interchangeable() {
             let input = serde_json::from_value::<Import>(envelope).unwrap();
             assert_eq!(
                 analyze(&input).err(),
-                Some("queried_endpoint and http_status are only supported for kind as_discovery."),
+                Some(top_level_error(kind)),
                 "wrong context diagnostic for {kind}",
             );
         }
@@ -60,7 +77,11 @@ fn discovery_and_rs_comparison_contexts_are_not_interchangeable() {
             .unwrap();
             assert_eq!(
                 analyze(&input).err(),
-                Some("rs_context fields are not applicable to this message kind."),
+                Some(if kind == "as_discovery" {
+                    AS_CONTEXT
+                } else {
+                    "rs_context fields are not applicable to this message kind."
+                }),
                 "wrong context diagnostic for {kind}",
             );
         }
@@ -99,7 +120,10 @@ async fn the_import_route_rejects_cross_profile_context_without_echoing_it() {
     for envelope in [
         json!({"kind":"rs_discovery","body":"{}","queried_endpoint":"https://private-context.example/gnap"}),
         json!({"kind":"as_discovery","body":"{}","rs_context":{"grant_request_endpoint":"https://private-context.example/gnap"}}),
+        json!({"kind":"rs_error_response","body":r#"{"error":"invalid_resource_server"}"#,"http_status":400}),
+        json!({"kind":"introspection_response","body":r#"{"active":false}"#,"rs_context":{"http_status":200}}),
     ] {
+        let input = serde_json::from_value::<Import>(envelope.clone()).unwrap();
         let response = app()
             .oneshot(
                 Request::builder()
@@ -115,6 +139,7 @@ async fn the_import_route_rejects_cross_profile_context_without_echoing_it() {
         assert_eq!(response.headers()["cache-control"], "no-store");
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let text = std::str::from_utf8(&body).unwrap();
+        assert_eq!(text, analyze(&input).unwrap_err());
         assert!(!text.contains("private-context.example"));
     }
 }

@@ -52,12 +52,23 @@ For analyze, write one JSON object with kind and a body string, for example
 Keep the original body bytes. Omit headers if unknown.
 Otherwise add headers as an array of [name, value] pairs in the original order.
 Supply the captured digest as the content_digest string.
-Only as_discovery accepts queried_endpoint and http_status.
-The as_discovery profile skips the digest check.
-Use rs_context only for rs_discovery, introspection_response or rs_error_response.
-For token_exchange, omit headers and content_digest.
 A single message cannot establish grant state. An invalid import exits with 2
 and prints no report.
+
+Kinds without extra context fields:
+  grant_request, grant_response, continue_request, introspection_request
+  resource_registration_request, resource_registration_response
+  derivation_request, derivation_response, token_exchange
+For token_exchange, omit headers and content_digest.
+
+Only as_discovery accepts queried_endpoint and http_status at the top level.
+The as_discovery profile skips the digest check.
+
+Only these kinds accept an optional rs_context object:
+  rs_discovery            grant_request_endpoint, discovery_url or both
+  introspection_response  token_binding (\"bound\" or \"bearer\")
+  rs_error_response       http_status (integer 100..599)
+For rs_error_response with HTTP 400, add \"rs_context\":{\"http_status\":400}.
 
 The endpoint is HTTPS on port 443 with a public DNS name, without credentials, query or
 fragment. If a check fails, the command exits with 1. If none fails, it exits with 2

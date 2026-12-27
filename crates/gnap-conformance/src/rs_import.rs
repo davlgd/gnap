@@ -39,6 +39,25 @@ pub enum Binding {
     Bearer,
 }
 
+// A field can be misplaced at the top level or inside rs_context.
+pub(crate) const fn context_error(kind: MessageKind, fallback: &'static str) -> &'static str {
+    match kind {
+        MessageKind::AsDiscovery => {
+            "For as_discovery, omit rs_context. Put queried_endpoint and http_status at the top level if known."
+        }
+        MessageKind::RsDiscovery => {
+            "For rs_discovery, the only optional context fields are rs_context.grant_request_endpoint and rs_context.discovery_url."
+        }
+        MessageKind::IntrospectionResponse => {
+            r#"For introspection_response, use only rs_context.token_binding ("bound" or "bearer") if known."#
+        }
+        MessageKind::RsErrorResponse => {
+            r#"For rs_error_response, put the captured status in rs_context.http_status, e.g. "rs_context":{"http_status":400}."#
+        }
+        _ => fallback,
+    }
+}
+
 pub(crate) fn validate_context(input: &Import) -> Result<(), &'static str> {
     let Some(c) = &input.rs_context else {
         return Ok(());
@@ -58,7 +77,10 @@ pub(crate) fn validate_context(input: &Import) -> Result<(), &'static str> {
         _ => false,
     };
     if !valid {
-        return Err("rs_context fields are not applicable to this message kind.");
+        return Err(context_error(
+            input.kind,
+            "rs_context fields are not applicable to this message kind.",
+        ));
     }
     if [&c.grant_request_endpoint, &c.discovery_url]
         .into_iter()
