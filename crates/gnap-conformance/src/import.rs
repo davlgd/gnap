@@ -17,12 +17,8 @@ fn read_import(reader: impl Read) -> Result<Import, String> {
     if bytes.len() > MAX_UPLOAD {
         return Err(format!("import envelope exceeds {MAX_UPLOAD} bytes"));
     }
-    // Serde also accepts positional arrays for structs. The terminal format
-    // requires named fields. Parse directly to retain ordered header pairs
-    // and duplicate-field errors, without printing any parser diagnostics.
-    if !bytes.trim_ascii_start().starts_with(b"{") {
-        return Err(INVALID_ENVELOPE.into());
-    }
+    // Share the workbench's Import decoder. Parsing directly preserves the
+    // header pairs and duplicate-field errors. Never echo parser diagnostics.
     serde_json::from_slice(&bytes).map_err(|_| INVALID_ENVELOPE.into())
 }
 

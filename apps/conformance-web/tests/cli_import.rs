@@ -54,7 +54,7 @@ fn stable(mut report: Value) -> Value {
     report
 }
 
-async fn compare(input: &[u8], code: i32, id: &str, status: &str) {
+async fn compare(input: &[u8], code: i32, id: &str, status: &str) -> Value {
     let import = serde_json::from_slice::<Import>(input).unwrap();
     let report = analyze(&import).unwrap();
     let expected = stable(serde_json::to_value(report).unwrap());
@@ -66,6 +66,36 @@ async fn compare(input: &[u8], code: i32, id: &str, status: &str) {
     assert!(cli.stderr.is_empty());
     for bytes in [&http, &cli.stdout] {
         assert_eq!(stable(serde_json::from_slice(bytes).unwrap()), expected);
+    }
+    expected
+}
+
+#[tokio::test]
+#[ignore = "requires GNAP_CONFORMANCE_BIN from the installed CLI check"]
+async fn the_reader_and_route_share_the_import_decoder() {
+    let object = br#"{"kind":"grant_response","body":"{}"}"#;
+    let control = compare(object, 0, "message-shape", "pass").await;
+    // Serde also decodes this positional input. Guard against a different
+    // CLI parser without making it the format we ask callers to write.
+    let positional = br#"["grant_response","{}",null,null,null,null,null]"#;
+    assert_eq!(
+        compare(positional, 0, "message-shape", "pass").await,
+        control
+    );
+
+    for invalid in [
+        b"[]".as_slice(),
+        br#"["grant_response",{},null,null,null,null,null]"#,
+    ] {
+        assert!(serde_json::from_slice::<Import>(invalid).is_err());
+        route(invalid, StatusCode::BAD_REQUEST).await;
+        let cli = installed(invalid, 2);
+        assert!(cli.stdout.is_empty());
+        assert!(
+            std::str::from_utf8(&cli.stderr)
+                .unwrap()
+                .contains("invalid import envelope")
+        );
     }
 }
 
