@@ -84,7 +84,15 @@ If the first reply uses either form, `Session::start` and `Session::start_from_c
 
 Starting again can create a second grant while the first token is still active. Check with the server operator before retrying.
 
-For the same error, `Session::continue_grant` and `Session::modify_grant` keep the previous state and return `ClientError::Parse`. The server may already have replaced the continuation token.
+### After a continuation or modification
+
+If the reply cannot be decoded, `Session::continue_grant` and `Session::modify_grant` return `ClientError::Parse` and keep the previous state. The server may have replaced the continuation token or issued an access token the session cannot see or revoke.
+
+If the POST carried an [interaction reference](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1), the server may have used it. Another call to `continue_grant` can send that one-time reference again.
+
+A [modification](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.3) uses PATCH without an interaction reference. The server can issue a separate token and revoke the earlier one even if `usable_token` still returns it.
+
+Check the outcome with the server operator before retrying either request.
 
 ### If the client cannot read a rotation reply
 
