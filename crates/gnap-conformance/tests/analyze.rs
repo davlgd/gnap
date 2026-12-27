@@ -1,0 +1,145 @@
+//! Run the offline command with synthetic captures and inspect both streams.
+
+use gnap_conformance::{MAX_MESSAGE, MAX_UPLOAD};
+use serde_json::{Value, json};
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+
+fn analyze(input: &[u8], json: bool, code: i32) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gnap-conformance"));
+    command.arg("analyze");
+    if json {
+        command.arg("--json");
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    for stream in [&output.stdout, &output.stderr] {
+        let text = std::str::from_utf8(stream).unwrap();
+        assert!(!text.contains("SYNTHETIC") && !text.contains('\u{1b}'));
+    }
+    assert_eq!(output.status.code(), Some(code));
+    output
+}
+
+fn report(input: &[u8], code: i32) -> Value {
+    let result = analyze(input, true, code);
+    assert!(result.stderr.is_empty());
+    let wire: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(wire["schema_version"], 1);
+    assert_eq!(wire["observation"]["source"], "import");
+    assert_eq!(wire["certification"], false);
+    assert!(wire.get("schema").is_none() && wire.get("findings").is_none());
+    wire
+}
+
+fn status<'a>(wire: &'a Value, id: &str) -> &'a str {
+    let checks = wire["checks"].as_array().unwrap();
+    let check = checks.iter().find(|c| c["id"] == id).unwrap();
+    check["status"].as_str().unwrap()
+}
+
+fn refused(input: &[u8], reason: &str) {
+    for json in [true, false] {
+        let result = analyze(input, json, 2);
+        assert!(result.stdout.is_empty());
+        assert!(String::from_utf8(result.stderr).unwrap().contains(reason));
+    }
+}
+
+#[test]
+fn count_envelope_bytes_including_the_final_newline() {
+    let mut envelope = br#"  {"kind":"grant_response","body":"{}"}"#.to_vec();
+    assert_eq!(MAX_UPLOAD, 65_536);
+    envelope.resize(MAX_UPLOAD, b' ');
+    assert_eq!(status(&report(&envelope, 0), "message-shape"), "pass");
+    envelope.push(b'\n');
+    refused(&envelope, "envelope exceeds 65536 bytes");
+}
+
+#[test]
+fn count_body_bytes_after_unescaping_and_before_parsing() {
+    let mut body = r#"{"extra":"é"}"#.to_string();
+    assert_eq!(MAX_MESSAGE, 32_768);
+    body.push_str(&" ".repeat(MAX_MESSAGE - body.len()));
+    let envelope =
+        |body: &str| serde_json::to_vec(&json!({"kind":"grant_response", "body":body})).unwrap();
+    assert_eq!(
+        status(&report(&envelope(&body), 0), "message-shape"),
+        "pass"
+    );
+    body.push(' ');
+    assert!(body.chars().count() <= MAX_MESSAGE && envelope(&body).len() < MAX_UPLOAD);
+    refused(&envelope(&body), "Message exceeds 32768 UTF-8 bytes");
+}
+
+#[test]
+fn invalid_envelopes_have_no_report_or_parser_diagnostics() {
+    for input in [
+        b"".as_slice(),
+        b"{\xff}",
+        br#"{"kind":"SYNTHETIC","body":"{}"}"#,
+        br#"["grant_response","{}",null,null,null,null,null]"#,
+        br#"{"kind":"grant_response","body":{}}"#,
+        br#"{"kind":"grant_response","body":"{}","body":"SYNTHETIC"}"#,
+        br#"{"kind":"grant_response","body":"{}","SYNTHETIC":1}"#,
+        br#"{"kind":"grant_response","body":"{}"} {}"#,
+    ] {
+        refused(input, "invalid import envelope");
+    }
+    let input = br#"{"kind":"grant_response","body":"{}","queried_endpoint":"SYNTHETIC"}"#;
+    refused(input, "only supported for kind as_discovery");
+}
+
+#[test]
+fn malformed_message_fails_a_check_and_unobserved_grant_stays_untested() {
+    let input = br#"{"kind":"grant_response","body":"{SYNTHETIC\u001b"}"#;
+    let wire = report(input, 1);
+    assert_eq!(status(&wire, "message-shape"), "fail");
+    assert_eq!(status(&wire, "grant-lifecycle"), "not_tested");
+    let result = analyze(input, false, 1);
+    assert!(result.stderr.is_empty());
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(text.contains("fail  message-shape"));
+    assert!(text.contains("Check the JSON syntax"));
+    assert!(text.contains("not_tested  grant-lifecycle"));
+    assert!(text.contains("One message cannot establish consent"));
+}
+
+#[test]
+fn an_undecided_check_or_no_pass_gives_two_but_failure_has_priority() {
+    let body = json!({
+        "grant_request_endpoint":"https://as.example/gnap",
+        "key_proofs_supported":["SYNTHETIC"]
+    });
+    for (http, code) in [(200, 2), (400, 1)] {
+        let input = json!({"kind":"as_discovery","http_status":http,"body":body.to_string()});
+        let bytes = serde_json::to_vec(&input).unwrap();
+        let wire = report(&bytes, code);
+        assert_eq!(status(&wire, "discovery-endpoint"), "pass");
+        assert_eq!(status(&wire, "key_proofs_supported"), "not_tested");
+        assert_eq!(
+            status(&wire, "discovery-http-200"),
+            if http == 200 { "pass" } else { "fail" }
+        );
+        let result = analyze(&bytes, false, code);
+        assert!(result.stderr.is_empty());
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(text.contains("not_tested (undecided)  key_proofs_supported"));
+    }
+    let input = br#"{"kind":"token_exchange","body":"{\"extra\":1e309}"}"#;
+    let wire = report(input, 2);
+    assert_eq!(status(&wire, "token-exchange-json-object"), "not_tested");
+    assert!(
+        wire["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["status"] == "not_tested")
+    );
+}

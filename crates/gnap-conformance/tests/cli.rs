@@ -37,7 +37,7 @@ fn usage_errors_exit_with_two_before_any_network() {
             assert_eq!(
                 error.lines().next(),
                 Some(
-                    "gnap-conformance: use c1 or c2 without an endpoint or supply one grant endpoint for discover, probe or lifecycle"
+                    "gnap-conformance: use analyze, c1 or c2 without an endpoint or supply one grant endpoint for discover, probe or lifecycle"
                 ),
                 "{arguments:?}"
             );
@@ -85,6 +85,7 @@ fn usage_errors_exit_with_two_before_any_network() {
     assert_eq!(help.status.code(), Some(0));
     let usage = String::from_utf8_lossy(&help.stdout);
     assert!(usage.contains("discover"));
+    assert!(usage.contains("analyze [--json] < import.json"));
     assert!(usage.contains("--access=--rotate-key"));
 }
 
@@ -585,6 +586,11 @@ fn the_profile_reports_requested_reads_even_when_the_grant_exchange_fails() {
             assert!(text.contains("rejected the grant response"));
         }
     }
+}
+
+#[test]
+fn analyze_accepts_no_endpoint_or_network_or_lifecycle_option() {
+    refuse_unrelated_options("analyze");
 }
 
 #[test]

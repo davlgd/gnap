@@ -22,10 +22,19 @@ fn a_closed_report_pipe_exits_with_two_without_panicking() {
     let _guard = SPAWNS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for command in ["discover", "probe", "lifecycle"] {
+    for command in ["analyze", "discover", "probe", "lifecycle"] {
         for json in [true, false] {
             let mut process = Command::new(BINARY);
-            process.args([command, "http://127.0.0.1:0/gnap", "--allow-loopback-http"]);
+            process.arg(command);
+            if command == "analyze" {
+                let (reader, mut writer) = std::io::pipe().unwrap();
+                writer
+                    .write_all(br#"{"kind":"grant_response","body":"{}"}"#)
+                    .unwrap();
+                process.stdin(reader);
+            } else {
+                process.args(["http://127.0.0.1:0/gnap", "--allow-loopback-http"]);
+            }
             if command == "lifecycle" {
                 process.args(["--access", "read"]);
             }
