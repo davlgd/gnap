@@ -27,7 +27,9 @@ Replace the example origins. The lab serves the folder and grant endpoint at the
 ]
 ```
 
-Use canonical DNS names on port 443 for HTTPS targets. End the interaction and management prefixes with `/`. Each accepts one segment of up to 128 ASCII letters, digits, hyphens or underscores.
+For each HTTPS target, use a lowercase public DNS name and include a path. Use `/` for the root. Omit `:443`, credentials, query and fragment. Avoid `.` and `..` path segments.
+
+End the interaction and management prefixes with `/`. Each accepts one segment of up to 128 ASCII letters, digits, hyphens or underscores.
 
 The workbench expects the lab's synthetic document. Operators approve each target. Other applications need a profile that specifies their own test data and expected results.
 
