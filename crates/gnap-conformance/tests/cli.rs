@@ -86,6 +86,9 @@ fn usage_errors_exit_with_two_before_any_network() {
     let usage = String::from_utf8_lossy(&help.stdout);
     assert!(usage.contains("discover"));
     assert!(usage.contains("analyze [--json] < import.json"));
+    assert!(usage.contains("headers as an array of [name, value] pairs"));
+    assert!(usage.contains("queried_endpoint and http_status"));
+    assert!(usage.contains("rs_context"));
     assert!(usage.contains("as_discovery profile skips the digest check"));
     assert!(usage.contains("token_exchange, omit headers and content_digest"));
     assert!(usage.contains("--access=--rotate-key"));

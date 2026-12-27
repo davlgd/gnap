@@ -82,6 +82,18 @@ fn count_body_bytes_after_unescaping_and_before_parsing() {
     body.push(' ');
     assert!(body.chars().count() <= MAX_MESSAGE && envelope(&body).len() < MAX_UPLOAD);
     refused(&envelope(&body), "Message exceeds 32768 UTF-8 bytes");
+
+    // At the limit the malformed body yields a shape report. One byte
+    // more must give the size diagnostic before we try to parse it.
+    body.replace_range(..1, "[");
+    body.pop();
+    assert_eq!(body.len(), MAX_MESSAGE);
+    assert_eq!(
+        status(&report(&envelope(&body), 1), "message-shape"),
+        "fail"
+    );
+    body.push(' ');
+    refused(&envelope(&body), "Message exceeds 32768 UTF-8 bytes");
 }
 
 #[test]
@@ -95,12 +107,52 @@ fn invalid_envelopes_have_no_report_or_parser_diagnostics() {
         br#"{"kind":"grant_response","body":{}}"#,
         br#"{"kind":"grant_response","body":"{}","body":"SYNTHETIC"}"#,
         br#"{"kind":"grant_response","body":"{}","SYNTHETIC":1}"#,
+        br#"{"kind":"grant_response","body":"{}","header":[]}"#,
+        br#"{"kind":"grant_response","body":"{}","headers":{"X":"SYNTHETIC"}}"#,
         br#"{"kind":"grant_response","body":"{}"} {}"#,
     ] {
-        refused(input, "invalid import envelope");
+        refused(
+            input,
+            "invalid import envelope. Use a known kind and a body string.",
+        );
+    }
+    let typo = br#"{"kind":"grant_response","body":"{}","header":[]}"#;
+    for hint in [
+        "headers as an array of [name, value] pairs",
+        "content_digest as a string",
+        "queried_endpoint and http_status only for as_discovery",
+        "rs_context only for RFC 9767",
+        "unknown or repeated fields",
+    ] {
+        refused(typo, hint);
     }
     let input = br#"{"kind":"grant_response","body":"{}","queried_endpoint":"SYNTHETIC"}"#;
     refused(input, "only supported for kind as_discovery");
+}
+
+#[test]
+fn a_reader_limit_can_fail_the_shape_of_valid_json() {
+    for (kind, fields) in [
+        ("grant_request", r#""client":"example-client","#),
+        ("grant_response", ""),
+        ("continue_request", ""),
+    ] {
+        let input = |number: &str| {
+            let body = format!(r#"{{{fields}"extra":{number}}}"#);
+            serde_json::to_vec(&json!({"kind":kind, "body":body})).unwrap()
+        };
+        assert_eq!(status(&report(&input("1e300"), 0), "message-shape"), "pass");
+        let wire = report(&input("1e309"), 1);
+        assert_eq!(status(&wire, "message-shape"), "fail");
+        let checks = wire["checks"].as_array().unwrap();
+        let shape = checks.iter().find(|c| c["id"] == "message-shape").unwrap();
+        assert!(
+            shape["remediation"]
+                .as_str()
+                .unwrap()
+                .contains("number range")
+        );
+    }
 }
 
 #[test]

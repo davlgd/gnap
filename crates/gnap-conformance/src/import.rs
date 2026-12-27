@@ -2,10 +2,15 @@
 
 use gnap_conformance::{Import, MAX_UPLOAD, Report, Status, analyze};
 use std::fmt::Write as _;
-use std::io::{self, Read};
+use std::io::{self, IsTerminal, Read};
 
-const INVALID_ENVELOPE: &str =
-    "invalid import envelope. Supply one JSON object with kind and a body string";
+const INVALID_ENVELOPE: &str = "\
+invalid import envelope. Use a known kind and a body string.
+Check for unknown or repeated fields in the JSON object.
+If known, add headers as an array of [name, value] pairs.
+You can also supply content_digest as a string.
+Use queried_endpoint and http_status only for as_discovery.
+Use rs_context only for RFC 9767 messages.";
 
 fn read_import(reader: impl Read) -> Result<Import, String> {
     // One extra byte distinguishes an exact fit from a truncated envelope.
@@ -60,7 +65,18 @@ fn text(report: &Report) -> String {
     reason = "The binary's dispatcher calls this function. unreachable_pub rejects pub here."
 )]
 pub(super) fn run(json: bool) -> Result<u8, String> {
-    let input = read_import(io::stdin().lock())?;
+    let stdin = io::stdin();
+    if stdin.is_terminal() {
+        let eof = if cfg!(windows) {
+            "Ctrl-Z then Enter"
+        } else {
+            "Ctrl-D"
+        };
+        super::diagnostic(&format!(
+            "Paste one JSON import. Finish with {eof} on an empty line."
+        ));
+    }
+    let input = read_import(stdin.lock())?;
     let report = analyze(&input).map_err(|reason| format!("invalid import. {reason}"))?;
     if json {
         super::print_json(&report)?;

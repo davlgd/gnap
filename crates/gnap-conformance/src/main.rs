@@ -47,9 +47,14 @@ Lifecycle options:
   --rotate-key           also change the token's key, when the AS announces it
   --wait <seconds>       how long to wait for the interaction (default 120, at most 600)
 
-For analyze, write one JSON object with kind and a body string. Keep the original
-body bytes and header order. Omit headers if unknown.
+For analyze, write one JSON object with kind and a body string, for example
+  {\"kind\":\"continue_request\",\"body\":\"{}\"}
+Keep the original body bytes. Omit headers if unknown.
+Otherwise add headers as an array of [name, value] pairs in the original order.
+Supply the captured digest as the content_digest string.
+Only as_discovery accepts queried_endpoint and http_status.
 The as_discovery profile skips the digest check.
+Use rs_context only for RFC 9767 messages.
 For token_exchange, omit headers and content_digest.
 A single message cannot establish grant state. An invalid import exits with 2
 and prints no report.

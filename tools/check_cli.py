@@ -6,7 +6,9 @@ import errno
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 from pathlib import Path
+import select
 import socket
 import subprocess
 import sys
@@ -438,11 +440,37 @@ def usage(binary, cwd, version):
             "Invalid arguments must produce a usage error")
 
 
+def terminal_import(binary, cwd):
+    """Wait for the prompt before supplying input on a Unix terminal."""
+    master, slave = os.openpty()
+    try:
+        with subprocess.Popen([binary, "analyze", "--json"], cwd=cwd, stdin=slave,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                ready, _, _ = select.select([child.stderr], [], [], 10)
+                require(ready and child.poll() is None, "Missing prompt before terminal input")
+                # Ctrl-D on an empty line signals EOF in canonical mode.
+                os.write(master, b'{"kind":"grant_response","body":"{}"}\n\x04')
+                out, err = child.communicate(timeout=TIMEOUT)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+            require(child.returncode == 0 and json.loads(out)["kind"] == "grant_response",
+                    "Expected the import report on stdout after terminal EOF")
+            require(len(err.splitlines()) == 1 and b"Ctrl-D" in err,
+                    "Expected one end-of-file prompt on stderr")
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
 def exercise(binary, cwd, version):
     def run(*args):
         return live(binary, cwd, *args)
 
     usage(binary, cwd, version)
+    if hasattr(os, "openpty"):
+        terminal_import(binary, cwd)
     index = idx.build()
     first = run("c1", "--json")
     local(index, "c1", version, first)
