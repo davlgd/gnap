@@ -20,6 +20,8 @@ EXTENDED = ORIGINAL + (
     "roles::resource_distinguishes_outage_denial_and_authorized_content",
 )
 SESSION = EXTENDED + ("roles::a_partial_grant_sends_only_the_named_read",)
+PREVIOUS = contracts.WIRE + ("the_024_reader_normalizes_non_object_fields",)
+CURRENT = contracts.WIRE + ("present_response_fields_require_objects",)
 
 
 class ContractRun(unittest.TestCase):
@@ -28,8 +30,9 @@ class ContractRun(unittest.TestCase):
             self.assertEqual(contracts.consumers(version), {"wire": contracts.WIRE, "calls": ORIGINAL})
         for version in ("0.18.0", "0.18.1", "0.22.0", "0.23.0", "0.23.1"):
             self.assertEqual(contracts.consumers(version), {"wire": contracts.WIRE, "calls": EXTENDED})
-        for version in (None, "0.24.0", "1.0.0"):
-            self.assertEqual(contracts.consumers(version), {"wire": contracts.WIRE, "calls": SESSION})
+        self.assertEqual(contracts.consumers("0.24.0"), {"wire": PREVIOUS, "calls": SESSION})
+        for version in (None, "0.25.0", "0.25.1", "1.0.0"):
+            self.assertEqual(contracts.consumers(version), {"wire": CURRENT, "calls": SESSION})
         self.assertCountEqual(contracts.WIRE, [
             "direct_and_facade_share_identity_and_extension_data",
             "detailed_start_has_an_independent_wire_oracle",
@@ -54,8 +57,12 @@ class ContractRun(unittest.TestCase):
         })
 
     def test_selected_cargo_covers_resolution_and_each_binary(self):
-        for version, toolchain, expected in ((None, None, SESSION), ("0.17.0", "1.98.0", ORIGINAL),
-                                             ("0.18.0", "1.98.0", EXTENDED)):
+        for version, toolchain, wire, expected in (
+            (None, None, CURRENT, SESSION),
+            ("0.17.0", "1.98.0", contracts.WIRE, ORIGINAL),
+            ("0.18.0", "1.98.0", contracts.WIRE, EXTENDED),
+            ("0.24.0", "1.98.0", PREVIOUS, SESSION),
+        ):
             args = ["--published", version] if version else []
             if toolchain:
                 args.extend(["--toolchain", toolchain])
@@ -74,8 +81,29 @@ class ContractRun(unittest.TestCase):
                 contracts.main(args)
             self.assertEqual(imports.CARGO, saved)
             cargo = "+" + (toolchain or "1.95.0")
-            self.assertEqual(seen, [("prepare", cargo), ("wire", cargo, contracts.WIRE), ("calls", cargo, expected),
+            self.assertEqual(seen, [("prepare", cargo), ("wire", cargo, wire), ("calls", cargo, expected),
                                     *((target, cargo, cases) for target, (_, cases) in contracts.ADAPTERS.items())])
+
+    def test_only_the_published_024_reader_uses_the_old_wire_contract(self):
+        for cases in (PREVIOUS, CURRENT, contracts.WIRE):
+            names = "\n".join(f"test {name} ... ok" for name in cases)
+            result = CompletedProcess([], 0, stdout=(
+                f"running {len(cases)} tests\n{names}\n\n"
+                f"test result: ok. {len(cases)} passed; 0 failed; 0 ignored; 0 measured; "
+                "0 filtered out; finished in 0.01s\n"
+            ))
+            with patch.object(contracts.subprocess, "run", return_value=result) as invoke, redirect_stdout(StringIO()):
+                contracts.run(Path("."), "wire", cases)
+                features = ["--features", "wire-024"] if cases == PREVIOUS else []
+                self.assertEqual(invoke.call_args.args[0], [
+                    *contracts.CARGO, "test", "--locked", *features, "--test", "wire",
+                    "--", "--test-threads=1", "--exact", *cases,
+                ])
+                if cases != contracts.WIRE:
+                    replacement = CURRENT if cases == PREVIOUS else PREVIOUS
+                    result.stdout = result.stdout.replace(cases[-1], replacement[-1])
+                    with self.assertRaisesRegex(LedgerError, "wire.*Wrong or missing SDK tests"):
+                        contracts.run(Path("."), "wire", cases)
 
     def test_role_calls_are_opt_in_and_counted_by_exact_name(self):
         for cases, feature in ((ORIGINAL, None), (EXTENDED, "role-calls"), (SESSION, "session-calls")):
