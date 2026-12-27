@@ -56,6 +56,8 @@ The browser form converts line breaks to LF. For a message with CRLF, send the e
 }
 ```
 
+To check an issued token, [inspect a management offer](../../docs/token-management.md). Try replacing the object with a URL, then compare that result with a token that repeats its own value.
+
 Choose `grant_request`, `grant_response` or `continue_request` for core messages. The workbench also checks AS discovery, eight RFC 9767 messages and pairs of token requests and responses.
 
 Omit `headers` if you didn't capture them. Send `[]` if none arrived. Keep repeated fields separate. The analyzer doesn't infer a signed request from the headers.

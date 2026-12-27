@@ -43,6 +43,8 @@ For automation, `analyze --json` writes the import report with `schema_version`,
 
 A valid JSON object can exceed the reader's number or nesting limits. For `grant_request`, `grant_response` and `continue_request`, this can fail `message-shape`. Other kinds leave the JSON object check undecided in this case. An array still fails that check.
 
+If a grant includes `manage`, [check the offer](https://github.com/davlgd/gnap/blob/main/docs/token-management.md). The reader distinguishes a missing object from a credential that repeats the resource token.
+
 ## Exercise Web redirection locally
 
 Run `c1` from the repository root to check the client and authorization server in memory.

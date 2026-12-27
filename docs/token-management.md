@@ -1,0 +1,61 @@
+# Read a token management offer
+
+A grant response can tell the client how to rotate or revoke an access token. The client needs two things from the issuer. The management URI identifies the endpoint. A separate token lets the client use it.
+
+If the issuer sends only a URL, check which profile you both support. Ask for the [RFC 9635 management object](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2.1). Never copy the resource token into the missing field or invent a credential.
+
+## Inspect a synthetic response
+
+Select **Grant response** in the [workbench](../apps/conformance-web/README.md) and paste this example in the JSON body field. Leave the optional inputs empty and choose **Analyze the message**.
+
+```json
+{
+  "access_token": {
+    "value": "example-read",
+    "access": ["read"],
+    "manage": {
+      "uri": "https://as.example/manage",
+      "access_token": { "value": "example-manage" }
+    }
+  }
+}
+```
+
+Look for two passes, `message-shape` and `issued-token-constraints`. The report leaves the cache policy untested because we supplied no headers. The workbench makes no request to the URI.
+
+To repeat this in a checkout, save the body as `reply.json`. The first command accepts it directly. The second wraps the same UTF-8 bytes for the CLI. Keep real credentials out of both tools.
+
+```bash
+cargo run -q --locked -p gnap-types --example lint -- response reply.json
+python3 -c 'import json, sys
+body = sys.stdin.buffer.read().decode("utf-8")
+print(json.dumps(dict(kind="grant_response", body=body)))' < reply.json |
+  cargo run -q --locked -p gnap-conformance -- analyze --json
+```
+
+With the [installed reader](verification.md#installed-cli-and-automation) on your path, end the pipeline with `gnap-conformance analyze --json`.
+
+### Change one field
+
+Try each edit on a fresh copy. A refusal here describes the reader's response to a message. The report cannot identify the issuer.
+
+| Change to the token | Reading the response | Validating the token |
+| --- | --- | --- |
+| Omit `manage` | Pass | Pass without a management offer |
+| Use the URL alone | Fail | Skipped |
+| Use `null` or an array of the two values | Fail | Skipped |
+| Keep the object and set the inner value to `example-read` | Pass | Fail because the credential is reused |
+
+On a parse failure the report omits `issued-token-constraints`. In Rust, decode the reply, then call `AccessTokenResponse::validate` on the issued tokens. The [lint example](../crates/gnap-types/README.md#inspect-a-message-from-the-command-line) and the client session perform both steps.
+
+For an array of labelled tokens, check every entry. The [client tests](../crates/gnap-client/tests/multiple_tokens.rs) put an invalid offer second. A new session adopts neither token. Calling rotate or revoke then stops locally. The valid control sends one DELETE with the separate management token.
+
+The **Grant response to a derivation request** profile answers a narrower question. Its `derivation-response-token-optionals` check looks only at the outer type of `manage`.
+
+Even an empty object passes that check. Choose **Grant response** to inspect the credential.
+
+## Upgrade from 0.24.0
+
+Check the original JSON before decoding stored replies. The 0.24.0 Rust reader could turn an array of two values into a named object and read `null` as an omitted field. The 0.25.0 reader requires an object wherever `manage` or `interact.user_code_uri` is present.
+
+For [interaction by code and URI](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.4), send `{"code":"ABCD","uri":"https://as.example/enter"}` in `user_code_uri`. Both values are strings. An unrelated extension can still use the same names.
