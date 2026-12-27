@@ -152,7 +152,7 @@ The scenario contacts only the destinations you supply and the exact continuatio
 
 For `analyze`, read the [import report](#check-a-saved-message-offline). The following fields apply to `c1`, `c2` and the three network commands.
 
-Use an HTTPS URL such as `https://as.example/gnap`. The CLI expects a public DNS name and a path. It uses port 443 by default and rejects URLs that include `:443` explicitly.
+For `discover`, `probe` and `lifecycle`, use an HTTPS URL such as `https://as.example/gnap`. Supply a public DNS name and a path. Omit the port, even `:443`.
 
 Leave out credentials, query and fragment. The report names the endpoint, so keep sensitive data out of the path.
 
