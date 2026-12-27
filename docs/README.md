@@ -24,7 +24,9 @@ The [hosted applications](../README.md#try-the-applications) use synthetic data 
 
 ## Build an authorization flow
 
-Ask for [multiple access tokens](multiple-access-tokens.md) and manage each by label. Use a [second device](secondary-device-interaction.md) to approve with a code or [push finish](push-finish.md) to send the result directly to the client.
+Select [multiple access tokens](multiple-access-tokens.md) by label. [Check the management offer](token-management.md) before rotating or revoking a token.
+
+Use a [second device](secondary-device-interaction.md) to approve with a code or [push finish](push-finish.md) to send the result directly to the client.
 
 For identity information, [request a subject assertion](subject-assertions.md) and check its issuer, audience and session binding.
 

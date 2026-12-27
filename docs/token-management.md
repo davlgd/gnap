@@ -44,11 +44,14 @@ Try each edit on a fresh copy. A refusal here describes the reader's response to
 | Omit `manage` | Pass | Pass without a management offer |
 | Use the URL alone | Fail | Skipped |
 | Use `null` or an array of the two values | Fail | Skipped |
+| Repeat a flag in the management token | Fail | Skipped |
 | Keep the object and set the inner value to `example-read` | Pass | Fail because the credential is reused |
 
 On a parse failure the report omits `issued-token-constraints`. In Rust, decode the reply, then call `AccessTokenResponse::validate` on the issued tokens. The [lint example](../crates/gnap-types/README.md#inspect-a-message-from-the-command-line) and the client session perform both steps.
 
 For an array of labelled tokens, check every entry. The [client tests](../crates/gnap-client/tests/multiple_tokens.rs) put an invalid offer second. A new session adopts neither token. Calling rotate or revoke then stops locally. The valid control sends one DELETE with the separate management token.
+
+For a complete Rust example, follow the [client session](../crates/gnap-as/examples/flow.rs#L286-L324) as it rotates a token, reads the new management URI and revokes the replacement.
 
 The **Grant response to a derivation request** profile answers a narrower question. Its `derivation-response-token-optionals` check looks only at the outer type of `manage`.
 
