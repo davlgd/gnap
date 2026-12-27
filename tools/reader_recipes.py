@@ -64,10 +64,10 @@ def approval_exercise(root=ROOT):
     source = rust_block(text, "approval")
     before, _, after = text.partition("```rust\n" + source + "```")
     tests = "compatibility/read_approval.rs"
-    link = f"](../{tests})"
-    if (re.findall(r"`(src/[^`\n]+\.rs)`", before) != ["src/tests.rs"]
-            or after.count(link) != 1
-            or re.findall(r"`(cargo [^`\n]+)`", after.partition(link)[2]) != ["cargo test --locked guide_approval"]):
+    steps = re.compile(r"`(?:src/[^`\n]+\.rs|cargo [^`\n]+)`|\]\(\.\./compatibility/[^)\n]+\.rs\)")
+    destination = "`src/tests.rs`"
+    if (steps.findall(before) != [destination]
+            or steps.findall(after) != [f"](../{tests})", destination, "`cargo test --locked guide_approval`"]):
         raise ValueError("approval: check the destination, test link and command")
     return source + "\n" + (root / tests).read_text(encoding="utf-8")
 
