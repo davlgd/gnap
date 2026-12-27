@@ -192,12 +192,17 @@ fn manage_must_be_an_object_on_each_issued_token() {
     for response in responses(&token) {
         check("response", &response, 0, "management constraints");
     }
-    for invalid in [json!([uri, bound]), Value::Null, json!("PRIVATE")] {
+    for invalid in [
+        json!([uri, bound]),
+        Value::Null,
+        json!("PRIVATE"),
+        json!({"uri":uri}),
+    ] {
         token["manage"] = invalid;
         for response in responses(&token) {
             check_object_hint(
                 &response,
-                "access_token.manage must be an object when present (§3.2.1).",
+                "access_token.manage needs an object with uri and access_token. Use a distinct management token (§3.2.1).",
             );
         }
     }
@@ -218,11 +223,16 @@ fn user_code_uri_must_be_an_object_when_present() {
     let uri = "https://as.example/code";
     response["interact"]["user_code_uri"] = json!({"code":"PRIVATE","uri":uri});
     check("response", &response, 0, "Checked the continuation URI");
-    for invalid in [json!(["PRIVATE", uri]), Value::Null, json!("PRIVATE")] {
+    for invalid in [
+        json!(["PRIVATE", uri]),
+        Value::Null,
+        json!("PRIVATE"),
+        json!({"uri":uri}),
+    ] {
         response["interact"]["user_code_uri"] = invalid;
         check_object_hint(
             &response,
-            "interact.user_code_uri must be an object when present (§3.3.4).",
+            "interact.user_code_uri needs an object with code and uri (§3.3.4).",
         );
     }
 }
@@ -259,7 +269,26 @@ fn the_typed_response_parser_still_sees_repeated_members() {
             "interact":{"user_code_uri":null,
                 "user_code_uri":{"code":"PRIVATE","uri":"https://as.example/code"}}}"#,
     ] {
-        check_text("response", message, 1, "check the field types");
+        // The initial null now fails at its own field, before a second
+        // occurrence can replace it.
+        let (hint, valid) = if message.contains("interact") {
+            (
+                "interact.user_code_uri",
+                r#"{"code":"PRIVATE","uri":"https://as.example/code"}"#,
+            )
+        } else {
+            (
+                "access_token.manage",
+                r#"{"uri":"https://as.example/manage","access_token":{"value":"other"}}"#,
+            )
+        };
+        check_text("response", message, 1, hint);
+        // Ensure only the repetition can explain the second refusal.
+        let twice = message.replacen("null", valid, 1);
+        let field = hint.rsplit_once('.').unwrap().1;
+        let once = twice.replacen(&format!(r#""{field}":{valid},"#), "", 1);
+        check_text("response", &once, 0, "checks passed");
+        check_text("response", &twice, 1, "check the field types");
     }
 }
 
