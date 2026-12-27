@@ -251,6 +251,9 @@ async fn compare_user_code_uri_shapes() {
 async fn compare_management_shape_and_validation() {
     let uri = "https://as.example/private-marker";
     let issued = "issued-token-constraints";
+    let with_flags =
+        |flags: Value| Some(json!({"uri":uri,"access_token":{"value":"different","flags":flags}}));
+    let array = Some("array of strings");
     for multiple in [false, true] {
         for (manage, id, remedy) in [
             (None, issued, None),
@@ -261,10 +264,16 @@ async fn compare_management_shape_and_validation() {
                 "message-shape",
                 Some("distinct"),
             ),
+            (with_flags(json!(["durable"])), issued, None),
+            (with_flags(json!("durable")), "message-shape", array),
+            (with_flags(Value::Null), "message-shape", array),
             (
-                Some(
-                    json!({"uri":uri,"access_token":{"value":"different","flags":["durable","durable"]}}),
-                ),
+                with_flags(json!(["private-flag", 42])),
+                "message-shape",
+                array,
+            ),
+            (
+                with_flags(json!(["durable", "durable"])),
                 "message-shape",
                 Some("each flag only once"),
             ),

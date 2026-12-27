@@ -301,6 +301,11 @@ fn management_advice(token: &serde_json::Value) -> Option<&'static str> {
         );
     }
     gnap_types::token::TokenManage::deserialize(member).err().map(|error| {
+        if member.pointer("/access_token/flags").is_some_and(|flags| {
+            flags.as_array().is_none_or(|items| items.iter().any(|item| !item.is_string()))
+        }) {
+            return "Set manage.access_token.flags to an array of strings.";
+        }
         // The bound token decoder names the repeated flag. Keep that value out of the report.
         if error.to_string().starts_with("access token flag `") {
             "Use each flag only once in manage.access_token.flags."

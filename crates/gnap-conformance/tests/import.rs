@@ -525,21 +525,30 @@ fn management_shape_and_credential_checks_answer_different_questions() {
             assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
         }
         for flag in ["durable", "private-flag"] {
-            let mut offer = json!({"uri":uri,"access_token":{"value":"different","flags":[flag]}});
-            let control = management_body(Some(offer.clone()), multiple);
+            let offer = json!({"uri":uri,"access_token":{"value":"different","flags":[flag]}});
+            let control = management_body(Some(offer), multiple);
             let result = report(MessageKind::GrantResponse, &control);
             for id in ["message-shape", "issued-token-constraints"] {
                 assert_eq!(observed(&result, id).status, Status::Pass);
             }
-            offer["access_token"]["flags"] = json!([flag, flag]);
+        }
+        let array = "Set manage.access_token.flags to an array of strings.";
+        let duplicate = "Use each flag only once in manage.access_token.flags.";
+        for (flags, advice) in [
+            (json!("durable"), array),
+            (Value::Null, array),
+            (json!(["private-flag", 42]), array),
+            (json!([false, "durable"]), array),
+            (json!(["durable", "durable"]), duplicate),
+            (json!(["private-flag", "private-flag"]), duplicate),
+        ] {
+            let offer = json!({"uri":uri,"access_token":{"value":"different","flags":flags}});
             let body = management_body(Some(offer), multiple);
             let result = report(MessageKind::GrantResponse, &body);
             let shape = observed(&result, "message-shape");
             assert_eq!(shape.status, Status::Fail);
-            assert_eq!(
-                shape.remediation,
-                Some("Use each flag only once in manage.access_token.flags.")
-            );
+            assert!(shape.detail.contains("access_token.manage"));
+            assert_eq!(shape.remediation, Some(advice));
             assert!(
                 !result
                     .checks
