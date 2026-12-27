@@ -124,6 +124,39 @@ class CliContract(unittest.TestCase):
             with patch.object(cli.os, "read", return_value=exact), self.assertRaisesRegex(cli.LedgerError, "exited"):
                 cli.terminal_prompt(child)
 
+    def test_terminal_writer_handles_partial_writes_and_one_eof(self):
+        child = MagicMock()
+        child.poll.return_value = None
+        ready = ([], [7], [])
+        with patch.object(cli.select, "select", return_value=ready) as wait, \
+                patch.object(cli.time, "monotonic", side_effect=[0, 0, 1, 2]), \
+                patch.object(cli.os, "write", side_effect=[BlockingIOError(), 2, 1]) as write:
+            cli.terminal_write(7, child, b"{\n")
+        self.assertEqual([c.args for c in wait.call_args_list],
+                         [([child.stderr], [7], [], cli.TIMEOUT - n) for n in range(3)])
+        self.assertEqual([bytes(c.args[1]) for c in write.call_args_list], [b"{\n\x04", b"{\n\x04", b"\x04"])
+
+    def test_terminal_writer_stops_on_a_stalled_or_closed_terminal(self):
+        child = MagicMock()
+        child.poll.return_value = None
+        ready = ([], [7], [])
+        for result, reason in [(([child.stderr], [], []), "before terminal EOF"),
+                               (([], [], []), "Timed out writing")]:
+            with patch.object(cli.select, "select", return_value=result), patch.object(cli.os, "write") as write, \
+                    self.assertRaisesRegex(cli.LedgerError, reason):
+                cli.terminal_write(7, child, b"{\n")
+            write.assert_not_called()
+        with patch.object(cli.select, "select", return_value=ready), \
+                patch.object(cli.time, "monotonic", side_effect=[0, 0, cli.TIMEOUT]), \
+                patch.object(cli.os, "write", return_value=1), self.assertRaisesRegex(cli.LedgerError, "Timed out writing"):
+            cli.terminal_write(7, child, b"{\n")
+        with patch.object(cli.select, "select", return_value=ready), patch.object(cli.os, "write", return_value=0), \
+                self.assertRaisesRegex(cli.LedgerError, "Incomplete terminal write"):
+            cli.terminal_write(7, child, b"{\n")
+        child.poll.return_value = 2
+        with self.assertRaisesRegex(cli.LedgerError, "Process exited"):
+            cli.terminal_write(7, child, b"{\n")
+
     def test_terminal_requires_utf8_json(self):
         body = '{"kind":"grant_response","n":1}'
         self.assertEqual(cli.terminal_report(body.encode()), json.loads(body))
@@ -136,7 +169,7 @@ class CliContract(unittest.TestCase):
     @unittest.skipUnless(hasattr(cli.os, "openpty"), "needs a pseudo-terminal")
     def test_terminal_timeout_reports_eof_and_stops_the_process(self):
         with patch.object(cli.subprocess, "Popen") as start, \
-                patch.object(cli, "terminal_prompt"):
+                patch.object(cli, "terminal_prompt"), patch.object(cli, "terminal_write"):
             child = start.return_value.__enter__.return_value
             child.poll.return_value = None
             child.communicate.side_effect = subprocess.TimeoutExpired([cli.MARKER], cli.TIMEOUT)
@@ -144,6 +177,38 @@ class CliContract(unittest.TestCase):
                 cli.terminal_import("cli", ".")
             child.communicate.assert_called_once_with(timeout=cli.TIMEOUT)
             child.kill.assert_called_once_with()
+
+    @unittest.skipUnless(hasattr(cli.os, "openpty"), "needs a pseudo-terminal")
+    def test_terminal_check_requires_all_input_to_be_consumed(self):
+        with patch.object(cli.subprocess, "Popen") as start, patch.object(cli, "terminal_prompt"), \
+                patch.object(cli, "terminal_write") as write:
+            child = start.return_value.__enter__.return_value
+            child.poll.return_value = 2
+            child.communicate.return_value = (b"", b"")
+            def leave_input(master, _, data):
+                slave = start.call_args.kwargs["stdin"]
+                self.assertEqual(cli.os.write(master, data), len(data))
+                self.assertEqual(cli.select.select([slave], [], [], 5)[0], [slave])
+
+            write.side_effect = leave_input
+            with self.assertRaisesRegex(cli.LedgerError, "Unread terminal input"):
+                cli.terminal_session("cli", ".", b"{\n")
+
+    def test_terminal_refusals_require_the_exit_code_empty_stdout_and_exact_reason(self):
+        large = b"gnap-conformance: import envelope exceeds 65536 bytes"
+        invalid = b"gnap-conformance: invalid import envelope. Use a known kind and a body string."
+        with patch.object(cli, "terminal_session", side_effect=[(2, b"", large), (2, b"", invalid)]) as run:
+            cli.terminal_refusals("cli", ".")
+            long, short = [call.args[-1] for call in run.call_args_list]
+            self.assertGreater(len(long), 65_536)
+            self.assertTrue(long.endswith(b"\n") and long.isspace())
+            self.assertLess(max(map(len, long.splitlines())), 128)
+            self.assertEqual(short, b"{\n")
+        for result in [(0, b"", large), (1, b"", large), (2, b"{}", large), (2, b"", invalid),
+                       (2, b"", large + b"x")]:
+            with self.subTest(result=result), patch.object(cli, "terminal_session", side_effect=[result, (2, b"", invalid)]), \
+                    self.assertRaisesRegex(cli.LedgerError, "Expected a terminal refusal"):
+                cli.terminal_refusals("cli", ".")
 
     @unittest.skipUnless(hasattr(cli.os, "openpty"), "needs a pseudo-terminal")
     def test_terminal_check_requires_the_warning_and_import_report(self):
