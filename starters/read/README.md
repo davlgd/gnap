@@ -13,7 +13,7 @@ cd first-read
 
 Copy **three files** in full. Replace [`Cargo.toml`](Cargo.toml) and [`src/main.rs`](src/main.rs), then add [`src/tests.rs`](src/tests.rs) beside `main.rs`. Both rustfmt and the test runner need the third file.
 
-Cargo downloads `gnap` 0.23.0 with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
+Cargo downloads `gnap` 0.24.0 with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
 
 ```bash
 cargo run --quiet
@@ -46,6 +46,8 @@ Start at `main`. The client and Files, the RS, each generate an Ed25519 key and 
 
 The example's `Permit(READ)` policy gives any such client read access for 60 seconds. A separate request for a write grant with the same key gets `request_denied` from the AS.
 
+Use `session.usable_token(None, NOW)` when the session holds a single token. This checks its lifetime locally. Files still checks whether the AS accepts it for each operation.
+
 The client signs each GET and PUT and presents the read token. Files pins the AS endpoints. It fetches discovery metadata, then sends an introspection request signed with its preregistered key.
 
 The AS answers for this RS and the exact requested right. Files uses `IntrospectionContext` for the audience. It rejects an explicit `aud`. The AS and Files keep separate replay records in memory.
@@ -58,7 +60,9 @@ The AS confirms revocation with HTTP 204. One last GET uses the retired token wi
 
 ## Check the policy choices
 
-The [tests](src/tests.rs) compare the fields produced by the JSON helper `request` and its Rust alternative `typed_read`. A separate policy grants write access so Files can store the authenticated PUT body. Reusing a signed GET fails even with an active token.
+The [tests](src/tests.rs) compare the fields produced by the JSON helper `request` and its Rust alternative `typed_read`. A separate policy grants write access so Files can store the authenticated PUT body.
+
+Check the token status, HTTP response and stored bytes separately. An authorized PUT returns 204 and changes the note. Repeating the same signed GET returns 403 even with an active token.
 
 The following local GET checks all receive HTTP 200 for discovery and active introspection. The AS supplies `iat` and omits `sub`. The tests count calls to the RS policy.
 

@@ -170,11 +170,11 @@ pub fn run(key: &Ed25519Signer) -> Result<()> {
     local.now.set(NOW + 1 + wait(&first).max(wait(&second)));
     let now = local.now.get();
     assert!(matches!(first.continue_grant(now)?, Step::Approved(_)));
-    let tokens = first.usable_tokens(now).ok_or("expected access")?;
-    assert!(
-        matches!(tokens.as_slice(), [t] if t.expires_in == Some(LIFETIME)
-        && t.access.as_deref() == Some(&[AccessItem::Reference(READ.into())]))
-    );
+    let token = first
+        .usable_token(None, now)
+        .ok_or("expected one live token")?;
+    assert_eq!(token.expires_in, Some(LIFETIME));
+    assert!(token.access.as_deref() == Some(&[AccessItem::Reference(READ.into())]));
     assert!(matches!(second.continue_grant(now),
         Err(ClientError::Server(error)) if error.code == ErrorCode::UserDenied));
     assert!(second.continuation().is_none() && second.usable_tokens(now).is_none());

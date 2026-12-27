@@ -82,7 +82,9 @@ fn grant(
         session.start(&request(client, name)?, NOW)?,
         Step::Approved(_)
     ));
-    Ok(session.usable_tokens(NOW).ok_or("no live token")?[0]
+    Ok(session
+        .usable_token(None, NOW)
+        .ok_or("expected one live token")?
         .value
         .clone())
 }
@@ -134,7 +136,9 @@ fn revocation_changes_the_as_record_and_the_next_introspection() -> Result<(), E
         session.start(&request(&client, READ)?, NOW)?,
         Step::Approved(_)
     ));
-    let value = session.usable_tokens(NOW).ok_or("no live token")?[0]
+    let value = session
+        .usable_token(None, NOW)
+        .ok_or("expected one live token")?
         .value
         .clone();
     let stored = || {

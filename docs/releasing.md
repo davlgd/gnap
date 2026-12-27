@@ -6,7 +6,7 @@ Publishing is a separate decision of the maintainer. Don't upload a package, cre
 
 ## Review the release
 
-Review the combined changes on `main` against the issues selected for the release. Ask an independent reviewer to challenge interactions between changes, including failure paths outside the individual diffs. For each additional fix, follow the [reporting and review process](../CONTRIBUTING.md#open-a-pull-request) and the [merge rules](../CONTRIBUTING.md#review-and-merge).
+Compare `main` with the release issues. Ask an independent reviewer to check how the changes interact, including failure paths outside the individual diffs. Follow the [reporting and review process](../CONTRIBUTING.md#open-a-pull-request) and [merge rules](../CONTRIBUTING.md#review-and-merge) for each fix.
 
 Run the [integrated operational review](verification.md#integrated-operational-review) on the proposed revision. Check the report for cleanup and recovery. Keep the report and any failed attempts with the other local results.
 
@@ -39,7 +39,7 @@ Use one merged revision for the [integrated review](https://github.com/davlgd/gn
 
 Separate the [published upgrade results](upgrading.md#rehearse-the-upgrade) from workspace checks. This review uses the actual SDK and applications without staging a private release candidate. Record the revision for each local result, independent review and CI run.
 
-Recommend whether to proceed with 0.24.0. Hold if required evidence is missing, CI fails or a review finding remains unresolved. The maintainer decides whether to release. This review leaves 1.0 open.
+[Version 0.24.0 is published](https://crates.io/crates/gnap/0.24.0). The [release checks](https://github.com/davlgd/gnap/issues/393#issuecomment-8104809715) required the evidence above, passing CI and a resolution for each review finding. The maintainer decides separately when to release 1.0.
 
 ### Evidence for the 0.9.0 decision
 
@@ -82,9 +82,9 @@ An unchanged index can hide a change to an associated constant or to the type be
 
 The index can miss the loss of an auto trait such as `Send` or `Sync` because rustdoc lists those implementations in the omitted synthetic section. Alongside the 131 successful import checks, the runner requests every disabled facade module and checks each primary import diagnostic. The 128 subsets and default together require 455 such diagnostics. A transitive crate can still be present.
 
-The [contract runner](../tools/check_contracts.py) builds [external calls](../compatibility/calls.rs). The compiler checks the generic adapters, the JSON extension accessor and the `Send + Sync` bounds on owned grant messages. The binary exercises typed errors. From 0.18 it also checks a borrowed transport, competing writes and a resource decision. The workspace adds a labelled read after partial approval.
+The [contract runner](../tools/check_contracts.py) builds [external calls](../compatibility/calls.rs). The compiler checks the generic adapters, the JSON extension accessor and the `Send + Sync` bounds on owned grant messages. The binary exercises typed errors. From 0.18 it also checks a borrowed transport, competing writes and a resource decision. Version 0.24.0 adds a labelled read after partial approval.
 
-Run all eight binaries with each toolchain and review the [decisions for each crate](contract-decisions.md). Use `--toolchain 1.98.0` for the second run. Expect 19 cases on the workspace, 18 from 0.18 through 0.23 and 15 from 0.7 through 0.17.
+Run all eight binaries with each toolchain and review the [decisions for each crate](contract-decisions.md). Use `--toolchain 1.98.0` for the second run. Expect 19 cases on 0.24.0 and the workspace, 18 from 0.18 through 0.23 and 15 from 0.7 through 0.17.
 
 Check which calls and assertions ran against the [support matrix](support-matrix.md) before relying on these counts.
 
@@ -96,7 +96,7 @@ Check which calls and assertions ran against the [support matrix](support-matrix
 | 0.4.0 to 0.6.0 | 2,005 records. The additional `gnap_conformance::cli::c2` also appears under `gnap::conformance`. Both Appendix C checks inspect issued tokens. |
 | 0.7.0 to 0.9.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
 | 0.10.0 through 0.23.0 | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
-| Workspace | 2,014 records. `Session::usable_token` selects an unexpired token. `Session::continuation_wait_remaining` reads the [wait since receipt](getting-started.md#run-a-grant). |
+| 0.24.0 and workspace | 2,014 records. `Session::usable_token` selects an unexpired token. `Session::continuation_wait_remaining` reads the [wait since receipt](getting-started.md#run-a-grant). |
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
@@ -270,12 +270,12 @@ Also append the version and the full commit ID of the tagged release to `RELEASE
 
 Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
 
-Run these checks with the published version and its full release commit. For example, to check 0.23.0 from the checkout that lists it last:
+Run these checks with the published version and its full release commit. For example, to check 0.24.0 from the checkout that lists it last:
 
 ```bash
-python3 -B tools/check_published.py 0.23.0 9ffb6ffd3dce142f374ca06f77983e14ff74b146
-python3 -B tools/check_consumers.py --published 0.23.0
-python3 -B tools/check_contracts.py --published 0.23.0
+python3 -B tools/check_published.py 0.24.0 3ddd7f3a60e5e7aa8895428de3d070b1275fc509
+python3 -B tools/check_consumers.py --published 0.24.0
+python3 -B tools/check_contracts.py --published 0.24.0
 python3 -B tools/check_upgrade.py
 ```
 
