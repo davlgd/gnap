@@ -50,6 +50,31 @@ Count the resource status, stored bytes and introspection result separately. A s
 
 The application passed six tests. The first run of the negative controls reused a build directory across copies. A second reviewer rebuilt each copy separately and confirmed all eight changes failed at the intended assertion. The [trial record](https://github.com/davlgd/gnap/issues/394#issuecomment-8115912071) explains which step needed a guide.
 
+## Repeat with the revised guide
+
+A second coding agent received the task and a clean copy of the proposed guide at local revision `69641ef`. The two readers worked independently. The second used the same published SDK and Rust version, with a populated registry cache, fresh builds and no network access.
+
+The reader copied the [two-right policy](multiple-access-tokens.md#add-a-second-right-to-your-first-read) and both tests into `src/tests.rs`. All 12 tests in that project and all three continuation tests passed. The reader needed neither rustdoc nor SDK internals. Both programs kept their seven output lines.
+
+An extra `cargo metadata` check needed a package missing from the offline cache when resolving all targets. Filtering to `aarch64-apple-darwin` worked with the original lockfiles. The guide itself ran without that command.
+
+### Two checks the reader added
+
+The reader tried each revocation order on a fresh grant. After revoking `edit`, PUT returned 403 and `view` still read `42`. After revoking `view` first, GET returned 403 and `edit` still wrote `13`.
+
+Each DELETE returned 204. After both removals the server refused both operations and kept the last content.
+
+The reader also combined the [consent example](../starters/next/src/consent.rs) with the [independent clocks](getting-started.md#run-a-grant) in the grant walkthrough. The SDK server made the decisions in memory. The reader controlled the passage of time.
+
+| Client clock | Server clock | Observation |
+| --- | --- | --- |
+| 4 s | 4 s | One second remained. The client sent nothing. |
+| 5 s | 4 s | The server returned HTTP 400 with `too_fast` and a new five-second wait. |
+| 9 s | 8 s | One second remained. The client again sent nothing. |
+| 10 s | 9 s | The server returned HTTP 200. The grant was approved. |
+
+A local replay ran all 17 tests, including the reader's two additions. Four changes to the copies checked the selected label, stored bytes and both clocks. Each broke the intended assertion. The restored copies passed. The unaided human target remains open.
+
 ## Repeat the trial
 
 Record each unaided reader separately. Keep assisted trials, local automation and CI results separate. For a human trial, include reading, edits, downloads and builds in elapsed time. Record the phases individually where observable. Mark unknown durations as unknown and avoid counting overlapping phases twice.

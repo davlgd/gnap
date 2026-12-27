@@ -47,6 +47,8 @@ At 7 seconds, `session.continuation_wait_remaining()?` reports one second left. 
 
 A separate run loses the last reply. After `ClientError::Transport`, the wait still reads zero because the last known delay has elapsed. Stop without retrying. The AS may already have processed the request.
 
+To see the SDK server return `too_fast`, [run a grant](../../docs/getting-started.md#run-a-grant). That example advances the two clocks independently and shows which request reaches the server.
+
 ## Choose a token by label
 
 [The token exercise](src/labels.rs) returns the two tokens in reverse order. The files token expires a second before the reports token. The SDK AS issues a batch in request order with a common lifetime.

@@ -64,6 +64,8 @@ With only `view` in the session, `usable_token(None, now)` can select it even wh
 
 Check the token's rights and pass the same label to `signer_for`. That method can still find the signer after the token expires.
 
+Try [revoking each token first](first-integration.md#two-checks-the-reader-added) on separate grants. After revoking `edit`, expect PUT to return 403 and GET to return the last note. Revoke `view` first and the next PUT can still succeed.
+
 This exercise uses a fixed server choice. For [owner consent](../starters/next/README.md#bind-the-decision-to-one-grant), return `RequireInteraction` first. After interaction, check the request again and apply only the decision for that grant. A refusal denies the grant.
 
 ## Select tokens in the server policy
