@@ -43,7 +43,7 @@ For automation, `analyze --json` writes the import report with `schema_version`,
 
 A valid JSON object can exceed the reader's number or nesting limits. For `grant_request`, `grant_response` and `continue_request`, this can fail `message-shape`. Other kinds leave the JSON object check undecided in this case. An array still fails that check.
 
-For the three core message kinds, the SDK may read a body even when names repeat in an object. If the reader can't verify unique names, `message-shape` stays `not_tested`. With no failed check, the command exits with 2.
+For those three kinds, `message-shape` fails if the SDK rejects the body. If the SDK reads it but the analyzer can't verify unique names in each object, `message-shape` stays `not_tested`. With no failed check, the command exits with 2.
 
 ## Exercise Web redirection locally
 
