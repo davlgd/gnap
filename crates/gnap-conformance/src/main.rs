@@ -70,10 +70,12 @@ Only these kinds accept an optional rs_context object:
   rs_error_response       http_status (integer 100..599)
 For rs_error_response with HTTP 400, add \"rs_context\":{\"http_status\":400}.
 
-The endpoint is HTTPS on port 443 with a public DNS name, without credentials, query or
-fragment. If a check fails, the command exits with 1. If none fails, it exits with 2
-when any check is inconclusive or none passed. Otherwise it exits with 0. Usage and
-output errors also give 2. Passing is not certification.";
+For discover, probe and lifecycle, use an HTTPS URL for <grant-endpoint>.
+Use port 443 and a public DNS name, without credentials, query or fragment.
+
+If a check fails, the command exits with 1. If none fails, it exits with 2
+when any check is inconclusive or none passed. Otherwise it exits with 0.
+Usage and output errors also give 2. Passing is not certification.";
 
 /// A command's checks, which send through the bounded transport.
 type Command = fn(&Bounded<Exact>, &str, u64) -> cli::Report;

@@ -52,7 +52,7 @@ pub(crate) const fn context_error(kind: MessageKind, fallback: &'static str) -> 
             r#"For introspection_response, use only rs_context.token_binding ("bound" or "bearer") if known."#
         }
         MessageKind::RsErrorResponse => {
-            r#"For rs_error_response, put the captured status in rs_context.http_status, e.g. "rs_context":{"http_status":400}."#
+            r#"For rs_error_response, remove all context fields except the optional rs_context.http_status. For HTTP 400, use "rs_context":{"http_status":400}."#
         }
         _ => fallback,
     }

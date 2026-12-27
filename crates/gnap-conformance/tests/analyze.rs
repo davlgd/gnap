@@ -198,6 +198,10 @@ fn help_lists_the_analyze_kinds_and_their_context_fields() {
         );
     }
     assert!(fields.contains(r#""rs_context":{"http_status":400}"#));
+    assert!(
+        fields
+            .contains("For discover, probe and lifecycle, use an HTTPS URL for <grant-endpoint>.")
+    );
     for kind in [
         "introspection_request",
         "resource_registration_request",
@@ -247,6 +251,22 @@ fn misplaced_context_points_to_the_fields_for_the_selected_kind() {
         br#"{"kind":"as_discovery","body":"{}","rs_context":{"http_status":200}}"#,
         "queried_endpoint and http_status at the top level",
     );
+
+    // The status is already in the right place. Drop only the extra field.
+    let mut input = json!({
+        "kind":"rs_error_response", "body":error,
+        "rs_context":{"http_status":400, "token_binding":"bound"}
+    });
+    refused(
+        &serde_json::to_vec(&input).unwrap(),
+        "remove all context fields except the optional rs_context.http_status",
+    );
+    input["rs_context"]
+        .as_object_mut()
+        .unwrap()
+        .remove("token_binding");
+    let wire = report(&serde_json::to_vec(&input).unwrap(), 0);
+    assert_eq!(status(&wire, "rs-error-http-status"), "pass");
 }
 
 #[test]

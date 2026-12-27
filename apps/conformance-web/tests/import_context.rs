@@ -16,7 +16,7 @@ fn top_level_error(kind: &str) -> &'static str {
             r#"For introspection_response, use only rs_context.token_binding ("bound" or "bearer") if known."#
         }
         "rs_error_response" => {
-            r#"For rs_error_response, put the captured status in rs_context.http_status, e.g. "rs_context":{"http_status":400}."#
+            r#"For rs_error_response, remove all context fields except the optional rs_context.http_status. For HTTP 400, use "rs_context":{"http_status":400}."#
         }
         _ => "Top-level queried_endpoint and http_status are only supported for kind as_discovery.",
     }
@@ -121,6 +121,7 @@ async fn the_import_route_rejects_cross_profile_context_without_echoing_it() {
         json!({"kind":"rs_discovery","body":"{}","queried_endpoint":"https://private-context.example/gnap"}),
         json!({"kind":"as_discovery","body":"{}","rs_context":{"grant_request_endpoint":"https://private-context.example/gnap"}}),
         json!({"kind":"rs_error_response","body":r#"{"error":"invalid_resource_server"}"#,"http_status":400}),
+        json!({"kind":"rs_error_response","body":r#"{"error":"invalid_resource_server"}"#,"rs_context":{"http_status":400,"token_binding":"bound"}}),
         json!({"kind":"introspection_response","body":r#"{"active":false}"#,"rs_context":{"http_status":200}}),
     ] {
         let input = serde_json::from_value::<Import>(envelope.clone()).unwrap();
