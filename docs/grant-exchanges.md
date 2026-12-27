@@ -2,7 +2,7 @@
 
 An approval can produce a token before anyone tries it at a resource. Track those steps separately. On refusal, check both the reply and the pending object in the client.
 
-If a `user_denied` reply offers no new continuation, [stop here](https://www.rfc-editor.org/rfc/rfc9635.html#section-5). Discard the previous continuation even if the client still marks the grant as incomplete.
+If a `user_denied` reply offers no new continuation, [stop](https://www.rfc-editor.org/rfc/rfc9635.html#section-5). Discard the old continuation even if the grant still looks pending.
 
 These local trials used the [Rust SDK 0e71ecd2](https://github.com/davlgd/gnap/tree/0e71ecd20cabbb5fbbadaf7bcf346f97a6b09587) with synthetic identities, temporary Ed25519 keys and HTTP Message Signatures. Each side ran its own GNAP code. Test adapters handled transport and timing. When a trial reached consent, they simulated the decision.
 
