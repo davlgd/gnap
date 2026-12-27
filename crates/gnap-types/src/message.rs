@@ -186,8 +186,8 @@ pub(crate) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 
 // A derived struct also accepts a sequence in declaration order. Require
 // named members. Reject other JSON types without echoing their values.
-// Keep errors from the underlying stream (including interrupted reads,
-// incomplete input and invalid syntax) intact.
+// Forward errors the deserializer reports while reading an object or
+// skipping array elements.
 pub(crate) fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
     description: &'static str,
@@ -205,7 +205,9 @@ pub(crate) fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
             T::deserialize(de::value::MapAccessDeserializer::new(map))
         }
 
-        fn visit_seq<S: de::SeqAccess<'de>>(self, _: S) -> Result<T, S::Error> {
+        fn visit_seq<S: de::SeqAccess<'de>>(self, mut seq: S) -> Result<T, S::Error> {
+            // Report the wrong type only once the array is complete.
+            while seq.next_element::<de::IgnoredAny>()?.is_some() {}
             Err(de::Error::custom(self.0))
         }
 

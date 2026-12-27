@@ -131,8 +131,7 @@ fn object_decoding_keeps_duplicate_checks_and_ignores_unknown_members() {
     }
 }
 
-#[test]
-fn the_object_reader_preserves_transport_and_json_error_categories() {
+fn check_unfinished(bytes: &[u8]) {
     use serde_json::error::Category;
     use std::io::{self, Read};
 
@@ -142,6 +141,18 @@ fn the_object_reader_preserves_transport_and_json_error_categories() {
             Err(io::Error::other("synthetic read stop"))
         }
     }
+
+    let offset = bytes.len();
+    let truncated = from_slice::<GrantResponse>(bytes).unwrap_err();
+    assert_eq!(truncated.classify(), Category::Eof, "prefix {offset}");
+    let interrupted =
+        serde_json::from_reader::<_, GrantResponse>(bytes.chain(Stopped)).unwrap_err();
+    assert_eq!(interrupted.classify(), Category::Io, "prefix {offset}");
+}
+
+#[test]
+fn the_object_reader_preserves_transport_and_json_error_categories() {
+    use serde_json::error::Category;
 
     let manage = r#""uri":"https://as.example/api","access_token":{"value":"other"}"#;
     for (prefix, fields, end) in [
@@ -165,16 +176,52 @@ fn the_object_reader_preserves_transport_and_json_error_categories() {
         let complete = format!("{start}{end}");
         from_str::<GrantResponse>(&complete).unwrap();
         for offset in 0..complete.len() {
-            let bytes = &complete.as_bytes()[..offset];
-            let truncated = from_slice::<GrantResponse>(bytes).unwrap_err();
-            assert_eq!(truncated.classify(), Category::Eof, "prefix {offset}");
-            let interrupted =
-                serde_json::from_reader::<_, GrantResponse>(bytes.chain(Stopped)).unwrap_err();
-            assert_eq!(interrupted.classify(), Category::Io, "prefix {offset}");
+            check_unfinished(&complete.as_bytes()[..offset]);
         }
         let malformed = from_str::<GrantResponse>(&format!("{start}!{end}")).unwrap_err();
         assert_eq!(malformed.classify(), Category::Syntax);
         let incomplete = from_str::<GrantResponse>(&format!("{prefix}{end}")).unwrap_err();
         assert_eq!(incomplete.classify(), Category::Data);
+    }
+}
+
+#[test]
+fn an_unfinished_array_reports_the_read_error_before_the_wrong_type() {
+    use serde_json::error::Category;
+
+    for (prefix, end, field) in [
+        (
+            r#"{"access_token":{"value":"v","manage":"#,
+            "}}",
+            "access_token.manage",
+        ),
+        (
+            r#"{"access_token":[{"value":"v"},{"value":"w","manage":"#,
+            "}]}",
+            "access_token.manage",
+        ),
+        (
+            r#"{"interact":{"user_code_uri":"#,
+            "}}",
+            "interact.user_code_uri",
+        ),
+    ] {
+        let start = format!(r#"{prefix}["https://as.example",{{"value":"other"}} "#);
+        for offset in prefix.len() + 1..=start.len() {
+            check_unfinished(&start.as_bytes()[..offset]);
+        }
+        // A complete array establishes the wrong type even if the outer
+        // message ends immediately after it.
+        for suffix in ["", end] {
+            let input = format!("{start}]{suffix}");
+            let wrong_type = from_str::<GrantResponse>(&input).unwrap_err();
+            assert_eq!(wrong_type.classify(), Category::Data);
+            assert!(wrong_type.to_string().contains(field));
+        }
+        for array in ["[1 2]", "[1,]", r#"["a",{"n":}]"#] {
+            let input = format!("{prefix}{array}{end}");
+            let malformed = from_str::<GrantResponse>(&input).unwrap_err();
+            assert_eq!(malformed.classify(), Category::Syntax);
+        }
     }
 }
