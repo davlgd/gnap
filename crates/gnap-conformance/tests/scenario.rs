@@ -14,6 +14,9 @@ use gnap_types::client::Client;
 use gnap_types::message::GrantRequest;
 use std::cell::{Cell, RefCell};
 
+#[path = "scenario/reply_shapes.rs"]
+mod reply_shapes;
+
 const GRANT: &str = "https://as.example/gnap";
 const RESOURCE: &str = "https://rs.example/files";
 
