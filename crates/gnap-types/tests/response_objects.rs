@@ -47,6 +47,8 @@ fn management_needs_an_object_even_inside_a_labelled_list() {
         json!(URI),
         json!(false),
         json!(1),
+        json!(-1),
+        json!(0.5),
     ] {
         refused::<TokenManage>(&input, "manage");
         for multiple in [false, true] {
@@ -87,6 +89,8 @@ fn user_code_uri_needs_an_object_only_at_its_declared_location() {
         json!(URI),
         json!(false),
         json!(1),
+        json!(-1),
+        json!(0.5),
     ] {
         refused::<UserCodeUri>(&input, "user_code_uri");
         refused::<GrantResponse>(
@@ -124,5 +128,53 @@ fn object_decoding_keeps_duplicate_checks_and_ignores_unknown_members() {
         assert_eq!(parsed.uri, "https://as.example/manage");
         let code: UserCodeUri = from_str(&format!("{entry},{extra}}}")).unwrap();
         assert_eq!(code.code, "CODE");
+    }
+}
+
+#[test]
+fn the_object_reader_preserves_transport_and_json_error_categories() {
+    use serde_json::error::Category;
+    use std::io::{self, Read};
+
+    struct Stopped;
+    impl Read for Stopped {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("synthetic read stop"))
+        }
+    }
+
+    let manage = r#""uri":"https://as.example/api","access_token":{"value":"other"}"#;
+    for (prefix, fields, end) in [
+        (
+            r#"{"access_token":{"value":"read","access":["read"],"manage":{"#,
+            manage,
+            "}}}",
+        ),
+        (
+            r#"{"access_token":[{"value":"first","label":"A","access":["read"]},{"value":"second","label":"B","access":["write"],"manage":{"#,
+            manage,
+            "}}]}",
+        ),
+        (
+            r#"{"interact":{"user_code_uri":{"#,
+            r#""code":"CODE","uri":"https://as.example/entry""#,
+            "}}}",
+        ),
+    ] {
+        let start = format!("{prefix}{fields}");
+        let complete = format!("{start}{end}");
+        from_str::<GrantResponse>(&complete).unwrap();
+        for offset in 0..complete.len() {
+            let bytes = &complete.as_bytes()[..offset];
+            let truncated = from_slice::<GrantResponse>(bytes).unwrap_err();
+            assert_eq!(truncated.classify(), Category::Eof, "prefix {offset}");
+            let interrupted =
+                serde_json::from_reader::<_, GrantResponse>(bytes.chain(Stopped)).unwrap_err();
+            assert_eq!(interrupted.classify(), Category::Io, "prefix {offset}");
+        }
+        let malformed = from_str::<GrantResponse>(&format!("{start}!{end}")).unwrap_err();
+        assert_eq!(malformed.classify(), Category::Syntax);
+        let incomplete = from_str::<GrantResponse>(&format!("{prefix}{end}")).unwrap_err();
+        assert_eq!(incomplete.classify(), Category::Data);
     }
 }

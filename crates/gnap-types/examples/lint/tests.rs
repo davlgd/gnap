@@ -192,17 +192,31 @@ fn manage_must_be_an_object_on_each_issued_token() {
     for response in responses(&token) {
         check("response", &response, 0, "management constraints");
     }
-    for invalid in [
-        json!([uri, bound]),
-        Value::Null,
-        json!("PRIVATE"),
-        json!({"uri":uri}),
-    ] {
+    for invalid in [json!([uri, bound]), Value::Null, json!("PRIVATE")] {
         token["manage"] = invalid;
         for response in responses(&token) {
             check_object_hint(
                 &response,
                 "access_token.manage needs an object with uri and access_token. Use a distinct management token (§3.2.1).",
+            );
+        }
+    }
+    token["manage"] = json!({"uri":uri});
+    for response in responses(&token) {
+        check("response", &response, 1, "missing field `access_token`");
+    }
+    for field in [
+        json!({"flags":["bearer"]}),
+        json!({"key":null}),
+        json!({"manage":null}),
+    ] {
+        let mut credential = field;
+        credential["value"] = json!("PRIVATE-management");
+        token["manage"] = json!({"uri":uri,"access_token":credential});
+        for response in responses(&token) {
+            check_object_hint(
+                &response,
+                "Use a bound token for continuation or management. Leave out the bearer flag, key and manage.",
             );
         }
     }
@@ -223,18 +237,15 @@ fn user_code_uri_must_be_an_object_when_present() {
     let uri = "https://as.example/code";
     response["interact"]["user_code_uri"] = json!({"code":"PRIVATE","uri":uri});
     check("response", &response, 0, "Checked the continuation URI");
-    for invalid in [
-        json!(["PRIVATE", uri]),
-        Value::Null,
-        json!("PRIVATE"),
-        json!({"uri":uri}),
-    ] {
+    for invalid in [json!(["PRIVATE", uri]), Value::Null, json!("PRIVATE")] {
         response["interact"]["user_code_uri"] = invalid;
         check_object_hint(
             &response,
-            "interact.user_code_uri needs an object with code and uri (§3.3.4).",
+            "interact.user_code_uri needs an object with code and uri as strings (§3.3.4).",
         );
     }
+    response["interact"]["user_code_uri"] = json!({"uri":uri});
+    check("response", &response, 1, "missing field `code`");
 }
 
 #[test]

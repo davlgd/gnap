@@ -185,13 +185,14 @@ pub(crate) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 // A derived struct also accepts a sequence in declaration order. Require
-// named members here and let Serde handle duplicates and ignored fields in
-// the original stream. Never include a submitted value in the diagnostic.
+// named members. Reject other JSON types without echoing their values.
+// Keep errors from the underlying stream (including interrupted reads,
+// incomplete input and invalid syntax) intact.
 pub(crate) fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
     description: &'static str,
 ) -> Result<T, D::Error> {
-    struct Object<T>(std::marker::PhantomData<T>);
+    struct Object<T>(&'static str, std::marker::PhantomData<T>);
 
     impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Object<T> {
         type Value = T;
@@ -203,11 +204,37 @@ pub(crate) fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
         fn visit_map<M: de::MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
             T::deserialize(de::value::MapAccessDeserializer::new(map))
         }
+
+        fn visit_seq<S: de::SeqAccess<'de>>(self, _: S) -> Result<T, S::Error> {
+            Err(de::Error::custom(self.0))
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
+
+        fn visit_str<E: de::Error>(self, _: &str) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
+
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
+
+        fn visit_i64<E: de::Error>(self, _: i64) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
+
+        fn visit_u64<E: de::Error>(self, _: u64) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
+
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
     }
 
-    deserializer
-        .deserialize_map(Object(std::marker::PhantomData))
-        .map_err(|_| de::Error::custom(description))
+    deserializer.deserialize_any(Object(description, std::marker::PhantomData))
 }
 
 /// What is needed to continue the request (§3.1).

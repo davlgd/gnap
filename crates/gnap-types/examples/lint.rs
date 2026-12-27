@@ -22,9 +22,17 @@ fn parse_error(error: &serde_json::Error) -> String {
         return "access_token.manage needs an object with uri and access_token. Use a distinct management token (§3.2.1).".into();
     }
     if message.starts_with("interact.user_code_uri requires an object") {
-        return "interact.user_code_uri needs an object with code and uri (§3.3.4).".into();
+        return "interact.user_code_uri needs an object with code and uri as strings (§3.3.4)."
+            .into();
+    }
+    if message.starts_with("a continuation or management access token carries") {
+        return "Use a bound token for continuation or management. Leave out the bearer flag, key and manage.".into();
     }
     let hint = [
+        "missing field `access_token`",
+        "missing field `code`",
+        "missing field `uri`",
+        "missing field `value`",
         "error.code is required",
         "error.code must be a string",
         "error.description must be a string when set",
