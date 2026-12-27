@@ -2,6 +2,7 @@
 
 mod derivation;
 
+use crate::discovery::{has_userinfo, https_endpoint};
 use crate::{Check, Import, MessageKind, Report, check, observation};
 use serde::{
     Deserialize, Deserializer,
@@ -192,57 +193,8 @@ fn registered_list(value: &Value, registry: &[&str]) -> Option<bool> {
         .then_some(true)
 }
 
-// Conservative lexical prechecks prevent WHATWG repair from hiding proven
-// violations. Unsupported URL-library cases remain inconclusive, not invalid.
-// In particular, this does not apply an extra GNAP prohibition on userinfo.
-fn endpoint(raw: &str) -> Option<bool> {
-    let Some((scheme, rest)) = raw.split_once("://") else {
-        return Some(false);
-    };
-    if !scheme.eq_ignore_ascii_case("https") || raw.contains('#') {
-        return Some(false);
-    }
-    let bytes = raw.as_bytes();
-    if bytes.iter().enumerate().any(|(i, b)| {
-        !(b.is_ascii_alphanumeric() || b"-._~:/?[]@!$&'()*+,;=%".contains(b))
-            || (*b == b'%'
-                && !(bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
-                    && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit)))
-    }) {
-        return Some(false);
-    }
-    let authority = rest.split(['/', '?']).next().unwrap_or("");
-    if authority.is_empty() || rest[authority.len()..].contains(['[', ']']) {
-        return Some(false);
-    }
-    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    if host_port.is_empty() {
-        return Some(false);
-    }
-    if !host_port.starts_with('[') {
-        let (host, port) = host_port
-            .rsplit_once(':')
-            .map_or((host_port, None), |(h, p)| (h, Some(p)));
-        if host.is_empty()
-            || host.contains(['[', ']', ':'])
-            || port.is_some_and(|p| !p.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return Some(false);
-        }
-    }
-    // Userinfo requires separate HTTP recipient-policy analysis; do not turn
-    // either acceptance or refusal here into an invented GNAP MUST.
-    if authority.contains('@') {
-        return None;
-    }
-    reqwest::Url::parse(raw).ok().and_then(|u| {
-        (u.host_str().is_some_and(|h| !h.is_empty()) && u.fragment().is_none()).then_some(true)
-    })
-}
-
-fn uri_field(o: &Map<String, Value>, field: &str) -> Option<bool> {
-    o.get(field)
-        .map_or(Some(false), |v| v.as_str().map_or(Some(false), endpoint))
+fn read_endpoint(value: &Value) -> Option<bool> {
+    value.as_str().map_or(Some(false), https_endpoint)
 }
 
 fn add_uri(
@@ -253,14 +205,7 @@ fn add_uri(
     detail: &'static str,
     reference: &'static str,
 ) {
-    let userinfo = raw.is_some_and(|raw| {
-        raw.split_once("://").is_some_and(|(_, rest)| {
-            rest.split(['/', '?', '#'])
-                .next()
-                .is_some_and(|authority| authority.contains('@'))
-        })
-    });
-    if userinfo {
+    if raw.is_some_and(has_userinfo) {
         add(
             checks,
             id,
@@ -279,7 +224,8 @@ fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check
     add_uri(
         checks,
         "rs-discovery-grant-endpoint",
-        uri_field(o, "grant_request_endpoint"),
+        o.get("grant_request_endpoint")
+            .map_or(Some(false), read_endpoint),
         o.get("grant_request_endpoint").and_then(Value::as_str),
         "Required string endpoint: selected raw HTTPS/host/no-fragment URI checks. URL parser limitations are inconclusive; no URL is fetched.",
         DISCOVERY,
@@ -301,7 +247,7 @@ fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check
     let location = c
         .and_then(|c| c.discovery_url.as_deref())
         .and_then(|location| {
-            match endpoint(location) {
+            match https_endpoint(location) {
                 Some(false) => return Some(false),
                 None => return None,
                 Some(true) => {}
@@ -350,7 +296,7 @@ fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check
         add_uri(
             checks,
             id,
-            o.contains_key(field).then(|| uri_field(o, field)).flatten(),
+            o.get(field).and_then(read_endpoint),
             o.get(field).and_then(Value::as_str),
             detail,
             DISCOVERY,
@@ -457,7 +403,7 @@ fn response(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check>
     add_uri(
         checks,
         "introspection-active-issuer",
-        uri_field(o, "iss"),
+        o.get("iss").map_or(Some(false), read_endpoint),
         o.get("iss").and_then(Value::as_str),
         "An active response requires iss, the issuer's grant endpoint URL, even though the RFC example omits it. Selected URL syntax only; issuer identity/trust is not verified.",
         INTRO,
