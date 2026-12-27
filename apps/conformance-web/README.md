@@ -156,7 +156,7 @@ These eight imports use direct `serde_json` assertions. They share registry data
 | `rs_discovery` | `gnap-rs-discovery-import-v1` | `grant_request_endpoint`, `discovery_url` |
 | `introspection_request` | `gnap-introspection-request-import-v1` | None |
 | `introspection_response` | `gnap-introspection-response-import-v1` | `token_binding`: `bound` or `bearer` |
-| `rs_error_response` | `gnap-rs-error-import-v1` | `http_status`: integer 100..599 |
+| `rs_error_response` | `gnap-rs-error-import-v1` | `http_status`: integer from 100 through 599 |
 | `resource_registration_request` | `gnap-resource-registration-request-import-v1` | None; even `{}` is rejected |
 | `resource_registration_response` | `gnap-resource-registration-response-import-v1` | None; even `{}` is rejected |
 | `derivation_request` | `gnap-derivation-request-import-v1` | None; even `{}` is rejected |
@@ -164,7 +164,7 @@ These eight imports use direct `serde_json` assertions. They share registry data
 
 Use `rs_context` in the optional context section to declare a comparison. It can't establish network behavior, issuer trust or token properties. Rust callers can use `RsContext` and `TokenBinding`.
 
-Inapplicable fields fail the import. URLs have a 4,096-byte UTF-8 limit and are never fetched. Omitting context leaves unobservable conditions `not_tested`. Malformed JSON and contradictions still fail.
+Inapplicable fields fail the import. Each context URL must contain 1 through 4,096 UTF-8 bytes. The workbench never fetches these URLs. Omitting context leaves unobservable conditions `not_tested`. Malformed JSON and contradictions still fail.
 
 ### Discover AS services for a resource server
 
