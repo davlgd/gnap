@@ -409,6 +409,14 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
     if input.body.len() > MAX_MESSAGE {
         return Err("Message exceeds 32768 UTF-8 bytes.");
     }
+    if matches!(input.kind, MessageKind::TokenExchange)
+        && (input.headers.is_some() || input.content_digest.is_some())
+    {
+        return Err(concat!(
+            "A token_exchange import is a pair, not one HTTP message; ",
+            "omit headers and content_digest.",
+        ));
+    }
     if input.headers.as_ref().is_some_and(|h| {
         h.len() > 64
             || h.iter().any(|(n, v)| {
@@ -450,7 +458,7 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
     }
     let mut checks = Vec::new();
     match input.kind {
-        MessageKind::TokenExchange => return token_exchange::analyze(input),
+        MessageKind::TokenExchange => return Ok(token_exchange::analyze(input)),
         MessageKind::AsDiscovery => {
             return Ok(Report {
                 schema_version: 1,

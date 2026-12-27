@@ -435,6 +435,8 @@ fn discovery_skips_the_digest_and_a_token_pair_rejects_http_context() {
     for (field, value) in [
         ("headers", json!([])),
         ("content_digest", json!("SYNTHETIC")),
+        ("content_digest", json!("x".repeat(4097))),
+        ("headers", json!(vec![["X-Test", "value"]; 65])),
     ] {
         let mut input = pair.clone();
         input[field] = value;
