@@ -495,6 +495,25 @@ async function workbench() {
       'one targeted failure for ' + id);
     await visible(page.locator('#analysis-feedback', { hasText: failures[0].remediation }));
   }
+  stage = 'distinguishing response objects from a reused management value';
+  await page.locator('#kind').selectOption('grant_response');
+  const uri = 'https://as.example/private-marker';
+  const issued = {value: 'private-value', access: ['read']};
+  const reused = {uri, access_token: {value: issued.value}};
+  for (const [message, id, remedy] of [
+    [{access_token: {...issued, manage: uri}}, 'message-shape', 'object with uri and access_token'],
+    [{access_token: {...issued, manage: reused}}, 'issued-token-constraints', 'distinct token'],
+    [{interact: {user_code_uri: null}}, 'message-shape', 'object with code and uri'],
+  ]) {
+    await body.fill(JSON.stringify(message));
+    const reply = await post(page, '/api/analyze', page.locator('#analyze'));
+    const failures = reply.checks.filter(row => row.status === 'fail');
+    check(failures.length === 1 && failures[0].id === id && failures[0].remediation.includes(remedy),
+      'response finding for ' + id);
+    check(!JSON.stringify(reply).includes('private-'), 'fixed response diagnostics');
+    await visible(page.locator('#analysis-feedback', { hasText: failures[0].remediation }));
+  }
+  await page.locator('#kind').selectOption('grant_request');
   await compareLineEndings(page);
   await enter(page.locator('#clear'));
   await page.locator('#headers').fill('{');

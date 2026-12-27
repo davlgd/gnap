@@ -204,3 +204,50 @@ async fn compare_exact_body_bytes_and_both_limits() {
         assert!(std::str::from_utf8(&cli.stderr).unwrap().contains(reason));
     }
 }
+
+#[tokio::test]
+#[ignore = "requires GNAP_CONFORMANCE_BIN from the installed CLI check"]
+async fn compare_management_shape_and_validation() {
+    let uri = "https://as.example/private-marker";
+    let issued = "issued-token-constraints";
+    for multiple in [false, true] {
+        for (manage, code, id) in [
+            (None, 0, issued),
+            (Some(json!(uri)), 1, "message-shape"),
+            (Some(Value::Null), 1, "message-shape"),
+            (Some(json!([uri,{"value":"different"}])), 1, "message-shape"),
+            (
+                Some(json!({"uri":uri,"access_token":{"value":"different"}})),
+                0,
+                issued,
+            ),
+            (
+                Some(json!({"uri":uri,"access_token":{"value":"private-token"}})),
+                1,
+                issued,
+            ),
+        ] {
+            let mut last = json!({"value":"private-token","access":["read"]});
+            if let Some(value) = manage {
+                last["manage"] = value;
+            }
+            let tokens = if multiple {
+                last["label"] = json!("two");
+                json!([{"label":"one","value":"first","access":["read"]}, last])
+            } else {
+                last
+            };
+            let body = json!({"access_token":tokens}).to_string();
+            let envelope = json!({"kind":"grant_response","body":body});
+            let input = serde_json::to_vec(&envelope).unwrap();
+            let status = if code == 0 { "pass" } else { "fail" };
+            let result = compare(&input, code, id, status).await;
+            assert!(!result.to_string().contains("private-"));
+            if code == 1 {
+                let checks = result["checks"].as_array().unwrap();
+                let failed = checks.iter().find(|c| c["id"] == id).unwrap();
+                assert!(failed["remediation"].as_str().unwrap().contains("distinct"));
+            }
+        }
+    }
+}

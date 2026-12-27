@@ -379,7 +379,7 @@ fn shape_advice(input: &Import) -> (&'static str, &'static str) {
         {
             (
                 "The SDK cannot read access_token.manage.",
-                "Supply an object with uri and access_token. Use a distinct token for management. Omit manage if the issuer offers no management API.",
+                "For manage, use an object with uri and access_token. Supply a distinct management token.",
             )
         }
         MessageKind::GrantResponse
@@ -390,7 +390,7 @@ fn shape_advice(input: &Import) -> (&'static str, &'static str) {
         {
             (
                 "The SDK cannot read interact.user_code_uri.",
-                "Supply an object with code and uri. Omit user_code_uri if this interaction mode is absent.",
+                "Set user_code_uri to an object with code and uri, or omit the field.",
             )
         }
         _ if fields
