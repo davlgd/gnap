@@ -181,7 +181,10 @@ fn help_lists_the_analyze_kinds_and_their_context_fields() {
             "introspection_response",
             r#"token_binding ("bound" or "bearer")"#,
         ),
-        ("rs_error_response", "http_status (integer 100..599)"),
+        (
+            "rs_error_response",
+            "http_status (integer from 100 through 599)",
+        ),
     ] {
         assert!(
             fields.lines().any(|line| line
@@ -267,6 +270,53 @@ fn misplaced_context_points_to_the_fields_for_the_selected_kind() {
         .remove("token_binding");
     let wire = report(&serde_json::to_vec(&input).unwrap(), 0);
     assert_eq!(status(&wire, "rs-error-http-status"), "pass");
+}
+
+#[test]
+fn captured_status_limits_are_inclusive_before_profile_checks() {
+    let discovery = r#"{"grant_request_endpoint":"https://as.example/gnap"}"#;
+    let error = r#"{"error":"invalid_resource_server"}"#;
+    for http in [99, 100, 599, 600] {
+        for (input, check) in [
+            (
+                json!({"kind":"as_discovery","body":discovery,"http_status":http}),
+                "discovery-http-200",
+            ),
+            (
+                json!({"kind":"rs_error_response","body":error,"rs_context":{"http_status":http}}),
+                "rs-error-http-status",
+            ),
+        ] {
+            let bytes = serde_json::to_vec(&input).unwrap();
+            if matches!(http, 100 | 599) {
+                // Both are valid captures. Neither matches the expected 200 or 400.
+                assert_eq!(status(&report(&bytes, 1), check), "fail");
+            } else {
+                refused(&bytes, "100 through 599");
+            }
+        }
+    }
+}
+
+#[test]
+fn rs_context_urls_are_limited_in_utf8_bytes() {
+    let body = r#"{"grant_request_endpoint":"https://as.example/gnap"}"#;
+    let limit = "é".repeat(2048);
+    for (field, check) in [
+        ("grant_request_endpoint", "rs-discovery-grant-identity"),
+        ("discovery_url", "rs-discovery-declared-location"),
+    ] {
+        let input = |url: &str| {
+            let envelope = json!({"kind":"rs_discovery","body":body,"rs_context":{(field):url}});
+            serde_json::to_vec(&envelope).unwrap()
+        };
+        for value in ["x", limit.as_str()] {
+            assert_eq!(status(&report(&input(value), 1), check), "fail");
+        }
+        for value in ["", &format!("{limit}x")] {
+            refused(&input(value), "1 through 4096 UTF-8 bytes");
+        }
+    }
 }
 
 #[test]

@@ -67,7 +67,7 @@ The as_discovery profile skips the digest check.
 Only these kinds accept an optional rs_context object:
   rs_discovery            grant_request_endpoint, discovery_url or both
   introspection_response  token_binding (\"bound\" or \"bearer\")
-  rs_error_response       http_status (integer 100..599)
+  rs_error_response       http_status (integer from 100 through 599)
 For rs_error_response with HTTP 400, add \"rs_context\":{\"http_status\":400}.
 
 For discover, probe and lifecycle, use an HTTPS URL for <grant-endpoint>.

@@ -421,7 +421,7 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
             .is_some_and(|status| !(100..=599).contains(&status))
     {
         return Err(
-            "Discovery context requires an endpoint <=4096 bytes and HTTP status 100..599.",
+            "For as_discovery, limit queried_endpoint to 4096 UTF-8 bytes and http_status to 100 through 599.",
         );
     }
     if !matches!(input.kind, MessageKind::AsDiscovery)
