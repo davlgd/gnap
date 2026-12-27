@@ -287,6 +287,15 @@ fn repeated_names_leave_the_shape_undecided_without_hiding_a_header_failure() {
 
 #[test]
 fn an_undecided_check_or_no_pass_gives_two_but_failure_has_priority() {
+    let example = br#"{"kind":"continue_request","body":"{}"}"#;
+    let wire = report(example, 0);
+    assert_eq!(status(&wire, "message-shape"), "pass");
+    assert_eq!(status(&wire, "request-proof"), "not_tested");
+    let plain = analyze(example, false, 0);
+    let text = std::str::from_utf8(&plain.stdout).unwrap();
+    assert!(text.contains("not_tested  request-proof"));
+    assert!(!text.contains("(undecided)"));
+
     let body = json!({
         "grant_request_endpoint":"https://as.example/gnap",
         "key_proofs_supported":["SYNTHETIC"]
