@@ -1,16 +1,18 @@
 # Upgrade a reader of GNAP CLI reports
 
-Save the exit code, stdout and stderr separately when you run the [installed CLI](verification.md#installed-cli-and-automation). With `--json`, parse stdout as one report. Treat help, text layout and stderr as information for people. An interactive run can print instructions on stderr.
+Save the exit code, stdout and stderr separately when you run the [installed CLI](verification.md#installed-cli-and-automation). If `--json` produces a report, parse stdout as one JSON document. Help, text layout and stderr are for people. An interactive run can print instructions on stderr.
 
 ## Read an import
 
-For [`analyze --json`](../crates/gnap-conformance/README.md#check-a-saved-message-offline), use a separate reader. Expect `schema_version: 1`, `observation.source` set to `import` and `certification` set to `false`. Match `kind` and `profile` to the input. Check `observation.harness_version` against your installed version.
+If [`analyze --json`](../crates/gnap-conformance/README.md#check-a-saved-message-offline) rejects the envelope, it exits with 2 and leaves stdout empty. With a report, exit 2 means no check failed, but at least one was undecided or none passed.
+
+Use a separate reader for import reports. Expect `schema_version: 1`, `observation.source` set to `import` and `certification` set to `false`. Match `kind` and `profile` to the input. Check `observation.harness_version` against your installed version.
 
 Require the relevant ID once in `checks` and read its `status`. For example, a `token_exchange` report can pass both label checks but fail `token-exchange-label-correspondence`. A missing comparison gives no evidence that the labels match.
 
 Exit 1 can also mean the reader couldn't represent a number or handle the nesting depth. For example, `{"extra":1e309}` is valid JSON but [fails the shape check](../crates/gnap-conformance/tests/analyze.rs) for a `continue_request`. Check the [exit table](../crates/gnap-conformance/README.md#check-a-saved-message-offline) for the other message kinds.
 
-A `grant_response` such as `{"extra":{"page":1,"page":2}}` has two values for the same name. The [import reader](../crates/gnap-conformance/tests/import.rs) leaves `message-shape` undecided and skips checks that depend on the decoded fields.
+A `grant_response` such as `{"extra":{"page":1,"page":2}}` has two values for the same name. The [import reader](../crates/gnap-conformance/tests/import.rs) leaves `message-shape` undecided. Checks that depend on those fields, such as `issued-token-constraints`, are absent.
 
 With a captured `Cache-Control: no-store`, the [command exits with 2](../crates/gnap-conformance/tests/analyze.rs). Supply `"headers": []` for a response that came without headers and `response-no-store` fails, giving exit 1.
 
