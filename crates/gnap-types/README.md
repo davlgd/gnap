@@ -43,7 +43,7 @@ For example, `access_token` cannot appear with `error` or `interact`. Only a pen
 
 If a token includes `manage`, [supply an object](https://github.com/davlgd/gnap/blob/main/docs/token-management.md) with a URI and a separate management token. The reader checks every token in a list.
 
-For `interact.user_code_uri`, supply an object with a code and a URI. Both values must be strings. The example leaves the syntax of that URI unchecked.
+For `interact.user_code_uri`, supply an object with `code` and `uri` strings. The example checks the field types and leaves URI validation to your application.
 
 Exit 0 means the selected checks passed. Exit 1 means a shape check failed. Exit 2 means the example couldn't read the input, use the arguments or write its result.
 

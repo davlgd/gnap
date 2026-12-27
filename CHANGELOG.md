@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-`gnap-types` now requires JSON objects for `access_token.manage` and `interact.user_code_uri` when present. Version 0.24.0 also accepted positional pairs and treated `null` as omission. Check saved responses before upgrading. The Rust fields and their types stay the same.
+`gnap-types` now requires JSON objects for `access_token.manage` and `interact.user_code_uri` when present. Version 0.24.0 also accepted positional pairs and treated `null` as omission. Check saved responses before upgrading. You can keep the same Rust field names and types when you update the JSON.
 
 Use [`gnap-conformance analyze`](crates/gnap-conformance/README.md#check-a-saved-message-offline) to check one saved message offline. With `--json`, read the workbench's `checks` array. The scenario and server commands keep their `gnap-conformance/1` reports.
 
