@@ -52,7 +52,7 @@ impl Policy for Notes {
 }
 ```
 
-Append the [two tests](../compatibility/read_approval.rs) to the same file. Run `cargo test --locked guide_approval` in your first project. Look for `2 passed` and `0 failed`. The original program stays unchanged.
+Append the [two tests](../compatibility/read_approval.rs) to `src/tests.rs`. Run `cargo test --locked guide_approval` in your first project. Look for `2 passed` and `0 failed`. The original program stays unchanged.
 
 | Server choice | What to check in the tests |
 | --- | --- |
