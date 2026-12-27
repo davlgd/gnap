@@ -22,4 +22,6 @@ class GitTestCase(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, env, clear=True))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.git("init", "--quiet", "--template=")
+        # Background maintenance can write pack files during temporary directory cleanup.
+        self.git("config", "--local", "maintenance.auto", "false")
         (self.root / ".git/info").mkdir(exist_ok=True)
