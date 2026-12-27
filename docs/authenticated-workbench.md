@@ -27,7 +27,7 @@ Replace the example origins. The lab serves the folder and grant endpoint at the
 ]
 ```
 
-For each HTTPS target, use a lowercase public DNS name and include a path. Use `/` for the root. Omit `:443`, credentials, query and fragment. Avoid `.` and `..` path segments.
+For each HTTPS target, use a lowercase public DNS name and include a path. Use `/` for the root. Avoid `.` and `..` path segments. Omit the port, even `:443`. Leave out credentials, query and fragment.
 
 End the interaction and management prefixes with `/`. Each accepts one segment of up to 128 ASCII letters, digits, hyphens or underscores.
 
