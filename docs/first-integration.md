@@ -60,7 +60,9 @@ An extra `cargo metadata` check needed a package missing from the offline cache 
 
 ### Two checks the reader added
 
-The reader tried each revocation order on a fresh grant. After revoking `edit`, PUT returned 403 and `view` still read `42`. After revoking `view` first, GET returned 403 and `edit` still wrote `13`.
+The reader tried each revocation order on a fresh grant. The test kept a copy of each synthetic token so it could sign a new request after the session stopped selecting that token.
+
+After revoking `edit`, PUT returned 403 and `view` still read `42`. After revoking `view` first, GET returned 403 and `edit` still wrote `13`.
 
 Each DELETE returned 204. After both removals the server refused both operations and kept the last content.
 
