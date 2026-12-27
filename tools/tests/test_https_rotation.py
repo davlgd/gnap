@@ -25,7 +25,7 @@ class Rotation(unittest.TestCase):
             "checkpoint.rs": "compatibility/restart/store.rs",
             "sqlite.rs": "compatibility/reservations/sqlite.rs",
         }
-        for name in ("https.rs", "worker.rs", "transport.rs"):
+        for name in ("https.rs", "worker.rs", "transport.rs", "messages.rs"):
             originals[name] = "starters/https/src/" + name
         for copy, source in originals.items():
             self.assertEqual(project.sources[copy].encode(), (check.ROOT / source).read_bytes())
@@ -41,15 +41,22 @@ class Rotation(unittest.TestCase):
                 (package / "src" / name).write_text(text)
             builder = Mock(work=root)
             builder.start.return_value = package, 9
-            builder.run.return_value = json.dumps({
+            artifact = json.dumps({
                 "reason": "compiler-artifact", "fresh": False, "executable": str(binary),
                 "manifest_path": str(package / "Cargo.toml"), "target": {"name": check.CONSUMER},
             })
+            cases = check.TESTS["https"] - {"signed_requests_revocation_and_lost_grant"}
+            self.assertEqual(len(cases), 6)
+            logs = "".join(f"test {test} ... ok\n" for test in sorted(cases))
+            logs += "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;"
+            builder.run.side_effect = ["", logs, artifact, "", logs.replace("signed_content", "different")]
             with patch.object(check, "run_case") as launch, redirect_stdout(StringIO()):
                 check.check(builder)
                 expected = ("disabled", "refused", "allowed", "reopen-before", "reopen-after",
                             "restart-before", "restart-after")
                 self.assertEqual(launch.call_args_list, [call(binary, root, case) for case in expected])
+                with self.assertRaisesRegex(ValueError, "incomplete exercise"):
+                    check.check(builder)
                 (package / "src/https.rs").write_text("different")
                 with self.assertRaisesRegex(ValueError, "Unexpected staged source https.rs"):
                     check.check(builder)

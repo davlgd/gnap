@@ -13,7 +13,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.check_consumers import PUBLISHED, ROOT
 from tools.check_reservations_apps import select_compiler, worker_binary
-from tools.check_starters import Builder
+from tools.check_starters import Builder, TESTS, exercises
 from tools.reader_recipes import Recipe, package, starter
 
 # Expected observations are independent of the Rust argument parser.
@@ -42,24 +42,10 @@ rusqlite = { version = "0.44", default-features = false, features = ["bundled", 
 serde = { version = "1", features = ["derive"] }
 """
     files = {f"{name}.rs": (ROOT / f"compatibility/rotation/{name}.rs").read_text()
-             for name in ("main", "client", "process", "roles", "storage")}
-    files.update({name: base.sources[name] for name in ("https.rs", "worker.rs", "transport.rs")})
+             for name in ("lib", "main", "client", "process", "roles", "storage")}
+    files.update({name: base.sources[name] for name in ("https.rs", "worker.rs", "transport.rs", "messages.rs")})
     files["checkpoint.rs"] = (ROOT / "compatibility/restart/store.rs").read_text()
     files["sqlite.rs"] = (ROOT / "compatibility/reservations/sqlite.rs").read_text()
-    files["lib.rs"] = """use gnap::client as sdk;
-pub type Result<T> = std::result::Result<T, &'static str>;
-pub mod checkpoint;
-pub mod https;
-pub mod sqlite;
-pub mod transport;
-pub mod worker;
-
-impl Default for worker::Worker {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-"""
     return Recipe(CONSUMER, package(CONSUMER, dependencies + "\n" + direct + extra), files)
 
 
@@ -88,6 +74,12 @@ def check(builder):
             raise ValueError(f"Unexpected staged source {name}")
     print(f"Verified {count} published SDK packages", flush=True)
     print("Cargo.lock SHA-256", hashlib.sha256((path / "Cargo.lock").read_bytes()).hexdigest())
+    builder.run(path, "fmt", "--check")
+    # Only the original starter binary owns its top-level end-to-end test.
+    tests = TESTS["https"] - {"signed_requests_revocation_and_lost_grant"}
+    logs = builder.run(path, "test", "--lib", "--locked", "--", "--color", "never")
+    passed = exercises("HTTPS modules", logs, expected=tests)
+    print(f"Ran {passed} tests from the starter modules", flush=True)
     output = builder.run(path, "build", "--locked", "--bin", CONSUMER,
                          "--message-format=json-render-diagnostics")
     binary = worker_binary(path, output, builder.work / "target", CONSUMER)

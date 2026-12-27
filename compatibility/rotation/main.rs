@@ -5,15 +5,12 @@ mod process;
 mod roles;
 mod storage;
 
-use durable_tls::{https::Endpoint, worker::Worker};
+use durable_tls::{BUDGET, https::Endpoint, worker::Worker};
 use gnap::{crypto::Ed25519Signer, rs::TrustedAs, types::key::KeyObject};
 use serde::{Deserialize, Serialize};
-use std::{
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::Duration,
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
 use tokio::{task::JoinSet, time::Instant};
 
@@ -23,7 +20,6 @@ const LIFETIME: u64 = 180;
 const READ: &str = "note:read";
 const WRITE: &str = "note:write";
 const FILES: &str = "note-service";
-const BUDGET: Duration = Duration::from_secs(30);
 
 struct Observations {
     active: Mutex<Vec<bool>>,
