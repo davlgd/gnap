@@ -59,7 +59,7 @@ An inactive answer can mean the authorization server couldn't determine validity
 
 ## Profile limits
 
-For HTTP signatures, use `"httpsig"` with a public PS256, ES256 or Ed25519 key. Ed25519 and P-256 also accept the [matching proof object](support-matrix.md#proofs-keys-and-interaction).
+For HTTP signatures, use `"httpsig"` with a public PS256, ES256 or Ed25519 key. With Ed25519 or P-256, you can also specify the signature and digest algorithms in the [proof object](support-matrix.md#proofs-keys-and-interaction).
 
 Give each HTTP signature a nonempty nonce. Any `Content-Digest` must include SHA-256. A digest with SHA-512 alone leads to `Denied`.
 
