@@ -8,7 +8,7 @@ Install the command with `cargo install gnap-conformance`, or add the library wi
 
 ## Check a saved message offline
 
-Use a build that lists `analyze` in `gnap-conformance --help`. The command reads one [workbench import](https://github.com/davlgd/gnap/blob/main/apps/conformance-web/README.md#prepare-an-import) from standard input. It accepts no endpoint and sends nothing. Try this synthetic grant response.
+Use a build that lists `analyze` in `gnap-conformance --help`. Write one [workbench import](https://github.com/davlgd/gnap/blob/main/apps/conformance-web/README.md#prepare-an-import) as a JSON object on standard input. The command uses the same decoder as the web route. It accepts no endpoint and sends nothing. Try this synthetic grant response.
 
 ```bash
 gnap-conformance analyze --json <<'JSON'
@@ -26,7 +26,7 @@ For text, save the object as `import.json` and run `gnap-conformance analyze < i
 
 Limit the envelope to 65,536 bytes including whitespace. After JSON unescaping, the `body` string can hold up to 32,768 UTF-8 bytes. Encode CRLF as `\r\n` and preserve repeated header pairs in order.
 
-Supply the captured `Content-Digest` field separately as `content_digest`. Changing even one byte of the body can invalidate the digest.
+Supply the captured `Content-Digest` field separately as `content_digest`. Changing even one byte of the body can invalidate the digest. The `as_discovery` profile skips this check. For `token_exchange`, omit both `headers` and `content_digest`.
 
 Use synthetic data. Reports and diagnostics omit submitted values and parser errors. Keep credentials and personal data out of captures, shell history and pipeline logs.
 

@@ -58,7 +58,9 @@ The browser form converts line breaks to LF. For a message with CRLF, send the e
 
 Choose `grant_request`, `grant_response` or `continue_request` for core messages. The workbench also checks AS discovery, eight RFC 9767 messages and pairs of token requests and responses.
 
-Omit `headers` if you didn't capture them. Send `[]` if none arrived. Keep repeated fields separate. Supply the exact combined digest field in `content_digest`. The analyzer doesn't infer a signed request from the headers.
+Omit `headers` if you didn't capture them. Send `[]` if none arrived. Keep repeated fields separate. The analyzer doesn't infer a signed request from the headers.
+
+Supply the exact combined digest field in `content_digest`. The `as_discovery` profile skips this check. For `token_exchange`, omit both `headers` and `content_digest`.
 
 Reports give each check a stable ID, scope, status (`pass`, `fail` or `not_tested`), RFC link and advice on failure. They record the source (`import` or `live`), harness version, optional `CC_COMMIT_ID` and UTC Unix observation time.
 
@@ -68,7 +70,7 @@ Clearing the report or switching message type prevents late replies from restori
 
 ## Check a server from the command line
 
-Use [`gnap-conformance analyze`](../../crates/gnap-conformance/README.md#check-a-saved-message-offline) to check a saved message offline. It reads an import object from stdin. With `--json` you get the same checks as `POST /api/analyze`.
+Use [`gnap-conformance analyze`](../../crates/gnap-conformance/README.md#check-a-saved-message-offline) to check a saved message offline. Write the import as a JSON object on stdin. The command uses the same decoder as `POST /api/analyze`. Add `--json` for the workbench report.
 
 Install the [command](../../crates/gnap-conformance/README.md) with `cargo install gnap-conformance`. Its `discover`, `probe` and `lifecycle` commands take an AS endpoint and print text or JSON. Use the workbench to paste messages or probe a resource server (RS) anonymously.
 

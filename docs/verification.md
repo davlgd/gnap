@@ -60,7 +60,7 @@ GNAP_CONFORMANCE_BIN="$prefix/bin/gnap-conformance" cargo test --locked \
 python3 -B tools/check_cli.py --verify compatibility/c1-0.8.0.json
 ```
 
-The [import tests](../apps/conformance-web/tests/cli_import.rs) compare `analyze --json` with the library and `POST /api/analyze` in memory. They cover label mismatch, captured headers, exact body bytes, both size limits and a parser limit. Only the observation time can differ. The standalone workbench skips these tests until you supply the installed binary and include ignored tests.
+The [import tests](../apps/conformance-web/tests/cli_import.rs) compare `analyze --json` with the library and `POST /api/analyze` in memory. They cover decoding, label mismatch, captured headers, exact body bytes, both size limits and a parser limit. Only the observation time can differ. The standalone workbench skips these tests until you supply the installed binary and include ignored tests.
 
 Use the [CLI guide](../crates/gnap-conformance/README.md#read-the-report) for the public interface. The example wraps the exit status and the two decoded streams in a repository-specific object. Parse its `stdout` as one JSON document. The binary itself prints only the inner report with `--json`. Keep diagnostic text on stderr separate. Help, text layout and diagnostic wording can change.
 
