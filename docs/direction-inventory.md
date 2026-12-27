@@ -17,7 +17,7 @@ The [local matrix](interop.md#what-each-direction-checks) covers seven direction
 | Introspect | Only the local control returns an active result. | Check an authenticated active, inactive and unavailable response. |
 | Register | The comparison makes no registration call. | Register the resource and use its returned reference. |
 | Derive | The comparison makes no derivation call. | Use the child at Metadata, then check retirement. |
-| Rotate a JOSE key | None of these six plans tests rotation. | Compare the [local control](jose-interop.md) with the [outside verifier](jose-interop.md#rust-signs-for-the-outside-verifier). |
+| Rotate a JOSE key | [Separate trials](jose-interop.md#what-outside-implementations-verified) used an outside signer and verifier. The six plans here skip rotation. | Have an outside AS rotate the key, then use its replacement token at a resource. |
 | Compare file policy | [Eclipse Biscuit Go](upstream-comparisons.md#file-policy) issues its own tokens and checks seven decisions. | Compare the same decisions on the original Rust bytes. |
 | Read Rust Biscuit bytes | [Biscuit Go](biscuit-comparison.md) decodes and verifies three tokens. All seven policy decisions match. | Send a signed file request, check live status and repeat after parent retirement. |
 

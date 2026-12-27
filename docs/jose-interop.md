@@ -47,13 +47,15 @@ Rust uses `gnap-crypto` and the authorization server. This example skips `Author
 
 ## What outside implementations verified
 
+The command above runs the local example only. We kept the adapters, plans and reports for the following trials outside this repository. You cannot replay these trials from this checkout.
+
 Three local trials used the [Rust SDK 0e71ecd2](https://github.com/davlgd/gnap/tree/0e71ecd20cabbb5fbbadaf7bcf346f97a6b09587) in two directions with synthetic requests and temporary keys. The same owner, `rcbj`, maintains both outside projects.
 
 Each comparison used `jws` and `jwsd` with EdDSA, ES256 and RS256. The method and algorithm stayed the same across each key change. Rust 1.98.0 and Node.js 26.13.0 ran locally. No requests went to a remote service.
 
 ### A client module signs for the Rust server
 
-The [id-proto-debugger request builder](https://github.com/rcbj/id-proto-debugger/blob/9e8663ef388ac5a158f59d078e15f1c10e6a1cdf/client/src/gnap_client.js#L904-L955) produced the headers and body bytes. Private pipes carried them to the SDK. Rust read all three grant and management replies in the first six cases.
+The [id-proto-debugger request builder](https://github.com/rcbj/id-proto-debugger/blob/9e8663ef388ac5a158f59d078e15f1c10e6a1cdf/client/src/gnap_client.js#L904-L955) produced the headers and body bytes. Private pipes carried them to the SDK. The Rust adapter alone read the three replies in the six grant trials. It checked the initial grant, a refused rotation and a successful linked rotation.
 
 The server issued a token. The original key alone then signed a change request. That signature passed a separate check, but the server refused the rotation at the `jws` envelope or `jwsd` link. The grant revision, token, binding and management credential stayed the same.
 
@@ -67,9 +69,9 @@ The linked request succeeded in all six cases. It replaced the token, key and ma
 
 Files authorized 24 reads and denied 84. On 12 denials the token was active but the caller used the earlier key. A separate SDK check distinguished six name mismatches from six signature failures. Files reported a denial in both cases.
 
-Node.js decoded the JSON, read the management fields and used [module helpers](https://github.com/rcbj/id-proto-debugger/blob/9e8663ef388ac5a158f59d078e15f1c10e6a1cdf/client/src/gnap_client.js#L759-L801) for token values and errors.
+In all 12 Files runs, the Node.js adapter also decoded the three JSON replies and read the management fields. It used [module helpers](https://github.com/rcbj/id-proto-debugger/blob/9e8663ef388ac5a158f59d078e15f1c10e6a1cdf/client/src/gnap_client.js#L759-L801) for token values and errors.
 
-The Rust adapter mapped 108 resource decisions to 200 or 403 in memory. Node.js checked the read responses and all 12 revocations.
+The Rust adapter mapped 108 resource decisions to 200 or 403 in memory. The Node.js adapter checked the read responses and all 12 revocations.
 
 ### Rust signs for the outside verifier
 

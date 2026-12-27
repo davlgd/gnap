@@ -46,6 +46,8 @@ One [Go-only control](../tools/interop/upstream/biscuit/cmd/bytes/main_test.go) 
 
 ## Compare the two Go releases
 
+The commands above use v2.2.2 only. We kept the adapter, plan and reports for the two releases outside this repository. You cannot replay the comparison below from this checkout.
+
 We compared v2.2.2 and [v2.2.3](https://github.com/eclipse-biscuit/biscuit-go/tree/d7eaa59abbf5993d9824aacf0c5818ebf8eca905) locally with Go 1.27.5 and the [Rust SDK 0e71ecd2](https://github.com/davlgd/gnap/tree/0e71ecd20cabbb5fbbadaf7bcf346f97a6b09587) on Rust 1.98.0.
 
 Each Go release issued its own parent and appended two restrictions to separate copies. We first asked the receiver to select a key by ID, with no default key. Then we supplied the known key directly as a control.
