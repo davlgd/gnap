@@ -193,6 +193,21 @@ Run the [resource server tests and transcript check](#applications) separately o
 
 CI runs the copied note test with `--ci`. The workspace checks cover the process scenarios and the delegation lab separately. Each store lives in a temporary directory. Review deployment retention and recovery with the people who operate the database.
 
+### Test a rotation across restarts
+
+On Unix, use Python 3.11 or later. Install Rust 1.95.0 and 1.98.0 through rustup with rustfmt for both. Check the [HTTPS prerequisites](../starters/https/README.md#run-the-example).
+
+Run both commands from the repository root. The [runner](../tools/check_https_rotation.py) builds a separate project with the published SDK.
+
+```bash
+python3 -B tools/check_https_rotation.py --toolchain 1.95.0
+python3 -B tools/check_https_rotation.py --toolchain 1.98.0
+```
+
+Look for nine SDK packages, six tests of the copied modules and seven [rotation cases](durable-consumers.md#rotate-a-key-over-https). Keep the lockfile digest from each run. CI runs all seven cases with Rust 1.95.0.
+
+The runner checks what discovery advertised, how many nonces the AS reserved, whether the reply arrived, the stored revision and the change of process. It removes the temporary databases when the run ends.
+
 ## Claims about the RFCs
 
 ```bash
