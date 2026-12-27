@@ -96,6 +96,8 @@ Check the outcome with the server operator before retrying either request.
 
 ### If the client cannot read a rotation reply
 
+Before you call `Session::rotate_key`, keep a clone of the replacement signer handle. The server may bind the token to the new key even if the session cannot read the reply and drops its handle.
+
 A successful [token or key rotation](../crates/gnap-client/tests/key_rotation.rs) requires a `manage` object in the reply. The [management URI](https://www.rfc-editor.org/rfc/rfc9635.html#section-6.1-7) can stay the same.
 
 If `manage` is an array or `null`, `Session::rotate_token` and `Session::rotate_key` return `ClientError::Parse`. In 0.24.0 a pair could work. A null value already failed with `ClientError::Protocol`.
