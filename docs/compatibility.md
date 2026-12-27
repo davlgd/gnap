@@ -1,6 +1,6 @@
 # Plan an SDK upgrade
 
-This proposal covers SDK releases from [0.10](https://github.com/davlgd/gnap/milestone/7) through [0.23](https://github.com/davlgd/gnap/milestone/20) and the [0.24 review](releasing.md#evidence-for-the-0240-decision). Keep all GNAP dependencies on the same release. Read the [migration notes](../CHANGELOG.md) before changing a requirement.
+This proposal covers SDK releases from [0.10](https://github.com/davlgd/gnap/milestone/7) through [0.24](https://github.com/davlgd/gnap/milestone/21). Keep all GNAP dependencies on the same release. Read the [0.24 review](releasing.md#evidence-for-the-0240-decision) and [migration notes](../CHANGELOG.md) before changing a requirement.
 
 ## What a compatible upgrade preserves
 
