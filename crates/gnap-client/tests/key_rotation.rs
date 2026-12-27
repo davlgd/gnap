@@ -810,7 +810,9 @@ fn a_rotation_only_adopts_a_reply_with_a_management_object() {
     let key = presented(&new);
     for change_key in [false, true] {
         let binding = change_key.then(|| serde_json::to_value(&key).unwrap());
-        let token = rebound_token(REBOUND, binding, "R2");
+        let mut token = rebound_token(REBOUND, binding, "R2");
+        // The AS may keep the management URI when it replaces the token.
+        token["manage"]["uri"] = json!(MANAGE_URI);
         let object = &token["manage"];
         let pair = json!([object["uri"], object["access_token"]]);
         for manage in [Some(object.clone()), Some(pair), Some(Value::Null), None] {
@@ -835,6 +837,7 @@ fn a_rotation_only_adopts_a_reply_with_a_management_object() {
             if manage.as_ref().is_some_and(Value::is_object) {
                 let rotated = result.unwrap();
                 assert_eq!(rotated.value.as_str(), REBOUND);
+                assert_eq!(rotated.manage.as_ref().unwrap().uri, MANAGE_URI);
                 assert_eq!(s.usable_token(None, 1_050), Some(&rotated));
                 continue;
             }
