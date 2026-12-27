@@ -130,6 +130,48 @@ fn supplied_names_and_urls_can_be_undecided_while_omissions_stay_unobserved() {
 }
 
 #[test]
+fn discovery_needs_a_string_grant_endpoint_to_compare_a_valid_location() {
+    let discover = |body: &serde_json::Value, url: &str| {
+        let input = json!({
+            "kind": "rs_discovery",
+            "body": body.to_string(),
+            "rs_context": {"discovery_url": url},
+        });
+        analyze(&serde_json::from_value(input).unwrap()).unwrap()
+    };
+    let location = "rs-discovery-declared-location";
+    let valid = "https://as.example/.well-known/gnap-as-rs";
+    let unresolved = "https://as.example:70000/.well-known/gnap-as-rs";
+    for body in [
+        json!({}),
+        json!({"grant_request_endpoint": null}),
+        json!({"grant_request_endpoint": 42}),
+    ] {
+        let missing = discover(&body, valid);
+        assert!(missing.checks.iter().any(|c| {
+            c.id == "rs-discovery-grant-endpoint" && c.status == Status::Fail && !c.undecided
+        }));
+        not_tested(&missing, location, false);
+        not_tested(&discover(&body, unresolved), location, true);
+        let invalid = discover(&body, "http://as.example/.well-known/gnap-as-rs");
+        assert!(
+            invalid
+                .checks
+                .iter()
+                .any(|c| c.id == location && c.status == Status::Fail && !c.undecided)
+        );
+    }
+    let expected_only = json!({
+        "kind": "rs_discovery", "body": "{}",
+        "rs_context": {"discovery_url": valid, "grant_request_endpoint": "https://as.example/gnap"}
+    });
+    let missing = analyze(&serde_json::from_value(expected_only).unwrap()).unwrap();
+    not_tested(&missing, location, false);
+    let unsupported = json!({"grant_request_endpoint": "https://as.example:70000/gnap"});
+    not_tested(&discover(&unsupported, valid), location, true);
+}
+
+#[test]
 fn private_jwk_members_get_a_repair_without_echoing_key_material() {
     let mut jwk = json!({"kid":"synthetic-id","alg":"PS256","kty":"RSA"});
     let inspect = |key: &serde_json::Value| {
@@ -415,6 +457,107 @@ fn an_unrelated_error_does_not_blame_a_valid_token_list() {
             "{advice}"
         );
     }
+}
+
+#[test]
+fn readable_grant_messages_with_repeated_names_skip_field_checks() {
+    use MessageKind::{ContinueRequest, GrantRequest, GrantResponse};
+
+    for (kind, body, dependent) in [
+        (
+            GrantRequest,
+            r#"{"client":{"key":{"proof":"httpsig","jwk":{"kid":"SYNTHETIC","kty":"RSA","alg":"RS256","a\u006cg":"PS256"}}}}"#,
+            "key-presentation",
+        ),
+        (
+            GrantRequest,
+            r#"{"client":{"key":{"proof":"httpsig","jwk":{"kid":"SYNTHETIC","kty":"RSA","alg":"PS256","alg":"RS256"}}}}"#,
+            "key-presentation",
+        ),
+        (
+            GrantRequest,
+            r#"{"client":"example","extra":{"n":1,"n":2}}"#,
+            "display-uris",
+        ),
+        (
+            GrantResponse,
+            r#"{"extra":[{"n":1,"n":2}]}"#,
+            "issued-token-constraints",
+        ),
+        (
+            ContinueRequest,
+            r#"{"extra":{"n":1,"\u006e":1}}"#,
+            "interaction-finish",
+        ),
+    ] {
+        // The typed reader alone could take one member and drop the other.
+        let readable = match kind {
+            GrantRequest => serde_json::from_str::<gnap_types::GrantRequest>(body).is_ok(),
+            GrantResponse => serde_json::from_str::<gnap_types::GrantResponse>(body).is_ok(),
+            ContinueRequest => serde_json::from_str::<gnap_types::ContinueRequest>(body).is_ok(),
+            _ => unreachable!(),
+        };
+        assert!(readable);
+        let result = raw_report(kind, body);
+        not_tested(&result, "message-shape", true);
+        let shape = result
+            .checks
+            .iter()
+            .find(|c| c.id == "message-shape")
+            .unwrap();
+        assert!(shape.detail.contains("Repeated member names"));
+        assert!(
+            shape
+                .remediation
+                .unwrap()
+                .contains("only once per JSON object")
+        );
+        assert!(
+            !serde_json::to_string(&result)
+                .unwrap()
+                .contains("SYNTHETIC")
+        );
+        assert!(!result.checks.iter().any(|c| c.id == dependent));
+        not_tested(&result, "content-digest", false);
+
+        // The same decoded value with a single entry per name is readable.
+        let control = report(kind, &serde_json::from_str(body).unwrap());
+        assert!(
+            control
+                .checks
+                .iter()
+                .any(|c| c.id == "message-shape" && c.status == Status::Pass)
+        );
+        assert!(control.checks.iter().any(|c| c.id == dependent));
+    }
+}
+
+#[test]
+fn a_reader_limit_in_an_ignored_field_does_not_prove_a_duplicate() {
+    let body = r#"{"error":{"code":"invalid_request","extra":1e309}}"#;
+    assert!(serde_json::from_str::<gnap_types::GrantResponse>(body).is_ok());
+    let result = raw_report(MessageKind::GrantResponse, body);
+    not_tested(&result, "message-shape", true);
+    let shape = result
+        .checks
+        .iter()
+        .find(|c| c.id == "message-shape")
+        .unwrap();
+    assert!(!shape.detail.contains("Repeated member names"));
+    assert!(shape.remediation.unwrap().contains("number range"));
+    assert!(
+        !result
+            .checks
+            .iter()
+            .any(|c| c.id == "issued-token-constraints")
+    );
+    let control = raw_report(MessageKind::GrantResponse, &body.replace("1e309", "1e300"));
+    assert!(
+        control
+            .checks
+            .iter()
+            .any(|c| c.id == "message-shape" && c.status == Status::Pass)
+    );
 }
 
 #[test]

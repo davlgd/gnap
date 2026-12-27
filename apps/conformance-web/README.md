@@ -58,6 +58,8 @@ The browser form converts line breaks to LF. For a message with CRLF, send the e
 
 Choose `grant_request`, `grant_response` or `continue_request` for core messages. The workbench also checks AS discovery, eight RFC 9767 messages and pairs of token requests and responses.
 
+For core messages, each name should appear only once per JSON object. If the SDK can read the message but the analyzer can't verify unique names, `message-shape` stays `not_tested`. Read the check for details.
+
 Omit `headers` if you didn't capture them. Send `[]` if none arrived. Keep repeated fields separate. The analyzer doesn't infer a signed request from the headers.
 
 Supply the exact combined digest field in `content_digest`. The `as_discovery` profile skips this check. For `token_exchange`, omit both `headers` and `content_digest`.
@@ -259,7 +261,9 @@ Each message must be a JSON object. An array or number at the root fails this ch
 
 Discovery and active issuer checks use the recipient policy from RFC 9110 §4.2.4. They reject user information, even an empty prefix before `@`. The finding names this policy and its source.
 
-URL checks reject missing HTTPS or host, fragments, literal spaces, non-ASCII IRI characters and malformed percent escapes. Unsupported forms such as IPvFuture, large numeric ports and some numeric or percent-encoded hosts remain inconclusive.
+URL checks reject missing HTTPS or host, fragments, literal spaces, non-ASCII IRI characters and malformed percent escapes. A malformed IP literal such as `[zz]` fails the check.
+
+[IPvFuture](https://www.rfc-editor.org/rfc/rfc3986.html#section-3.2.2) allows forms such as `[v1.a]` that the parser cannot handle. These remain inconclusive, as do large numeric ports and some numeric or percent-encoded hosts.
 
 Try the [synthetic fixtures](fixtures/) for discovery, introspection, RS errors and registration. The `invalid-` examples deliberately fail. The files contain no usable token or private key. To inspect an active response, run the following command.
 
