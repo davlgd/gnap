@@ -90,10 +90,12 @@
 <h2 id="cli-title">Run a check from a terminal</h2>
 <pre class="command">cargo install <span>--locked</span> gnap-conformance</pre>
 <h3>Inspect a file offline</h3>
-<p>Check that <code>gnap-conformance --help</code> lists <code>analyze</code>. If it’s missing, update the CLI.</p>
 <p>Save this example as <code>import.json</code>. The envelope names the message type and keeps the original body as a string.</p>
 <pre class="command" id="cli-import">{"kind": "continue_request", "body": "{}"}</pre>
+<p>If <code>gnap-conformance --help</code> lists <code>analyze</code>, use your installed CLI.</p>
 <pre class="command" id="cli-analyze">gnap-conformance analyze <span>--json</span> &lt; import.json</pre>
+<p>If the command is missing, use a checkout with the offline reader. Save the same file at the repository root and run this command there.</p>
+<pre class="command" id="cli-from-source">cargo run <span>--quiet</span> <span>--locked</span> <span>-p gnap-conformance</span> <span>-- analyze</span> <span>--json</span> &lt; import.json</pre>
 <p>Look for <code>pass</code> on <code>message-shape</code>. The command sends nothing and can’t tell you whether the grant is active.</p>
 <h3>Contact a server</h3>
 <p>Replace the example address with one you have permission to test. For an anonymous resource server probe, use the web form above.</p>

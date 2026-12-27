@@ -527,6 +527,10 @@ async function workbench() {
     'the terminal example uses the corrected continuation');
   check(await page.locator('#cli-analyze').innerText() === 'gnap-conformance analyze --json < import.json',
     'the command reads the envelope from standard input');
+  const sourceCommand = page.locator('#cli-from-source');
+  check(await sourceCommand.count() === 1 &&
+    await sourceCommand.innerText() === 'cargo run --quiet --locked -p gnap-conformance -- analyze --json < import.json',
+    'a checkout can read the same file when the installed CLI lacks analyze');
   check(await page.locator('#cli .command').evaluateAll(commands =>
     commands.length > 0 && commands.every(el => el.scrollWidth <= el.clientWidth)),
     'terminal commands fit without scrolling sideways');
