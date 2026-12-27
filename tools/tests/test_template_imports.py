@@ -1,0 +1,170 @@
+"""Check the boundary between a fixture import and an authenticated exchange."""
+
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools.interop import template_imports as reader
+
+
+class Imports(unittest.TestCase):
+    def test_digest_covers_even_unused_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "vectors.json"
+            original = b'{"vectors":[{"id":"one"}]}'
+            digest = hashlib.sha256(original).hexdigest()
+            path.write_bytes(original)
+            self.assertEqual(reader.vectors(path, digest), {"one": {"id": "one"}})
+            path.write_bytes(original + b"\n")
+            with self.assertRaisesRegex(ValueError, "pinned input"):
+                reader.vectors(path, digest)
+
+    def test_pairs_change_only_the_declared_field(self):
+        grants = {name: {"client_key": "dpop", "request": {"sample": name}}
+                  for name in reader.GRANTS}
+        resource = {"rs-discovery-document": {"expect": {"assert": [
+            {"op": "equals", "path": "/grant_request_endpoint", "value": "https://as.example.test/tx"},
+            {"op": "equals", "path": "/introspection_endpoint", "value": "https://as.example.test/introspect"},
+            {"op": "equals", "path": "/resource_registration_endpoint", "value": "https://as.example.test/register"},
+            {"op": "equals", "path": "/token_formats_supported", "value": ["opaque"]},
+            {"op": "absent", "path": "/key_proofs_supported"},
+        ]}}}
+        samples = dict(reader.inputs(grants, resource))
+        self.assertEqual(len(samples), 8)
+        for name in ("tx-access-direct", "tx-continue-offered", "tx-subject-only"):
+            template = json.loads(samples[name + ".template"]["body"])
+            self.assertEqual(template, {"sample": name})
+            self.assertEqual(json.loads(samples[name + ".reference"]["body"]),
+                             dict(template, client="reader"))
+        opaque, biscuit = samples["format.opaque"], samples["format.biscuit"]
+        self.assertEqual(opaque["rs_context"], biscuit["rs_context"])
+        self.assertEqual(json.loads(opaque["body"]), {
+            "grant_request_endpoint": "https://as.example.test/tx",
+            "introspection_endpoint": "https://as.example.test/introspect",
+            "resource_registration_endpoint": "https://as.example.test/register",
+            "token_formats_supported": ["opaque"],
+        })
+        self.assertEqual(json.loads(biscuit["body"]),
+                         dict(json.loads(opaque["body"]), token_formats_supported=["biscuit"]))
+
+    def test_expected_checks_cover_unobserved_operations(self):
+        for case, exit_code, count in (("tx-subject-only.template", 1, 6),
+                                       ("tx-subject-only.reference", 0, 10),
+                                       ("format.opaque", 2, 13), ("format.biscuit", 0, 13)):
+            code, checks = reader.expected(case)
+            self.assertEqual((code, len(checks)), (exit_code, count))
+            for key, status in checks.items():
+                self.assertIn(status, ("pass", "fail", "not_tested"))
+                if key in ("key-presentation", "rs-authentication-and-state", "request-proof"):
+                    self.assertEqual(status, "not_tested")
+            if case.startswith("format."):
+                self.assertEqual(checks["rs-discovery-introspection-endpoint"], "pass")
+                self.assertEqual(checks["rs-discovery-registration-endpoint"], "pass")
+                self.assertEqual(checks["rs-discovery-key-proofs"], "not_tested")
+                self.assertEqual(checks["rs-discovery-token-formats"],
+                                 "pass" if case == "format.biscuit" else "not_tested")
+            else:
+                self.assertEqual(checks["message-shape"], "fail" if exit_code else "pass")
+
+    @patch.object(reader, "vectors")
+    @patch.object(reader, "inputs")
+    @patch.object(reader, "observe")
+    def test_no_missing_or_changed_check_can_count_as_observed(self, observe, inputs, _vectors):
+        names = [name + "." + kind for name in reader.GRANTS for kind in ("template", "reference")]
+        names += ["format.opaque", "format.biscuit"]
+        inputs.return_value = [(case, case) for case in names]
+        revision = next(iter(reader.TRANSACTIONS))
+
+        def compare():
+            return reader.compare("cli", Path("."), revision)["imports"]
+
+        observe.side_effect = lambda _, case: reader.expected(case)
+        self.assertEqual([x["status"] for x in compare().values()], ["observed"] * 8)
+        for case in names:
+            code, expected = reader.expected(case)
+            for name in tuple(expected):
+                for replacement in (None, "pass" if expected[name] != "pass" else "not_tested"):
+                    changed = dict(expected)
+                    if replacement is None:
+                        del changed[name]
+                    else:
+                        changed[name] = replacement
+                    observe.side_effect = lambda _, c: (code, changed) if c == case else reader.expected(c)
+                    self.assertEqual(compare()[case]["status"], "mismatched")
+            observe.side_effect = lambda _, c: ((code + 1) % 3, expected) if c == case else reader.expected(c)
+            self.assertEqual(compare()[case]["status"], "mismatched")
+        inputs.return_value.pop()
+        with self.assertRaisesRegex(ValueError, "missing import case"):
+            compare()
+        inputs.return_value.append(inputs.return_value[-1])
+        with self.assertRaisesRegex(ValueError, "duplicate import case"):
+            compare()
+
+    @patch.object(reader, "observe")
+    def test_keep_each_stopping_point(self, observe):
+        wanted = reader.expected("tx-subject-only.template")
+        for failure, status in (
+            (subprocess.TimeoutExpired("private", 1), "unavailable"), (FileNotFoundError(), "missing"),
+            (OSError("private"), "unavailable"), (ValueError("private"), "mismatched"),
+        ):
+            observe.side_effect = failure
+            result = reader.outcome("cli", {}, wanted)
+            self.assertEqual(result["status"], status)
+            self.assertNotIn("private", str(result))
+        observe.side_effect = None
+        observe.return_value = (2, {})
+        self.assertEqual(reader.outcome("cli", {}, wanted)["expected"],
+                         {"exit": wanted[0], "checks": wanted[1]})
+
+    @patch.object(reader, "compare")
+    def test_fingerprints_are_bound_to_this_run(self, compare):
+        revision = next(iter(reader.TRANSACTIONS))
+        compare.return_value = {"imports": {}}
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            binary = folder / "test-reader"
+            with self.assertRaisesRegex(ValueError, "full SDK"):
+                reader.run(binary, folder, revision, "unpublished")
+            sdk = "f" * 40
+            self.assertIsNone(reader.run(binary, folder, revision, sdk)["reader_sha256"])
+            binary.write_bytes(b"first")
+            report = reader.run(binary, folder, revision, sdk)
+            self.assertEqual(report["reader_sha256"], hashlib.sha256(b"first").hexdigest())
+            self.assertEqual(report["recorded_sdk_revision"], sdk)
+            self.assertEqual(report["adapter_sha256"], reader.fingerprint(Path(reader.__file__)))
+            compare.side_effect = lambda *_: binary.write_bytes(b"second")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                reader.run(binary, folder, revision, sdk)
+
+    @patch.object(reader.subprocess, "run")
+    def test_require_the_named_import_without_duplicate_results(self, run):
+        report = {"schema_version": 1, "observation": {"source": "import"},
+                  "kind": "grant_request", "certification": False, "profile": "gnap-import-diagnostics-v1",
+                  "checks": [{"id": "message-shape", "status": "pass"}]}
+        run.return_value.returncode = 0
+        run.return_value.stderr = b""
+        envelope = {"kind": "grant_request", "body": "{}"}
+
+        def observe():
+            run.return_value.stdout = json.dumps(report).encode()
+            return reader.observe("cli", envelope)
+
+        self.assertEqual(observe(), (0, {"message-shape": "pass"}))
+        self.assertEqual(run.call_args.args[0], ["cli", "analyze", "--json"])
+        self.assertEqual(json.loads(run.call_args.kwargs["input"]), envelope)
+        self.assertGreater(run.call_args.kwargs["timeout"], 0)
+        report["profile"] = "gnap-conformance/1"
+        with self.assertRaisesRegex(ValueError, "unexpected import"):
+            observe()
+        report["profile"] = "gnap-import-diagnostics-v1"
+        report["observation"]["source"] = "live"
+        with self.assertRaisesRegex(ValueError, "unexpected import"):
+            observe()
+        report["observation"]["source"] = "import"
+        report["checks"] *= 2
+        with self.assertRaisesRegex(ValueError, "duplicate check"):
+            observe()
