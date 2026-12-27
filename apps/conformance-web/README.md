@@ -68,6 +68,8 @@ Clearing the report or switching message type prevents late replies from restori
 
 ## Check a server from the command line
 
+Use [`gnap-conformance analyze`](../../crates/gnap-conformance/README.md#check-a-saved-message-offline) to check a saved message offline. It reads an import object from stdin. With `--json` you get the same checks as `POST /api/analyze`.
+
 Install the [command](../../crates/gnap-conformance/README.md) with `cargo install gnap-conformance`. Its `discover`, `probe` and `lifecycle` commands take an AS endpoint and print text or JSON. Use the workbench to paste messages or probe a resource server (RS) anonymously.
 
 From this checkout, run `cargo run --locked -p gnap-conformance -- c1 --json` for the [local Web redirection scenario](../../crates/gnap-conformance/README.md#exercise-web-redirection-locally). It simulates consent in memory between SDK roles. It takes no endpoint and runs separately from the workbench.

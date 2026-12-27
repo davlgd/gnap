@@ -2,9 +2,19 @@
 
 Save the exit code, stdout and stderr separately when you run the [installed CLI](verification.md#installed-cli-and-automation). With `--json`, parse stdout as one report. Treat help, text layout and stderr as information for people. An interactive run can print instructions on stderr.
 
+## Read an import
+
+For [`analyze --json`](../crates/gnap-conformance/README.md#check-a-saved-message-offline), use a separate reader. Expect `schema_version: 1`, `observation.source` set to `import` and `certification` set to `false`. Match `kind` and `profile` to the input. Check `observation.harness_version` against your installed version.
+
+Require the relevant ID once in `checks` and read its `status`. For example, a `token_exchange` report can pass both label checks but fail `token-exchange-label-correspondence`. A missing comparison gives no evidence that the labels match.
+
+Both missing evidence and undecided checks appear as `not_tested`. Missing headers leave the cache check unobserved. An unknown registry name can leave a check undecided. Use the exit code alongside the report. With no failures, an undecided check gives 2 even if another check passed.
+
+The text view marks undecided checks. The [import JSON](../apps/conformance-web/tests/cli_import.rs) keeps the workbench format. Read `detail`, `reference` and any `remediation` for guidance. Avoid parsing the wording or treating a successful exit as proof of grant state.
+
 ## Read the machine fields
 
-Choose the reader by `schema`. Check the producer, command and requested scenario before you accept a result. The [public report](../crates/gnap-conformance/src/cli.rs) uses `gnap-conformance/1` for `c1`, `c2`, `discover`, `probe` and `lifecycle`.
+For `c1`, `c2`, `discover`, `probe` and `lifecycle`, choose the reader by `schema`. Check the producer, command and requested scenario before you accept a result. Their [public report](../crates/gnap-conformance/src/cli.rs) uses `gnap-conformance/1`.
 
 | Field | What to check |
 | --- | --- |

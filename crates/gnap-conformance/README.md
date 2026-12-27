@@ -6,6 +6,39 @@ Selected checks of GNAP ([RFC 9635](https://www.rfc-editor.org/rfc/rfc9635)) and
 
 Install the command with `cargo install gnap-conformance`, or add the library with `cargo add gnap-conformance`.
 
+## Check a saved message offline
+
+Use a build that lists `analyze` in `gnap-conformance --help`. The command reads one [workbench import](https://github.com/davlgd/gnap/blob/main/apps/conformance-web/README.md#prepare-an-import) from standard input. It accepts no endpoint and sends nothing. Try this synthetic grant response.
+
+```bash
+gnap-conformance analyze --json <<'JSON'
+{
+  "kind": "grant_response",
+  "body": "{\"error\":\"invalid_request\"}",
+  "headers": [["Cache-Control", "no-store"]]
+}
+JSON
+```
+
+Both `message-shape` and `response-no-store` pass, so the command exits with 0 despite the GNAP error. The `grant-lifecycle` check stays `not_tested`. One response can't establish consent, token validity or revocation.
+
+For text, save the object as `import.json` and run `gnap-conformance analyze < import.json`. Set `headers` to `[]` to record that none arrived. This fails `response-no-store` and gives exit 1. Omit `headers` if unknown to get `not_tested`.
+
+Limit the envelope to 65,536 bytes including whitespace. After JSON unescaping, the `body` string can hold up to 32,768 UTF-8 bytes. Encode CRLF as `\r\n` and preserve repeated header pairs in order.
+
+Supply the captured `Content-Digest` field separately as `content_digest`. Changing even one byte of the body can invalidate the digest.
+
+Use synthetic data. Reports and diagnostics omit submitted values and parser errors. Keep credentials and personal data out of captures, shell history and pipeline logs.
+
+For automation, `analyze --json` writes the import report with `schema_version`, `kind`, `profile` and `checks`. Each check has an `id` and a `status` of `pass`, `fail` or `not_tested`. The [reader guide](https://github.com/davlgd/gnap/blob/main/docs/cli-compatibility.md#read-an-import) explains how to handle missing evidence.
+
+| Exit | How to read an import |
+| --- | --- |
+| 0 | At least one check passed. None failed or was undecided. Require a pass for the specific check you need. |
+| 1 | At least one check failed. A malformed message inside a valid envelope can give this result. |
+| 2 with a report | No check failed, but one was undecided or none passed. Review the details before acting. |
+| 2 without a usable report | Read stderr. An invalid or oversized envelope produces no report. Check arguments and I/O errors too. |
+
 ## Exercise Web redirection locally
 
 Run `c1` from the repository root to check the client and authorization server in memory.
@@ -112,6 +145,8 @@ If the AS creates a grant but its answer is lost or too large, the scenario rece
 The scenario contacts only the destinations you supply and the exact continuation and management URIs on the grant endpoint's origin that the AS returns. It reports other origins without following them. A denial by the resource owner ends the scenario without a failure. Other GNAP errors on continuation leave the interaction inconclusive.
 
 ## Read the report
+
+For `analyze`, read the [import report](#check-a-saved-message-offline). The following fields apply to `c1`, `c2` and the three network commands.
 
 For network commands, use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. The report names this endpoint. Keep sensitive data out of its path.
 

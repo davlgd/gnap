@@ -49,20 +49,25 @@ echo '{"client":"example-client"}' | cargo run -p gnap-types --example lint --lo
 
 ### Installed CLI and automation
 
-Install the CLI under a fresh directory. The [consumer check](../tools/check_cli.py) starts the installed executable outside the checkout. It exercises the five commands with local fixtures and prints the C.1 capture. The last command checks the [published 0.8.0 example](../compatibility/c1-0.8.0.json) without executing it.
+Install the CLI under a fresh directory. The [consumer check](../tools/check_cli.py) starts the installed executable outside the checkout. It exercises the five scenario and server commands with local fixtures and prints the C.1 capture. The last command checks the [published 0.8.0 example](../compatibility/c1-0.8.0.json) without executing it.
 
 ```bash
 prefix=$(mktemp -d)
 cargo install --locked --debug --root "$prefix" --path crates/gnap-conformance
 python3 -B tools/check_cli.py --binary "$prefix/bin/gnap-conformance" > "$prefix/current.json"
+GNAP_CONFORMANCE_BIN="$prefix/bin/gnap-conformance" cargo test --locked \
+  --manifest-path apps/conformance-web/Cargo.toml --test cli_import -- --include-ignored
 python3 -B tools/check_cli.py --verify compatibility/c1-0.8.0.json
 ```
+
+The [import tests](../apps/conformance-web/tests/cli_import.rs) compare `analyze --json` with the library and `POST /api/analyze` in memory. They cover label mismatch, captured headers, exact body bytes, both size limits and a parser limit. Only the observation time can differ. The standalone workbench skips these tests until you supply the installed binary and include ignored tests.
 
 Use the [CLI guide](../crates/gnap-conformance/README.md#read-the-report) for the public interface. The example wraps the exit status and the two decoded streams in a repository-specific object. Parse its `stdout` as one JSON document. The binary itself prints only the inner report with `--json`. Keep diagnostic text on stderr separate. Help, text layout and diagnostic wording can change.
 
 | Commands | Arguments and scope |
 | --- | --- |
 | `-h`, `--help`, `-V`, `--version` | Print usage or version and exit successfully. No report. |
+| `analyze` | Read one [import envelope](../crates/gnap-conformance/README.md#check-a-saved-message-offline) from stdin. Optional `--json` prints a workbench report. No network. |
 | `c1`, `c2` | Optional `--json` only. In-memory SDK checks. C.1 starts in 0.3.0 and C.2 in 0.4.0. |
 | `discover`, `probe` | One grant endpoint. Check the OPTIONS response or the refusal of a fixed malformed request. |
 | `lifecycle` | One grant endpoint. Select `--proof`, `--alg`, repeated `--access` or `--access=value`, `--resource`, `--rotate-key` and `--wait`. The profile describes the plan, even when a step never runs. |
