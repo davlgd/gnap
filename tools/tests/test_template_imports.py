@@ -110,6 +110,7 @@ class Imports(unittest.TestCase):
         for failure, status in (
             (subprocess.TimeoutExpired("private", 1), "unavailable"), (FileNotFoundError(), "missing"),
             (OSError("private"), "unavailable"), (ValueError("private"), "mismatched"),
+            (RecursionError("private"), "mismatched"),
         ):
             observe.side_effect = failure
             result = reader.outcome("cli", {}, wanted)
@@ -140,6 +141,37 @@ class Imports(unittest.TestCase):
             compare.side_effect = lambda *_: binary.write_bytes(b"second")
             with self.assertRaisesRegex(ValueError, "changed"):
                 reader.run(binary, folder, revision, sdk)
+
+    @patch.object(reader.subprocess, "run")
+    def test_ambiguous_or_invalid_reader_output_cannot_match_the_control(self, run):
+        wanted = reader.expected("tx-subject-only.template")
+        code, checks = wanted
+        envelope = {"kind": "grant_request", "body": "{}"}
+        report = {"schema_version": 1, "observation": {"source": "import"},
+                  "kind": "grant_request", "certification": False, "profile": "gnap-import-diagnostics-v1",
+                  "checks": [{"id": name, "status": status} for name, status in checks.items()]}
+        valid = json.dumps(report)
+        run.return_value.returncode = code
+        run.return_value.stderr = b""
+
+        def result(raw):
+            run.return_value.stdout = raw
+            return reader.outcome("cli", envelope, wanted)
+
+        self.assertEqual(result(valid.encode())["status"], "observed")
+        invalid = {
+            "duplicate kind": ('{"kind":"grant_response",' + valid[1:]).encode(),
+            "duplicate status": valid.replace('"status": "fail"', '"status": "pass", "status": "fail"').encode(),
+            "non-JSON number": ('{"started":NaN,' + valid[1:]).encode(),
+            "wrong encoding": valid.encode("utf-16"),
+            "invalid status": valid.replace('"status": "fail"', '"status": "unexpected"').encode(),
+            "invalid identifier": valid.replace('"id": "message-shape"', '"id": 42').encode(),
+            "empty identifier": valid.replace('"id": "message-shape"', '"id": ""').encode(),
+            "invalid container": json.dumps(dict(report, checks={})).encode(),
+        }
+        for case, raw in invalid.items():
+            with self.subTest(case=case):
+                self.assertEqual(result(raw), {"status": "mismatched", "reason": "unexpected import report"})
 
     @patch.object(reader.subprocess, "run")
     def test_require_the_named_import_without_duplicate_results(self, run):

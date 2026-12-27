@@ -59,6 +59,17 @@ PROFILES = {
 }
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate report field")
+    return fields
+
+
+def reject_constant(_):
+    raise ValueError("non-JSON number")
+
+
 def observe(reader, envelope):
     result = subprocess.run(
         [reader, "analyze", "--json"], input=json.dumps(envelope).encode(),
@@ -66,15 +77,23 @@ def observe(reader, envelope):
     )
     if result.returncode not in (0, 1, 2) or result.stderr:
         raise ValueError("the reader did not produce an import report")
-    report = json.loads(result.stdout)
+    report = json.loads(result.stdout.decode("utf-8"), object_pairs_hook=unique_fields,
+                        parse_constant=reject_constant)
     if (type(report["schema_version"]) is not int or report["schema_version"] != 1
             or report["observation"]["source"] != "import"
             or report["profile"] != PROFILES[envelope["kind"]]
             or report["kind"] != envelope["kind"] or report["certification"] is not False):
         raise ValueError("unexpected import report")
-    checks = {c["id"]: c["status"] for c in report["checks"]}
-    if len(checks) != len(report["checks"]):
-        raise ValueError("duplicate check identifier")
+    if not isinstance(report["checks"], list):
+        raise ValueError("expected an array of checks")
+    checks = {}
+    for check in report["checks"]:
+        name, status = check["id"], check["status"]
+        if not isinstance(name, str) or not name or status not in ("pass", "fail", "not_tested"):
+            raise ValueError("unexpected check identifier or status")
+        if name in checks:
+            raise ValueError("duplicate check identifier")
+        checks[name] = status
     return result.returncode, checks
 
 
@@ -124,7 +143,7 @@ def outcome(reader, envelope, wanted):
         return {"status": "unavailable", "reason": "reader timeout"}
     except OSError:
         return {"status": "unavailable", "reason": "could not run reader"}
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         return {"status": "mismatched", "reason": "unexpected import report"}
     result = {"exit": code, "checks": checks}
     if wanted == (code, checks):
