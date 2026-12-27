@@ -82,7 +82,7 @@ In 0.25.0, `manage` and `interact.user_code_uri` must be objects whenever presen
 
 If the first reply uses either form, `Session::start` and `Session::start_from_challenge` return `ClientError::Parse`. The session has no token, management offer or continuation. It cannot revoke a token the server may have issued.
 
-Starting again can create a second grant while the first token is still active. Check the outcome with the server operator before sending another request.
+Starting again can create a second grant while the first token is still active. Check with the server operator before retrying.
 
 For the same error, `Session::continue_grant` and `Session::modify_grant` keep the previous state and return `ClientError::Parse`. The server may already have replaced the continuation token.
 
