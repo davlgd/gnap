@@ -20,6 +20,115 @@ fn raw_report(kind: MessageKind, body: &str) -> Report {
     .unwrap()
 }
 
+fn not_tested(report: &Report, id: &str, undecided: bool) {
+    let check = report.checks.iter().find(|c| c.id == id).unwrap();
+    assert_eq!(check.status, Status::NotTested, "{id}");
+    assert_eq!(check.undecided, undecided, "{id}");
+    let wire = serde_json::to_value(check).unwrap();
+    assert_eq!(wire["status"], "not_tested");
+    assert!(wire.get("undecided").is_none());
+}
+
+#[test]
+fn import_limits_and_duplicate_members_leave_different_checks_undecided() {
+    for (kind, shape, unique) in [
+        (
+            MessageKind::RsDiscovery,
+            "rs-message-json-object",
+            "rs-json-unambiguous",
+        ),
+        (
+            MessageKind::TokenExchange,
+            "token-exchange-json-object",
+            "token-exchange-json-unambiguous",
+        ),
+    ] {
+        let nested = format!(r#"{{"extension":{}0{}}}"#, "[".repeat(150), "]".repeat(150));
+        for body in [r#"{"extension":1e309}"#, &nested] {
+            let limited = raw_report(kind, body);
+            not_tested(&limited, shape, true);
+            not_tested(&limited, unique, false);
+        }
+        let duplicate = raw_report(kind, r#"{"extension":{"name":1,"name":2}}"#);
+        assert!(
+            duplicate
+                .checks
+                .iter()
+                .any(|c| c.id == shape && c.status == Status::Pass)
+        );
+        not_tested(&duplicate, unique, true);
+    }
+}
+
+#[test]
+fn supplied_names_and_urls_can_be_undecided_while_omissions_stay_unobserved() {
+    for (kind, field, value, id) in [
+        (
+            MessageKind::RsDiscovery,
+            "token_formats_supported",
+            json!(["synthetic-unknown"]),
+            "rs-discovery-token-formats",
+        ),
+        (
+            MessageKind::RsDiscovery,
+            "key_proofs_supported",
+            json!(["synthetic-unknown"]),
+            "rs-discovery-key-proofs",
+        ),
+        (
+            MessageKind::RsDiscovery,
+            "introspection_endpoint",
+            json!("https://as.example:70000/as"),
+            "rs-discovery-introspection-endpoint",
+        ),
+        (
+            MessageKind::ResourceRegistrationRequest,
+            "token_formats_supported",
+            json!(["synthetic-unknown"]),
+            "registration-request-token-formats",
+        ),
+        (
+            MessageKind::IntrospectionRequest,
+            "proof",
+            json!("synthetic-unknown"),
+            "introspection-request-proof",
+        ),
+    ] {
+        let mut body = match kind {
+            MessageKind::IntrospectionRequest => {
+                json!({"access_token":"synthetic-token","resource_server":"synthetic-rs"})
+            }
+            MessageKind::ResourceRegistrationRequest => {
+                json!({"resource_server":"synthetic-rs","access":[]})
+            }
+            _ => json!({"grant_request_endpoint":"https://as.example/gnap"}),
+        };
+        not_tested(&report(kind, &body), id, false);
+        body[field] = value;
+        let supplied = report(kind, &body);
+        assert!(supplied.checks.iter().all(|c| c.status != Status::Fail));
+        not_tested(&supplied, id, true);
+        body[field] = json!(null);
+        assert!(
+            report(kind, &body)
+                .checks
+                .iter()
+                .any(|c| c.id == id && c.status == Status::Fail && !c.undecided)
+        );
+    }
+    let error = report(
+        MessageKind::RsErrorResponse,
+        &json!({"error":"synthetic-unknown"}),
+    );
+    not_tested(&error, "rs-error-code", true);
+    not_tested(&error, "rs-error-http-status", false);
+    let active = report(
+        MessageKind::IntrospectionResponse,
+        &json!({"active":true,"access":[],"iss":"https://as.example/gnap"}),
+    );
+    not_tested(&active, "introspection-key-condition", false);
+}
+
 #[test]
 fn private_jwk_members_get_a_repair_without_echoing_key_material() {
     let mut jwk = json!({"kid":"synthetic-id","alg":"PS256","kty":"RSA"});

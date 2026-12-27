@@ -71,16 +71,16 @@ pub(crate) fn validate_context(input: &Import) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn add(
-    checks: &mut Vec<Check>,
+fn add<'a>(
+    checks: &'a mut Vec<Check>,
     id: &'static str,
     outcome: Option<bool>,
     detail: &'static str,
     reference: &'static str,
-) {
+) -> &'a mut Check {
     let mut c = check(id, outcome, detail, reference);
     c.remediation = (outcome == Some(false)).then_some("Correct the named field or contradiction using the linked section. These checks do not validate server state, keys or rights; submitted values are never echoed.");
-    checks.push(c);
+    checks.push_mut(c)
 }
 
 // A separate recursive parse detects duplicate names before using Value's map.
@@ -243,7 +243,9 @@ fn add_uri(
             "https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.4",
         );
     } else {
-        add(checks, id, outcome, detail, reference);
+        // The URL parser can leave a supplied URI unresolved. Omission
+        // provides no evidence and must not change a command's exit code.
+        add(checks, id, outcome, detail, reference).undecided = raw.is_some() && outcome.is_none();
     }
 }
 
@@ -340,13 +342,14 @@ fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check
             gnap_registry::KeyProofingMethod::REGISTERED,
         ),
     ] {
+        let outcome = o.get(field).and_then(|v| registered_list(v, registry));
         add(
             checks,
             id,
-            o.get(field).and_then(|v| registered_list(v, registry)),
+            outcome,
             "Optional string array. Known names match the vendored GNAP registry; unknown names need external registry review. Absence is optional/not announced, not a missing required field. Membership does not prove support.",
             DISCOVERY,
-        );
+        ).undecided = o.contains_key(field) && outcome.is_none();
     }
 }
 
@@ -382,7 +385,7 @@ fn request(o: &Map<String, Value>, checks: &mut Vec<Check>) {
         proof,
         "proof is RECOMMENDED, not REQUIRED. If supplied it must be a string naming a registered method. Absence needs recommendation/context review; an unknown name needs external registry review. This describes the client's proof, not the RS's signature.",
         INTRO,
-    );
+    ).undecided = o.contains_key("proof") && proof.is_none();
     add(
         checks,
         "introspection-request-access",
@@ -499,17 +502,18 @@ fn error_response(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<
         "RS-facing error: a single error member, string code or object with ASCII string code and optional string description. This is not the core AS error registry.",
         ERROR,
     );
+    let registered = code.and_then(|s| {
+        gnap_registry::RsErrorCode::REGISTERED
+            .contains(&s)
+            .then_some(true)
+    });
     add(
         checks,
         "rs-error-code",
-        code.and_then(|s| {
-            gnap_registry::RsErrorCode::REGISTERED
-                .contains(&s)
-                .then_some(true)
-        }),
+        registered,
         "Known code in the vendored RS-facing registry. Unknown codes need external registry/extension review, not silent acceptance or a claim that registrations cannot change.",
         ERROR,
-    );
+    ).undecided = code.is_some() && registered.is_none();
     add(
         checks,
         "rs-error-http-status",
@@ -538,14 +542,16 @@ fn registration_request(o: &Map<String, Value>, checks: &mut Vec<Check>) {
         "resource_server is REQUIRED: an identity reference string or object containing key as object/reference. Only outer presentation is checked; key contents, mathematical validity, ownership, signature and RS authorization are not verified.",
         "https://www.rfc-editor.org/rfc/rfc9767.html#section-3.2",
     );
+    let formats = o.get("token_formats_supported");
+    let registered =
+        formats.and_then(|v| registered_list(v, gnap_registry::TokenFormat::REGISTERED));
     add(
         checks,
         "registration-request-token-formats",
-        o.get("token_formats_supported")
-            .and_then(|v| registered_list(v, gnap_registry::TokenFormat::REGISTERED)),
+        registered,
         "Optional string array whose values MUST be registered in the GNAP Token Formats registry. Known values match this build's registry snapshot; unknown values need external registry review and are inconclusive. Absence leaves the format to the AS. An empty array establishes no compatible format.",
         REGISTRATION,
-    );
+    ).undecided = formats.is_some() && registered.is_none();
     add(
         checks,
         "registration-request-introspection-required",
@@ -676,14 +682,14 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
         json_shape,
         "Selected RFC 9767 messages are JSON objects. No SDK message validator is used. Parser number-range/depth limits are inconclusive, not proof of invalid JSON.",
         reference,
-    );
+    ).undecided = json_shape.is_none();
     add(
         &mut checks,
         "rs-json-unambiguous",
         unique.filter(|u| *u),
         "Duplicate JSON members at any depth make interpretation inconclusive; no last-wins checks are applied. This is not a GNAP MUST for unique names.",
         "https://www.rfc-editor.org/rfc/rfc8259.html#section-4",
-    );
+    ).undecided = unique == Some(false);
     if let Some(o) = object.filter(|_| unique == Some(true)) {
         match input.kind {
             MessageKind::RsDiscovery => discovery(o, input.rs_context.as_ref(), &mut checks),
