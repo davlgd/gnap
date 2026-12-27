@@ -117,7 +117,7 @@ class CliContract(unittest.TestCase):
                 (b"Ctrl-D file\n", "recommend a file"),
                 (b"Ctrl-D long lines\n", "recommend a file"),
             ]:
-                with self.subTest(reason=reason), patch.object(cli.os, "read", return_value=output), \
+                with self.subTest(reason=reason), patch.object(cli.os, "read", side_effect=[output, b""]), \
                         self.assertRaisesRegex(cli.LedgerError, reason):
                     cli.terminal_prompt(child)
             child.poll.return_value = 0
