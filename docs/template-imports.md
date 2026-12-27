@@ -4,7 +4,7 @@ A test suite can build part of a request at runtime. If the offline reader rejec
 
 ## Repeat the comparison
 
-Use Python 3.11 or later and [install the CLI from your checkout](verification.md#installed-cli-and-automation). Set `READER` to that executable and `SDK` to the full commit you built. The script records the commit you supply and hashes the executable separately.
+Use Python 3.11 or later and [install a CLI build with `analyze --json`](verification.md#installed-cli-and-automation). Set `READER` to that executable and `SDK` to the full commit you built. The script records the commit you supply and hashes the executable separately.
 
 Open the [25 December suite](https://github.com/ciresnave/auth-framework/blob/2bb29a3d4954a7535f64eaf7299c9c0f8790400c/tests/conformance/gnap/vectors.json#L1-L55) in a separate checkout of [auth-framework](https://github.com/ciresnave/auth-framework/tree/2bb29a3d4954a7535f64eaf7299c9c0f8790400c). Set `INPUTS` to its `tests/conformance/gnap` directory. Run this command from the GNAP repository root.
 
