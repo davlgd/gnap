@@ -130,7 +130,8 @@ async fn import_handler(headers: axum::http::HeaderMap, body: Bytes) -> Response
     let Ok(input) = serde_json::from_slice::<Import>(&body) else {
         return (
             StatusCode::BAD_REQUEST,
-            "Invalid import envelope. Supply kind and body as strings.\n\
+            "Invalid import envelope. Use a known kind and a body string.\n\
+             Check for unknown or repeated fields in the JSON object.\n\
              For headers, use an array of [name, value] pairs.\n\
              Provide content_digest as a string if known.\n\
              Use top-level queried_endpoint and http_status only for as_discovery.\n\
@@ -376,28 +377,38 @@ mod tests {
 
     #[tokio::test]
     async fn http_bad_envelope_does_not_echo_secret() {
-        let response = app()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/analyze")
-                    .header("content-type", "application/json")
-                    .body(Body::from(r#"{"kind":"TOP-SECRET"}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body = to_bytes(response.into_body(), MAX_UPLOAD).await.unwrap();
-        let advice = std::str::from_utf8(&body).unwrap();
-        assert!(!advice.contains("TOP-SECRET"));
-        assert!(advice.contains(
-            "Use rs_context only for rs_discovery, introspection_response or rs_error_response."
-        ));
-        assert!(
-            advice
-                .contains("Use top-level queried_endpoint and http_status only for as_discovery.")
-        );
+        for envelope in [
+            r#"{"kind":"TOP-SECRET"}"#,
+            r#"{"kind":"rs_error","body":"{}"}"#,
+            r#"{"kind":"grant_response","body":"{}","header":[]}"#,
+            r#"{"kind":"grant_response","body":"{}","body":"{}"}"#,
+        ] {
+            let response = app()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/analyze")
+                        .header("content-type", "application/json")
+                        .body(Body::from(envelope))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let body = to_bytes(response.into_body(), MAX_UPLOAD).await.unwrap();
+            let advice = std::str::from_utf8(&body).unwrap();
+            assert!(!advice.contains("TOP-SECRET"));
+            assert!(advice.contains(
+                "Use rs_context only for rs_discovery, introspection_response or rs_error_response."
+            ));
+            assert!(
+                advice.contains(
+                    "Use top-level queried_endpoint and http_status only for as_discovery."
+                )
+            );
+            assert!(advice.contains("Use a known kind and a body string."));
+            assert!(advice.contains("Check for unknown or repeated fields in the JSON object."));
+        }
     }
 
     #[test]
