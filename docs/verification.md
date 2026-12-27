@@ -49,7 +49,9 @@ echo '{"client":"example-client"}' | cargo run -p gnap-types --example lint --lo
 
 ### Installed CLI and automation
 
-Install the CLI under a fresh directory. The [consumer check](../tools/check_cli.py) starts the installed executable outside the checkout. It exercises the five scenario and server commands with local fixtures and prints the C.1 capture. The last command checks the [published 0.8.0 example](../compatibility/c1-0.8.0.json) without executing it.
+Install the CLI under a fresh directory. The [consumer check](../tools/check_cli.py) runs it outside the checkout, exercises the five scenario and server commands with local fixtures and prints the C.1 capture.
+
+Where Python provides `os.openpty`, the check also runs `analyze --json` on a pseudo-terminal. It waits for the prompt, sends a short import and checks the warning about long lines, exit code and report kind.
 
 ```bash
 prefix=$(mktemp -d)
@@ -62,7 +64,9 @@ python3 -B tools/check_cli.py --verify compatibility/c1-0.8.0.json
 
 The [import tests](../apps/conformance-web/tests/cli_import.rs) compare `analyze --json` with the library and `POST /api/analyze` in memory. They cover decoding, label mismatch, captured headers, exact body bytes, both size limits and a parser limit. Only the observation time can differ. The standalone workbench skips these tests until you supply the installed binary and include ignored tests.
 
-Use the [CLI guide](../crates/gnap-conformance/README.md#read-the-report) for the public interface. The example wraps the exit status and the two decoded streams in a repository-specific object. Parse its `stdout` as one JSON document. The binary itself prints only the inner report with `--json`. Keep diagnostic text on stderr separate. Help, text layout and diagnostic wording can change.
+The last command checks the [published 0.8.0 example](../compatibility/c1-0.8.0.json) without executing it. The example wraps the exit status and both decoded streams in a repository-specific object. Parse its `stdout` as one JSON document.
+
+The [CLI](../crates/gnap-conformance/README.md#read-the-report) prints only the inner report with `--json`. Keep diagnostics on stderr separate. Help, text layout and diagnostic wording can change.
 
 | Commands | Arguments and scope |
 | --- | --- |

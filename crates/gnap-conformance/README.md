@@ -22,7 +22,9 @@ JSON
 
 Both `message-shape` and `response-no-store` pass, so the command exits with 0 despite the GNAP error. The `grant-lifecycle` check stays `not_tested`. One response can't establish consent, token validity or revocation.
 
-For text, save the object as `import.json` and run `gnap-conformance analyze < import.json`. Set `headers` to `[]` to record that none arrived. This fails `response-no-store` and gives exit 1. Omit `headers` if unknown to get `not_tested`.
+For a text report, save the object as `import.json` and run `gnap-conformance analyze < import.json`. Prefer a file for long messages. Your terminal can cut a pasted line before the command sees it.
+
+Set `headers` to `[]` to record that none arrived. This fails `response-no-store` and gives exit 1. Omit `headers` if unknown to get `not_tested`.
 
 Limit the envelope to 65,536 bytes including whitespace. After JSON unescaping, the `body` string can hold up to 32,768 UTF-8 bytes. Encode CRLF as `\r\n` and preserve repeated header pairs in order.
 

@@ -11,7 +11,7 @@ Use only synthetic messages. The inspector sends the text to the workbench serve
 | [Inspect a message](#tested-scope-and-its-limits) | The sample goes to the workbench. It never follows a URL in the sample. |
 | [Probe an endpoint](#bounded-live-asrs-probes) | One unsigned request to a target the operator approved. |
 | [Run a lifecycle](../../docs/authenticated-workbench.md) | Signed requests to an approved server pair, with manual consent. |
-| [Use the CLI](#check-a-server-from-the-command-line) | Local scenarios stay in memory. Server commands contact the selected endpoint. |
+| [Use the CLI](#check-a-server-from-the-command-line) | `analyze` reads a saved message offline. Local scenarios stay in memory. Server commands contact the selected endpoint. |
 
 Get the endpoint owner's permission before probing or starting a signed run. The [authenticated lifecycle](../../docs/authenticated-workbench.md) uses a separate client key to check resource access, replay, rotation and revocation.
 
