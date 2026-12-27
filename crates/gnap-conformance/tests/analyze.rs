@@ -248,6 +248,7 @@ fn misplaced_context_points_to_the_fields_for_the_selected_kind() {
             // Field placement still depends on the selected kind when a value
             // also exceeds the limit for AS discovery.
             json!({"kind":kind,"body":body,"http_status":600}),
+            json!({"kind":kind,"body":body,"http_status":400,"rs_context":{"http_status":600}}),
             json!({"kind":kind,"body":body,"queried_endpoint":"x".repeat(4097)}),
             json!({"kind":kind,"body":body,"rs_context":misplaced}),
         ] {
