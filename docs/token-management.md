@@ -88,7 +88,7 @@ Starting again can create a second grant while the first token is still active. 
 
 If the reply cannot be decoded, `Session::continue_grant` and `Session::modify_grant` return `ClientError::Parse` and keep the previous state. The server may have replaced the continuation token or issued an access token the session cannot see or revoke.
 
-If the POST carried an [interaction reference](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1), the server may have used it. Another call to `continue_grant` can send that one-time reference again.
+The [interaction reference](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.1) is valid only once. If the POST included one, calling `continue_grant` again can resend the same reference even if the server has already accepted it.
 
 A [modification](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.3) uses PATCH without an interaction reference. The server can issue a separate token and revoke the earlier one even if `usable_token` still returns it.
 
