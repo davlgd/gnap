@@ -228,7 +228,7 @@ fn misplaced_context_points_to_the_fields_for_the_selected_kind() {
             "rs_error_response",
             error,
             json!({"token_binding":"bearer"}),
-            "rs_context.http_status",
+            "rs_context.http_status (100 through 599)",
         ),
         (
             "introspection_response",
@@ -281,14 +281,16 @@ fn captured_status_limits_are_inclusive_before_profile_checks() {
     let discovery = r#"{"grant_request_endpoint":"https://as.example/gnap"}"#;
     let error = r#"{"error":"invalid_resource_server"}"#;
     for http in [99, 100, 599, 600] {
-        for (input, check) in [
+        for (input, check, advice) in [
             (
                 json!({"kind":"as_discovery","body":discovery,"http_status":http}),
                 "discovery-http-200",
+                "http_status to 100 through 599",
             ),
             (
                 json!({"kind":"rs_error_response","body":error,"rs_context":{"http_status":http}}),
                 "rs-error-http-status",
+                "100 through 599 for rs_context.http_status",
             ),
         ] {
             let bytes = serde_json::to_vec(&input).unwrap();
@@ -296,7 +298,7 @@ fn captured_status_limits_are_inclusive_before_profile_checks() {
                 // Both are valid captures. Neither matches the expected 200 or 400.
                 assert_eq!(status(&report(&bytes, 1), check), "fail");
             } else {
-                refused(&bytes, "100 through 599");
+                refused(&bytes, advice);
             }
         }
     }

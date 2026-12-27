@@ -52,7 +52,7 @@ pub(crate) const fn context_error(kind: MessageKind, fallback: &'static str) -> 
             r#"For introspection_response, use only rs_context.token_binding ("bound" or "bearer") if known."#
         }
         MessageKind::RsErrorResponse => {
-            r#"For rs_error_response, remove all context fields except the optional rs_context.http_status. For HTTP 400, use "rs_context":{"http_status":400}."#
+            r#"For rs_error_response, remove all context fields except the optional rs_context.http_status (100 through 599). For HTTP 400, use "rs_context":{"http_status":400}."#
         }
         _ => fallback,
     }
@@ -86,11 +86,12 @@ pub(crate) fn validate_context(input: &Import) -> Result<(), &'static str> {
         .into_iter()
         .flatten()
         .any(|s| s.is_empty() || s.len() > 4096)
-        || c.http_status.is_some_and(|s| !(100..=599).contains(&s))
     {
+        return Err("For rs_discovery, use 1 through 4096 UTF-8 bytes per context URL.");
+    }
+    if c.http_status.is_some_and(|s| !(100..=599).contains(&s)) {
         return Err(
-            "For rs_discovery, use 1 through 4096 UTF-8 bytes per context URL. \
-             For rs_error_response, use an integer from 100 through 599 for http_status.",
+            "For rs_error_response, use an integer from 100 through 599 for rs_context.http_status.",
         );
     }
     Ok(())

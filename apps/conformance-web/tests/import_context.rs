@@ -16,7 +16,7 @@ fn top_level_error(kind: &str) -> &'static str {
             r#"For introspection_response, use only rs_context.token_binding ("bound" or "bearer") if known."#
         }
         "rs_error_response" => {
-            r#"For rs_error_response, remove all context fields except the optional rs_context.http_status. For HTTP 400, use "rs_context":{"http_status":400}."#
+            r#"For rs_error_response, remove all context fields except the optional rs_context.http_status (100 through 599). For HTTP 400, use "rs_context":{"http_status":400}."#
         }
         _ => "Top-level queried_endpoint and http_status are only supported for kind as_discovery.",
     }
@@ -145,9 +145,13 @@ async fn the_import_route_rejects_cross_profile_context_without_echoing_it() {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let text = std::str::from_utf8(&body).unwrap();
         assert_eq!(text, analyze(&input).unwrap_err());
-        if envelope.get("http_status").is_some() || envelope.get("queried_endpoint").is_some() {
-            assert_eq!(text, top_level_error(envelope["kind"].as_str().unwrap()));
-        }
+        let kind = envelope["kind"].as_str().unwrap();
+        let expected = if kind == "as_discovery" {
+            AS_CONTEXT
+        } else {
+            top_level_error(kind)
+        };
+        assert_eq!(text, expected);
         assert!(!text.contains("private-context.example"));
     }
 }
