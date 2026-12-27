@@ -218,18 +218,22 @@ class CliContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             binary = Path(work) / "cli"
 
-            def run(message, output, extra=""):
+            def run(message, output, extra="", code=0):
                 binary.write_text(
                     "#!/usr/bin/env python3\nimport sys\n"
                     f"print({message!r}, file=sys.stderr, flush=True)\n"
                     "assert sys.stdin.isatty() and sys.stdin.read().endswith('}\\n')\n"
                     f"sys.stderr.write({extra!r})\n"
                     f"print({output!r})\n"
+                    f"sys.exit({code})\n"
                 )
                 binary.chmod(0o700)
                 cli.terminal_import(binary, work)
 
             run(prompt, report)
+            for code in (1, 2):
+                with self.subTest(code=code), self.assertRaisesRegex(cli.LedgerError, "Expected the import report"):
+                    run(prompt, report, code=code)
             with self.assertRaisesRegex(cli.LedgerError, "Unexpected stderr"):
                 run(prompt, report, "extra")
             for message, output, reason in [
