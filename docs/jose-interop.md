@@ -59,7 +59,9 @@ The [id-proto-debugger request builder](https://github.com/rcbj/id-proto-debugge
 
 The server issued a token. The original key alone then signed a change request. That signature passed a separate check, but the server refused the rotation at the `jws` envelope or `jwsd` link. The grant revision, token, binding and management credential stayed the same.
 
-The linked request succeeded in all six cases. It replaced the token, key and management credential. We repeated each pair twice at Files, the SDK’s resource server. The first run used distinct key labels. The second used one label for two different keys.
+The linked request succeeded in all six cases. It replaced the token, key and management credential. For each pair we ran two more trials at a resource called Files. We used distinct key labels in one trial and the same label for two different keys in the other.
+
+Our Rust adapter played Files. It enabled [`gnap_rs::Authorizer::with_jose_proofs`](../crates/gnap-rs/src/lib.rs#L154-L162) before calling `authorize`. The Files examples in the [read starter](../starters/read/src/main.rs#L231-L239) and the [three-process demo](../apps/delegation-demo/examples/resource_servers/resource.rs#L61-L69) use `httpsig` only.
 
 | When Files checked a read | Result across the twelve runs |
 | --- | --- |

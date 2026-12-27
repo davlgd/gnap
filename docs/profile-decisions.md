@@ -93,7 +93,7 @@ Compare the [seven local directions](interop.md#what-each-direction-checks) with
 | Rust AS to another push receiver | Match the push to a pending session and collect each outcome. |
 | Rust Files to another AS | Check discovery, active and inactive introspection, outages, registration and derivation. Use and retire the child at Metadata. |
 | Rust signer to another JOSE verifier | The [outside verifier](jose-interop.md#rust-signs-for-the-outside-verifier) accepted linked rotations. Ask an outside AS for a key change, then use its new token at a resource. |
-| Another JOSE signer to the Rust verifier | The [outside signer](jose-interop.md#a-client-module-signs-for-the-rust-server) produced both requests. Check that a full client handles the refusal and adopts the new key and token after success. |
+| Another JOSE signer to the Rust verifier | The [outside signer](jose-interop.md#a-client-module-signs-for-the-rust-server) signed the grant request, the refused single-proof rotation and the accepted linked rotation. Check that a full client handles both rotation replies and adopts the new key and token. |
 | Rust client to another Biscuit service | Extend byte and policy checks to a signed request, live status and parent retirement. |
 
 Keep the [eight operator criteria](operator-review.md#collect-operator-observations) open until an integrator supplies attributable observations for the same revision and configuration. Six concern physical device delivery, receipt and display. Two concern a lost continuation reply and an atomic reservation across workers. Assess the [deployment procedures](../conformance/integration/README.md#collect-evidence) separately. A synthetic rehearsal provides no deployment observations.
