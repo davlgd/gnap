@@ -128,18 +128,46 @@ async fn compare_partial_approval_and_unrequested_label() {
 #[tokio::test]
 #[ignore = "requires GNAP_CONFORMANCE_BIN from the installed CLI check"]
 async fn a_matching_digest_cannot_settle_an_undecided_body() {
-    let body = r#"{"extension":1e309}"#;
-    let digest = gnap_crypto::content_digest(body.as_bytes(), gnap_crypto::DigestAlgorithm::Sha256);
-    let input = json!({"kind":"rs_discovery","body":body,"content_digest":digest});
-    let bytes = serde_json::to_vec(&input).unwrap();
-    let report = analyze(&serde_json::from_slice(&bytes).unwrap()).unwrap();
-    assert!(
-        report
-            .checks
-            .iter()
-            .any(|c| c.id == "content-digest" && c.status == gnap_conformance::Status::Pass)
-    );
-    compare(&bytes, 2, "rs-message-json-object", "not_tested").await;
+    for (kind, body, id) in [
+        (
+            "rs_discovery",
+            r#"{"extension":1e309}"#,
+            "rs-message-json-object",
+        ),
+        (
+            "grant_request",
+            r#"{"client":"example","extra":{"n":1,"n":2}}"#,
+            "message-shape",
+        ),
+        (
+            "grant_response",
+            r#"{"extra":[{"n":1,"n":2}]}"#,
+            "message-shape",
+        ),
+        (
+            "continue_request",
+            r#"{"extra":{"n":1,"\u006e":2}}"#,
+            "message-shape",
+        ),
+        (
+            "grant_response",
+            r#"{"error":{"code":"invalid_request","extra":1e309}}"#,
+            "message-shape",
+        ),
+    ] {
+        let digest =
+            gnap_crypto::content_digest(body.as_bytes(), gnap_crypto::DigestAlgorithm::Sha256);
+        let input = json!({"kind":kind,"body":body,"content_digest":digest});
+        let bytes = serde_json::to_vec(&input).unwrap();
+        let report = analyze(&serde_json::from_slice(&bytes).unwrap()).unwrap();
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|c| c.id == "content-digest" && c.status == gnap_conformance::Status::Pass)
+        );
+        compare(&bytes, 2, id, "not_tested").await;
+    }
 }
 
 #[tokio::test]

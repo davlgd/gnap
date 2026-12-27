@@ -54,7 +54,7 @@ Otherwise add headers as an array of [name, value] pairs in the original order.
 Supply the captured digest as the content_digest string.
 Only as_discovery accepts queried_endpoint and http_status.
 The as_discovery profile skips the digest check.
-Use rs_context only for RFC 9767 messages.
+Use rs_context only for rs_discovery, introspection_response or rs_error_response.
 For token_exchange, omit headers and content_digest.
 A single message cannot establish grant state. An invalid import exits with 2
 and prints no report.

@@ -66,7 +66,7 @@ pub enum MessageKind {
     IntrospectionRequest,
     /// A token introspection response (RFC 9767 §3.3).
     IntrospectionResponse,
-    /// A resource server's error response (RFC 9767).
+    /// An error the authorization server returns to the resource server (RFC 9767 §3.5).
     RsErrorResponse,
     /// A resource-set registration request (RFC 9767 §3.4).
     ResourceRegistrationRequest,
@@ -95,11 +95,13 @@ pub struct Import {
     pub headers: Option<Vec<(String, String)>>,
     /// The captured `Content-Digest` field, checked against the exact body.
     pub content_digest: Option<String>,
-    /// Caller-declared comparison context for the RFC 9767 kinds only.
+    /// Optional comparison fields for `rs_discovery`, `introspection_response`
+    /// or `rs_error_response`. See [`RsContext`] for the fields each kind accepts.
     pub rs_context: Option<RsContext>,
-    /// Captured discovery context only. This value is never fetched.
+    /// The queried endpoint for `as_discovery` only. This URL is never fetched.
     pub queried_endpoint: Option<String>,
-    /// The captured HTTP status of a discovery response.
+    /// The captured HTTP status for `as_discovery` only. For `rs_error_response`,
+    /// put the status in [`RsContext::http_status`] instead.
     pub http_status: Option<u16>,
 }
 
@@ -128,9 +130,11 @@ pub struct Check {
     pub reference: &'static str,
     /// What to change, for a failed or undecided check. It never repeats the examined values.
     pub remediation: Option<&'static str>,
-    /// A check the oracle couldn't decide, as opposed to one it had nothing
-    /// to examine for: both are `NotTested` to the web view, which shows
-    /// their detail, and the command line tells them apart.
+    /// True when the check examined input but couldn't decide the outcome.
+    /// Both this case and a missing observation have status [`Status::NotTested`].
+    /// Rust callers can read this flag. The text output of `analyze` marks
+    /// undecided checks. The import JSON used by the workbench and
+    /// `analyze --json` omits the flag and reports `not_tested` for both.
     #[serde(skip)]
     pub undecided: bool,
 }
@@ -365,16 +369,16 @@ fn issued_token_check(response: &GrantResponse) -> Check {
 
 // Suggest just one repair. Only a fixed phrase leaves this function. Do not
 // copy a field value or a parser diagnostic into a downloadable report.
-fn shape_advice(input: &Import) -> (&'static str, &'static str) {
+fn shape_advice(input: &Import, unambiguous: bool) -> (&'static str, &'static str) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&input.body) else {
         return (
-            "The SDK cannot read this body as JSON.",
+            "The JSON reader couldn't check the whole message.",
             "Check the JSON syntax, nesting depth and number range.",
         );
     };
     // Value keeps a single entry per name. Do not select a repair from
     // its surviving fields when the original has conflicting copies.
-    if !rs_import::unambiguous(&input.body) {
+    if !unambiguous {
         return (
             "Repeated member names make the input ambiguous.",
             "Use each name only once per JSON object and check the message again.",
@@ -428,20 +432,29 @@ fn parse_check<T: serde::de::DeserializeOwned>(
 ) -> Option<T> {
     // Error Display implementations can contain submitted secrets. Deliberately
     // return stable diagnostics, never the supplied field value or parser text.
-    let parsed = serde_json::from_str(&input.body);
-    let mut shape = check(
-        "message-shape",
-        Some(parsed.is_ok()),
-        "The SDK can read this JSON as the selected message type.",
-        reference,
-    );
-    if parsed.is_err() {
-        let (detail, advice) = shape_advice(input);
-        shape.detail = detail;
-        shape.remediation = Some(advice);
-    }
+    // A typed map can discard repeated names. Check the original body before
+    // using any decoded field, including ones outside the ambiguous object.
+    let unambiguous = rs_import::unambiguous(&input.body);
+    let outcome = match serde_json::from_str(&input.body) {
+        Ok(message) if unambiguous => {
+            checks.push(check(
+                "message-shape",
+                Some(true),
+                "The SDK can read this JSON as the selected message type.",
+                reference,
+            ));
+            return Some(message);
+        }
+        // A reader limit can also prevent checking every name.
+        Ok(_) => None,
+        Err(_) => Some(false),
+    };
+    let (detail, advice) = shape_advice(input, unambiguous);
+    let mut shape = check("message-shape", outcome, detail, reference);
+    shape.undecided = outcome.is_none();
+    shape.remediation = Some(advice);
     checks.push(shape);
-    parsed.ok()
+    None
 }
 
 /// Checks one captured message, offline: it fetches nothing the message names.
