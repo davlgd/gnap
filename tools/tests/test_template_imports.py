@@ -351,10 +351,10 @@ class Imports(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ["cli", "analyze", "--json"])
         self.assertEqual(json.loads(run.call_args.kwargs["input"]), envelope)
         self.assertEqual(run.call_args.kwargs["timeout"], 10)
-        report["schema_version"] = True
-        with self.assertRaisesRegex(ValueError, "unexpected import"):
-            observe()
-        report["schema_version"] = 1
+        for version in (True, 2):
+            with self.subTest(version=version), patch.dict(report, schema_version=version):
+                with self.assertRaisesRegex(ValueError, "unexpected import"):
+                    observe()
         report["profile"] = "gnap-conformance/1"
         with self.assertRaisesRegex(ValueError, "unexpected import"):
             observe()
