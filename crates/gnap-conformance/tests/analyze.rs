@@ -36,6 +36,10 @@ fn report(input: &[u8], code: i32) -> Value {
     let wire: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(wire["schema_version"], 1);
     assert_eq!(wire["observation"]["source"], "import");
+    assert_eq!(
+        wire["observation"]["harness_version"],
+        env!("CARGO_PKG_VERSION")
+    );
     assert_eq!(wire["certification"], false);
     assert!(wire.get("schema").is_none() && wire.get("findings").is_none());
     wire
@@ -43,7 +47,11 @@ fn report(input: &[u8], code: i32) -> Value {
 
 fn status<'a>(wire: &'a Value, id: &str) -> &'a str {
     let checks = wire["checks"].as_array().unwrap();
-    let check = checks.iter().find(|c| c["id"] == id).unwrap();
+    let mut matching = checks.iter().filter(|c| c["id"] == id);
+    let check = matching
+        .next()
+        .unwrap_or_else(|| panic!("missing check {id}"));
+    assert!(matching.next().is_none(), "duplicate check {id}");
     check["status"].as_str().unwrap()
 }
 
@@ -152,6 +160,43 @@ fn a_reader_limit_can_fail_the_shape_of_valid_json() {
                 .unwrap()
                 .contains("number range")
         );
+    }
+}
+
+#[test]
+fn rs_error_status_and_code_are_independent() {
+    // Both representations in RFC 9767 section 3.5. All inputs are synthetic.
+    for (http, code, registry, status_check, exit) in [
+        (400, "invalid_resource_server", "pass", "pass", 0),
+        (400, "invalid_client", "not_tested", "pass", 2),
+        (401, "invalid_resource_server", "pass", "fail", 1),
+        (401, "invalid_client", "not_tested", "fail", 1),
+    ] {
+        for error in [json!(code), json!({"code":code})] {
+            let input = json!({
+                "kind": "rs_error_response",
+                "body": json!({"error":error}).to_string(),
+                "rs_context": {"http_status":http}
+            });
+            let wire = report(&serde_json::to_vec(&input).unwrap(), exit);
+            assert_eq!(wire["kind"], "rs_error_response");
+            assert_eq!(wire["profile"], "gnap-rs-error-import-v1");
+            assert_eq!(status(&wire, "rs-error-shape"), "pass");
+            assert_eq!(status(&wire, "rs-error-code"), registry);
+            assert_eq!(status(&wire, "rs-error-http-status"), status_check);
+            let failures: Vec<_> = wire["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|check| check["status"] == "fail")
+                .map(|check| check["id"].as_str().unwrap())
+                .collect();
+            if http == 400 {
+                assert!(failures.is_empty(), "unexpected failure for HTTP 400");
+            } else {
+                assert_eq!(failures, ["rs-error-http-status"]);
+            }
+        }
     }
 }
 
