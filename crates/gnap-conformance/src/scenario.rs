@@ -1077,7 +1077,8 @@ pub fn lifecycle<T: HttpTransport>(
                     "interaction-outcome",
                     outcome,
                     CONTINUATION,
-                    "The continuation answer was refused by the client, or the exchange failed.",
+                    "The continuation answer was refused by the client, or the exchange failed. \
+                     A token may remain active. Check its status at the AS.",
                 );
                 return finish(run, transport, started);
             }
