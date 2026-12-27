@@ -4,6 +4,8 @@
 
 `gnap-types` now requires JSON objects for `access_token.manage` and `interact.user_code_uri` when present. Version 0.24.0 also accepted positional pairs and treated `null` as omission. [Check live and saved responses](docs/token-management.md#upgrade-from-0240) before upgrading. You can keep the same Rust field names and types when you update the JSON.
 
+`gnap-conformance lifecycle` can now exit 1 on a reply that gave 0 or 2 in 0.24.0. [Identify the failed step](docs/cli-compatibility.md#compare-reports-across-the-upgrade) and check the grant or token at the authorization server before retrying.
+
 Use [`gnap-conformance analyze`](crates/gnap-conformance/README.md#check-a-saved-message-offline) to check one saved message offline. With `--json`, read the workbench's `checks` array. The scenario and server commands keep their `gnap-conformance/1` reports.
 
 For token pairs and RFC 9767 imports, `Check::undecided` now distinguishes parser limits and ambiguous names from missing observations. RFC 9767 checks also flag unresolved URLs and unknown registry names. Both cases keep the JSON status `not_tested`.
