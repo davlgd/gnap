@@ -250,10 +250,16 @@ fn add_uri(
 }
 
 fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check>) {
+    use crate::discovery::https_endpoint;
+
+    // Both discovery documents use the same IP-literal checks. The issuer
+    // in an introspection response keeps its separate URL profile.
+    let read_endpoint = |value: &Value| value.as_str().map_or(Some(false), https_endpoint);
     add_uri(
         checks,
         "rs-discovery-grant-endpoint",
-        uri_field(o, "grant_request_endpoint"),
+        o.get("grant_request_endpoint")
+            .map_or(Some(false), read_endpoint),
         o.get("grant_request_endpoint").and_then(Value::as_str),
         "Required string endpoint: selected raw HTTPS/host/no-fragment URI checks. URL parser limitations are inconclusive; no URL is fetched.",
         DISCOVERY,
@@ -275,7 +281,7 @@ fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check
     let location = c
         .and_then(|c| c.discovery_url.as_deref())
         .and_then(|location| {
-            match endpoint(location) {
+            match https_endpoint(location) {
                 Some(false) => return Some(false),
                 None => return None,
                 Some(true) => {}
@@ -324,7 +330,7 @@ fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check
         add_uri(
             checks,
             id,
-            o.contains_key(field).then(|| uri_field(o, field)).flatten(),
+            o.get(field).and_then(read_endpoint),
             o.get(field).and_then(Value::as_str),
             detail,
             DISCOVERY,

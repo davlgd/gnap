@@ -320,3 +320,61 @@ fn an_undecided_check_or_no_pass_gives_two_but_failure_has_priority() {
             .all(|c| c["status"] == "not_tested")
     );
 }
+
+#[test]
+fn both_discovery_imports_distinguish_malformed_and_unsupported_ip_literals() {
+    for (authority, code, expected) in [
+        ("[2001:db8::1]:443", 0, "pass"),
+        ("[v1.future]", 2, "not_tested"),
+        ("[::1]:65536", 2, "not_tested"),
+        ("[zz]", 1, "fail"),
+        ("[::1", 1, "fail"),
+        ("[::1]extra", 1, "fail"),
+        ("[::1]:text", 1, "fail"),
+        ("[v1.]", 1, "fail"),
+        ("[v1.future]:text", 1, "fail"),
+    ] {
+        let body = json!({"grant_request_endpoint":format!("https://{authority}/gnap")});
+        for (kind, id) in [
+            ("as_discovery", "discovery-endpoint"),
+            ("rs_discovery", "rs-discovery-grant-endpoint"),
+        ] {
+            let input = json!({"kind":kind, "body":body.to_string()});
+            let wire = report(&serde_json::to_vec(&input).unwrap(), code);
+            assert_eq!(status(&wire, id), expected, "{kind} {authority}");
+        }
+    }
+}
+
+#[test]
+fn rs_discovery_checks_ip_literals_in_optional_endpoints_and_the_declared_location() {
+    for (field, id) in [
+        (
+            "introspection_endpoint",
+            "rs-discovery-introspection-endpoint",
+        ),
+        (
+            "resource_registration_endpoint",
+            "rs-discovery-registration-endpoint",
+        ),
+        ("discovery_url", "rs-discovery-declared-location"),
+    ] {
+        for (authority, code, expected) in [
+            ("[2001:db8::1]", 0, "pass"),
+            ("[v1.future]", 2, "not_tested"),
+            ("[zz]", 1, "fail"),
+        ] {
+            let mut body = json!({"grant_request_endpoint":"https://[2001:db8::1]/gnap"});
+            let mut context = json!({});
+            if field == "discovery_url" {
+                context[field] = json!(format!("https://{authority}/.well-known/gnap-as-rs"));
+            } else {
+                body[field] = json!(format!("https://{authority}/service"));
+            }
+            let input =
+                json!({"kind":"rs_discovery", "body":body.to_string(), "rs_context":context});
+            let wire = report(&serde_json::to_vec(&input).unwrap(), code);
+            assert_eq!(status(&wire, id), expected, "{field} {authority}");
+        }
+    }
+}

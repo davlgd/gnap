@@ -43,7 +43,7 @@ fn json_media(headers: &[(String, String)]) -> bool {
 /// Check raw RFC 3986 characters before URL parsing, which otherwise repairs
 /// spaces, backslashes, missing slashes and malformed percent escapes. The raw
 /// URL is kept for identity comparison; parser normalization is never compared.
-fn https_endpoint(raw: &str) -> Option<bool> {
+pub(crate) fn https_endpoint(raw: &str) -> Option<bool> {
     let Some((scheme, rest)) = raw.split_once("://") else {
         return Some(false);
     };
