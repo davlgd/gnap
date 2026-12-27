@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
+const CONTEXT_HINT: &str =
+    "Use rs_context only for rs_discovery, introspection_response or rs_error_response.";
+
 fn analyze(input: &[u8], json: bool, code: i32) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_gnap-conformance"));
     command.arg("analyze");
@@ -121,13 +124,53 @@ fn invalid_envelopes_have_no_report_or_parser_diagnostics() {
         "headers as an array of [name, value] pairs",
         "content_digest as a string",
         "queried_endpoint and http_status only for as_discovery",
-        "rs_context only for RFC 9767",
+        CONTEXT_HINT,
         "unknown or repeated fields",
     ] {
         refused(typo, hint);
     }
     let input = br#"{"kind":"grant_response","body":"{}","queried_endpoint":"SYNTHETIC"}"#;
     refused(input, "only supported for kind as_discovery");
+}
+
+#[test]
+fn help_limits_rs_context_to_the_three_kinds_that_accept_it() {
+    let help = Command::new(env!("CARGO_BIN_EXE_gnap-conformance"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(
+        String::from_utf8(help.stdout)
+            .unwrap()
+            .contains(CONTEXT_HINT)
+    );
+
+    for kind in [
+        "rs_discovery",
+        "introspection_response",
+        "rs_error_response",
+    ] {
+        let input = json!({"kind":kind, "body":"{}", "rs_context":{}});
+        // The envelope is accepted. The empty message fails a check.
+        assert_eq!(
+            report(&serde_json::to_vec(&input).unwrap(), 1)["kind"],
+            kind
+        );
+    }
+    for kind in [
+        "introspection_request",
+        "resource_registration_request",
+        "resource_registration_response",
+        "derivation_request",
+        "derivation_response",
+    ] {
+        let input = json!({"kind":kind, "body":"{}", "rs_context":{}});
+        refused(
+            &serde_json::to_vec(&input).unwrap(),
+            "rs_context fields are not applicable to this message kind.",
+        );
+    }
 }
 
 #[test]
