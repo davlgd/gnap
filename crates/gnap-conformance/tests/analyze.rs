@@ -136,6 +136,17 @@ fn invalid_envelopes_have_no_report_or_parser_diagnostics() {
         br#"{"kind":"introspection_response","body":"{}","rs_context":{"token_binding":"Bound"}}"#,
         r#"Set token_binding to "bound" or "bearer" in lowercase."#,
     );
+    for input in [
+        br#"{"kind":"introspection_response","body":"{\"active\":false}","token_binding":"bound"}"#
+            .as_slice(),
+        br#"{"kind":"rs_discovery","body":"{}","grant_request_endpoint":"https://as.example/gnap"}"#,
+        br#"{"kind":"rs_discovery","body":"{}","discovery_url":"https://as.example/rs"}"#,
+    ] {
+        refused(
+            input,
+            "Put grant_request_endpoint, discovery_url and token_binding inside rs_context.",
+        );
+    }
     let typo = br#"{"kind":"grant_response","body":"{}","header":[]}"#;
     for hint in [
         "headers as an array of [name, value] pairs",

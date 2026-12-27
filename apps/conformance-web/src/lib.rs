@@ -133,9 +133,10 @@ async fn import_handler(headers: axum::http::HeaderMap, body: Bytes) -> Response
             "Invalid import envelope. Use a known kind and a body string.\n\
              Check for unknown or repeated fields in the JSON object.\n\
              For headers, use an array of [name, value] pairs.\n\
-             Provide content_digest as a string if known.\n\
+             Provide content_digest as a string if known.\n\n\
              Use top-level queried_endpoint and http_status only for as_discovery.\n\
              Use rs_context only for rs_discovery, introspection_response or rs_error_response.\n\
+             Put grant_request_endpoint, discovery_url and token_binding inside rs_context.\n\n\
              Write http_status as an integer from 100 through 599, without quotes.\n\
              Set token_binding to \"bound\" or \"bearer\" in lowercase.",
         )
@@ -389,6 +390,9 @@ mod tests {
             r#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":"400"}}"#,
             r#"{"kind":"as_discovery","body":"{}","http_status":"400"}"#,
             r#"{"kind":"introspection_response","body":"{}","rs_context":{"token_binding":"Bound"}}"#,
+            r#"{"kind":"introspection_response","body":"{\"active\":false}","token_binding":"bound"}"#,
+            r#"{"kind":"rs_discovery","body":"{}","grant_request_endpoint":"https://as.example/gnap"}"#,
+            r#"{"kind":"rs_discovery","body":"{}","discovery_url":"https://as.example/rs"}"#,
         ] {
             let response = app()
                 .oneshot(
@@ -413,6 +417,9 @@ mod tests {
                     "Use top-level queried_endpoint and http_status only for as_discovery."
                 )
             );
+            assert!(advice.contains(
+                "Put grant_request_endpoint, discovery_url and token_binding inside rs_context."
+            ));
             assert!(advice.contains("Use a known kind and a body string."));
             assert!(advice.contains("Check for unknown or repeated fields in the JSON object."));
             assert!(advice.contains("For headers, use an array of [name, value] pairs."));

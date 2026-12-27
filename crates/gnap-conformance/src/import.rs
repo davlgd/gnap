@@ -9,8 +9,11 @@ invalid import envelope. Use a known kind and a body string.
 Check for unknown or repeated fields in the JSON object.
 If known, add headers as an array of [name, value] pairs.
 You can also supply content_digest as a string.
+
 Use top-level queried_endpoint and http_status only for as_discovery.
 Use rs_context only for rs_discovery, introspection_response or rs_error_response.
+Put grant_request_endpoint, discovery_url and token_binding inside rs_context.
+
 Write http_status as an integer from 100 through 599, without quotes.
 Set token_binding to \"bound\" or \"bearer\" in lowercase.";
 
