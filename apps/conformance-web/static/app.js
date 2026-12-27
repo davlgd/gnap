@@ -17,7 +17,7 @@ const kindHelp = {
   token_exchange: 'The workbench server compares token fields and labels in {"request":{...},"response":{...}}. Partial approval is allowed. It cannot verify the source, rights or tokens. Omit headers and digest.'
 };
 const contextHelp = {
-  rs_discovery: 'Use 1 to 4,096 UTF-8 bytes per URL. Enter the exact endpoint your client expects, as in {"grant_request_endpoint": "https://as.example/gnap"}. Use discovery_url for the document location.',
+  rs_discovery: 'Use 1 to 4,096 UTF-8 bytes per URL. Enter the exact endpoint your client expects, as in {"grant_request_endpoint": "https://as.example/gnap"}. Use discovery_url for the document URL.',
   introspection_response: 'Allowed: token_binding, either "bound" or "bearer". Example: {"token_binding":"bound"}. An absent context leaves unobservable conditions not tested.',
   rs_error_response: 'Use an integer from 100 through 599 for http_status, as in {"http_status":400}. The workbench compares only the status you supply.'
 };
