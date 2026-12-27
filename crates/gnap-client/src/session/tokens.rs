@@ -22,8 +22,8 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     ///
     /// `label` names the token when several are held (§3.2.2); `None` selects
     /// the token when exactly one is held, labelled or not. The rotated token
-    /// replaces it in the session, with the new management URI §6.1-M04
-    /// requires the client to use from then on.
+    /// replaces it in the session. Use the management URI in the reply from
+    /// then on (§6.1-M04). It can be the same URI as before.
     ///
     /// The rotation answers with one token in the form of §3.2.1, whatever
     /// the shape of the grant that issued it; the session refuses an array.
@@ -47,6 +47,10 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     /// when the AS refuses the rotation, or when the answer does not keep the
     /// rights §6.1-M05 requires it to keep, repeats the value §6.1 forbids it to
     /// repeat, or changes the label, flags or key binding as described above.
+    ///
+    /// A `manage` field set to `null` or an array causes [`ClientError::Parse`].
+    /// A rotated token without `manage` causes [`ClientError::Protocol`].
+    /// The session keeps the old token even if the AS has already replaced it.
     pub fn rotate_token(
         &mut self,
         label: Option<&str>,
@@ -106,10 +110,14 @@ impl<T: HttpTransport, S: Signer> Session<T, S> {
     ///
     /// # Errors
     ///
-    /// [`ClientError::Usage`] when the key cannot be presented by this session
-    /// or no such managed token is held; [`ClientError::Server`] for a GNAP
-    /// error such as `invalid_rotation` or `key_rotation_not_supported`;
-    /// [`ClientError::Protocol`] when the answer breaks a rule above.
+    /// [`ClientError::Usage`] means the session cannot present the key or
+    /// holds no such managed token. [`ClientError::Server`] reports a GNAP
+    /// error such as `invalid_rotation` or `key_rotation_not_supported`.
+    ///
+    /// [`ClientError::Parse`] means the session could not decode the reply,
+    /// for example because `manage` was `null` or an array. A decoded token
+    /// without `manage` or a reply that breaks a rotation rule above gives
+    /// [`ClientError::Protocol`].
     ///
     /// `replacement` must be `Send + Sync + 'static`, so that a session holding
     /// it can move between threads. A signer that is `Send` but not `Sync`
