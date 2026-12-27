@@ -91,9 +91,15 @@ pub struct Import {
     pub kind: MessageKind,
     /// The message body, exactly as captured.
     pub body: String,
-    /// The captured header fields, in order and with duplicates, if any were captured.
+    /// The captured headers, in order and with duplicates. For `token_exchange`,
+    /// use `None` even if the list is empty.
     pub headers: Option<Vec<(String, String)>>,
-    /// The captured `Content-Digest` field, checked against the exact body.
+    /// The captured `Content-Digest` value. Supply it separately from [`Self::headers`].
+    ///
+    /// For `as_discovery`, [`analyze`] checks only the 4096-byte limit on this field.
+    /// For `token_exchange`, both this field and [`Self::headers`] must be `None`.
+    /// For other kinds, [`analyze`] compares a supplied digest with the exact
+    /// UTF-8 bytes of [`Self::body`].
     pub content_digest: Option<String>,
     /// Optional comparison fields for `rs_discovery`, `introspection_response`
     /// or `rs_error_response`. See [`RsContext`] for the fields each kind accepts.
