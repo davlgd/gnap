@@ -137,7 +137,7 @@ fn reg_name_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=%".contains(&b)
 }
 
-fn has_userinfo(raw: &str) -> bool {
+pub(crate) fn has_userinfo(raw: &str) -> bool {
     raw.split_once("://").is_some_and(|(_, rest)| {
         rest.split(['/', '?', '#'])
             .next()

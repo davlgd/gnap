@@ -321,19 +321,21 @@ fn an_undecided_check_or_no_pass_gives_two_but_failure_has_priority() {
     );
 }
 
+const IP_LITERAL_CASES: &[(&str, i32, &str)] = &[
+    ("[2001:db8::1]:443", 0, "pass"),
+    ("[v1.future]", 2, "not_tested"),
+    ("[::1]:65536", 2, "not_tested"),
+    ("[zz]", 1, "fail"),
+    ("[::1", 1, "fail"),
+    ("[::1]extra", 1, "fail"),
+    ("[::1]:text", 1, "fail"),
+    ("[v1.]", 1, "fail"),
+    ("[v1.future]:text", 1, "fail"),
+];
+
 #[test]
 fn both_discovery_imports_distinguish_malformed_and_unsupported_ip_literals() {
-    for (authority, code, expected) in [
-        ("[2001:db8::1]:443", 0, "pass"),
-        ("[v1.future]", 2, "not_tested"),
-        ("[::1]:65536", 2, "not_tested"),
-        ("[zz]", 1, "fail"),
-        ("[::1", 1, "fail"),
-        ("[::1]extra", 1, "fail"),
-        ("[::1]:text", 1, "fail"),
-        ("[v1.]", 1, "fail"),
-        ("[v1.future]:text", 1, "fail"),
-    ] {
+    for &(authority, code, expected) in IP_LITERAL_CASES {
         let body = json!({"grant_request_endpoint":format!("https://{authority}/gnap")});
         for (kind, id) in [
             ("as_discovery", "discovery-endpoint"),
@@ -359,11 +361,7 @@ fn rs_discovery_checks_ip_literals_in_optional_endpoints_and_the_declared_locati
         ),
         ("discovery_url", "rs-discovery-declared-location"),
     ] {
-        for (authority, code, expected) in [
-            ("[2001:db8::1]", 0, "pass"),
-            ("[v1.future]", 2, "not_tested"),
-            ("[zz]", 1, "fail"),
-        ] {
+        for &(authority, code, expected) in IP_LITERAL_CASES {
             let mut body = json!({"grant_request_endpoint":"https://[2001:db8::1]/gnap"});
             let mut context = json!({});
             if field == "discovery_url" {
@@ -376,5 +374,40 @@ fn rs_discovery_checks_ip_literals_in_optional_endpoints_and_the_declared_locati
             let wire = report(&serde_json::to_vec(&input).unwrap(), code);
             assert_eq!(status(&wire, id), expected, "{field} {authority}");
         }
+    }
+}
+
+fn issuer_report(issuer: &str, code: i32) -> Value {
+    let body = json!({"active":true, "access":[], "iss":issuer});
+    let input = json!({"kind":"introspection_response", "body":body.to_string()});
+    report(&serde_json::to_vec(&input).unwrap(), code)
+}
+
+#[test]
+fn active_introspection_checks_ip_literals_in_the_issuer_url() {
+    for &(authority, code, expected) in IP_LITERAL_CASES {
+        let wire = issuer_report(&format!("https://{authority}/gnap"), code);
+        assert_eq!(
+            status(&wire, "introspection-active-issuer"),
+            expected,
+            "{authority}"
+        );
+    }
+}
+
+#[test]
+fn issuer_userinfo_keeps_the_http_recipient_rule() {
+    for issuer in ["https://@[::1]/gnap", "https://SYNTHETIC@[zz]/gnap"] {
+        let wire = issuer_report(issuer, 1);
+        let checks = wire["checks"].as_array().unwrap();
+        let check = checks
+            .iter()
+            .find(|c| c["id"] == "introspection-active-issuer")
+            .unwrap();
+        assert_eq!(check["status"], "fail");
+        assert_eq!(
+            check["reference"],
+            "https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.4"
+        );
     }
 }
