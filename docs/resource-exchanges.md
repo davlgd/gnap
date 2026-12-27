@@ -107,6 +107,6 @@ In this control, either extension alone leads to an unavailable decision. The li
 
 An unknown resource server received 400 with `invalid_resource_server`. The status, shape and registry checks passed. A separate grant kept the registered reference as a right. Files asked about the described right instead. Introspection returned inactive and Files returned 403. This trial mixed the two representations.
 
-Eleven introspection requests reached iya-sts in the Files trial. Files matched 21 checks and differed on 7. All four checks with configured endpoints matched.
+We counted 11 introspection requests at iya-sts. Of 28 checks for Files, 21 matched and 7 differed. All four checks in the separate trial with configured endpoints matched.
 
 The request to derive a child token returned 200. Issuance matched the plan. Two of the seven differences concern subsequent checks for that token. The trial sent no read request to Metadata, so it did not establish child access or retirement.
