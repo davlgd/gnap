@@ -963,7 +963,8 @@ pub fn lifecycle<T: HttpTransport>(
         ),
         Err(ClientError::Parse(_) | ClientError::Protocol(_)) => (
             Outcome::Failed,
-            "The client rejected the grant response. Check the grant status at the AS.",
+            "The client rejected the grant response. A token may remain active. \
+             Check the grant status at the AS, including any issued tokens.",
         ),
         Err(_) => (
             Outcome::Inconclusive,

@@ -77,29 +77,23 @@ fn check_issuance(reply: Reply) {
     assert_eq!(control.exit_code(), 0);
     for shape in [Shape::Null, Shape::Pair] {
         let report = report_with_management(reply, shape);
-        if reply == Reply::Poll {
+        let (id, advice) = if reply == Reply::Poll {
             assert_eq!(outcome(&report, "grant-request"), Some(Outcome::Passed));
-            assert_eq!(
-                outcome(&report, "interaction-outcome"),
-                Some(Outcome::Failed)
-            );
-            let warning = report
-                .findings
-                .iter()
-                .find(|f| f.id == "interaction-outcome")
-                .unwrap();
-            assert!(
-                warning.detail.contains("token may remain active"),
-                "{shape:?}"
-            );
-            assert!(
-                warning.detail.contains("Check its status at the AS"),
-                "{shape:?}"
-            );
+            ("interaction-outcome", "Check its status at the AS")
         } else {
-            assert_eq!(outcome(&report, "grant-request"), Some(Outcome::Failed));
             assert_eq!(outcome(&report, "interaction-outcome"), None);
-        }
+            (
+                "grant-request",
+                "Check the grant status at the AS, including any issued tokens",
+            )
+        };
+        assert_eq!(outcome(&report, id), Some(Outcome::Failed));
+        let warning = report.findings.iter().find(|f| f.id == id).unwrap();
+        assert!(
+            warning.detail.contains("token may remain active"),
+            "{shape:?} {id}"
+        );
+        assert!(warning.detail.contains(advice), "{shape:?} {id}");
         for id in ["token-issued", "token-rotation", "token-revocation"] {
             assert_eq!(
                 outcome(&report, id),
