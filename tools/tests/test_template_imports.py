@@ -1,6 +1,8 @@
 """Check the boundary between a fixture import and an authenticated exchange."""
 
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -20,7 +22,7 @@ class Imports(unittest.TestCase):
             path.write_bytes(original)
             self.assertEqual(reader.vectors(path, digest), {"one": {"id": "one"}})
             path.write_bytes(original + b"\n")
-            with self.assertRaisesRegex(ValueError, "pinned input"):
+            with self.assertRaisesRegex(reader.ComparisonRefused, "pinned input"):
                 reader.vectors(path, digest)
 
     def test_pairs_change_only_the_declared_field(self):
@@ -50,8 +52,19 @@ class Imports(unittest.TestCase):
         })
         self.assertEqual(json.loads(biscuit["body"]),
                          dict(json.loads(opaque["body"]), token_formats_supported=["biscuit"]))
+        name = "tx-subject-only"
+        for field in ({"request": {"client": "reader"}}, {"client_key": "httpsig"}):
+            with self.subTest(field=field), patch.dict(grants[name], field):
+                with self.assertRaisesRegex(reader.ComparisonRefused, "unexpected template for tx-subject-only"):
+                    list(reader.inputs(grants, resource))
+        formats = resource["rs-discovery-document"]["expect"]["assert"][3]
+        with patch.dict(formats, value=["opaque", "biscuit"]):
+            with self.assertRaisesRegex(reader.ComparisonRefused, "unexpected discovery assertions"):
+                list(reader.inputs(grants, resource))
 
     def test_expected_checks_cover_unobserved_operations(self):
+        with self.assertRaisesRegex(reader.ComparisonRefused, "unexpected transaction case"):
+            reader.expected("tx-subject-only.altered")
         for case, exit_code, count in (("tx-subject-only.template", 1, 6),
                                        ("tx-subject-only.reference", 0, 10),
                                        ("format.opaque", 2, 13), ("format.biscuit", 0, 13)):
@@ -98,10 +111,10 @@ class Imports(unittest.TestCase):
             observe.side_effect = lambda _, c: ((code + 1) % 3, expected) if c == case else reader.expected(c)
             self.assertEqual(compare()[case]["status"], "mismatched")
         inputs.return_value.pop()
-        with self.assertRaisesRegex(ValueError, "missing import case"):
+        with self.assertRaisesRegex(reader.ComparisonRefused, "missing import case"):
             compare()
         inputs.return_value.append(inputs.return_value[-1])
-        with self.assertRaisesRegex(ValueError, "duplicate import case"):
+        with self.assertRaisesRegex(reader.ComparisonRefused, "duplicate import case"):
             compare()
 
     @patch.object(reader, "observe")
@@ -129,7 +142,7 @@ class Imports(unittest.TestCase):
             folder = Path(directory)
             binary = folder / "test-reader"
             for invalid in ("unpublished", "0" * 40):
-                with self.assertRaisesRegex(ValueError, "full SDK"):
+                with self.assertRaisesRegex(reader.ComparisonRefused, "full SDK"):
                     reader.run(binary, folder, revision, invalid)
             sdk = "f" * 40
             self.assertIsNone(reader.run(binary, folder, revision, sdk)["reader_sha256"])
@@ -139,8 +152,66 @@ class Imports(unittest.TestCase):
             self.assertEqual(report["recorded_sdk_revision"], sdk)
             self.assertEqual(report["adapter_sha256"], reader.fingerprint(Path(reader.__file__)))
             compare.side_effect = lambda *_: binary.write_bytes(b"second")
-            with self.assertRaisesRegex(ValueError, "changed"):
+            with self.assertRaisesRegex(reader.ComparisonRefused, "changed"):
                 reader.run(binary, folder, revision, sdk)
+
+    @patch.object(reader.subprocess, "run")
+    def test_a_failed_reader_is_unavailable_even_with_matching_output(self, run):
+        wanted = reader.expected("tx-subject-only.template")
+        report = {"schema_version": 1, "observation": {"source": "import"},
+                  "kind": "grant_request", "certification": False, "profile": "gnap-import-diagnostics-v1",
+                  "checks": [{"id": name, "status": status} for name, status in wanted[1].items()]}
+        envelope = {"kind": "grant_request", "body": "{}"}
+        valid = json.dumps(report).encode()
+        run.return_value = subprocess.CompletedProcess([], wanted[0], valid, b"")
+        self.assertEqual(reader.outcome("cli", envelope, wanted)["status"], "observed")
+        for code, out, err in ((2, b"", b"usage"), (1, valid, b"private"), (-15, valid, b""), (3, valid, b"")):
+            with self.subTest(code=code):
+                run.return_value = subprocess.CompletedProcess([], code, out, err)
+                self.assertEqual(reader.outcome("cli", envelope, wanted),
+                                 {"status": "unavailable", "reason": "could not run reader"})
+
+    def command(self, folder, sdk="f" * 40):
+        argv = ["template_imports.py", next(iter(reader.TRANSACTIONS)), str(folder),
+                "--reader", str(folder / "reader"), "--sdk", sdk]
+        out, err = io.StringIO(), io.StringIO()
+        with (patch.object(reader.sys, "argv", argv),
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+            code = reader.main()
+        return code, out.getvalue(), err.getvalue()
+
+    @patch.object(reader, "compare")
+    def test_command_exit_and_report_follow_all_eight_results(self, compare):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for status, expected in (("observed", 0), ("mismatched", 1), ("missing", 1), ("unavailable", 1)):
+                for index in ("0", "7"):
+                    with self.subTest(status=status, index=index):
+                        results = {str(n): {"status": "observed"} for n in range(8)}
+                        results[index] = {"status": status}
+                        compare.return_value = {"imports": results}
+                        code, out, err = self.command(folder)
+                        self.assertEqual((code, err), (expected, ""))
+                        self.assertEqual(json.loads(out)["imports"], results)
+
+    def test_command_explains_only_known_input_refusals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            self.assertEqual(self.command(folder, "abcdef0"),
+                             (2, "", "Could not compare the imports: supply the full SDK commit\n"))
+            (folder / "vectors.json").write_bytes(b"{}")
+            self.assertEqual(self.command(folder),
+                             (2, "", "Could not compare the imports: vectors.json differs "
+                                     "from the pinned input\n"))
+            with patch.object(reader, "compare", return_value={"imports": {}}):
+                with patch.object(reader, "fingerprint", side_effect=["before", "after"]):
+                    self.assertEqual(self.command(folder),
+                                     (2, "", "Could not compare the imports: the reader or the adapter "
+                                             "changed during comparison\n"))
+            for error in (OSError("private"), ValueError("private")):
+                with self.subTest(error=type(error)), patch.object(reader, "compare", side_effect=error):
+                    self.assertEqual(self.command(folder),
+                                     (2, "", f"Could not compare the imports ({type(error).__name__})\n"))
 
     @patch.object(reader.subprocess, "run")
     def test_ambiguous_or_invalid_reader_output_cannot_match_the_control(self, run):
@@ -202,6 +273,10 @@ class Imports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected import"):
             observe()
         report["observation"]["source"] = "import"
+        for field, wrong in (("kind", "grant_response"), ("certification", True), ("certification", 0)):
+            with self.subTest(field=field, wrong=wrong), patch.dict(report, {field: wrong}):
+                with self.assertRaisesRegex(ValueError, "unexpected import"):
+                    observe()
         report["checks"] *= 2
         with self.assertRaisesRegex(ValueError, "duplicate check"):
             observe()

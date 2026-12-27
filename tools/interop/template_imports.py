@@ -21,11 +21,15 @@ MAX_FILE_BYTES = 100_000
 TIMEOUT_SECONDS = 10
 
 
+class ComparisonRefused(ValueError):
+    """A fixed diagnostic that the command can show without local paths."""
+
+
 def vectors(path, digest):
     with path.open("rb") as stream:
         raw = stream.read(MAX_FILE_BYTES + 1)
     if len(raw) > MAX_FILE_BYTES or hashlib.sha256(raw).hexdigest() != digest:
-        raise ValueError(f"{path.name} differs from the pinned input")
+        raise ComparisonRefused(f"{path.name} differs from the pinned input")
     return {entry["id"]: entry for entry in json.loads(raw)["vectors"]}
 
 
@@ -33,7 +37,7 @@ def inputs(grants, resource):
     for name in GRANTS:
         template = grants[name]["request"]
         if "client" in template or grants[name]["client_key"] != "dpop":
-            raise ValueError(f"unexpected template for {name}")
+            raise ComparisonRefused(f"unexpected template for {name}")
         # A reference isolates the required field. The upstream driver adds a key.
         for case, body in (("template", template), ("reference", dict(template, client="reader"))):
             yield f"{name}.{case}", {"kind": "grant_request", "body": json.dumps(body)}
@@ -41,7 +45,7 @@ def inputs(grants, resource):
     assertions = resource["rs-discovery-document"]["expect"]["assert"]
     document = {a["path"].removeprefix("/"): a["value"] for a in assertions if a["op"] == "equals"}
     if document["token_formats_supported"] != ["opaque"]:
-        raise ValueError("unexpected discovery assertions")
+        raise ComparisonRefused("unexpected discovery assertions")
     for name in ("opaque", "biscuit"):
         body = dict(document, token_formats_supported=[name])
         yield f"format.{name}", {
@@ -76,7 +80,7 @@ def observe(reader, envelope):
         capture_output=True, timeout=TIMEOUT_SECONDS,
     )
     if result.returncode not in (0, 1, 2) or result.stderr:
-        raise ValueError("the reader did not produce an import report")
+        raise OSError("the reader did not produce an import report")
     report = json.loads(result.stdout.decode("utf-8"), object_pairs_hook=unique_fields,
                         parse_constant=reject_constant)
     if (type(report["schema_version"]) is not int or report["schema_version"] != 1
@@ -118,7 +122,7 @@ def expected(case):
         }
     grant, how = case.split(".")
     if grant not in GRANTS or how not in ("template", "reference"):
-        raise ValueError("unexpected transaction case")
+        raise ComparisonRefused("unexpected transaction case")
     unobserved.update(dict.fromkeys(
         ("request-proof", "grant-lifecycle", "resource-server", "transport-and-interop"), "not_tested"
     ))
@@ -157,10 +161,10 @@ def compare(reader, directory, revision):
     results = {}
     for case, envelope in inputs(grants, resource):
         if case in results:
-            raise ValueError("duplicate import case")
+            raise ComparisonRefused("duplicate import case")
         results[case] = outcome(reader, envelope, expected(case))
     if len(results) != 8:
-        raise ValueError("missing import case")
+        raise ComparisonRefused("missing import case")
     return {"source": revision, "imports": results}
 
 
@@ -171,12 +175,12 @@ def fingerprint(path):
 
 def run(reader, directory, revision, sdk):
     if not re.fullmatch("[0-9a-f]{40}", sdk) or not sdk.strip("0"):
-        raise ValueError("supply the full SDK commit")
+        raise ComparisonRefused("supply the full SDK commit")
     adapter = fingerprint(Path(__file__))
     binary = fingerprint(reader) if reader.is_file() else None
     report = compare(reader, directory, revision)
     if adapter != fingerprint(Path(__file__)) or binary != (fingerprint(reader) if reader.is_file() else None):
-        raise ValueError("the reader or the adapter changed during comparison")
+        raise ComparisonRefused("the reader or the adapter changed during comparison")
     return dict(report, recorded_sdk_revision=sdk, reader_sha256=binary, adapter_sha256=adapter,
                 grants_sha256=TRANSACTIONS[revision], discovery_sha256=DISCOVERY)
 
@@ -190,6 +194,9 @@ def main():
     args = parser.parse_args()
     try:
         report = run(args.reader.resolve(), args.directory, args.revision, args.sdk)
+    except ComparisonRefused as error:
+        print(f"Could not compare the imports: {error}", file=sys.stderr)
+        return 2
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"Could not compare the imports ({type(error).__name__})", file=sys.stderr)
         return 2
