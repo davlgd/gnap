@@ -128,7 +128,15 @@ async fn import_handler(headers: axum::http::HeaderMap, body: Bytes) -> Response
             .into_response();
     }
     let Ok(input) = serde_json::from_slice::<Import>(&body) else {
-        return (StatusCode::BAD_REQUEST, "Invalid import envelope. Expected kind and body string, with optional headers array and content_digest string. Use queried_endpoint and http_status for as_discovery, or an applicable rs_context object for RFC 9767 messages.").into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            "Invalid import envelope. Supply kind and body as strings.\n\
+             For headers, use an array of [name, value] pairs.\n\
+             Provide content_digest as a string if known.\n\
+             Use top-level queried_endpoint and http_status only for as_discovery.\n\
+             Use rs_context only for rs_discovery, introspection_response or rs_error_response.",
+        )
+            .into_response();
     };
     match analyze(&input) {
         Ok(report) => Json(report).into_response(),
@@ -380,15 +388,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = to_bytes(response.into_body(), MAX_UPLOAD).await.unwrap();
+        let advice = std::str::from_utf8(&body).unwrap();
+        assert!(!advice.contains("TOP-SECRET"));
+        assert!(advice.contains(
+            "Use rs_context only for rs_discovery, introspection_response or rs_error_response."
+        ));
         assert!(
-            !String::from_utf8(
-                to_bytes(response.into_body(), MAX_UPLOAD)
-                    .await
-                    .unwrap()
-                    .to_vec()
-            )
-            .unwrap()
-            .contains("TOP-SECRET")
+            advice
+                .contains("Use top-level queried_endpoint and http_status only for as_discovery.")
         );
     }
 
