@@ -129,6 +129,10 @@ class Routes(unittest.TestCase):
                         "manifest_path": str(path / "Cargo.toml"), "target": {"name": check.WORKER}}
             output = json.dumps(artifact)
             self.assertEqual(check.worker_binary(path, output, target), binary)
+            with self.assertRaisesRegex(ValueError, "one fresh verifier"):
+                check.worker_binary(path, output, target, "different")
+            other = json.dumps(dict(artifact, target={"name": "different"}))
+            self.assertEqual(check.worker_binary(path, other, target, "different"), binary)
             for changed in ("", output + "\n" + output, json.dumps(dict(artifact, fresh=True)),
                             json.dumps(dict(artifact, manifest_path=str(path / "other"))),
                             json.dumps(dict(artifact, executable=str(path / "old")))):
