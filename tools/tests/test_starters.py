@@ -29,7 +29,8 @@ class Recipes(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
         for pattern in ("crates/*/README.md", "crates/*/src/lib.rs", "crates/*/src/intro.rs",
-                        "docs/getting-started.md", "starters/*/Cargo.toml", "starters/*/README.md",
+                        "docs/getting-started.md", "docs/multiple-access-tokens.md", "compatibility/read_approval.rs",
+                        "starters/*/Cargo.toml", "starters/*/README.md",
                         "starters/*/src/*.rs"):
             for path in recipes.ROOT.glob(pattern):
                 dest = self.root / path.relative_to(recipes.ROOT)
@@ -165,7 +166,7 @@ class Recipes(unittest.TestCase):
         self.assertEqual(len(check.TESTS["read"]), 10)
         helper = "test tests::guide_helper_requires_an_agreed_subject ... ok\n"
         one = "test result: ok. 1 passed; 0 failed; 0 ignored;"
-        self.assertEqual(check.exercises("read", helper + one, caller=True), 1)
+        self.assertEqual(check.exercises("read", helper + one, expected=[check.CALLER]), 1)
         with self.assertRaisesRegex(ValueError, "incomplete exercise"):
             check.exercises("read", helper + one)
         for name, tests in check.TESTS.items():
@@ -176,6 +177,64 @@ class Recipes(unittest.TestCase):
                         "".join(lines[:-1] + lines[:1]) + passed):
                 with self.assertRaisesRegex(ValueError, "incomplete exercise"):
                     check.exercises(name, bad)
+
+    def test_approval_exercise_uses_the_visible_policy_and_linked_tests(self):
+        page = self.root / "docs/multiple-access-tokens.md"
+        text = page.read_text(encoding="utf-8")
+        code = text.split("```rust\n")[1].split("```")[0]
+        tests = (self.root / "compatibility/read_approval.rs").read_text(encoding="utf-8")
+        self.assertIn("Decision::ApproveTokens", code)
+        self.assertEqual(recipes.approval_exercise(self.root), code + "\n" + tests)
+        link = "](../compatibility/read_approval.rs)"
+        command = "`cargo test --locked guide_approval`"
+        for old, new, error in [
+            ("```rust", "```text", "Rust block.*found 0"),
+            ("```rust", "```rust,ignore\n```\n```rust", "Rust block.*found 2"),
+            ("```rust", "```rust\n# struct Hidden;", "hidden line"),
+        ]:
+            with self.subTest(change=new):
+                self.assertIn(old, text)
+                page.write_text(text.replace(old, new, 1), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, error):
+                    recipes.approval_exercise(self.root)
+
+        policy = "approval: copy the policy once to src/tests.rs"
+        target = "approval: copy the tests once to src/tests.rs"
+        source = "approval: link once to compatibility/read_approval.rs"
+        run = "approval: run cargo test --locked guide_approval once"
+        order = "approval: give the test link, destination and command in that order"
+        for old, new, error in [
+            ("`src/tests.rs`", "`src/main.rs`", policy),
+            ("`src/tests.rs`", "`src/tests.rs` and `src/tests.rs`", policy),
+            (link + " to `src/tests.rs`", link + " to `src/main.rs`", target),
+            (link + " to `src/tests.rs`", link + " to the same file", target),
+            (link, "](../compatibility/read_helper.rs)", source),
+            (link, link + " and [more]" + link, source),
+            (link, "]", source),
+            (command, "`cargo test --locked`", run),
+            (command, command + " and `cargo run`", run),
+            ("`src/tests.rs`. Run " + command, command + ". Copy them to `src/tests.rs`", order),
+        ]:
+            with self.subTest(change=new):
+                self.assertIn(old, text)
+                page.write_text(text.replace(old, new, 1), encoding="utf-8")
+                with self.assertRaises(ValueError) as caught:
+                    recipes.approval_exercise(self.root)
+                self.assertEqual(str(caught.exception), error)
+
+    def test_all_three_approval_tests_must_run(self):
+        first = "test tests::guide_approval_selects_each_live_token_by_label ... ok\n"
+        second = "test tests::guide_approval_requires_both_label_and_right_pairs ... ok\n"
+        third = "test tests::guide_approval_revokes_view_before_edit ... ok\n"
+        summary = "test result: ok. 3 passed; 0 failed; 0 ignored;"
+        complete = second + third + first
+        self.assertEqual(check.exercises("read", complete + summary, expected=check.APPROVALS), 3)
+        for output in (
+            first + second + summary, first + third + summary, second + third + summary,
+            first + first + third + summary, complete, summary, complete + summary.replace("3 passed", "2 passed"),
+        ):
+            with self.subTest(output=output), self.assertRaisesRegex(ValueError, "incomplete exercise"):
+                check.exercises("read", output, expected=check.APPROVALS)
 
     def test_repeat_name_isolates_both_output_directories(self):
         manifest = recipes.package("repeated", "")

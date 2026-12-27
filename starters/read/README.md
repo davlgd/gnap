@@ -78,6 +78,8 @@ Files maps `Denied` to 403 and `Unavailable` to 503. Neither status tells you th
 
 ## Where to go next
 
+[Add a write token](../../docs/multiple-access-tokens.md#add-a-second-right-to-your-first-read) to the tests in this project. Try partial approval and check that revoking write access leaves your read token usable.
+
 Try [consent and token selection](../next/README.md) or [repeat the read over local HTTPS](../https/README.md) to see what happens when introspection fails.
 
 To go further, explore [browser redirection](../../docs/web-redirection.md) or [run the servers in separate processes](../../docs/resource-server-sdk.md#run-three-local-processes).

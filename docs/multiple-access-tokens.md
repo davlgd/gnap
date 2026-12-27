@@ -2,6 +2,74 @@
 
 GNAP lets a client request several access tokens in one grant, each under a unique label. The authorization server can approve a subset, and each issued token keeps its requested label. A token that isn't approved is left out, never merged into the rights of another token. See RFC 9635 [§2.1.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-2.1.2) and [§3.2.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2.2).
 
+## Add a second right to your first read
+
+Start from [your first read](../starters/read/README.md#run-your-first-read). Keep its manifest and lockfile. It already enables the client, the authorization server (AS) and the resource server that protects the note.
+
+Ask for two tokens in either order. Label the one for `files:read` as `view` and the one for `files:write` as `edit`. The policy checks both pairs before it approves either right. Only the server sets `allow_edit`.
+
+Append this block to `src/tests.rs`. It reuses the first read's `right` helper and 60-second lifetime.
+
+```rust
+use gnap::server::TokenApproval;
+
+struct Notes {
+    allow_edit: bool,
+}
+
+impl Policy for Notes {
+    fn evaluate(&self, req: &GrantRequest) -> Decision {
+        let Some(batch) = &req.access_token else {
+            return Decision::Deny(ErrorCode::RequestDenied);
+        };
+        let asks = |label: &str, name: &str| {
+            batch
+                .tokens
+                .iter()
+                .any(|t| t.label.as_deref() == Some(label) && t.access == [right(name)])
+        };
+        if batch.tokens.len() != 2 || !asks("view", READ) || !asks("edit", WRITE) {
+            return Decision::Deny(ErrorCode::RequestDenied);
+        }
+
+        let approve = |label: &str, name: &str| TokenApproval {
+            requested_label: Some(label.into()),
+            access: vec![right(name)],
+        };
+        let mut tokens = vec![approve("view", READ)];
+        if self.allow_edit {
+            tokens.push(approve("edit", WRITE));
+        }
+        Decision::ApproveTokens {
+            tokens,
+            subject: None,
+        }
+    }
+
+    fn token_lifetime(&self, _: &GrantRequest) -> Option<NonZeroU64> {
+        NonZeroU64::new(LIFETIME)
+    }
+}
+```
+
+Append the [three tests](../compatibility/read_approval.rs) to `src/tests.rs`. Run `cargo test --locked guide_approval` in your first project. Look for `3 passed` and `0 failed`. The original program stays unchanged.
+
+| Server choice | What to check in the tests |
+| --- | --- |
+| Read only | The response array contains only `view`. The client skips the PUT and reads `original`. |
+| Read and write | The PUT returns 204 with active introspection. Revoke `edit` and read back `42` with `view`. |
+| Incorrect pair or count | The AS refuses the grant with `request_denied`. The client has no usable token. |
+
+With only `view` in the session, `usable_token(None, now)` can select it even when you intend to write. Use `session.usable_token(Some("edit"), now)` and skip the PUT if that returns `None`.
+
+Check the token's rights and pass the same label to `signer_for`. That method can still find the signer after the token expires.
+
+The session stops selecting a token once `revoke_token` receives an empty HTTP 204. If the reply is lost, the call fails. The session can still select the token until it expires, even if the AS has already revoked it.
+
+To check the resource server, the tests keep synthetic copies and sign fresh requests. Revoke `edit` first and PUT returns 403 while GET still reads `42`. On a fresh grant, revoke `view` first and GET returns 403 while PUT still works.
+
+This exercise uses a fixed server choice. For [owner consent](../starters/next/README.md#bind-the-decision-to-one-grant), return `RequireInteraction` first. After interaction, check the request again and apply only the decision for that grant. A refusal denies the grant.
+
 ## Select tokens in the server policy
 
 `Decision::ApproveTokens` selects requested slots explicitly. Each `TokenApproval` contains the exact requested label and the rights approved for that token alone. For an unlabelled singleton, `requested_label` is `None`. Labels are opaque strings, never normalized.

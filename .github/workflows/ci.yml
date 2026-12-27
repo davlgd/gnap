@@ -48,7 +48,7 @@ jobs:
             cargo fmt --manifest-path "apps/$app/Cargo.toml" --check
           done
           rustfmt --edition 2024 --check compatibility/calls.rs
-          rustfmt --edition 2024 --check compatibility/read_helper.rs crates/gnap-{as,client,rs}/src/intro.rs
+          rustfmt --edition 2024 --check compatibility/read_{helper,approval}.rs crates/gnap-{as,client,rs}/src/intro.rs
           for starter in read next https; do
             cargo fmt --manifest-path "starters/$starter/Cargo.toml" --check
           done

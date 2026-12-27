@@ -20,6 +20,63 @@ The reviewer consulted the [server policy](https://github.com/davlgd/gnap/blob/b
 
 On macOS with Apple silicon and Rust 1.95.0, one automated run of the earlier minimal application took 9.668 seconds. Cargo reported a 9.40-second build. The run used cached registry packages, an empty build directory, three jobs and a locked dependency graph. It checked the read and refused write only. It excluded downloads, reading and editing.
 
+## From one right to two with 0.24.0
+
+On 27 December 2026 a coding agent started from the [public README](https://github.com/davlgd/gnap/blob/bb1ee9002bf2a548525bd18ceaf29c7f5e8a71b2/README.md) with a task and no previous findings. It worked outside the checkout on Apple silicon with macOS, Rust and Cargo 1.95.0. Both the registry cache and the build directory started empty.
+
+The first page fetch failed. After a DNS error the reader retrieved the raw README at the same revision. Cargo and the public index agreed on 0.24.0. Both examples produced the seven lines in their respective guides. All ten first-read tests and three continuation tests passed.
+
+Copying the three files and running the first example took 10.340 seconds locally, including dependency resolution and compilation. A later locked, offline run took 0.295 seconds. Reading overlapped the build. Human completion time remains unmeasured.
+
+### What the reader had to work out
+
+The examples use different features. The reader kept the first manifest for the resource server and took consent and label selection from the second. It generated rustdoc for the published crates to find the fields of `TokenApproval` and `Decision::ApproveTokens`, the session methods and the continuation type.
+
+The first read took no extra dependency edits this time. The detour came when combining the examples. The reader adapted the fixed clock, matched each label to a right and checked the policy against a request with those rights swapped. It consulted public examples and rustdoc without reading the SDK implementation.
+
+### What the application did
+
+A separate application used the SDK client, authorization server and resource server in memory. It simulated the owner's choice, transport delay and clock. The [second example](../starters/next/README.md#wait-from-receipt) separately scripts a replacement delay and a lost reply.
+
+| Exercise | Local observation |
+| --- | --- |
+| Read and refuse a write | GET returned eight bytes. PUT returned 403. The stored bytes and the next GET matched the original. |
+| Approve only `view` | The response held one labelled token. Asking for `edit` returned none and sent no PUT. Omitting the label selected `view`. |
+| Approve both rights | PUT with `edit` returned 204. GET with `view` returned the exact 18 bytes written. |
+| Revoke either token first | A fresh request using the retired token returned 403. Its sibling still worked until its own revocation. |
+| Wait five seconds | A reply arrived three seconds after sending. At second seven the client waited locally. At second eight it continued. |
+
+Count the resource status, stored bytes and introspection result separately. A successful write can return 204. A [repeated signed request](../starters/read/src/tests.rs) can get 403 while the token is active.
+
+The application passed six tests. The first run of the negative controls reused a build directory across copies. A second reviewer rebuilt each copy separately and confirmed all eight changes failed at the intended assertion. The [trial record](https://github.com/davlgd/gnap/issues/394#issuecomment-8115912071) explains which step needed a guide.
+
+## Repeat with the revised guide
+
+A second coding agent independently tried the task using a clean copy of the proposed guide at local revision `69641ef`. It used the same published SDK and Rust version, a populated registry cache and fresh offline builds.
+
+The reader copied the [two-right policy](multiple-access-tokens.md#add-a-second-right-to-your-first-read) and the two tests at that revision into `src/tests.rs`. All 12 tests in that project and all three continuation tests passed. The reader needed neither rustdoc nor SDK internals. Both programs kept their seven output lines.
+
+An extra `cargo metadata` check needed a package missing from the offline cache when resolving all targets. Filtering to `aarch64-apple-darwin` worked with the original lockfiles. The guide itself ran without that command.
+
+### Two checks the reader added
+
+The reader tried each revocation order on a fresh grant. The test kept a copy of each synthetic token so it could sign a new request after the session stopped selecting that token.
+
+After revoking `edit`, PUT returned 403 and `view` still read `42`. After revoking `view` first, GET returned 403 and `edit` still wrote `13`.
+
+Each DELETE returned 204. After both removals the server refused both operations and kept the last content. The guide now includes [three tests](../compatibility/read_approval.rs) that cover the first removal in each order.
+
+The reader also combined the [consent example](../starters/next/src/consent.rs) with the [independent clocks](getting-started.md#run-a-grant) in the grant walkthrough. The SDK server made the decisions in memory. The reader controlled the passage of time.
+
+| Client clock | Server clock | Observation |
+| --- | --- | --- |
+| 4 s | 4 s | One second remained. The client sent nothing. |
+| 5 s | 4 s | The server returned HTTP 400 with `too_fast` and a new five-second wait. |
+| 9 s | 8 s | One second remained. The client again sent nothing. |
+| 10 s | 9 s | The server returned HTTP 200. The grant was approved. |
+
+A local replay ran all 17 tests, including the reader's two additions. Four changes to the copies checked the selected label, stored bytes and both clocks. Each broke the intended assertion. The restored copies passed. The unaided human target remains open.
+
 ## Repeat the trial
 
 Record each unaided reader separately. Keep assisted trials, local automation and CI results separate. For a human trial, include reading, edits, downloads and builds in elapsed time. Record the phases individually where observable. Mark unknown durations as unknown and avoid counting overlapping phases twice.
