@@ -50,7 +50,9 @@ Keep the Go results tied to v2.2.2. The [original append operation](https://gith
 
 ## Count independent implementations
 
-The iya-sts server, id-proto-debugger and the Node and Go push helpers share the owner `rcbj`. Both SUNET projects share an organization. Eclipse Biscuit maintains the Go and Java libraries. Count those relationships when interpreting multiple results.
+`rcbj` owns iya-sts, id-proto-debugger and both push helpers. One organization owns both SUNET projects.
+
+Eclipse Biscuit maintains the Go and Java libraries and the Rust `biscuit-auth` library used by `gnap-biscuit`. A successful read in Go shows agreement between two implementations within the same project.
 
 We searched public repositories for GNAP, RFC 9635, RFC 9767, linked proofs and file access. We found Biscuit readers, but no separate service that checks a signed read and live retirement together.
 
