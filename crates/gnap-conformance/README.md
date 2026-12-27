@@ -152,7 +152,9 @@ The scenario contacts only the destinations you supply and the exact continuatio
 
 For `analyze`, read the [import report](#check-a-saved-message-offline). The following fields apply to `c1`, `c2` and the three network commands.
 
-For network commands, use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. The report names this endpoint. Keep sensitive data out of its path.
+Use an HTTPS URL such as `https://as.example/gnap`. The CLI expects a public DNS name and a path. It uses port 443 by default and rejects URLs that include `:443` explicitly.
+
+Leave out credentials, query and fragment. The report names the endpoint, so keep sensitive data out of the path.
 
 Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Unreached steps in `c1` and `c2` appear as `inconclusive`.
 
