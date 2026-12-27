@@ -45,7 +45,7 @@ Install a monotonic clock with `with_continuation_clock`. Four seconds after rec
 
 At five seconds the wait reaches zero. The next reply approves the grant without a new offer, so the method returns `None`.
 
-A separate run loses the last reply. A `ClientError::Transport` leaves the outcome unknown. The AS may already have acted, so the example stops without retrying.
+A separate run loses the last reply. After `ClientError::Transport`, the wait still reads zero because the last known delay has elapsed. Stop without retrying. The AS may already have processed the request.
 
 ## Choose a token by label
 
