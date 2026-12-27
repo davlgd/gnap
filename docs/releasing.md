@@ -39,7 +39,7 @@ Use one merged revision for the [integrated review](https://github.com/davlgd/gn
 
 Separate the [published upgrade results](upgrading.md#rehearse-the-upgrade) from workspace checks. This review uses the actual SDK and applications without staging a private release candidate. Record the revision for each local result, independent review and CI run.
 
-Recommend whether to proceed with 0.24.0. Hold if required evidence is missing, CI fails or a review finding remains unresolved. The maintainer decides whether to release. This review leaves 1.0 open.
+[Version 0.24.0 is published](https://github.com/davlgd/gnap/issues/393#issuecomment-8104809715). The release criteria included the evidence above, passing CI and a resolution for each review finding. The maintainer decides separately when to release 1.0.
 
 ### Evidence for the 0.9.0 decision
 
