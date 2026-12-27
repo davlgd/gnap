@@ -166,13 +166,19 @@ These eight imports use direct `serde_json` assertions. They share registry data
 
 In **Context JSON object**, enter just the comparison fields, for example `{"http_status":400}`. In a saved import, put that object under `rs_context`. Where the table says **None**, omit `rs_context`. Even `{}` is rejected.
 
-Rust callers can use `RsContext` and `TokenBinding`. These values describe what you observed. They cannot establish network behavior, issuer trust or token properties.
+Rust callers can use `RsContext` and `TokenBinding`. The analyzer uses the values you declare for comparison. These declarations can't establish network behavior, issuer trust or token properties.
 
 Inapplicable fields fail the import. Each context URL must contain 1 through 4,096 UTF-8 bytes. The workbench never fetches these URLs. Omitting context leaves unobservable conditions `not_tested`. Malformed JSON and contradictions still fail.
 
 ### Discover AS services for a resource server
 
-[Section 3.1](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.1) describes AS metadata for the RS. The analyzer requires the grant endpoint and checks selected HTTPS, host and fragment rules. It compares a declared client endpoint exactly and checks `/.well-known/gnap-as-rs` on the same scheme and authority.
+[Section 3.1](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.1) describes AS metadata for the RS. The analyzer requires the document to include the grant endpoint and checks selected HTTPS, host and fragment rules.
+
+Set `grant_request_endpoint` in the context to the URL your client expects. Use an independent source such as the client's configuration. Copying the advertised URL from the document would compare it with itself.
+
+The `rs-discovery-grant-identity` check compares the two strings exactly. Even a trailing slash matters. If you omit the expected URL, the check reports `not_tested`.
+
+Use `discovery_url` for the URL where you read the document. The analyzer checks for `/.well-known/gnap-as-rs` on the same scheme and authority as the advertised grant endpoint.
 
 A missing introspection endpoint indicates no introspection support. Dynamic resource registration follows the same rule. Capability arrays are optional. Known names can't prove the service works. Unknown names remain `not_tested` pending registry review.
 
