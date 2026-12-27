@@ -43,6 +43,8 @@ fn discovery_and_rs_comparison_contexts_are_not_interchangeable() {
         for context in [
             json!({"queried_endpoint":"https://private-context.example/gnap"}),
             json!({"http_status":200}),
+            json!({"http_status":600}),
+            json!({"queried_endpoint":"x".repeat(4097)}),
         ] {
             let mut envelope = json!({"kind":kind,"body":"{}"});
             envelope
@@ -121,6 +123,8 @@ async fn the_import_route_rejects_cross_profile_context_without_echoing_it() {
         json!({"kind":"rs_discovery","body":"{}","queried_endpoint":"https://private-context.example/gnap"}),
         json!({"kind":"as_discovery","body":"{}","rs_context":{"grant_request_endpoint":"https://private-context.example/gnap"}}),
         json!({"kind":"rs_error_response","body":r#"{"error":"invalid_resource_server"}"#,"http_status":400}),
+        json!({"kind":"rs_error_response","body":r#"{"error":"invalid_resource_server"}"#,"http_status":600}),
+        json!({"kind":"rs_discovery","body":"{}","queried_endpoint":"x".repeat(4097)}),
         json!({"kind":"rs_error_response","body":r#"{"error":"invalid_resource_server"}"#,"rs_context":{"http_status":400,"token_binding":"bound"}}),
         json!({"kind":"introspection_response","body":r#"{"active":false}"#,"rs_context":{"http_status":200}}),
     ] {
@@ -141,6 +145,9 @@ async fn the_import_route_rejects_cross_profile_context_without_echoing_it() {
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let text = std::str::from_utf8(&body).unwrap();
         assert_eq!(text, analyze(&input).unwrap_err());
+        if envelope.get("http_status").is_some() || envelope.get("queried_endpoint").is_some() {
+            assert_eq!(text, top_level_error(envelope["kind"].as_str().unwrap()));
+        }
         assert!(!text.contains("private-context.example"));
     }
 }

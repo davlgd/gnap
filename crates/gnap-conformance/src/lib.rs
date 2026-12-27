@@ -412,6 +412,14 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
     {
         return Err("Content-Digest exceeds 4096 bytes.");
     }
+    if !matches!(input.kind, MessageKind::AsDiscovery)
+        && (input.queried_endpoint.is_some() || input.http_status.is_some())
+    {
+        return Err(rs_import::context_error(
+            input.kind,
+            "Top-level queried_endpoint and http_status are only supported for kind as_discovery.",
+        ));
+    }
     if input
         .queried_endpoint
         .as_ref()
@@ -423,14 +431,6 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
         return Err(
             "For as_discovery, limit queried_endpoint to 4096 UTF-8 bytes and http_status to 100 through 599.",
         );
-    }
-    if !matches!(input.kind, MessageKind::AsDiscovery)
-        && (input.queried_endpoint.is_some() || input.http_status.is_some())
-    {
-        return Err(rs_import::context_error(
-            input.kind,
-            "Top-level queried_endpoint and http_status are only supported for kind as_discovery.",
-        ));
     }
     let mut checks = Vec::new();
     rs_import::validate_context(input)?;
