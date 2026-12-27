@@ -13,7 +13,7 @@ from unittest.mock import patch
 def git_checkout():
     """Give the test and the code it calls the same isolated Git environment."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1")
     with patch.dict(os.environ, env, clear=True), tempfile.TemporaryDirectory() as work:
         root = Path(work).resolve()
 

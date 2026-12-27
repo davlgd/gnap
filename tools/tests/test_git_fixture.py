@@ -18,7 +18,13 @@ class DisposableCheckout(GitTestCase):
         self.assertEqual(enabled, "false")
 
 
-class PersonalFiles(unittest.TestCase):
+class ExternalFiles(unittest.TestCase):
+    def test_checkout_skips_system_attributes_only_inside_the_fixture(self):
+        with patch.dict(os.environ, GIT_ATTR_NOSYSTEM="0"):
+            with git_checkout():
+                self.assertEqual(os.environ.get("GIT_ATTR_NOSYSTEM"), "1")
+            self.assertEqual(os.environ.get("GIT_ATTR_NOSYSTEM"), "0")
+
     def test_checkout_ignores_personal_excludes_and_attributes(self):
         home = self.enterContext(tempfile.TemporaryDirectory())
         config = Path(home).resolve() / "git"
