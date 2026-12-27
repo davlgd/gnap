@@ -451,14 +451,23 @@ def terminal_import(binary, cwd):
                 require(ready and child.poll() is None, "Missing prompt before terminal input")
                 # Ctrl-D on an empty line signals EOF in canonical mode.
                 os.write(master, b'{"kind":"grant_response","body":"{}"}\n\x04')
-                out, err = child.communicate(timeout=TIMEOUT)
+                try:
+                    out, err = child.communicate(timeout=TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    raise LedgerError(f"analyze: no exit within {TIMEOUT} seconds of terminal EOF") from None
             finally:
                 if child.poll() is None:
                     child.kill()
-            require(child.returncode == 0 and json.loads(out)["kind"] == "grant_response",
+            try:
+                report = parse(out) if child.returncode == 0 else None
+            except LedgerError:
+                raise LedgerError("analyze: invalid JSON report after terminal EOF") from None
+            require(isinstance(report, dict) and report.get("kind") == "grant_response",
                     "Expected the import report on stdout after terminal EOF")
             require(len(err.splitlines()) == 1 and b"Ctrl-D" in err,
                     "Expected one end-of-file prompt on stderr")
+            require(b"long lines" in err and b"file" in err,
+                    "Expected the terminal prompt to recommend a file for long lines")
     finally:
         os.close(slave)
         os.close(master)

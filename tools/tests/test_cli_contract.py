@@ -78,6 +78,47 @@ class CliContract(unittest.TestCase):
                 self.assertRaisesRegex(cli.LedgerError, f"^probe: no exit within {cli.TIMEOUT} seconds$"):
             cli.execute("cli", ".", "probe", cli.MARKER)
 
+    @unittest.skipUnless(hasattr(cli.os, "openpty"), "needs a pseudo-terminal")
+    def test_terminal_timeout_reports_eof_and_stops_the_process(self):
+        with patch.object(cli.subprocess, "Popen") as start, \
+                patch.object(cli.select, "select", return_value=([True], [], [])):
+            child = start.return_value.__enter__.return_value
+            child.poll.return_value = None
+            child.communicate.side_effect = subprocess.TimeoutExpired([cli.MARKER], cli.TIMEOUT)
+            with self.assertRaisesRegex(cli.LedgerError, f"^analyze: no exit within {cli.TIMEOUT} seconds of terminal EOF$"):
+                cli.terminal_import("cli", ".")
+            child.communicate.assert_called_once_with(timeout=cli.TIMEOUT)
+            child.kill.assert_called_once_with()
+
+    @unittest.skipUnless(hasattr(cli.os, "openpty"), "needs a pseudo-terminal")
+    def test_terminal_check_requires_the_warning_and_import_report(self):
+        prompt = "Use a file for long lines. Press Ctrl-D to finish."
+        report = '{"kind":"grant_response"}'
+        with tempfile.TemporaryDirectory() as work:
+            binary = Path(work) / "cli"
+
+            def run(message, output):
+                binary.write_text(
+                    "#!/usr/bin/env python3\nimport sys\n"
+                    f"print({message!r}, file=sys.stderr, flush=True)\n"
+                    "assert sys.stdin.isatty() and sys.stdin.read().endswith('}\\n')\n"
+                    f"print({output!r})\n"
+                )
+                binary.chmod(0o700)
+                cli.terminal_import(binary, work)
+
+            run(prompt, report)
+            for message, output, reason in [
+                ("Press Ctrl-D.", report, "recommend a file"),
+                (prompt, "{", "invalid JSON report"),
+                (prompt, '{"kind":"a","kind":"grant_response"}', "invalid JSON report"),
+                (prompt, "[]", "Expected the import report"),
+                (prompt, "{}", "Expected the import report"),
+                (prompt, '{"kind":"grant_request"}', "Expected the import report"),
+            ]:
+                with self.subTest(message=message, output=output), self.assertRaisesRegex(cli.LedgerError, reason):
+                    run(message, output)
+
     def send_extra(self, port, raw, status):
         with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
             client.sendall(raw)
