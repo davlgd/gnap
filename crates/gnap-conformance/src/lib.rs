@@ -291,6 +291,43 @@ fn json_check(
 
 const RFC: &str = "https://www.rfc-editor.org/rfc/rfc9635.html";
 
+// Reuse the SDK decoders so that extensions and optional members follow
+// the same rules as the original parse. Only inspect the declared paths.
+fn invalid_management(token: &serde_json::Value) -> bool {
+    token
+        .get("manage")
+        .is_some_and(|v| gnap_types::token::TokenManage::deserialize(v).is_err())
+}
+
+fn invalid_management_in_response(tokens: &serde_json::Value) -> bool {
+    match tokens {
+        serde_json::Value::Array(list) => list.iter().any(invalid_management),
+        token => invalid_management(token),
+    }
+}
+
+fn issued_token_check(response: &GrantResponse) -> Check {
+    let validation = response
+        .access_token
+        .as_ref()
+        .map(gnap_types::token::AccessTokenResponse::validate);
+    let mut result = check(
+        "issued-token-constraints",
+        validation.as_ref().map(Result::is_ok),
+        "Selected access-token flags, key and management constraints implemented by the SDK. No lifecycle, rights or request/response cardinality comparison.",
+        "https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2",
+    );
+    if validation
+        == Some(Err(
+            gnap_types::token::AccessTokenError::ManageTokenIsTheManagedToken,
+        ))
+    {
+        result.detail = "The management token has the same value as the token it manages.";
+        result.remediation = Some("Issue a distinct token for access_token.manage.access_token.");
+    }
+    result
+}
+
 // Suggest just one repair. Only a fixed phrase leaves this function. Do not
 // copy a field value or a parser diagnostic into a downloadable report.
 fn shape_advice(input: &Import) -> (&'static str, &'static str) {
@@ -333,6 +370,27 @@ fn shape_advice(input: &Import) -> (&'static str, &'static str) {
             (
                 "When present, error must name the error that occurred.",
                 "Omit error on success instead of sending null.",
+            )
+        }
+        MessageKind::GrantResponse
+            if fields
+                .get("access_token")
+                .is_some_and(invalid_management_in_response) =>
+        {
+            (
+                "The SDK cannot read access_token.manage.",
+                "Supply an object with uri and access_token. Use a distinct token for management. Omit manage if the issuer offers no management API.",
+            )
+        }
+        MessageKind::GrantResponse
+            if fields
+                .get("interact")
+                .and_then(|v| v.get("user_code_uri"))
+                .is_some_and(|v| gnap_types::interact::UserCodeUri::deserialize(v).is_err()) =>
+        {
+            (
+                "The SDK cannot read interact.user_code_uri.",
+                "Supply an object with code and uri. Omit user_code_uri if this interaction mode is absent.",
             )
         }
         _ if fields
@@ -493,7 +551,7 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
                 "https://www.rfc-editor.org/rfc/rfc9635.html#section-3",
             ) {
                 checks.push(check("continuation-uri", res.r#continue.as_ref().map(|c| c.validate().is_ok()), "Continuation URI absolute syntax only; reachability, transport and token validity are not checked.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-3.1"));
-                checks.push(check("issued-token-constraints", res.access_token.as_ref().map(|t| t.validate().is_ok()), "Selected access-token flags, key and management constraints implemented by the SDK. No lifecycle, rights or request/response cardinality comparison.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2"));
+                checks.push(issued_token_check(&res));
                 checks.push(check("subject-identifiers", res.subject.as_ref().map(|s| s.validate().is_ok()), "Selected same-issuer subject identifier consistency only; assertions are not cryptographically verified.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-3.4"));
             }
             checks.push(check("response-no-store", input.headers.as_ref().map(|h| gnap_types::http::HttpResponse { status: 200, headers: h.clone(), body: vec![] }.has_no_store()), "The captured response must contain a no-store Cache-Control directive. Omitted headers mean not tested; an empty captured list fails.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-3"));
