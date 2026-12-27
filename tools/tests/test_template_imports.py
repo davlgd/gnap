@@ -239,6 +239,13 @@ class Imports(unittest.TestCase):
                                                   hashlib.sha256(raw).hexdigest()}):
                 self.assertEqual(self.command(folder),
                                  (2, "", "Could not compare the imports: could not read rs-vectors.json\n"))
+                (folder / "rs-vectors.json").write_bytes(raw)
+                with (patch.object(reader.json, "loads", wraps=json.loads) as parse,
+                      patch.object(reader, "inputs", return_value=())):
+                    self.assertEqual(self.command(folder),
+                                     (2, "", "Could not compare the imports: rs-vectors.json differs "
+                                             "from the pinned input\n"))
+                    parse.assert_called_once_with(raw)
 
     def test_command_refuses_a_reader_loop_before_the_comparison(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -343,7 +350,7 @@ class Imports(unittest.TestCase):
         self.assertEqual(observe(), (0, {"message-shape": "pass"}))
         self.assertEqual(run.call_args.args[0], ["cli", "analyze", "--json"])
         self.assertEqual(json.loads(run.call_args.kwargs["input"]), envelope)
-        self.assertGreater(run.call_args.kwargs["timeout"], 0)
+        self.assertEqual(run.call_args.kwargs["timeout"], 10)
         report["schema_version"] = True
         with self.assertRaisesRegex(ValueError, "unexpected import"):
             observe()
