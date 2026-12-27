@@ -44,6 +44,7 @@ Try each edit on a fresh copy. A refusal here describes the reader's response to
 | Omit `manage` | Pass | Pass without a management offer |
 | Use the URL alone | Fail | Skipped |
 | Use `null` or an array of the two values | Fail | Skipped |
+| Set `manage.access_token.flags` to `"durable"` instead of `["durable"]` | Fail | Skipped |
 | Repeat a flag in the management token | Fail | Skipped |
 | Keep the object and set the inner value to `example-read` | Pass | Fail because the credential is reused |
 
@@ -59,7 +60,13 @@ Even an empty object passes that check. Choose **Grant response** to inspect the
 
 ## Upgrade from 0.24.0
 
-Check the original JSON before decoding stored replies. The 0.24.0 Rust reader could turn an array of two values into a named object and read `null` as an omitted field. The 0.25.0 reader requires an object wherever `manage` or `interact.user_code_uri` is present.
+Test a grant and a continuation with each authorization server, even if your application saves no replies. Check the original JSON in live and stored responses. In 0.25.0, `manage` and `interact.user_code_uri` must be objects whenever present.
+
+The 0.24.0 reader could turn an array of two values into a named object or treat `null` as an omitted field. Saving a decoded reply again can hide both problems.
+
+If a continuation reply uses either form, `Session::continue_grant` returns `ClientError::Parse` and keeps the previous local state. The server may already have issued a token and consumed the interaction reference or continuation token.
+
+Check the grant with the server operator before retrying. A new attempt can fail while the issued token remains active.
 
 For [interaction by code and URI](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.4), send `{"code":"ABCD","uri":"https://as.example/enter"}` in `user_code_uri`. Both values are strings. An unrelated extension can still use the same names.
 

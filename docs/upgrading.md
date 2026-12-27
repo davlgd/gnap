@@ -2,7 +2,7 @@
 
 Start with the [changelog](../CHANGELOG.md) for your version. Before you update a running application, compare its public API calls, saved messages and command-line reports with the new release.
 
-Before upgrading from 0.24.0, [check the original grant replies](token-management.md#upgrade-from-0240). An older reader can change the shape of `manage` or `interact.user_code_uri` when it saves the reply again.
+Before upgrading from 0.24.0, [check live and stored grant replies](token-management.md#upgrade-from-0240). Test each authorization server. A reader can reject `manage` or `interact.user_code_uri` after the server has processed the request.
 
 Use [the published examples](#rehearse-the-upgrade) to check direct and facade imports. Then [upgrade one application in place](#keep-the-lockfile-and-previous-data) to check whether the new version can read your saved records.
 
