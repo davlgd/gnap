@@ -54,7 +54,7 @@ The application passed six tests. The first run of the negative controls reused 
 
 A second coding agent independently tried the task using a clean copy of the proposed guide at local revision `69641ef`. It used the same published SDK and Rust version, a populated registry cache and fresh offline builds.
 
-The reader copied the [two-right policy](multiple-access-tokens.md#add-a-second-right-to-your-first-read) and both tests into `src/tests.rs`. All 12 tests in that project and all three continuation tests passed. The reader needed neither rustdoc nor SDK internals. Both programs kept their seven output lines.
+The reader copied the [two-right policy](multiple-access-tokens.md#add-a-second-right-to-your-first-read) and the two tests at that revision into `src/tests.rs`. All 12 tests in that project and all three continuation tests passed. The reader needed neither rustdoc nor SDK internals. Both programs kept their seven output lines.
 
 An extra `cargo metadata` check needed a package missing from the offline cache when resolving all targets. Filtering to `aarch64-apple-darwin` worked with the original lockfiles. The guide itself ran without that command.
 
@@ -64,7 +64,7 @@ The reader tried each revocation order on a fresh grant. The test kept a copy of
 
 After revoking `edit`, PUT returned 403 and `view` still read `42`. After revoking `view` first, GET returned 403 and `edit` still wrote `13`.
 
-Each DELETE returned 204. After both removals the server refused both operations and kept the last content.
+Each DELETE returned 204. After both removals the server refused both operations and kept the last content. The guide now includes [three tests](../compatibility/read_approval.rs) that cover the first removal in each order.
 
 The reader also combined the [consent example](../starters/next/src/consent.rs) with the [independent clocks](getting-started.md#run-a-grant) in the grant walkthrough. The SDK server made the decisions in memory. The reader controlled the passage of time.
 

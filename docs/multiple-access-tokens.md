@@ -52,7 +52,7 @@ impl Policy for Notes {
 }
 ```
 
-Append the [two tests](../compatibility/read_approval.rs) to `src/tests.rs`. Run `cargo test --locked guide_approval` in your first project. Look for `2 passed` and `0 failed`. The original program stays unchanged.
+Append the [three tests](../compatibility/read_approval.rs) to `src/tests.rs`. Run `cargo test --locked guide_approval` in your first project. Look for `3 passed` and `0 failed`. The original program stays unchanged.
 
 | Server choice | What to check in the tests |
 | --- | --- |
@@ -64,9 +64,9 @@ With only `view` in the session, `usable_token(None, now)` can select it even wh
 
 Check the token's rights and pass the same label to `signer_for`. That method can still find the signer after the token expires.
 
-The session stops selecting a revoked token. To check the resource server separately, a [local test](first-integration.md#two-checks-the-reader-added) kept synthetic copies in memory and signed fresh requests.
+The session stops selecting a token once `revoke_token` receives an empty HTTP 204. If the reply is lost, the call fails. The session can still select the token until it expires, even if the AS has already revoked it.
 
-The test revoked `edit` first. PUT returned 403 and GET still returned the last note. On a fresh grant, the test revoked `view` first. GET then returned 403 and PUT still worked.
+To check the resource server, the tests keep synthetic copies and sign fresh requests. Revoke `edit` first and PUT returns 403 while GET still reads `42`. On a fresh grant, revoke `view` first and GET returns 403 while PUT still works.
 
 This exercise uses a fixed server choice. For [owner consent](../starters/next/README.md#bind-the-decision-to-one-grant), return `RequireInteraction` first. After interaction, check the request again and apply only the decision for that grant. A refusal denies the grant.
 

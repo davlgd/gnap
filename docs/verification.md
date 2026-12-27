@@ -159,7 +159,9 @@ The [starter check](../tools/check_starters.py) reads the [installation guide](g
 
 For the [first read](../starters/read/README.md#run-your-first-read), the checker copies three files, runs the program and ten tests, and checks formatting. It adds each extension separately to the original test file.
 
-The [two approval tests](../compatibility/read_approval.rs) exercise the [policy from the guide](multiple-access-tokens.md#add-a-second-right-to-your-first-read). They check label and right pairs, partial approval, a write and a read after revoking the write token. The other extension [calls the RS helper](../compatibility/read_helper.rs) with and without a synthetic subject.
+The [three approval tests](../compatibility/read_approval.rs) exercise the [policy from the guide](multiple-access-tokens.md#add-a-second-right-to-your-first-read). They check label and right pairs and partial approval. After revoking either token, the tests check that the resource server refuses that token and still accepts the other.
+
+The other extension [calls the RS helper](../compatibility/read_helper.rs) with and without a synthetic subject.
 
 Install both Rust toolchains with rustfmt and the [local HTTPS prerequisites](../starters/https/README.md#run-the-example). Use Cargo's standard crates.io sources. The full check resolves third-party dependencies afresh and verifies the published SDK archives and their recorded revisions.
 
@@ -168,7 +170,7 @@ python3 -B tools/check_starters.py --toolchain 1.95.0
 python3 -B tools/check_starters.py --toolchain 1.98.0
 ```
 
-Expect 19 recipes per toolchain. Three check the RS function as a library. Thirteen run assertions from the examples. The three starters compare their output with the guides and run 13, 3 and 7 tests respectively.
+Expect 19 recipes per toolchain. Three check the RS function as a library. Thirteen run assertions from the examples. The three starters compare their output with the guides and run 14, 3 and 7 tests respectively.
 
 Both CI and the full check also run the first read with only `Cargo.toml` and `src/main.rs` in a separate project. Two more projects share a Cargo package name and must print different results to rule out reuse of a cached executable.
 
