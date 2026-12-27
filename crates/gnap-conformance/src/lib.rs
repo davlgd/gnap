@@ -396,6 +396,7 @@ fn parse_check<T: serde::de::DeserializeOwned>(
 /// [`MAX_MESSAGE`] bytes. Supply at most 64 headers with names up to 128
 /// bytes and values up to 4096 bytes. Neither may contain CR or LF.
 /// The digest and `queried_endpoint` each allow up to 4096 bytes.
+/// For a `token_exchange` pair, omit `headers` and `content_digest`.
 ///
 /// Context fields must apply to the message kind. Each URL in `rs_context`
 /// must contain 1 through 4096 UTF-8 bytes. An HTTP status at the top
