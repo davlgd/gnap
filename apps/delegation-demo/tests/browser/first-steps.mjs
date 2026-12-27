@@ -22,7 +22,7 @@ let browser;
 
 function check(condition, reason) {
   if (!condition) {
-    stage = reason;
+    stage += ' (' + reason + ')';
     throw new Error();
   }
 }
