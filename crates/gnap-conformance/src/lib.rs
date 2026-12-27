@@ -297,7 +297,7 @@ fn management_advice(token: &serde_json::Value) -> Option<&'static str> {
     let member = token.get("manage")?;
     if !member.is_object() {
         return Some(
-            "For manage, use an object with uri and access_token. Supply a distinct management token.",
+            "At initial issuance, omit manage or use an object with uri and access_token. Use a distinct management token.",
         );
     }
     gnap_types::token::TokenManage::deserialize(member).err().map(|error| {

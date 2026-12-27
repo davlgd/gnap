@@ -513,6 +513,7 @@ fn management_shape_and_credential_checks_answer_different_questions() {
                 assert!(advice.contains("manage.access_token.value"));
                 assert!(advice.contains("without bearer, key or manage"));
             } else {
+                assert!(advice.contains("At initial issuance, omit manage or use"));
                 assert!(advice.contains("object with uri and access_token"));
             }
             assert!(advice.contains("distinct"));

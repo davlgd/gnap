@@ -311,7 +311,10 @@ async fn compare_management_shape_and_validation() {
             if let Some(hint) = remedy {
                 let checks = result["checks"].as_array().unwrap();
                 let failed = checks.iter().find(|c| c["id"] == id).unwrap();
-                assert!(failed["remediation"].as_str().unwrap().contains(hint));
+                let advice = failed["remediation"].as_str().unwrap();
+                assert!(advice.contains(hint));
+                // Longer advice stays in the report but disappears beside Analyze.
+                assert!(advice.encode_utf16().count() <= 110, "{advice}");
             }
         }
     }

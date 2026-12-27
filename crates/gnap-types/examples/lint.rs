@@ -19,7 +19,7 @@ type Checks = Result<Vec<String>, String>;
 fn parse_error(error: &serde_json::Error) -> String {
     let message = error.to_string();
     if message.starts_with("access_token.manage requires an object") {
-        return "access_token.manage needs an object with uri and access_token. Use a distinct management token (§3.2.1).".into();
+        return "At initial issuance, omit access_token.manage or use an object with uri and access_token. Use a distinct management token (§3.2.1).".into();
     }
     if message.starts_with("interact.user_code_uri requires an object") {
         return "interact.user_code_uri needs an object with code and uri as strings (§3.3.4)."

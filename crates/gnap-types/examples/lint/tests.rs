@@ -197,7 +197,7 @@ fn manage_must_be_an_object_on_each_issued_token() {
         for response in responses(&token) {
             check_object_hint(
                 &response,
-                "access_token.manage needs an object with uri and access_token. Use a distinct management token (§3.2.1).",
+                "At initial issuance, omit access_token.manage or use an object with uri and access_token. Use a distinct management token (§3.2.1).",
             );
         }
     }
