@@ -652,6 +652,13 @@ fn response_object_advice_skips_extensions_other_kinds_and_unrelated_errors() {
         ),
         (
             MessageKind::GrantResponse,
+            json!({"continue":false,"interact":{
+                "user_code_uri":{"code":"CODE","uri":"https://as.example/code"},
+                "extra":{"user_code_uri":null}
+            }}),
+        ),
+        (
+            MessageKind::GrantResponse,
             json!({"continue":false,"access_token":{"value":"V","manage":{"uri":"https://as.example","access_token":{"value":"T"}}}}),
         ),
         (
