@@ -4,6 +4,8 @@ A resource server asks the authorization server whether a token is active for th
 
 We used the [Rust SDK 0e71ecd2](https://github.com/davlgd/gnap/tree/0e71ecd20cabbb5fbbadaf7bcf346f97a6b09587) with Rust 1.98.0, synthetic data and separate keys for the client and resource server. The first comparison ran [gnap.net 8d5e9ee1](https://github.com/mszkb/gnap.net/tree/8d5e9ee113df625067434a7cc3d389bf12a3eb35) on an ASP.NET Core test server with .NET SDK 10.0.405. The [second](#when-an-active-reply-isnt-enough) used iya-sts.
 
+The commands below run synthetic SDK checks. We kept the trial adapters, plans and reports outside this repository. You cannot replay the exchanges with other servers or recalculate their counts from this checkout.
+
 ## Check the gnap.net destination before sending a token
 
 Files builds the [discovery URL](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.1) from the trusted grant endpoint. It replaces the path with `/.well-known/gnap-as-rs`.
