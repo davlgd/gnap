@@ -14,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import compare_upstream as driver, independent_peers as independent
 from tools import peer_evidence as peers, peer_matrix as local, upstream_source as sunet
+from tools.tests.git_fixture import git_checkout
 
 REVISION = "a" * 40
 TOOLS = {"rust": "rustc", "cargo": "cargo", "node": "node", "python": "python",
@@ -325,15 +326,7 @@ class Receivers(unittest.TestCase):
             driver.policy_decisions(json.dumps({**original, "changed": "time"}))
 
     def test_upstream_bytes_match_the_reviewed_git_revision(self):
-        with tempfile.TemporaryDirectory() as work:
-            folder = Path(work)
-
-            def git(*args):
-                return subprocess.check_output(
-                    ("git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                     "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", *args), cwd=folder)
-
-            git("init", "--quiet")
+        with git_checkout() as (folder, git):
             model = folder / "src/auth_server/models/gnap.py"
             proof = folder / "src/auth_server/proof/httpsig.py"
             for path in (model, proof, folder / "LICENSE"):
@@ -345,7 +338,7 @@ class Receivers(unittest.TestCase):
             git("commit", "--quiet", "-m", "fixture")
             with self.assertRaisesRegex(peers.EvidenceError, "unexpected SUNET revision"):
                 sunet.checked_source(folder)
-            with patch.object(sunet, "SUNET_REVISION", git("rev-parse", "HEAD").decode().strip()):
+            with patch.object(sunet, "SUNET_REVISION", git("rev-parse", "HEAD")):
                 self.assertEqual(sunet.checked_source(folder), manifest)
                 model.write_bytes(b"changed\n")
                 with self.assertRaisesRegex(peers.EvidenceError, "SUNET input differs"):
