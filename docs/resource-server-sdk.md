@@ -59,9 +59,9 @@ An inactive answer can mean the authorization server couldn't determine validity
 
 ## Profile limits
 
-Use `"httpsig"` with a public PS256, ES256 or Ed25519 key. Ed25519 and P-256 also accept the [matching proof object](support-matrix.md#proofs-keys-and-interaction).
+For HTTP signatures, use `"httpsig"` with a public PS256, ES256 or Ed25519 key. Ed25519 and P-256 also accept the [matching proof object](support-matrix.md#proofs-keys-and-interaction).
 
-Sign with a nonempty nonce. Any `Content-Digest` must include SHA-256. A digest with SHA-512 alone leads to `Denied`.
+Give each HTTP signature a nonempty nonce. Any `Content-Digest` must include SHA-256. A digest with SHA-512 alone leads to `Denied`.
 
 These rules apply to the introspected key and the RS identity. When the RS presents its HTTP signature key by value, provide a public JWK. The SDK checks the proof parameters, algorithm and key identifier, then verifies its outgoing signature with that key. A mismatch or an unsupported key format returns `Unavailable` before the SDK contacts the AS. For key references, the deployment handles key resolution.
 
