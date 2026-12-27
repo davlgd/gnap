@@ -172,18 +172,26 @@ def compare(reader, directory, revision):
     return {"source": revision, "imports": results}
 
 
-def fingerprint(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+def fingerprint(path, label):
+    try:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        raise ComparisonRefused(f"could not read the {label} for hashing") from None
+
+
+def fingerprints(reader):
+    adapter = fingerprint(Path(__file__), "comparison script")
+    binary = fingerprint(reader, "reader executable") if reader.is_file() else None
+    return adapter, binary
 
 
 def run(reader, directory, revision, sdk):
     if not re.fullmatch("[0-9a-f]{40}", sdk) or not sdk.strip("0"):
         raise ComparisonRefused("supply the full SDK commit")
-    adapter = fingerprint(Path(__file__))
-    binary = fingerprint(reader) if reader.is_file() else None
+    adapter, binary = fingerprints(reader)
     report = compare(reader, directory, revision)
-    if adapter != fingerprint(Path(__file__)) or binary != (fingerprint(reader) if reader.is_file() else None):
+    if (adapter, binary) != fingerprints(reader):
         raise ComparisonRefused("the reader or the adapter changed during comparison")
     return dict(report, recorded_sdk_revision=sdk, reader_sha256=binary, adapter_sha256=adapter,
                 grants_sha256=TRANSACTIONS[revision], discovery_sha256=DISCOVERY)

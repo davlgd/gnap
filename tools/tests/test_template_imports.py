@@ -184,7 +184,8 @@ class Imports(unittest.TestCase):
             report = reader.run(binary, folder, revision, sdk)
             self.assertEqual(report["reader_sha256"], hashlib.sha256(b"first").hexdigest())
             self.assertEqual(report["recorded_sdk_revision"], sdk)
-            self.assertEqual(report["adapter_sha256"], reader.fingerprint(Path(reader.__file__)))
+            script = Path(reader.__file__).read_bytes()
+            self.assertEqual(report["adapter_sha256"], hashlib.sha256(script).hexdigest())
             compare.side_effect = lambda *_: binary.write_bytes(b"second")
             with self.assertRaisesRegex(reader.ComparisonRefused, "changed"):
                 reader.run(binary, folder, revision, sdk)
@@ -246,6 +247,29 @@ class Imports(unittest.TestCase):
                                      (2, "", "Could not compare the imports: rs-vectors.json differs "
                                              "from the pinned input\n"))
                     parse.assert_called_once_with(raw)
+
+    @patch.object(reader, "compare", return_value={"imports": {}})
+    def test_command_names_the_file_it_cannot_hash(self, compare):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve()
+            binary = folder / "reader"
+            binary.write_bytes(b"synthetic reader")
+            open_file = Path.open
+            files = ((Path(reader.__file__), "comparison script"), (binary, "reader executable"))
+            for target, label in files:
+                for after in (False, True):
+                    compare.reset_mock()
+
+                    def unreadable(path, *args, **kwargs):
+                        if path == target and compare.called == after:
+                            raise PermissionError(str(path))
+                        return open_file(path, *args, **kwargs)
+
+                    with self.subTest(file=label, after=after), patch.object(Path, "open", unreadable):
+                        self.assertEqual(self.command(folder),
+                                         (2, "", f"Could not compare the imports: could not read the {label} "
+                                                 "for hashing\n"))
+                        self.assertEqual(compare.call_count, int(after))
 
     def test_command_refuses_a_reader_loop_before_the_comparison(self):
         with tempfile.TemporaryDirectory() as directory:
