@@ -695,3 +695,141 @@ fn a_rotation_error_is_a_refusal_only_when_well_formed() {
         );
     }
 }
+
+/// Keep the request and all other fields fixed when switching management
+/// profiles. The first token in a lot is always valid and manageable.
+fn management_reply(multiple: bool, manage: Option<serde_json::Value>) -> String {
+    use serde_json::json;
+    let mut last = json!({"value":"saved","access":["documents:read"]});
+    if let Some(value) = manage {
+        last["manage"] = value;
+    }
+    let tokens = if multiple {
+        last["label"] = json!("documents");
+        let first = issued(Some("reports"), REPORTS, "reports:read", Some("R"));
+        json!([
+            serde_json::from_str::<serde_json::Value>(&first).unwrap(),
+            last
+        ])
+    } else {
+        last
+    };
+    json!({"access_token":tokens}).to_string()
+}
+
+#[test]
+fn a_refused_management_object_gives_the_client_nothing_to_manage() {
+    use gnap_types::token::AccessTokenError;
+    use serde_json::{Value, json};
+
+    let sk = signer();
+    let uri = "https://as.example/private-marker";
+    for (request, label) in [(single(None), None), (three(), Some("documents"))] {
+        for input in [
+            json!(uri),
+            Value::Null,
+            json!([uri,{"value":"different"}]),
+            json!({"uri":uri,"access_token":{"value":"saved"}}),
+        ] {
+            let reused = input.is_object();
+            let body = management_reply(label.is_some(), Some(input));
+            let as_ = FakeAs::with(vec![&body]);
+            let mut session = Session::new(&as_, &sk, ENDPOINT);
+            let error = session.start(&request, 1_000).unwrap_err();
+            if reused {
+                let reason = AccessTokenError::ManageTokenIsTheManagedToken.to_string();
+                assert!(matches!(error, ClientError::Protocol(ref s) if s.contains(&reason)));
+            } else {
+                assert!(matches!(error, ClientError::Parse(_)));
+                assert!(error.to_string().contains("access_token.manage"));
+            }
+            assert!(!error.to_string().contains("private-marker"));
+            assert!(session.usable_tokens(1_000).is_none());
+            for result in [
+                session.rotate_token(label, 1_001).unwrap_err(),
+                session.revoke_token(label, 1_001).unwrap_err(),
+            ] {
+                assert!(
+                    matches!(result, ClientError::Usage(ref s) if s.contains("no access token"))
+                );
+            }
+            assert_eq!(as_.sent(), 1, "only the initial grant request");
+        }
+    }
+}
+
+#[test]
+fn only_an_explicit_management_credential_authorizes_the_delete() {
+    use serde_json::json;
+
+    let sk = signer();
+    let uri = "https://as.example/manage";
+    for (request, label) in [(single(None), None), (three(), Some("documents"))] {
+        let body = management_reply(label.is_some(), None);
+        let as_ = FakeAs::with(vec![&body]);
+        let mut session = Session::new(&as_, &sk, ENDPOINT);
+        assert!(matches!(
+            session.start(&request, 1_000),
+            Ok(Step::Approved(_))
+        ));
+        let error = session.revoke_token(label, 1_001).unwrap_err();
+        assert!(matches!(error, ClientError::Usage(ref s) if s.contains("no management")));
+        assert_eq!(as_.sent(), 1);
+
+        let manage = json!({"uri":uri,"access_token":{"value":"different"}});
+        let body = management_reply(label.is_some(), Some(manage));
+        let as_ = FakeAs::with(vec![&body, ""]);
+        let mut session = Session::new(&as_, &sk, ENDPOINT);
+        assert!(matches!(
+            session.start(&request, 1_000),
+            Ok(Step::Approved(_))
+        ));
+        session.revoke_token(label, 1_001).unwrap();
+        let sent = as_.seen.borrow();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1].method, "DELETE");
+        assert_eq!(sent[1].url, uri);
+        assert_eq!(
+            sent[1].header_values("authorization").collect::<Vec<_>>(),
+            ["GNAP different"]
+        );
+    }
+}
+
+#[test]
+fn the_client_accepts_a_code_object_before_adopting_the_continuation() {
+    use serde_json::{Value, json};
+    let sk = signer();
+    let request: GrantRequest = serde_json::from_value(json!({
+        "client":"client-541-ab","access_token":{"access":["documents:read"]},
+        "interact":{"start":["user_code_uri"]}
+    }))
+    .unwrap();
+    let uri = "https://as.example/private-marker";
+    for input in [
+        json!({"code":"CODE","uri":uri}),
+        json!(["CODE", uri]),
+        json!(uri),
+        Value::Null,
+    ] {
+        let body = json!({
+            "continue":{"uri":"https://as.example/c","access_token":{"value":"later"}},
+            "interact":{"user_code_uri":input}
+        })
+        .to_string();
+        let as_ = FakeAs::with(vec![&body]);
+        let mut session = Session::new(&as_, &sk, ENDPOINT);
+        let result = session.start(&request, 1_000);
+        if input.is_object() {
+            assert!(matches!(result, Ok(Step::Pending(_))));
+        } else {
+            let error = result.unwrap_err();
+            assert!(matches!(error, ClientError::Parse(_)));
+            assert!(error.to_string().contains("interact.user_code_uri"));
+            assert!(!error.to_string().contains("private-marker"));
+            let missing = session.continue_grant(1_001).unwrap_err();
+            assert!(matches!(missing, ClientError::Usage(ref s) if s.contains("no continuation")));
+        }
+        assert_eq!(as_.sent(), 1);
+    }
+}
