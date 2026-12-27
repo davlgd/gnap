@@ -9,8 +9,9 @@ use gnap_as::{
     GrantAggregate, GrantId, GrantSelector, GrantSnapshot, GrantStore, NonceStore, Revision,
     RotationNonceStore, StoreError,
 };
-use std::{path::Path, sync::Barrier, thread, time::Duration};
+use std::{fs, io::Write, path::Path, sync::Barrier, thread, time::Duration};
 
+const RACE: &str = "reservation-outcomes";
 const AS: &str = "authority.db";
 const RS: &str = "resource.db";
 const SLOTS: usize = 96;
@@ -28,6 +29,20 @@ pub fn initialize() -> Result<()> {
         sqlite::create(Path::new(name)).map_err(|_| "reservation setup")?;
     }
     Ok(())
+}
+
+pub fn contested() -> bool {
+    match fs::read_to_string(RACE) {
+        Ok(s) => {
+            assert!(
+                matches!(s.as_str(), "Reserved Replay" | "Replay Reserved"),
+                "race results"
+            );
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => panic!("read reservation outcomes"),
+    }
 }
 
 pub fn count() -> u64 {
@@ -87,6 +102,14 @@ impl RotationNonceStore for State {
         }
         assert!(results.contains(&Decision::Replay));
         assert_eq!(count(), before + 2);
+        // Keep only the two decisions so the parent can check them after a restart.
+        write!(
+            fs::File::create_new(RACE).unwrap(),
+            "{:?} {:?}",
+            results[0],
+            results[1]
+        )
+        .unwrap();
         true
     }
 }

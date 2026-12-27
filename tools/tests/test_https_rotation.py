@@ -56,15 +56,25 @@ class Rotation(unittest.TestCase):
                 self.assertEqual(launch.call_count, len(expected))
 
     def test_wrong_output_diagnostics_and_crashes_stay_private(self):
-        success = b"allowed passed\n"
+        success = (check.CASES["allowed"] + "\n").encode()
         for code, output, error in ((0, b"private", b""), (0, success, b"private"),
-                                    (1, success, b""), (0, b"disabled passed\n", b"")):
+                                    (1, success, b""), (0, (check.CASES["refused"] + "\n").encode(), b"")):
             with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "Popen") as start:
                 child = start.return_value.__enter__.return_value
                 child.returncode = code
                 child.communicate.return_value = output, error
                 with self.assertRaisesRegex(ValueError, "^allowed: missing successful HTTPS exercise$"):
                     check.run_case("binary", Path(directory), "allowed")
+
+    def test_each_outcome_has_a_distinct_transcript(self):
+        self.assertEqual(len(set(check.CASES.values())), 7)
+        with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "Popen") as start:
+            child = start.return_value.__enter__.return_value
+            child.returncode = 0
+            child.communicate.return_value = b"advertised=true rows=2 lost=false revision=1 restarted=false\n", b""
+            with redirect_stdout(StringIO()) as log:
+                check.run_case("binary", Path(directory), "allowed")
+            self.assertEqual(log.getvalue(), "allowed passed\n")
 
     def test_timeout_stops_the_whole_private_group(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "Popen") as start, \

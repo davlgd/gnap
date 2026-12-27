@@ -43,7 +43,7 @@ fn grant<'a>(
 }
 
 // Private test observation. No management credential or unknown token is returned to the client.
-fn committed(previous: &TokenValue, next: &Key, changed: bool) {
+fn committed(previous: &TokenValue, next: &Key, changed: bool) -> u64 {
     let db = Store::open();
     let snapshot = db.lookup(GrantSelector::Id(GrantId(1))).unwrap().unwrap();
     assert_eq!(snapshot.revision.0, u64::from(changed));
@@ -62,6 +62,7 @@ fn committed(previous: &TokenValue, next: &Key, changed: bool) {
             .unwrap()
             .is_some()
     );
+    snapshot.revision.0
 }
 
 pub fn exercise(
@@ -70,17 +71,17 @@ pub fn exercise(
     files: Wire,
     worker: Arc<Mutex<Worker>>,
     observed: Arc<crate::Observations>,
-) -> Result<()> {
+) -> Result<String> {
     let discovery = authority.send(HttpRequest::new(
         "OPTIONS",
         format!("{}/gnap", authority.origin()),
     ))?;
     let document: Value = serde_json::from_slice(&discovery.body).unwrap();
     assert_eq!(discovery.status, 200);
-    assert_eq!(
-        document["key_rotation_supported"].as_bool(),
-        Some(mode != Case::Disabled)
-    );
+    let advertised = document["key_rotation_supported"]
+        .as_bool()
+        .expect("rotation flag");
+    assert_eq!(advertised, mode != Case::Disabled);
     let before_pid = worker.lock().unwrap().pid();
     let original = Ed25519Signer::generate("reader").unwrap();
     let second = Ed25519Signer::generate("writer").unwrap();
@@ -151,25 +152,29 @@ pub fn exercise(
             "lost HTTPS reply"
         ),
     }
+    let reservations = storage::count() - before;
     assert_eq!(
-        storage::count() - before,
+        storage::contested(),
+        mode != Case::Disabled,
+        "two verifier outcomes"
+    );
+    assert_eq!(
+        reservations,
         if mode == Case::Disabled { 0 } else { 2 },
         "paired reservation"
     );
+    let restarted = worker.lock().unwrap().pid() != before_pid;
+    let lost = worker.lock().unwrap().dropped;
+    assert_eq!(restarted, mode.interrupt().is_some(), "process boundary");
     assert_eq!(
-        worker.lock().unwrap().pid() != before_pid,
-        mode.interrupt().is_some(),
-        "process boundary"
-    );
-    assert_eq!(
-        worker.lock().unwrap().dropped,
+        lost,
         matches!(
             mode,
             Case::ReopenAfter | Case::ReopenBefore | Case::RestartBefore | Case::RestartAfter
         ),
         "controlled interruption"
     );
-    committed(&old, &binding, changed);
+    let revision = committed(&old, &binding, changed);
     let local = reader.usable_token(None, NOW).unwrap().value.clone();
     assert_eq!(local != old, success, "local adoption only after a reply");
     send(
@@ -202,5 +207,13 @@ pub fn exercise(
             b"",
         );
     }
-    Ok(())
+    assert_eq!(
+        observed.rotations.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "one rotation attempt"
+    );
+    // The supervisor checks these observations against the requested case.
+    Ok(format!(
+        "advertised={advertised} rows={reservations} lost={lost} revision={revision} restarted={restarted}"
+    ))
 }

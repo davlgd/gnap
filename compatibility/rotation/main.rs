@@ -9,7 +9,10 @@ use durable_tls::{https::Endpoint, worker::Worker};
 use gnap::{crypto::Ed25519Signer, rs::TrustedAs, types::key::KeyObject};
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 use tokio::{task::JoinSet, time::Instant};
@@ -25,6 +28,7 @@ const BUDGET: Duration = Duration::from_secs(30);
 struct Observations {
     active: Mutex<Vec<bool>>,
     note: Mutex<Vec<u8>>,
+    rotations: AtomicUsize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -48,7 +52,7 @@ impl Case {
     }
 }
 
-async fn journey(mode: Case) -> Result<()> {
+async fn journey(mode: Case) -> Result<String> {
     storage::initialize()?;
     let deadline = Instant::now() + BUDGET;
     let (authority, issuer) = Endpoint::new()?.bind(deadline).await?;
@@ -64,6 +68,7 @@ async fn journey(mode: Case) -> Result<()> {
     let observed = Arc::new(Observations {
         active: Mutex::new(Vec::new()),
         note: Mutex::new(b"first".to_vec()),
+        rotations: AtomicUsize::new(0),
     });
     let notes = roles::files(
         format!("{}/notes", files.origin()),
@@ -77,6 +82,9 @@ async fn journey(mode: Case) -> Result<()> {
     let replies = observed.clone();
     let mut tasks = JoinSet::new();
     tasks.spawn(issuer.serve(move |r| {
+        if r.method == "POST" && r.url.starts_with(&format!("{origin}/token/")) {
+            replies.rotations.fetch_add(1, Ordering::SeqCst);
+        }
         let introspecting = r.method == "POST" && r.url == format!("{origin}/introspect");
         let reply = backend.lock().map_err(|_| "worker failed")?.handle(
             &origin,
@@ -120,12 +128,12 @@ fn main() -> Result<()> {
         "restart-after" => Case::RestartAfter,
         _ => return Err("unknown case"),
     };
-    tokio::runtime::Builder::new_multi_thread()
+    let result = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .map_err(|_| "runtime")?
         .block_on(journey(mode))?;
-    println!("{choice} passed");
+    println!("{result}");
     Ok(())
 }

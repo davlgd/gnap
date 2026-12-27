@@ -1,8 +1,8 @@
 """Read, rotate and retire with published crates in a temporary HTTPS application."""
 
 import argparse
-import hashlib
 from contextlib import suppress
+import hashlib
 import os
 from pathlib import Path
 import signal
@@ -16,8 +16,16 @@ from tools.check_reservations_apps import select_compiler, worker_binary
 from tools.check_starters import Builder
 from tools.reader_recipes import Recipe, package, starter
 
-CASES = ("disabled", "refused", "allowed", "reopen-before", "reopen-after",
-         "restart-before", "restart-after")
+# Expected observations are independent of the Rust argument parser.
+CASES = {
+    "disabled":       "advertised=false rows=0 lost=false revision=0 restarted=false",
+    "refused":        "advertised=true rows=2 lost=false revision=0 restarted=false",
+    "allowed":        "advertised=true rows=2 lost=false revision=1 restarted=false",
+    "reopen-before":  "advertised=true rows=2 lost=true revision=0 restarted=false",
+    "reopen-after":   "advertised=true rows=2 lost=true revision=1 restarted=false",
+    "restart-before": "advertised=true rows=2 lost=true revision=0 restarted=true",
+    "restart-after":  "advertised=true rows=2 lost=true revision=1 restarted=true",
+}
 CONSUMER = "durable-tls"
 CASE_SECONDS = 60
 
@@ -67,7 +75,7 @@ def run_case(binary, directory, case):
                 os.killpg(process.pid, signal.SIGKILL)
             process.communicate()
             raise ValueError(f"{case}: exceeded local deadline") from None
-    if process.returncode or errors or output != f"{case} passed\n".encode():
+    if process.returncode or errors or output != (CASES[case] + "\n").encode():
         raise ValueError(f"{case}: missing successful HTTPS exercise")
     print(f"{case} passed", flush=True)
 
