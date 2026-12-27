@@ -46,7 +46,7 @@ The links pin the source, license and recent work on the selected module. Look a
 
 Rafiki's [December dependency update](https://github.com/interledger/rafiki/commit/414ae41fd8cddcd040730ddf3bd12eeae221edbb) came from a bot. Its [token mapping](https://github.com/interledger/rafiki/commit/4a43281f266bac2439665cf48f2675ee08d43b09) dates from August 2024.
 
-In iya-sts, the [11 changes from 432e5630 to 95e31cfd](https://github.com/rcbj/iya-sts/compare/432e5630c4d973f9198b8f2324ef45608827729b...95e31cfd70e8b6d0a594c4c973c5287d1abbdfe0) left the GNAP routes untouched. In id-proto-debugger, the [next merge](https://github.com/rcbj/id-proto-debugger/commit/9e8663ef388ac5a158f59d078e15f1c10e6a1cdf) concerned a different protocol.
+The [11 iya-sts commits from 432e5630 to 95e31cfd](https://github.com/rcbj/iya-sts/compare/432e5630c4d973f9198b8f2324ef45608827729b...95e31cfd70e8b6d0a594c4c973c5287d1abbdfe0) kept the GNAP routes intact. The [id-proto-debugger merge](https://github.com/rcbj/id-proto-debugger/commit/9e8663ef388ac5a158f59d078e15f1c10e6a1cdf) covered another protocol.
 
 Keep the Go results tied to v2.2.2. The [original append operation](https://github.com/eclipse-biscuit/biscuit-go/blob/8c959b915620ec55e672fdf90bd769c874e70257/biscuit.go#L222-L227) omits the optional root key ID in the new container. [Version 2.2.3](https://github.com/eclipse-biscuit/biscuit-go/blob/d7eaa59abbf5993d9824aacf0c5818ebf8eca905/biscuit.go#L222-L228) copies it. The [schema update on main](https://github.com/eclipse-biscuit/biscuit-go/blob/5a80b766997000f17c7f2fed9c699037fc5bd75b/CHANGELOG.md#L1-L14) needs a separate comparison.
 
