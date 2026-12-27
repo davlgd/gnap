@@ -41,7 +41,7 @@ Try each edit on a fresh copy. A refusal here describes the reader's response to
 
 | Change to the token | Reading the response | Validating the token |
 | --- | --- | --- |
-| Omit `manage` | Pass | Pass without a management offer |
+| Omit `manage` at issuance | Pass | Pass without a management offer |
 | Use the URL alone | Fail | Skipped |
 | Use `null` or an array of the two values | Fail | Skipped |
 | Set `manage.access_token.flags` to `"durable"` instead of `["durable"]` | Fail | Skipped |
@@ -60,13 +60,21 @@ Even an empty object passes that check. Choose **Grant response** to inspect the
 
 ## Upgrade from 0.24.0
 
-Test a grant and a continuation with each authorization server, even if your application saves no replies. Check the original JSON in live and stored responses. In 0.25.0, `manage` and `interact.user_code_uri` must be objects whenever present.
+Test a grant, a continuation and a token rotation with each authorization server. Include grant modification and key rotation if you use them. Check the original JSON even if your application saves no replies.
 
-The 0.24.0 reader could turn an array of two values into a named object or treat `null` as an omitted field. Saving a decoded reply again can hide both problems.
+In 0.25.0, `manage` and `interact.user_code_uri` must be objects whenever present. The 0.24.0 reader could turn a two-item array into an object or treat `null` as an omitted field. Saving a decoded reply again can hide both problems.
 
-If a continuation reply uses either form, `Session::continue_grant` returns `ClientError::Parse` and keeps the previous local state. The server may already have issued a token and consumed the interaction reference or continuation token.
+### If the client cannot read the reply
 
-Check the grant with the server operator before retrying. A new attempt can fail while the issued token remains active.
+With either form, `Session::continue_grant` and `Session::modify_grant` return `ClientError::Parse` and keep the previous local state. The server may already have processed the request and replaced the continuation token.
+
+A [token or key rotation](../crates/gnap-client/tests/key_rotation.rs) requires a new management offer. If `manage` is an array or `null`, `Session::rotate_token` and `Session::rotate_key` return `ClientError::Parse`. In 0.24.0 the pair could work. A null value already failed with `ClientError::Protocol`.
+
+After a decoding error, the session keeps the old token, management offer and signing key. It has no replacement values. Even if `usable_token` still returns the old token, the server may already have replaced it.
+
+Check the grant and its tokens with the server operator before retrying. A new attempt can fail while an issued token remains active.
+
+### Compare the readers
 
 For [interaction by code and URI](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.4), send `{"code":"ABCD","uri":"https://as.example/enter"}` in `user_code_uri`. Both values are strings. An unrelated extension can still use the same names.
 
