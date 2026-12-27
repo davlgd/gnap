@@ -47,9 +47,12 @@ Lifecycle options:
   --rotate-key           also change the token's key, when the AS announces it
   --wait <seconds>       how long to wait for the interaction (default 120, at most 600)
 
-For analyze, supply one JSON object with kind and a body string. Keep the original
-body bytes and header order. Omit headers if unknown. A single message cannot
-establish grant state. An invalid import exits with 2 and prints no report.
+For analyze, write one JSON object with kind and a body string. Keep the original
+body bytes and header order. Omit headers if unknown.
+The as_discovery profile skips the digest check.
+For token_exchange, omit headers and content_digest.
+A single message cannot establish grant state. An invalid import exits with 2
+and prints no report.
 
 The endpoint is HTTPS on port 443 with a public DNS name, without credentials, query or
 fragment. If a check fails, the command exits with 1. If none fails, it exits with 2

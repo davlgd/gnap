@@ -98,6 +98,45 @@ fn invalid_envelopes_have_no_report_or_parser_diagnostics() {
 }
 
 #[test]
+fn discovery_skips_the_digest_and_a_token_pair_rejects_http_context() {
+    let input = json!({
+        "kind":"as_discovery",
+        "body":r#"{"grant_request_endpoint":"https://as.example/gnap"}"#,
+        "content_digest":"SYNTHETIC"
+    });
+    let bytes = serde_json::to_vec(&input).unwrap();
+    let wire = report(&bytes, 0);
+    assert_eq!(status(&wire, "discovery-endpoint"), "pass");
+    assert!(
+        wire["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["id"] != "content-digest")
+    );
+    let text = analyze(&bytes, false, 0);
+    assert!(text.stderr.is_empty());
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("pass  discovery-endpoint\n"));
+    assert!(!text.contains("content-digest"));
+
+    let pair = json!({"kind":"token_exchange","body":r#"{"request":{},"response":{}}"#});
+    let valid = report(&serde_json::to_vec(&pair).unwrap(), 0);
+    assert_eq!(status(&valid, "token-exchange-pair"), "pass");
+    for (field, value) in [
+        ("headers", json!([])),
+        ("content_digest", json!("SYNTHETIC")),
+    ] {
+        let mut input = pair.clone();
+        input[field] = value;
+        refused(
+            &serde_json::to_vec(&input).unwrap(),
+            "omit headers and content_digest",
+        );
+    }
+}
+
+#[test]
 fn malformed_message_fails_a_check_and_unobserved_grant_stays_untested() {
     let input = br#"{"kind":"grant_response","body":"{SYNTHETIC\u001b"}"#;
     let wire = report(input, 1);
