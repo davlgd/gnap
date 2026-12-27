@@ -191,20 +191,36 @@ class Recipes(unittest.TestCase):
             ("```rust", "```text", "Rust block.*found 0"),
             ("```rust", "```rust,ignore\n```\n```rust", "Rust block.*found 2"),
             ("```rust", "```rust\n# struct Hidden;", "hidden line"),
-            ("`src/tests.rs`", "`src/main.rs`", "destination"),
-            (link + " to `src/tests.rs`", link + " to `src/main.rs`", "destination"),
-            (link + " to `src/tests.rs`", link + " to the same file", "destination"),
-            (link, "](../compatibility/read_helper.rs)", "test link"),
-            (link, link + " and [more]" + link, "test link"),
-            (command, "`cargo test --locked`", "command"),
-            (command, command + " and `cargo run`", "command"),
-            ("`src/tests.rs`. Run " + command, command + ". Copy them to `src/tests.rs`", "command"),
         ]:
             with self.subTest(change=new):
                 self.assertIn(old, text)
                 page.write_text(text.replace(old, new, 1), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, error):
                     recipes.approval_exercise(self.root)
+
+        policy = "approval: copy the policy once to src/tests.rs"
+        target = "approval: copy the tests once to src/tests.rs"
+        source = "approval: link once to compatibility/read_approval.rs"
+        run = "approval: run cargo test --locked guide_approval once"
+        order = "approval: give the test link, destination and command in that order"
+        for old, new, error in [
+            ("`src/tests.rs`", "`src/main.rs`", policy),
+            ("`src/tests.rs`", "`src/tests.rs` and `src/tests.rs`", policy),
+            (link + " to `src/tests.rs`", link + " to `src/main.rs`", target),
+            (link + " to `src/tests.rs`", link + " to the same file", target),
+            (link, "](../compatibility/read_helper.rs)", source),
+            (link, link + " and [more]" + link, source),
+            (link, "]", source),
+            (command, "`cargo test --locked`", run),
+            (command, command + " and `cargo run`", run),
+            ("`src/tests.rs`. Run " + command, command + ". Copy them to `src/tests.rs`", order),
+        ]:
+            with self.subTest(change=new):
+                self.assertIn(old, text)
+                page.write_text(text.replace(old, new, 1), encoding="utf-8")
+                with self.assertRaises(ValueError) as caught:
+                    recipes.approval_exercise(self.root)
+                self.assertEqual(str(caught.exception), error)
 
     def test_both_approval_tests_must_run(self):
         first = "test tests::guide_approval_selects_each_live_token_by_label ... ok\n"

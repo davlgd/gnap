@@ -66,9 +66,19 @@ def approval_exercise(root=ROOT):
     tests = "compatibility/read_approval.rs"
     steps = re.compile(r"`(?:src/[^`\n]+\.rs|cargo [^`\n]+)`|\]\(\.\./compatibility/[^)\n]+\.rs\)")
     destination = "`src/tests.rs`"
-    if (steps.findall(before) != [destination]
-            or steps.findall(after) != [f"](../{tests})", destination, "`cargo test --locked guide_approval`"]):
-        raise ValueError("approval: check the destination, test link and command")
+    link = f"](../{tests})"
+    command = "`cargo test --locked guide_approval`"
+    if steps.findall(before) != [destination]:
+        raise ValueError("approval: copy the policy once to src/tests.rs")
+    actions = steps.findall(after)
+    if [s for s in actions if s.startswith("](")] != [link]:
+        raise ValueError(f"approval: link once to {tests}")
+    if [s for s in actions if s.startswith("`src/")] != [destination]:
+        raise ValueError("approval: copy the tests once to src/tests.rs")
+    if [s for s in actions if s.startswith("`cargo ")] != [command]:
+        raise ValueError("approval: run cargo test --locked guide_approval once")
+    if actions != [link, destination, command]:
+        raise ValueError("approval: give the test link, destination and command in that order")
     return source + "\n" + (root / tests).read_text(encoding="utf-8")
 
 
