@@ -59,7 +59,7 @@ An inactive answer can mean the authorization server couldn't determine validity
 
 ## Profile limits
 
-For HTTP signatures, use the string `"httpsig"` with a public PS256, ES256 or Ed25519 key. Ed25519 and P-256 also accept the [matching proof object](support-matrix.md#proofs-keys-and-interaction).
+Use `"httpsig"` with a public PS256, ES256 or Ed25519 key. Ed25519 and P-256 also accept the [matching proof object](support-matrix.md#proofs-keys-and-interaction).
 
 Sign with a nonempty nonce. Any `Content-Digest` must include SHA-256. A digest with SHA-512 alone leads to `Denied`.
 
@@ -73,7 +73,7 @@ The SDK treats the token as opaque. It requires integer `iat` and `exp` claims i
 
 Token dates get no grace period: `nbf` and `iat` are inclusive, `exp` is exclusive, and a clock that goes backwards refuses access. Three non-decreasing clock readings frame the network work and the proof verification, and the last one must still precede expiry. The proof verifier's 300-second clock-skew allowance doesn't extend a token's validity, and a failed final check can spend a valid proof.
 
-The SDK decodes `aud`, `nbf`, `sub` and `instance_id` strictly. The inclusive `nbf` must be a nonnegative integer. Negative, fractional and null values fail. The SDK rejects unknown claims even though RFC 9767 permits extensions.
+The SDK checks `aud`, `nbf`, `sub` and `instance_id` strictly. The inclusive `nbf` must be a nonnegative integer. RFC 9767 allows extensions. The [typed reader](../crates/gnap-types/src/rs.rs) can keep them, but the [authorizer](resource-exchanges.md#when-an-active-reply-isnt-enough) refuses unknown claims.
 
 The profile excludes bearer tokens, referenced proof keys, `mtls` and other proof parameter sets. Omit `flags` or send an empty list. Even a registered flag such as `durable` fails here.
 
