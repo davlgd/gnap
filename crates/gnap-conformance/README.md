@@ -39,7 +39,7 @@ For automation, `analyze --json` writes the import report with `schema_version`,
 | 2 with a report | No check failed, but one was undecided or none passed. Review the details before acting. |
 | 2 without a usable report | Read stderr. An invalid or oversized envelope produces no report. Check arguments and I/O errors too. |
 
-If a number or nesting level exceeds the reader's limits, `message-shape` fails for `grant_request`, `grant_response` and `continue_request`. Other kinds leave the JSON object check undecided. Read the advice before changing the sender.
+A valid JSON object can exceed the reader's number or nesting limits. For `grant_request`, `grant_response` and `continue_request`, this can fail `message-shape`. Other kinds leave the JSON object check undecided in this case. An array still fails that check.
 
 ## Exercise Web redirection locally
 
