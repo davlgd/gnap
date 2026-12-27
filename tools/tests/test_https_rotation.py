@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from tools import check_https_rotation as check
+from tools.peer_evidence import exits
 
 
 class Rotation(unittest.TestCase):
@@ -115,6 +116,95 @@ class Rotation(unittest.TestCase):
             child.communicate.assert_called_once_with(input=b"", timeout=check.CASE_SECONDS)
             self.stop.assert_called_once_with(child.pid, signal.SIGKILL)
             child.wait.assert_called_once_with()
+
+    def test_signals_wait_for_setup_and_cleanup_but_interrupt_the_exercise(self):
+        for phase in ("setup", "exercise", "cleanup"):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as parent:
+                events = []
+
+                def enter(name):
+                    events.append(name)
+                    if name == phase:
+                        exits.stop(signal.SIGTERM, None)
+
+                class Temporary(tempfile.TemporaryDirectory):
+                    def __init__(self, *, prefix):
+                        super().__init__(dir=parent, prefix=prefix)
+
+                    def __enter__(self):
+                        work = super().__enter__()
+                        (Path(work) / "database").touch()
+                        enter("setup")
+                        return work
+
+                    def cleanup(self):
+                        enter("cleanup")
+                        super().cleanup()
+                        events.append("removed")
+
+                def exercise(builder):
+                    self.assertTrue((builder.work / "database").is_file())
+                    enter("exercise")
+                    events.append("done")
+
+                with (patch.object(exits, "pending", None), patch.object(check.sys, "argv", ["rotation"]),
+                      patch.object(tempfile, "TemporaryDirectory", Temporary), patch.object(check, "select_compiler"),
+                      patch.object(check, "check", exercise), self.assertRaises(SystemExit) as stopped):
+                    check.main()
+                self.assertEqual(stopped.exception.code, 128 + signal.SIGTERM)
+                self.assertEqual(list(Path(parent).iterdir()), [])
+                middle = {"setup": [], "exercise": ["exercise"], "cleanup": ["exercise", "done"]}
+                self.assertEqual(events, ["setup", *middle[phase], "cleanup", "removed"])
+
+    def test_build_interrupt_and_timeout_reap_the_group_before_removing_the_workspace(self):
+        for failure in (SystemExit(143), subprocess.TimeoutExpired("cargo", 600)):
+            with (self.subTest(failure=type(failure)), patch.object(check.sys, "argv", ["rotation"]),
+                  patch.object(check, "select_compiler"), patch.object(subprocess, "Popen") as start):
+                child = start.return_value.__enter__.return_value
+                child.communicate.side_effect = failure
+                order = Mock()
+                order.attach_mock(self.stop, "stop")
+                order.attach_mock(child.wait, "wait")
+                work = []
+
+                def build(builder):
+                    work.append(builder.work)
+                    builder.env["CARGO_TARGET_DIR"] = str(builder.work / "target")
+                    builder.run(builder.work, "build", "--locked")
+
+                def reap():
+                    self.assertTrue(work[0].is_dir())
+
+                child.wait.side_effect = reap
+                with patch.object(check, "check", build), self.assertRaises(type(failure)) as caught:
+                    check.main()
+                self.assertIs(caught.exception, failure)
+                self.assertFalse(work[0].exists())
+                self.assertEqual(start.call_args.args[0], ["cargo", "+1.95.0", "build", "--locked"])
+                options = start.call_args.kwargs
+                self.assertEqual(options["cwd"], work[0])
+                self.assertEqual(options["env"]["CARGO_TARGET_DIR"], str(work[0] / "target"))
+                self.assertTrue(options.get("start_new_session"))
+                self.assertEqual(options["encoding"], "utf-8")
+                child.communicate.assert_called_once_with(input=None, timeout=600)
+                self.assertEqual(order.mock_calls, [call.stop(child.pid, signal.SIGKILL), call.wait()])
+
+    def test_cargo_output_requires_a_successful_exit(self):
+        with (tempfile.TemporaryDirectory() as folder, patch.object(check.sys, "argv", ["rotation"]),
+              patch.object(check, "select_compiler"), patch.object(subprocess, "Popen") as start):
+            child = start.return_value.__enter__.return_value
+            child.communicate.return_value = ("result", None)
+
+            def invoke(builder):
+                child.returncode = child.poll.return_value = 0
+                self.assertEqual(builder.run(Path(folder), "metadata"), "result")
+                child.returncode = child.poll.return_value = 101
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    builder.run(Path(folder), "metadata")
+                self.assertEqual(error.exception.returncode, 101)
+
+            with patch.object(check, "check", invoke), redirect_stdout(StringIO()):
+                check.main()
 
 
 if __name__ == "__main__":

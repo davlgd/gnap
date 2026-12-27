@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.check_consumers import PUBLISHED, ROOT
 from tools.check_reservations_apps import select_compiler, worker_binary
 from tools.check_starters import Builder, TESTS, exercises
-from tools.peer_evidence import install_exit_handlers, run_process
+from tools.peer_evidence import exits, install_exit_handlers, run_process
 from tools.reader_recipes import Recipe, package, starter
 
 # Expected observations are independent of the Rust argument parser.
@@ -26,6 +26,17 @@ CASES = {
 }
 CONSUMER = "durable-tls"
 CASE_SECONDS = 60
+CARGO_SECONDS = 600
+
+
+class RotationBuilder(Builder):
+    """Stop Cargo and its compilers before removing the temporary project."""
+
+    def run(self, path, *args):
+        result = run_process([*self.cargo, *args], cwd=path, env=self.env,
+                             encoding="utf-8", timeout=CARGO_SECONDS)
+        result.check_returncode()
+        return result.stdout
 
 
 def recipe():
@@ -86,8 +97,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", choices=("1.95.0", "1.98.0"), default="1.95.0")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="gnap-rotation-") as work:
-        builder = Builder(Path(work).resolve(), args.toolchain)
+    with (exits.defer(True), tempfile.TemporaryDirectory(prefix="gnap-rotation-") as work,
+          exits.defer(False)):
+        builder = RotationBuilder(Path(work).resolve(), args.toolchain)
         select_compiler(builder, args.toolchain)
         check(builder)
     print("Removed the temporary application and its databases.")
