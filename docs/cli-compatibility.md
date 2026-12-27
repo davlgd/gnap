@@ -37,13 +37,13 @@ Any `failed` finding gives exit 1. Otherwise, an inconclusive finding or zero pa
 
 ## Compare reports across the upgrade
 
-In 0.25.0, [`lifecycle`](../crates/gnap-conformance/tests/scenario/reply_shapes.rs) exits 1 if `access_token.manage` is an array or `null`. The failed finding is `grant-request` on the first reply or `interaction-outcome` on a poll. Both leave `token-issued` as `skipped`.
+In 0.25.0, [`lifecycle`](../crates/gnap-conformance/tests/scenario/reply_shapes.rs) exits 1 if `access_token.manage` is an array or `null`. The failed finding is `grant-request` on the first grant reply or `interaction-outcome` on a poll. Both leave `token-issued` as `skipped`.
 
-In 0.24.0, `"manage": null` on issuance could pass `grant-request` and `token-issued` but leave rotation and revocation `inconclusive`. The CLI warned that the token might remain active and exited 2.
+In 0.24.0, `"manage": null` on issuance could pass `grant-request` and `token-issued` but leave `token-rotation` and `token-revocation` `inconclusive`. The CLI warned that the token might remain active and exited 2.
 
 A two-item array could pass in 0.24.0, even on rotation. It now fails `token-rotation` or `key-rotation` in the corresponding reply. A null value already failed that check. [Confirm the token’s status](token-management.md#if-the-client-cannot-read-a-rotation-reply) with the authorization server before retrying.
 
-The scenario offers only a redirect. If the first reply sets `interact.user_code_uri` to `null`, `grant-request` now fails before the prompt. In 0.24.0 the reader treated it as an omitted field.
+The scenario offers only a redirect. If the first grant reply sets `interact.user_code_uri` to `null`, `grant-request` now fails before the prompt. In 0.24.0 the reader treated it as an omitted field.
 
 In 0.24.0, an initial HTTP 200 with only `{}` makes the `lifecycle` finding `grant-request` fail. In 0.23.0 it was inconclusive. An explicit GNAP refusal still leaves this check inconclusive. Check the grant at the server before retrying.
 
