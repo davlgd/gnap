@@ -524,6 +524,30 @@ fn management_shape_and_credential_checks_answer_different_questions() {
             );
             assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
         }
+        for flag in ["durable", "private-flag"] {
+            let mut offer = json!({"uri":uri,"access_token":{"value":"different","flags":[flag]}});
+            let control = management_body(Some(offer.clone()), multiple);
+            let result = report(MessageKind::GrantResponse, &control);
+            for id in ["message-shape", "issued-token-constraints"] {
+                assert_eq!(observed(&result, id).status, Status::Pass);
+            }
+            offer["access_token"]["flags"] = json!([flag, flag]);
+            let body = management_body(Some(offer), multiple);
+            let result = report(MessageKind::GrantResponse, &body);
+            let shape = observed(&result, "message-shape");
+            assert_eq!(shape.status, Status::Fail);
+            assert_eq!(
+                shape.remediation,
+                Some("Use each flag only once in manage.access_token.flags.")
+            );
+            assert!(
+                !result
+                    .checks
+                    .iter()
+                    .any(|c| c.id == "issued-token-constraints")
+            );
+            assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
+        }
         for (input, status) in [
             (None, Status::Pass),
             (Some(valid.clone()), Status::Pass),

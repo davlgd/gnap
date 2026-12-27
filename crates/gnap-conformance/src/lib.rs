@@ -300,8 +300,13 @@ fn management_advice(token: &serde_json::Value) -> Option<&'static str> {
             "For manage, use an object with uri and access_token. Supply a distinct management token.",
         );
     }
-    gnap_types::token::TokenManage::deserialize(member).err().map(|_| {
-        "Check manage.uri and manage.access_token.value. Use a distinct bound token without bearer, key or manage."
+    gnap_types::token::TokenManage::deserialize(member).err().map(|error| {
+        // The bound token decoder names the repeated flag. Keep that value out of the report.
+        if error.to_string().starts_with("access token flag `") {
+            "Use each flag only once in manage.access_token.flags."
+        } else {
+            "Check manage.uri and manage.access_token.value. Use a distinct bound token without bearer, key or manage."
+        }
     })
 }
 

@@ -252,20 +252,31 @@ async fn compare_management_shape_and_validation() {
     let uri = "https://as.example/private-marker";
     let issued = "issued-token-constraints";
     for multiple in [false, true] {
-        for (manage, code, id) in [
-            (None, 0, issued),
-            (Some(json!(uri)), 1, "message-shape"),
-            (Some(Value::Null), 1, "message-shape"),
-            (Some(json!([uri,{"value":"different"}])), 1, "message-shape"),
+        for (manage, id, remedy) in [
+            (None, issued, None),
+            (Some(json!(uri)), "message-shape", Some("distinct")),
+            (Some(Value::Null), "message-shape", Some("distinct")),
+            (
+                Some(json!([uri,{"value":"different"}])),
+                "message-shape",
+                Some("distinct"),
+            ),
+            (
+                Some(
+                    json!({"uri":uri,"access_token":{"value":"different","flags":["durable","durable"]}}),
+                ),
+                "message-shape",
+                Some("each flag only once"),
+            ),
             (
                 Some(json!({"uri":uri,"access_token":{"value":"different"}})),
-                0,
                 issued,
+                None,
             ),
             (
                 Some(json!({"uri":uri,"access_token":{"value":"private-token"}})),
-                1,
                 issued,
+                Some("distinct"),
             ),
         ] {
             let mut last = json!({"value":"private-token","access":["read"]});
@@ -281,13 +292,17 @@ async fn compare_management_shape_and_validation() {
             let body = json!({"access_token":tokens}).to_string();
             let envelope = json!({"kind":"grant_response","body":body});
             let input = serde_json::to_vec(&envelope).unwrap();
-            let status = if code == 0 { "pass" } else { "fail" };
+            let (code, status) = if remedy.is_some() {
+                (1, "fail")
+            } else {
+                (0, "pass")
+            };
             let result = compare(&input, code, id, status).await;
             assert!(!result.to_string().contains("private-"));
-            if code == 1 {
+            if let Some(hint) = remedy {
                 let checks = result["checks"].as_array().unwrap();
                 let failed = checks.iter().find(|c| c["id"] == id).unwrap();
-                assert!(failed["remediation"].as_str().unwrap().contains("distinct"));
+                assert!(failed["remediation"].as_str().unwrap().contains(hint));
             }
         }
     }

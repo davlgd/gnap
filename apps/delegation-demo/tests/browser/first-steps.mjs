@@ -504,6 +504,8 @@ async function workbench() {
     [{access_token: {...issued, manage: uri}}, 'message-shape', 'object with uri and access_token'],
     [{access_token: {...issued, manage: {uri, access_token: {value: 'private-other', flags: ['bearer']}}}},
       'message-shape', 'without bearer, key or manage'],
+    [{access_token: {...issued, manage: {uri, access_token: {value: 'private-other', flags: ['durable', 'durable']}}}},
+      'message-shape', 'each flag only once'],
     [{access_token: {...issued, manage: reused}}, 'issued-token-constraints', 'distinct token'],
     [{interact: {user_code_uri: null}}, 'message-shape', 'object with code and uri'],
   ]) {

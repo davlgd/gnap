@@ -234,10 +234,36 @@ fn manage_must_be_an_object_on_each_issued_token() {
             );
         }
     }
+    for flag in ["durable", "PRIVATE-flag"] {
+        token["manage"] =
+            json!({"uri":uri,"access_token":{"value":"PRIVATE-management","flags":[flag]}});
+        for response in responses(&token) {
+            check("response", &response, 0, "management constraints");
+        }
+        token["manage"]["access_token"]["flags"] = json!([flag, flag]);
+        for response in responses(&token) {
+            check_object_hint(
+                &response,
+                "Use each flag only once on a continuation or management token (§3.2.1).",
+            );
+        }
+    }
     for response in without_manage {
         let report = check("response", &response, 0, "Checked issued token fields");
         assert!(!report.contains("management"), "{report}");
     }
+}
+
+#[test]
+fn repeated_continuation_flags_get_the_bound_token_hint() {
+    let mut reply = json!({"continue":{"uri":"https://as.example/continue",
+        "access_token":{"value":"PRIVATE", "flags":["PRIVATE-flag"]}}});
+    check("response", &reply, 0, "Checked the continuation URI");
+    reply["continue"]["access_token"]["flags"] = json!(["PRIVATE-flag", "PRIVATE-flag"]);
+    check_object_hint(
+        &reply,
+        "Use each flag only once on a continuation or management token (§3.2.1).",
+    );
 }
 
 #[test]

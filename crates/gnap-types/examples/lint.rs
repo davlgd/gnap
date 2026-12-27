@@ -28,6 +28,9 @@ fn parse_error(error: &serde_json::Error) -> String {
     if message.starts_with("a continuation or management access token carries") {
         return "Use a bound token for continuation or management. Leave out the bearer flag, key and manage.".into();
     }
+    if message.starts_with("access token flag `") {
+        return "Use each flag only once on a continuation or management token (§3.2.1).".into();
+    }
     let hint = [
         "missing field `access_token`",
         "missing field `code`",
