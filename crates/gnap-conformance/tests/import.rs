@@ -116,6 +116,21 @@ fn supplied_names_and_urls_can_be_undecided_while_omissions_stay_unobserved() {
                 .any(|c| c.id == id && c.status == Status::Fail && !c.undecided)
         );
     }
+    let error = report(
+        MessageKind::RsErrorResponse,
+        &json!({"error":"synthetic-unknown"}),
+    );
+    not_tested(&error, "rs-error-code", true);
+    not_tested(&error, "rs-error-http-status", false);
+    let active = report(
+        MessageKind::IntrospectionResponse,
+        &json!({"active":true,"access":[],"iss":"https://as.example/gnap"}),
+    );
+    not_tested(&active, "introspection-key-condition", false);
+}
+
+#[test]
+fn discovery_needs_a_string_grant_endpoint_to_compare_a_valid_location() {
     let discover = |body: &serde_json::Value, url: &str| {
         let input = json!({
             "kind": "rs_discovery",
@@ -146,19 +161,14 @@ fn supplied_names_and_urls_can_be_undecided_while_omissions_stay_unobserved() {
                 .any(|c| c.id == location && c.status == Status::Fail && !c.undecided)
         );
     }
+    let expected_only = json!({
+        "kind": "rs_discovery", "body": "{}",
+        "rs_context": {"discovery_url": valid, "grant_request_endpoint": "https://as.example/gnap"}
+    });
+    let missing = analyze(&serde_json::from_value(expected_only).unwrap()).unwrap();
+    not_tested(&missing, location, false);
     let unsupported = json!({"grant_request_endpoint": "https://as.example:70000/gnap"});
     not_tested(&discover(&unsupported, valid), location, true);
-    let error = report(
-        MessageKind::RsErrorResponse,
-        &json!({"error":"synthetic-unknown"}),
-    );
-    not_tested(&error, "rs-error-code", true);
-    not_tested(&error, "rs-error-http-status", false);
-    let active = report(
-        MessageKind::IntrospectionResponse,
-        &json!({"active":true,"access":[],"iss":"https://as.example/gnap"}),
-    );
-    not_tested(&active, "introspection-key-condition", false);
 }
 
 #[test]
