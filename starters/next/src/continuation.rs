@@ -131,6 +131,9 @@ fn follow(key: &Ed25519Signer, lose_last_reply: bool) -> Result<()> {
     if lose_last_reply {
         assert!(matches!(outcome, Err(ClientError::Transport(_))));
         assert!(session.usable_tokens(NOW + ready).is_none());
+        // The last known wait has elapsed. We still don't know what the AS did.
+        assert_eq!(session.continuation_wait_remaining()?, Some(Duration::ZERO));
+        assert_eq!(script.calls.get(), 3);
         println!("Script | lost reply | outcome unknown, 3 requests, no retry");
     } else {
         assert!(matches!(outcome?, Step::Approved(_)));
