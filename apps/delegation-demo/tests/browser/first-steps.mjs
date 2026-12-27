@@ -502,6 +502,8 @@ async function workbench() {
   const reused = {uri, access_token: {value: issued.value}};
   for (const [message, id, remedy] of [
     [{access_token: {...issued, manage: uri}}, 'message-shape', 'object with uri and access_token'],
+    [{access_token: {...issued, manage: {uri, access_token: {value: 'private-other', flags: ['bearer']}}}},
+      'message-shape', 'without bearer, key or manage'],
     [{access_token: {...issued, manage: reused}}, 'issued-token-constraints', 'distinct token'],
     [{interact: {user_code_uri: null}}, 'message-shape', 'object with code and uri'],
   ]) {
@@ -511,6 +513,7 @@ async function workbench() {
     check(failures.length === 1 && failures[0].id === id && failures[0].remediation.includes(remedy),
       'response finding for ' + id);
     check(!JSON.stringify(reply).includes('private-'), 'fixed response diagnostics');
+    stage = 'showing the response repair beside Analyze for ' + remedy;
     await visible(page.locator('#analysis-feedback', { hasText: failures[0].remediation }));
   }
   await page.locator('#kind').selectOption('grant_request');

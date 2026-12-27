@@ -291,19 +291,44 @@ fn json_check(
 
 const RFC: &str = "https://www.rfc-editor.org/rfc/rfc9635.html";
 
-// Reuse the SDK decoders so that extensions and optional members follow
-// the same rules as the original parse. Only inspect the declared paths.
-fn invalid_management(token: &serde_json::Value) -> bool {
-    token
-        .get("manage")
-        .is_some_and(|v| gnap_types::token::TokenManage::deserialize(v).is_err())
+// Reuse the SDK decoders so that extensions follow the same rules as
+// the original parse. Only inspect the declared paths.
+fn management_advice(token: &serde_json::Value) -> Option<&'static str> {
+    let member = token.get("manage")?;
+    if !member.is_object() {
+        return Some(
+            "For manage, use an object with uri and access_token. Supply a distinct management token.",
+        );
+    }
+    gnap_types::token::TokenManage::deserialize(member).err().map(|_| {
+        "Check manage.uri and manage.access_token.value. Use a distinct bound token without bearer, key or manage."
+    })
 }
 
-fn invalid_management_in_response(tokens: &serde_json::Value) -> bool {
-    match tokens {
-        serde_json::Value::Array(list) => list.iter().any(invalid_management),
-        token => invalid_management(token),
+fn response_advice(
+    fields: &serde_json::Map<String, serde_json::Value>,
+) -> Option<(&'static str, &'static str)> {
+    if fields.get("error").is_some_and(serde_json::Value::is_null) {
+        return Some((
+            "When present, error must name the error that occurred.",
+            "Omit error on success instead of sending null.",
+        ));
     }
+    if let Some(advice) = fields.get("access_token").and_then(|tokens| match tokens {
+        serde_json::Value::Array(list) => list.iter().find_map(management_advice),
+        token => management_advice(token),
+    }) {
+        return Some(("The SDK cannot read access_token.manage.", advice));
+    }
+    let code = fields.get("interact")?.get("user_code_uri")?;
+    gnap_types::interact::UserCodeUri::deserialize(code)
+        .err()
+        .map(|_| {
+            (
+                "The SDK cannot read interact.user_code_uri.",
+                "Set user_code_uri to an object with code and uri as strings, or omit the field.",
+            )
+        })
 }
 
 fn issued_token_check(response: &GrantResponse) -> Check {
@@ -351,6 +376,11 @@ fn shape_advice(input: &Import) -> (&'static str, &'static str) {
             "Send one JSON object for this message.",
         );
     };
+    if matches!(input.kind, MessageKind::GrantResponse)
+        && let Some(advice) = response_advice(fields)
+    {
+        return advice;
+    }
     match input.kind {
         MessageKind::ContinueRequest if fields.contains_key("client") => (
             "The initial request already identifies the client.",
@@ -364,35 +394,6 @@ fn shape_advice(input: &Import) -> (&'static str, &'static str) {
             "A reference from an interaction belongs in a continuation.",
             "An initial grant request must not carry interact_ref.",
         ),
-        MessageKind::GrantResponse
-            if fields.get("error").is_some_and(serde_json::Value::is_null) =>
-        {
-            (
-                "When present, error must name the error that occurred.",
-                "Omit error on success instead of sending null.",
-            )
-        }
-        MessageKind::GrantResponse
-            if fields
-                .get("access_token")
-                .is_some_and(invalid_management_in_response) =>
-        {
-            (
-                "The SDK cannot read access_token.manage.",
-                "For manage, use an object with uri and access_token. Supply a distinct management token.",
-            )
-        }
-        MessageKind::GrantResponse
-            if fields
-                .get("interact")
-                .and_then(|v| v.get("user_code_uri"))
-                .is_some_and(|v| gnap_types::interact::UserCodeUri::deserialize(v).is_err()) =>
-        {
-            (
-                "The SDK cannot read interact.user_code_uri.",
-                "Set user_code_uri to an object with code and uri, or omit the field.",
-            )
-        }
         _ if fields
             .get("access_token")
             .and_then(serde_json::Value::as_array)

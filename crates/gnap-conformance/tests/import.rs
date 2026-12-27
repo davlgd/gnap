@@ -498,14 +498,23 @@ fn management_shape_and_credential_checks_answer_different_questions() {
             Value::Null,
             json!([uri,{"value":"different"}]),
             json!({"uri":uri}),
+            json!({"uri":uri,"access_token":{"value":"private-other","flags":["bearer"]}}),
+            json!({"uri":uri,"access_token":{"value":"private-other","key":null}}),
+            json!({"uri":uri,"access_token":{"value":"private-other","manage":null}}),
         ] {
+            let object = input.is_object();
             let body = management_body(Some(input), multiple);
             let result = report(MessageKind::GrantResponse, &body);
             let shape = observed(&result, "message-shape");
             assert_eq!(shape.status, Status::Fail);
             assert!(shape.detail.contains("access_token.manage"));
             let advice = shape.remediation.unwrap();
-            assert!(advice.contains("object with uri and access_token"));
+            if object {
+                assert!(advice.contains("manage.access_token.value"));
+                assert!(advice.contains("without bearer, key or manage"));
+            } else {
+                assert!(advice.contains("object with uri and access_token"));
+            }
             assert!(advice.contains("distinct"));
             assert!(
                 !result
