@@ -66,7 +66,7 @@ The [import tests](../apps/conformance-web/tests/cli_import.rs) compare `analyze
 
 The last command checks the [published 0.8.0 example](../compatibility/c1-0.8.0.json) without executing it. The example wraps the exit status and both decoded streams in a repository-specific object. Parse its `stdout` as one JSON document.
 
-The [CLI](../crates/gnap-conformance/README.md#read-the-report) prints only the inner report with `--json`. Keep diagnostics on stderr separate. Help, text layout and diagnostic wording can change.
+With `--json`, the [CLI](../crates/gnap-conformance/README.md#read-the-report) writes only the inner report to stdout. Keep diagnostics on stderr separate. Use the JSON fields for automation because help, text layout and diagnostic wording can change.
 
 | Commands | Arguments and scope |
 | --- | --- |
