@@ -444,6 +444,28 @@ fn discovery_skips_the_digest_and_a_token_pair_rejects_http_context() {
             &serde_json::to_vec(&input).unwrap(),
             "omit headers and content_digest",
         );
+        input["body"] = json!(" ".repeat(MAX_MESSAGE + 1));
+        refused(
+            &serde_json::to_vec(&input).unwrap(),
+            "Message exceeds 32768 UTF-8 bytes",
+        );
+    }
+
+    for (field, value, reason) in [
+        (
+            "content_digest",
+            json!("x".repeat(4097)),
+            "Content-Digest exceeds 4096 bytes",
+        ),
+        (
+            "headers",
+            json!(vec![["X-Test", "value"]; 65]),
+            "At most 64 headers",
+        ),
+    ] {
+        let mut single = json!({"kind":"as_discovery","body":"{}"});
+        single[field] = value;
+        refused(&serde_json::to_vec(&single).unwrap(), reason);
     }
 }
 
