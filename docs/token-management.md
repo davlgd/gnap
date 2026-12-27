@@ -59,3 +59,10 @@ Even an empty object passes that check. Choose **Grant response** to inspect the
 Check the original JSON before decoding stored replies. The 0.24.0 Rust reader could turn an array of two values into a named object and read `null` as an omitted field. The 0.25.0 reader requires an object wherever `manage` or `interact.user_code_uri` is present.
 
 For [interaction by code and URI](https://www.rfc-editor.org/rfc/rfc9635.html#section-3.3.4), send `{"code":"ABCD","uri":"https://as.example/enter"}` in `user_code_uri`. Both values are strings. An unrelated extension can still use the same names.
+
+To compare both readers, run the [external consumer](releasing.md#compare-the-sdk) from the repository root with Rust 1.95.0 installed. Look for six passing `wire` tests in each run. One checks what happens to the same reply fields across the two versions.
+
+```bash
+python3 -B tools/check_contracts.py --published 0.24.0
+python3 -B tools/check_contracts.py
+```
