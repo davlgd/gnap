@@ -141,7 +141,7 @@ The analyzer never queries IANA. Review unknown names against the [GNAP registri
 | Import | `gnap-as-discovery-diagnostics-v1` | `Report` with `kind` and `independence` |
 | Live OPTIONS | `gnap-as-discovery-probe-v1` | `ProbeReport` with `target_id`, `role`, `operation` and `limitations` |
 
-Both paths use the same discovery checks. Neither exercises advertised capabilities or the SDK's discovery helper. The RFC 9767 imports below cover discovery and introspection message shapes only.
+Both paths use the same discovery checks. Neither exercises the advertised capabilities or the SDK's discovery helper.
 
 A [dated network test](LIVE_SMOKE.md) records a local workbench calling a deployed HTTPS AS. It records individual results, the shared cooldown, reproduction commands and remaining fixture limits. It doesn't attest to a revision or certify a deployment.
 
@@ -157,12 +157,14 @@ These eight imports use direct `serde_json` assertions. They share registry data
 | `introspection_request` | `gnap-introspection-request-import-v1` | None |
 | `introspection_response` | `gnap-introspection-response-import-v1` | `token_binding`: `bound` or `bearer` |
 | `rs_error_response` | `gnap-rs-error-import-v1` | `http_status`: integer from 100 through 599 |
-| `resource_registration_request` | `gnap-resource-registration-request-import-v1` | None; even `{}` is rejected |
-| `resource_registration_response` | `gnap-resource-registration-response-import-v1` | None; even `{}` is rejected |
-| `derivation_request` | `gnap-derivation-request-import-v1` | None; even `{}` is rejected |
-| `derivation_response` | `gnap-derivation-response-import-v1` | None; even `{}` is rejected |
+| `resource_registration_request` | `gnap-resource-registration-request-import-v1` | None |
+| `resource_registration_response` | `gnap-resource-registration-response-import-v1` | None |
+| `derivation_request` | `gnap-derivation-request-import-v1` | None |
+| `derivation_response` | `gnap-derivation-response-import-v1` | None |
 
-Use `rs_context` in the optional context section to declare a comparison. It can't establish network behavior, issuer trust or token properties. Rust callers can use `RsContext` and `TokenBinding`.
+In **Context JSON object**, enter just the comparison fields, for example `{"http_status":400}`. In a saved import, put that object under `rs_context`. Where the table says **None**, omit `rs_context`. Even `{}` is rejected.
+
+Rust callers can use `RsContext` and `TokenBinding`. These values describe what you observed. They cannot establish network behavior, issuer trust or token properties.
 
 Inapplicable fields fail the import. Each context URL must contain 1 through 4,096 UTF-8 bytes. The workbench never fetches these URLs. Omitting context leaves unobservable conditions `not_tested`. Malformed JSON and contradictions still fail.
 
