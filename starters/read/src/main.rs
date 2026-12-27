@@ -48,10 +48,9 @@ fn main() -> Result<(), Error> {
         "AS denied the signed read grant"
     );
     assert!(matches!(result?, Step::Approved(_)));
-    let live = session.usable_tokens(NOW).ok_or("no live token")?;
-    let [token] = live.as_slice() else {
-        return Err("expected one token".into());
-    };
+    let token = session
+        .usable_token(None, NOW)
+        .ok_or("expected one live token")?;
     assert_eq!(token.access, Some(vec![right(READ)]));
     assert_eq!(token.expires_in, Some(LIFETIME));
     println!("AS approved {READ} for {LIFETIME} seconds");
@@ -63,7 +62,7 @@ fn main() -> Result<(), Error> {
 
     // Retain a copy only for the final check. Each call signs a new request.
     let value = token.value.clone();
-    let mut visit = |method: &str, expected: u16| -> Result<(), Error> {
+    let mut visit = |method: &str, expected: u16, active: bool| -> Result<(), Error> {
         let mut req = HttpRequest::new(method, FILE);
         if method == "PUT" {
             req = req.json_body(b"42".to_vec());
@@ -71,24 +70,24 @@ fn main() -> Result<(), Error> {
         let signed = sign_request(req, &client, Some(&value), NOW)?;
         let (status, body) = files.serve(&link, &signed);
         assert_eq!(status, expected);
-        assert_eq!(link.active.take(), Some(status == 200));
-        let detail = match (method, status) {
-            ("GET", 200) => {
+        assert_eq!(link.active.take(), Some(active));
+        let detail = match (method, status, active) {
+            ("GET", 200, true) => {
                 assert_eq!(body, b"original");
                 " (original)"
             }
-            ("GET", 403) => " (inactive)",
+            ("GET", 403, false) => " (inactive)",
             _ => "",
         };
         println!("{method} /notes -> {status}{detail}");
         Ok(())
     };
-    visit("GET", 200)?;
-    visit("PUT", 403)?;
-    visit("GET", 200)?;
+    visit("GET", 200, true)?;
+    visit("PUT", 403, false)?;
+    visit("GET", 200, true)?;
     session.revoke_token(None, NOW)?;
     println!("AS revoked the token");
-    visit("GET", 403)
+    visit("GET", 403, false)
 }
 
 // AS. Resolve the presented key separately from the decision to grant a right.

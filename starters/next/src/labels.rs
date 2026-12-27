@@ -72,12 +72,7 @@ fn read_files(
     key: &KeyObject,
     now: u64,
 ) -> Result<bool> {
-    let Some(token) = session
-        .usable_tokens(now)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|token| token.label.as_deref() == Some(FILES))
-    else {
+    let Some(token) = session.usable_token(Some(FILES), now) else {
         return Ok(false);
     };
     assert!(
@@ -157,6 +152,7 @@ pub fn run(key: &Ed25519Signer) -> Result<()> {
             let later = NOW + 1;
             let live = session.usable_tokens(later).ok_or("expected reports")?;
             assert!(matches!(live.as_slice(), [t] if t.label.as_deref() == Some("reports")));
+            assert!(session.usable_token(None, later).is_none());
             assert!(matches!(
                 session.signer_for(None),
                 Err(ClientError::Usage(_))

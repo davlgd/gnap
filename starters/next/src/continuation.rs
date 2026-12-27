@@ -94,17 +94,24 @@ fn follow(key: &Ed25519Signer, lose_last_reply: bool) -> Result<()> {
         .with_continuation_clock(move || Duration::from_secs(clock.load(Ordering::Relaxed)));
 
     assert!(matches!(session.start(&request, NOW)?, Step::Pending(_)));
+    assert_eq!(session.continuation_wait_remaining()?, Some(Duration::ZERO));
     let Step::Recoverable(refusal) = session.continue_grant(NOW)? else {
         return Err("expected a refusal with another continuation".into());
     };
     assert!(refusal.error.is_some_and(|e| e.code == ErrorCode::TooFast));
-    let offer = session.continuation().ok_or("missing replacement")?;
-    assert_eq!(offer.effective_wait(), WAIT);
+    let remaining = session
+        .continuation_wait_remaining()?
+        .ok_or("missing replacement")?;
+    assert_eq!(remaining, Duration::from_secs(WAIT));
     assert_eq!(script.calls.get(), 2);
 
     // Seven seconds since sending, but only four since receiving the refusal.
-    let ready = RECEIVED + offer.effective_wait();
+    let ready = RECEIVED + remaining.as_secs();
     script.elapsed.store(ready - 1, Ordering::Relaxed);
+    assert_eq!(
+        session.continuation_wait_remaining()?,
+        Some(Duration::from_secs(1))
+    );
     let early = session.continue_grant(NOW + ready - 1);
     assert_eq!(
         script.calls.get(),
@@ -114,6 +121,7 @@ fn follow(key: &Ed25519Signer, lose_last_reply: bool) -> Result<()> {
     assert!(matches!(early, Err(ClientError::Usage(_))));
 
     script.elapsed.store(ready, Ordering::Relaxed);
+    assert_eq!(session.continuation_wait_remaining()?, Some(Duration::ZERO));
     let outcome = session.continue_grant(NOW + ready);
     assert_eq!(
         script.calls.get(),
@@ -126,6 +134,7 @@ fn follow(key: &Ed25519Signer, lose_last_reply: bool) -> Result<()> {
         println!("Script | lost reply | outcome unknown, 3 requests, no retry");
     } else {
         assert!(matches!(outcome?, Step::Approved(_)));
+        assert_eq!(session.continuation_wait_remaining()?, None);
         assert!(session.usable_tokens(NOW + ready).is_some());
         println!("Script | pending, then too_fast | 2 requests after 4 s from receipt");
         println!("Script | approved with replacement | 3 requests after 5 s");

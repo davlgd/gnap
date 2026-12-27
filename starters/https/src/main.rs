@@ -46,10 +46,9 @@ fn client(authority: &Wire, files: &Wire, probe: &Probe) -> Result<()> {
     if !matches!(session.start(&request, NOW), Ok(Step::Approved(_))) {
         return Err("grant not approved");
     }
-    let live = session.usable_tokens(NOW).ok_or("missing token")?;
-    let [token] = live.as_slice() else {
-        return Err("unexpected token count");
-    };
+    let token = session
+        .usable_token(None, NOW)
+        .ok_or("expected one live token")?;
     if !token.flags.is_empty()
         || token.expires_in != Some(LIFETIME)
         || token.access.as_deref() != Some(&[AccessItem::Reference(READ.into())])
