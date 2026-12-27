@@ -29,7 +29,10 @@ fn analyze(input: &[u8], json: bool, code: i32) -> Output {
 
 fn report(input: &[u8], code: i32) -> Value {
     let result = analyze(input, true, code);
-    assert!(result.stderr.is_empty());
+    assert!(
+        result.stderr.is_empty(),
+        "an import report must leave stderr empty"
+    );
     let wire: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(wire["schema_version"], 1);
     assert_eq!(wire["observation"]["source"], "import");
@@ -47,7 +50,10 @@ fn status<'a>(wire: &'a Value, id: &str) -> &'a str {
 fn refused(input: &[u8], reason: &str) {
     for json in [true, false] {
         let result = analyze(input, json, 2);
-        assert!(result.stdout.is_empty());
+        assert!(
+            result.stdout.is_empty(),
+            "a refused import must leave stdout empty"
+        );
         assert!(String::from_utf8(result.stderr).unwrap().contains(reason));
     }
 }
@@ -115,7 +121,10 @@ fn discovery_skips_the_digest_and_a_token_pair_rejects_http_context() {
             .all(|c| c["id"] != "content-digest")
     );
     let text = analyze(&bytes, false, 0);
-    assert!(text.stderr.is_empty());
+    assert!(
+        text.stderr.is_empty(),
+        "an import report must leave stderr empty"
+    );
     let text = String::from_utf8(text.stdout).unwrap();
     assert!(text.contains("pass  discovery-endpoint\n"));
     assert!(!text.contains("content-digest"));
@@ -143,7 +152,10 @@ fn malformed_message_fails_a_check_and_unobserved_grant_stays_untested() {
     assert_eq!(status(&wire, "message-shape"), "fail");
     assert_eq!(status(&wire, "grant-lifecycle"), "not_tested");
     let result = analyze(input, false, 1);
-    assert!(result.stderr.is_empty());
+    assert!(
+        result.stderr.is_empty(),
+        "an import report must leave stderr empty"
+    );
     let text = String::from_utf8(result.stdout).unwrap();
     assert!(text.contains("fail  message-shape"));
     assert!(text.contains("Check the JSON syntax"));
@@ -168,7 +180,10 @@ fn an_undecided_check_or_no_pass_gives_two_but_failure_has_priority() {
             if http == 200 { "pass" } else { "fail" }
         );
         let result = analyze(&bytes, false, code);
-        assert!(result.stderr.is_empty());
+        assert!(
+            result.stderr.is_empty(),
+            "an import report must leave stderr empty"
+        );
         let text = String::from_utf8(result.stdout).unwrap();
         assert!(text.contains("not_tested (undecided)  key_proofs_supported"));
     }

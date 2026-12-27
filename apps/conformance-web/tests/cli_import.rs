@@ -63,7 +63,10 @@ async fn compare(input: &[u8], code: i32, id: &str, status: &str) -> Value {
     assert_eq!(check["status"], status, "{id}");
     let http = route(input, StatusCode::OK).await;
     let cli = installed(input, code);
-    assert!(cli.stderr.is_empty());
+    assert!(
+        cli.stderr.is_empty(),
+        "an import report must leave stderr empty"
+    );
     for bytes in [&http, &cli.stdout] {
         assert_eq!(stable(serde_json::from_slice(bytes).unwrap()), expected);
     }
@@ -90,7 +93,10 @@ async fn the_reader_and_route_share_the_import_decoder() {
         assert!(serde_json::from_slice::<Import>(invalid).is_err());
         route(invalid, StatusCode::BAD_REQUEST).await;
         let cli = installed(invalid, 2);
-        assert!(cli.stdout.is_empty());
+        assert!(
+            cli.stdout.is_empty(),
+            "a refused import must leave stdout empty"
+        );
         assert!(
             std::str::from_utf8(&cli.stderr)
                 .unwrap()
@@ -191,7 +197,10 @@ async fn compare_exact_body_bytes_and_both_limits() {
     ] {
         route(&input, status).await;
         let cli = installed(&input, 2);
-        assert!(cli.stdout.is_empty());
+        assert!(
+            cli.stdout.is_empty(),
+            "a refused import must leave stdout empty"
+        );
         assert!(std::str::from_utf8(&cli.stderr).unwrap().contains(reason));
     }
 }
