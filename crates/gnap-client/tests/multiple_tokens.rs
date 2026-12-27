@@ -805,6 +805,50 @@ fn a_refused_continuation_reply_preserves_only_the_local_state() {
 }
 
 #[test]
+fn a_refused_modification_reply_preserves_the_token_and_continuation() {
+    use serde_json::{Value, json};
+
+    let sk = signer();
+    let original = issued(None, DOCUMENTS, "documents:read", Some("D"));
+    let opened = json!({
+        "access_token": serde_json::from_str::<Value>(&original).unwrap(),
+        "continue": {"uri":"https://as.example/c","access_token":{"value":"later"},"wait":0}
+    })
+    .to_string();
+    let uri = "https://as.example/manage";
+    for (manage, accepted) in [
+        (None, true),
+        (
+            Some(json!({"uri":uri,"access_token":{"value":"different"}})),
+            true,
+        ),
+        (Some(Value::Null), false),
+        (Some(json!([uri, {"value":"different"}])), false),
+    ] {
+        let body = management_reply(false, manage);
+        let as_ = FakeAs::with(vec![&opened, &body]);
+        let mut s = Session::new(&as_, &sk, ENDPOINT);
+        s.start(&single(None), 1_000).unwrap();
+        let token = s.usable_token(None, 1_000).unwrap().clone();
+        let continuation = s.continuation().unwrap().clone();
+
+        let result = s.modify_grant(&ContinueRequest::default(), 1_010);
+        assert_eq!(as_.sent(), 2);
+        assert_eq!(as_.seen.borrow()[1].method, "PATCH");
+        if accepted {
+            assert!(matches!(result, Ok(Step::Approved(_))));
+            assert_eq!(s.usable_token(None, 1_010).unwrap().value.as_str(), "saved");
+        } else {
+            assert!(
+                matches!(result, Err(ClientError::Parse(ref m)) if m.contains("access_token.manage"))
+            );
+            assert_eq!(s.usable_token(None, 1_010), Some(&token));
+            assert_eq!(s.continuation(), Some(&continuation));
+        }
+    }
+}
+
+#[test]
 fn only_an_explicit_management_credential_authorizes_the_delete() {
     use serde_json::json;
 
