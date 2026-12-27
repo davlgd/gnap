@@ -78,10 +78,65 @@ class CliContract(unittest.TestCase):
                 self.assertRaisesRegex(cli.LedgerError, f"^probe: no exit within {cli.TIMEOUT} seconds$"):
             cli.execute("cli", ".", "probe", cli.MARKER)
 
+    def test_terminal_waits_for_a_complete_prompt_within_one_deadline(self):
+        child = MagicMock()
+        child.poll.return_value = None
+        prefix = b"Use a file for long lines. Press Ctrl-D."
+        ready = ([child.stderr], [], [])
+        with patch.object(cli.select, "select", return_value=ready) as wait, \
+                patch.object(cli.time, "monotonic", side_effect=[0, 0, 1]), \
+                patch.object(cli.os, "read", side_effect=[prefix, b"\n"]) as read:
+            cli.terminal_prompt(child)
+            self.assertEqual([c.args[-1] for c in wait.call_args_list], [cli.PROMPT_TIMEOUT, cli.PROMPT_TIMEOUT - 1])
+            self.assertEqual([c.args[-1] for c in read.call_args_list],
+                             [cli.MAX_PROMPT_BYTES, cli.MAX_PROMPT_BYTES - len(prefix)])
+        with patch.object(cli.select, "select", return_value=ready), \
+                patch.object(cli.time, "monotonic", side_effect=[0, 0, cli.PROMPT_TIMEOUT]), \
+                patch.object(cli.os, "read", return_value=prefix), \
+                self.assertRaisesRegex(cli.LedgerError, "Missing prompt"):
+            cli.terminal_prompt(child)
+        with patch.object(cli.select, "select", side_effect=[ready, ([], [], [])]), \
+                patch.object(cli.os, "read", return_value=prefix), \
+                self.assertRaisesRegex(cli.LedgerError, "Missing prompt"):
+            cli.terminal_prompt(child)
+
+    def test_terminal_requires_one_bounded_prompt_from_a_running_command(self):
+        child = MagicMock()
+        child.poll.return_value = None
+        exact = b"Use a file for long lines. Press Ctrl-D.".ljust(cli.MAX_PROMPT_BYTES - 1) + b"\n"
+        with patch.object(cli.select, "select", return_value=([child.stderr], [], [])):
+            with patch.object(cli.os, "read", return_value=exact):
+                cli.terminal_prompt(child)
+            for output, reason in [
+                (b"", "Incomplete"),
+                (exact.rstrip(b"\n") + b" ", "too long"),
+                (b"\n", "end-of-file"),
+                (b"file for long lines\n", "end-of-file"),
+                (b"Ctrl-D\nfile for long lines\n", "end-of-file"),
+                (b"Ctrl-D file for long lines\nextra", "end-of-file"),
+                (b"Ctrl-D file\n", "recommend a file"),
+                (b"Ctrl-D long lines\n", "recommend a file"),
+            ]:
+                with self.subTest(reason=reason), patch.object(cli.os, "read", return_value=output), \
+                        self.assertRaisesRegex(cli.LedgerError, reason):
+                    cli.terminal_prompt(child)
+            child.poll.return_value = 0
+            with patch.object(cli.os, "read", return_value=exact), self.assertRaisesRegex(cli.LedgerError, "exited"):
+                cli.terminal_prompt(child)
+
+    def test_terminal_requires_utf8_json(self):
+        body = '{"kind":"grant_response","n":1}'
+        self.assertEqual(cli.terminal_report(body.encode()), json.loads(body))
+        invalid = [body.encode("utf-16"), body.encode("utf-32"), b"\xff"]
+        invalid.extend(body.replace("1", literal).encode() for literal in ("NaN", "Infinity", "-Infinity"))
+        for data in invalid:
+            with self.subTest(data=data), self.assertRaisesRegex(cli.LedgerError, "invalid JSON report"):
+                cli.terminal_report(data)
+
     @unittest.skipUnless(hasattr(cli.os, "openpty"), "needs a pseudo-terminal")
     def test_terminal_timeout_reports_eof_and_stops_the_process(self):
         with patch.object(cli.subprocess, "Popen") as start, \
-                patch.object(cli.select, "select", return_value=([True], [], [])):
+                patch.object(cli, "terminal_prompt"):
             child = start.return_value.__enter__.return_value
             child.poll.return_value = None
             child.communicate.side_effect = subprocess.TimeoutExpired([cli.MARKER], cli.TIMEOUT)
@@ -97,21 +152,25 @@ class CliContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             binary = Path(work) / "cli"
 
-            def run(message, output):
+            def run(message, output, extra=""):
                 binary.write_text(
                     "#!/usr/bin/env python3\nimport sys\n"
                     f"print({message!r}, file=sys.stderr, flush=True)\n"
                     "assert sys.stdin.isatty() and sys.stdin.read().endswith('}\\n')\n"
+                    f"sys.stderr.write({extra!r})\n"
                     f"print({output!r})\n"
                 )
                 binary.chmod(0o700)
                 cli.terminal_import(binary, work)
 
             run(prompt, report)
+            with self.assertRaisesRegex(cli.LedgerError, "Unexpected stderr"):
+                run(prompt, report, "extra")
             for message, output, reason in [
                 ("Press Ctrl-D.", report, "recommend a file"),
                 (prompt, "{", "invalid JSON report"),
                 (prompt, '{"kind":"a","kind":"grant_response"}', "invalid JSON report"),
+                (prompt, '{"kind":"grant_response","n":NaN}', "invalid JSON report"),
                 (prompt, "[]", "Expected the import report"),
                 (prompt, "{}", "Expected the import report"),
                 (prompt, '{"kind":"grant_request"}', "Expected the import report"),

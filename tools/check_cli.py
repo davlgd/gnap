@@ -26,6 +26,8 @@ from tools.conformance_ledger import LedgerError, fields, require
 EXAMPLE_SHA256 = "e0129a53fa8fb2295e1b2ce617901206529d670c23c1982eaa22786dd127e264"
 MARKER = "synthetic-option-3b1"
 TIMEOUT = 90
+PROMPT_TIMEOUT = 10
+MAX_PROMPT_BYTES = 1024
 MAX_FIXTURE_BODY = 64 * 1024
 MAX_QUEUED_EOFS = 16
 OUTCOMES = ("passed", "failed", "inconclusive", "skipped", "not_applicable")
@@ -440,6 +442,35 @@ def usage(binary, cwd, version):
             "Invalid arguments must produce a usage error")
 
 
+def terminal_prompt(child):
+    """Wait for the whole prompt, even if stderr arrives in several writes."""
+    deadline = time.monotonic() + PROMPT_TIMEOUT
+    prompt = bytearray()
+    while b"\n" not in prompt:
+        remaining = deadline - time.monotonic()
+        require(len(prompt) < MAX_PROMPT_BYTES, "Terminal prompt too long")
+        require(remaining > 0 and select.select([child.stderr], [], [], remaining)[0],
+                "Missing prompt before terminal input")
+        data = os.read(child.stderr.fileno(), MAX_PROMPT_BYTES - len(prompt))
+        require(data, "Incomplete terminal prompt")
+        prompt.extend(data)
+    require(prompt.endswith(b"\n") and len(prompt.splitlines()) == 1 and b"Ctrl-D" in prompt,
+            "Expected one end-of-file prompt on stderr")
+    require(b"long lines" in prompt and b"file" in prompt,
+            "Expected the terminal prompt to recommend a file for long lines")
+    require(child.poll() is None, "Process exited before terminal input")
+
+
+def terminal_report(out):
+    def reject_constant(_):
+        raise ValueError
+
+    try:
+        return json.loads(out.decode("utf-8"), object_pairs_hook=profiles.unique, parse_constant=reject_constant)
+    except (ValueError, RecursionError, LedgerError):
+        raise LedgerError("analyze: invalid JSON report after terminal EOF") from None
+
+
 def terminal_import(binary, cwd):
     """Wait for the prompt before supplying input on a Unix terminal."""
     master, slave = os.openpty()
@@ -447,8 +478,7 @@ def terminal_import(binary, cwd):
         with subprocess.Popen([binary, "analyze", "--json"], cwd=cwd, stdin=slave,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
             try:
-                ready, _, _ = select.select([child.stderr], [], [], 10)
-                require(ready and child.poll() is None, "Missing prompt before terminal input")
+                terminal_prompt(child)
                 # Ctrl-D on an empty line signals EOF in canonical mode.
                 os.write(master, b'{"kind":"grant_response","body":"{}"}\n\x04')
                 try:
@@ -458,16 +488,10 @@ def terminal_import(binary, cwd):
             finally:
                 if child.poll() is None:
                     child.kill()
-            try:
-                report = parse(out) if child.returncode == 0 else None
-            except LedgerError:
-                raise LedgerError("analyze: invalid JSON report after terminal EOF") from None
+            require(not err, "Unexpected stderr after the terminal prompt")
+            report = terminal_report(out) if child.returncode == 0 else None
             require(isinstance(report, dict) and report.get("kind") == "grant_response",
                     "Expected the import report on stdout after terminal EOF")
-            require(len(err.splitlines()) == 1 and b"Ctrl-D" in err,
-                    "Expected one end-of-file prompt on stderr")
-            require(b"long lines" in err and b"file" in err,
-                    "Expected the terminal prompt to recommend a file for long lines")
     finally:
         os.close(slave)
         os.close(master)
