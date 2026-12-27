@@ -19,9 +19,11 @@ The table records candidates from a public source review on 27 December 2026. A 
 | Rust signs a JOSE rotation | [iya-sts](https://github.com/rcbj/iya-sts/blob/95e31cfd70e8b6d0a594c4c973c5287d1abbdfe0/gnap/gnap_proof.ts#L1276-L1348) | [auth-framework](https://github.com/ciresnave/auth-framework/blob/2bb29a3d4954a7535f64eaf7299c9c0f8790400c/src/protocols/gnap_jws.rs#L363-L451) for a second verifier |
 | Another implementation reads a Rust Biscuit | Biscuit Go | [Biscuit Java](https://github.com/eclipse-biscuit/biscuit-java/blob/13f8577a16c16066de1fefc85e8be81d1dfb0120/biscuit-core/src/main/java/org/eclipse/biscuit/token/Biscuit.java#L223-L245) for a byte comparison |
 
-A push helper still needs a receiver and an authenticated delivery. The [gnap.net resource client](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.AspNetCore/ResourceServer/GnapAsRsClient.cs#L61-L150) offers discovery, introspection and registration. We found no second caller for that full sequence in this search.
+To test [push](https://www.rfc-editor.org/rfc/rfc9635.html#section-4.2.2), deliver the HTTP POST to the client and verify that it checks the interaction hash before continuing.
 
-Keep Open Payments separate. Compare the [Rafiki token writer](https://github.com/interledger/rafiki/blob/414ae41fd8cddcd040730ddf3bd12eeae221edbb/packages/auth/src/accessToken/model.ts#L37-L48) with a [reader that accepts both management forms](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/tests/Gnap.Core.Tests/InteropRegressionTests.cs#L14-L55). Use [saved templates](template-imports.md) to check a message shape without claiming an authenticated exchange.
+The [gnap.net resource client](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.AspNetCore/ResourceServer/GnapAsRsClient.cs#L61-L150) offers discovery, introspection and registration. We found no second caller for that full sequence in this search.
+
+Compare the Open Payments profile separately. Pair the [Rafiki token writer](https://github.com/interledger/rafiki/blob/414ae41fd8cddcd040730ddf3bd12eeae221edbb/packages/auth/src/accessToken/model.ts#L37-L48) with a [reader that accepts both management forms](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/tests/Gnap.Core.Tests/InteropRegressionTests.cs#L14-L55). Use [saved templates](template-imports.md) to check a message shape without claiming an authenticated exchange.
 
 ## Check the relevant code
 
@@ -48,7 +50,7 @@ Keep the Go results tied to v2.2.2. The [original append operation](https://gith
 
 ## Count independent implementations
 
-The iya-sts server, id-proto-debugger and the Node and Go push helpers share the owner `rcbj`. Both SUNET projects share an organization. Count the direction and the owners behind it before drawing conclusions from multiple results.
+The iya-sts server, id-proto-debugger and the Node and Go push helpers share the owner `rcbj`. Both SUNET projects share an organization. Eclipse Biscuit maintains the Go and Java libraries. Count those relationships when interpreting multiple results.
 
 The search covered public repositories mentioning GNAP, RFC 9635 or RFC 9767 and code for linked proofs and file access. It found no separate implementation of the complete signed file read with live retirement. A library that can decode a Biscuit covers only one part of that exchange.
 

@@ -22,11 +22,13 @@ python3 -B tools/interop/template_imports.py \
   --reader "$READER" --sdk "$SDK"
 ```
 
-The [script](../tools/interop/template_imports.py) checks both files against their SHA-256 digests before reading them. The [upstream license](https://github.com/ciresnave/auth-framework/blob/2bb29a3d4954a7535f64eaf7299c9c0f8790400c/Cargo.toml#L57-L61) applies to those files. The reader runs offline. Its comparison report contains check names, outcomes and provenance.
+The [script](../tools/interop/template_imports.py) checks each file's SHA-256 digest before parsing its JSON. The [upstream license](https://github.com/ciresnave/auth-framework/blob/2bb29a3d4954a7535f64eaf7299c9c0f8790400c/Cargo.toml#L57-L61) applies to those files. The reader runs offline. Its comparison report contains check names, outcomes and provenance.
 
 ## Read the results
 
-Both revisions use suite version 12. The second keeps all 54 earlier transaction vectors and adds two. The 33 resource server vectors are identical. Each run selects the same eight imports and compares 74 checks.
+Both transaction suites report version 12. The 25 December revision keeps all 54 vectors from 21 December and adds two. Both revisions use the same 33 resource server vectors in suite version 2.
+
+Each run selects eight imports and compares 74 checks. The exit codes below come from the reader.
 
 | Input | Copies | Reader exit | What to look for |
 | --- | ---: | ---: | --- |
