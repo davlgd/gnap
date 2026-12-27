@@ -71,7 +71,7 @@ Files authorized 24 reads and denied 84. On 12 denials the token was active but 
 
 In all 12 Files runs, the Node.js adapter also decoded the three JSON replies and read the management fields. It used [module helpers](https://github.com/rcbj/id-proto-debugger/blob/9e8663ef388ac5a158f59d078e15f1c10e6a1cdf/client/src/gnap_client.js#L759-L801) for token values and errors.
 
-The Rust adapter mapped 108 resource decisions to 200 or 403 in memory. The Node.js adapter checked the read responses and all 12 revocations.
+Rust mapped 108 resource decisions to 200 or 403 in memory. The Node.js adapter checked every read and all 12 revocations.
 
 ### Rust signs for the outside verifier
 
