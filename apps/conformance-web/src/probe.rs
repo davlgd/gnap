@@ -66,7 +66,11 @@ impl Probes {
         let targets = targets.into_iter().map(|raw| {
             let url = reqwest::Url::parse(&raw).map_err(|_| "Invalid probe target URL")?;
             if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() || url.port_or_known_default() != Some(443) || url.query().is_some() || url.fragment().is_some() || url.as_str() != raw {
-                return Err("Probe targets must be canonical exact HTTPS URLs on port 443, without credentials, query or fragment");
+                return Err(
+                    "Use an exact, canonical HTTPS URL for each probe target. Omit the port, even :443. \
+                     Use a lowercase public DNS name and a path (/ for the root). \
+                     Avoid . and .. path segments. Leave out credentials, query and fragment.",
+                );
             }
             if url.host_str().is_some_and(|host| host.parse::<IpAddr>().is_ok() || host.starts_with('[') || !host.contains('.')) {
                 return Err("Probe target requires a public DNS hostname, not an IP literal or single-label host");
@@ -535,17 +539,46 @@ mod tests {
 
     #[test]
     fn targets_are_exact_canonical_operator_config_not_user_urls() {
-        assert!(Probes::from_json(r#"["https://example.com/gnap"]"#).is_ok());
+        let valid = r#"["https://example.com/", "https://example.com/gnap", "https://example.com/Notes.v1"]"#;
+        assert!(Probes::from_json(valid).is_ok());
+        for target in [
+            "https://example.com:443/gnap",
+            "https://example.com",
+            "https://example.com:8443/gnap",
+            "https://EXAMPLE.com/Notes.v1",
+            "https://example.com/./gnap",
+            "https://example.com/a/../gnap",
+        ] {
+            let config = serde_json::to_string(&[target]).unwrap();
+            let reason = Probes::from_json(&config)
+                .err()
+                .expect("target must be refused");
+            for hint in [
+                "Omit the port, even :443.",
+                "canonical HTTPS URL",
+                "lowercase public DNS name",
+                "path (/ for the root)",
+                "Avoid . and .. path segments.",
+                "credentials, query and fragment",
+            ] {
+                assert!(
+                    reason.contains(hint),
+                    "{target}: missing {hint:?} in {reason}"
+                );
+            }
+            assert_eq!(
+                Probes::disabled().with_resource_targets(&config).err(),
+                Some(reason)
+            );
+        }
         for target in [
             "http://example.com/gnap",
             "https://localhost/gnap",
             "https://127.0.0.1/gnap",
             "https://[::1]/gnap",
             "https://user:secret@example.com/gnap",
-            "https://example.com:8443/gnap",
             "https://example.com/gnap?token=secret",
             "https://example.com/gnap#x",
-            "https://example.com/a/../gnap",
         ] {
             assert!(
                 Probes::from_json(&serde_json::to_string(&vec![target]).unwrap()).is_err(),
