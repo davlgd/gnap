@@ -759,6 +759,52 @@ fn a_refused_management_object_gives_the_client_nothing_to_manage() {
 }
 
 #[test]
+fn a_refused_continuation_reply_preserves_only_the_local_state() {
+    use serde_json::{Value, json};
+
+    let sk = signer();
+    let pending =
+        r#"{"continue":{"uri":"https://as.example/c","access_token":{"value":"later"},"wait":0}}"#;
+    let uri = "https://as.example/manage";
+    for (request, multiple) in [(single(None), false), (three(), true)] {
+        for (manage, accepted) in [
+            (None, true),
+            (
+                Some(json!({"uri":uri,"access_token":{"value":"different"}})),
+                true,
+            ),
+            (Some(Value::Null), false),
+            (Some(json!([uri, {"value":"different"}])), false),
+        ] {
+            let body = management_reply(multiple, manage);
+            let as_ = FakeAs::with(vec![pending, &body]);
+            let mut session = Session::new(&as_, &sk, ENDPOINT);
+            assert!(matches!(
+                session.start(&request, 1_000),
+                Ok(Step::Pending(_))
+            ));
+            let before = session.state();
+            let continuation = session.continuation().unwrap().clone();
+
+            let result = session.continue_grant(1_001);
+            assert_eq!(as_.sent(), 2);
+            if accepted {
+                assert!(matches!(result, Ok(Step::Approved(_))));
+                assert!(session.continuation().is_none());
+                assert!(session.usable_tokens(1_001).is_some());
+            } else {
+                assert!(
+                    matches!(result, Err(ClientError::Parse(ref message)) if message.contains("access_token.manage"))
+                );
+                assert_eq!(session.state(), before);
+                assert_eq!(session.continuation(), Some(&continuation));
+                assert!(session.usable_tokens(1_001).is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn only_an_explicit_management_credential_authorizes_the_delete() {
     use serde_json::json;
 
