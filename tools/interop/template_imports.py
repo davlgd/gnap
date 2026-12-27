@@ -26,8 +26,11 @@ class ComparisonRefused(ValueError):
 
 
 def vectors(path, digest):
-    with path.open("rb") as stream:
-        raw = stream.read(MAX_FILE_BYTES + 1)
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_FILE_BYTES + 1)
+    except OSError:
+        raise ComparisonRefused(f"could not read {path.name}") from None
     if len(raw) > MAX_FILE_BYTES or hashlib.sha256(raw).hexdigest() != digest:
         raise ComparisonRefused(f"{path.name} differs from the pinned input")
     return {entry["id"]: entry for entry in json.loads(raw)["vectors"]}
@@ -186,6 +189,17 @@ def run(reader, directory, revision, sdk):
                 grants_sha256=TRANSACTIONS[revision], discovery_sha256=DISCOVERY)
 
 
+def reader_path(path):
+    try:
+        return path.resolve(strict=True)
+    except FileNotFoundError:
+        # A missing reader gets a report with one status per import.
+        return path.absolute()
+    except (OSError, RuntimeError):
+        # Python 3.11 and 3.12 raise RuntimeError for a symlink loop.
+        raise ComparisonRefused("could not resolve the reader path") from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("revision", choices=TRANSACTIONS)
@@ -194,7 +208,7 @@ def main():
     parser.add_argument("--sdk", required=True, help="full SDK commit recorded when building the reader")
     args = parser.parse_args()
     try:
-        report = run(args.reader.resolve(), args.directory, args.revision, args.sdk)
+        report = run(reader_path(args.reader), args.directory, args.revision, args.sdk)
     except ComparisonRefused as error:
         print(f"Could not compare the imports: {error}", file=sys.stderr)
         return 2

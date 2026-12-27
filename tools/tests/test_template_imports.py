@@ -25,6 +25,28 @@ class Imports(unittest.TestCase):
             with self.assertRaisesRegex(reader.ComparisonRefused, "pinned input"):
                 reader.vectors(path, digest)
 
+    def test_size_limit_before_parsing_a_matching_input(self):
+        self.assertEqual(reader.MAX_FILE_BYTES, 100_000)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "vectors.json"
+            largest = b'{"vectors":[{"id":"one"}]}'.ljust(reader.MAX_FILE_BYTES)
+            path.write_bytes(largest)
+            self.assertEqual(reader.vectors(path, hashlib.sha256(largest).hexdigest()),
+                             {"one": {"id": "one"}})
+            oversized = largest + b" "
+            path.write_bytes(oversized)
+            with self.assertRaisesRegex(reader.ComparisonRefused, "pinned input"):
+                reader.vectors(path, hashlib.sha256(oversized).hexdigest())
+
+    def test_read_only_one_byte_past_the_limit(self):
+        path = Path("vectors.json")
+        raw = b" " * (reader.MAX_FILE_BYTES + 2)
+        stream = io.BytesIO(raw)
+        with patch.object(Path, "open", return_value=contextlib.nullcontext(stream)):
+            with self.assertRaisesRegex(reader.ComparisonRefused, "pinned input"):
+                reader.vectors(path, hashlib.sha256(raw).hexdigest())
+        self.assertEqual(stream.tell(), reader.MAX_FILE_BYTES + 1)
+
     def test_pairs_change_only_the_declared_field(self):
         grants = {name: {"client_key": "dpop", "request": {"sample": name}}
                   for name in reader.GRANTS}
@@ -205,6 +227,35 @@ class Imports(unittest.TestCase):
                         code, out, err = self.command(folder)
                         self.assertEqual((code, err), (expected, ""))
                         self.assertEqual(json.loads(out)["imports"], results)
+
+    def test_command_names_the_unreadable_input_without_its_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            self.assertEqual(self.command(folder),
+                             (2, "", "Could not compare the imports: could not read vectors.json\n"))
+            raw = b'{"vectors":[]}'
+            (folder / "vectors.json").write_bytes(raw)
+            with patch.dict(reader.TRANSACTIONS, {next(iter(reader.TRANSACTIONS)):
+                                                  hashlib.sha256(raw).hexdigest()}):
+                self.assertEqual(self.command(folder),
+                                 (2, "", "Could not compare the imports: could not read rs-vectors.json\n"))
+
+    def test_command_refuses_a_reader_loop_before_the_comparison(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "reader").symlink_to("reader")
+            self.assertEqual(self.command(folder),
+                             (2, "", "Could not compare the imports: could not resolve the reader path\n"))
+
+    def test_follow_a_link_to_the_binary_but_keep_a_missing_reader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            link = folder / "reader"
+            self.assertEqual(reader.reader_path(link), link.absolute())
+            link.symlink_to("cli")
+            self.assertEqual(reader.reader_path(link), link.absolute())
+            (folder / "cli").touch()
+            self.assertEqual(reader.reader_path(link), (folder / "cli").resolve())
 
     def test_command_explains_only_known_input_refusals(self):
         with tempfile.TemporaryDirectory() as directory:
