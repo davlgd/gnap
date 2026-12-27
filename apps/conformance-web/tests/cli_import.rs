@@ -207,6 +207,47 @@ async fn compare_exact_body_bytes_and_both_limits() {
 
 #[tokio::test]
 #[ignore = "requires GNAP_CONFORMANCE_BIN from the installed CLI check"]
+async fn compare_user_code_uri_shapes() {
+    let uri = "https://as.example/private-marker";
+    for (field, code) in [
+        (None, 0),
+        (Some(json!({"code":"private-code","uri":uri})), 0),
+        (Some(Value::Null), 1),
+        (Some(json!(uri)), 1),
+        (Some(json!(["private-code", uri])), 1),
+        (Some(json!({"uri":uri})), 1),
+        (Some(json!({"code":42,"uri":uri})), 1),
+    ] {
+        let mut reply = json!({"interact":{}});
+        if let Some(value) = field {
+            reply["interact"]["user_code_uri"] = value;
+        }
+        let input = json!({"kind":"grant_response","body":reply.to_string()});
+        let bytes = serde_json::to_vec(&input).unwrap();
+        let status = if code == 0 { "pass" } else { "fail" };
+        let result = compare(&bytes, code, "message-shape", status).await;
+        assert!(!result.to_string().contains("private-"));
+        if code == 1 {
+            let checks = result["checks"].as_array().unwrap();
+            let shape = checks.iter().find(|c| c["id"] == "message-shape").unwrap();
+            assert!(
+                shape["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("interact.user_code_uri")
+            );
+            assert!(
+                shape["remediation"]
+                    .as_str()
+                    .unwrap()
+                    .contains("object with code and uri")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires GNAP_CONFORMANCE_BIN from the installed CLI check"]
 async fn compare_management_shape_and_validation() {
     let uri = "https://as.example/private-marker";
     let issued = "issued-token-constraints";
