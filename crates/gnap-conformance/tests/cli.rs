@@ -140,9 +140,12 @@ fn https_endpoints_require_a_path_and_an_implicit_default_port() {
 
     // Parse locally. No DNS lookup or connection is needed.
     for (raw, canonical) in [
+        ("https://AS.Example/Notes.v1", "https://as.example/Notes.v1"),
         ("https://as.example", "https://as.example/"),
         ("https://as.example:443", "https://as.example/"),
         ("https://as.example:443/gnap", "https://as.example/gnap"),
+        ("https://as.example/./gnap", "https://as.example/gnap"),
+        ("https://as.example/a/../gnap", "https://as.example/gnap"),
     ] {
         let url = endpoint(canonical, false).unwrap();
         assert_eq!(url.as_str(), canonical);
@@ -151,7 +154,12 @@ fn https_endpoints_require_a_path_and_an_implicit_default_port() {
         assert_eq!(reqwest::Url::parse(raw).unwrap(), url);
 
         let reason = endpoint(raw, false).unwrap_err();
+        assert!(reason.contains("lowercase host"), "{raw}: {reason}");
         assert!(reason.contains("path (/ for the root)"), "{raw}: {reason}");
+        assert!(
+            reason.contains("Avoid . and .. path segments."),
+            "{raw}: {reason}"
+        );
         assert!(reason.contains("Omit :443 for HTTPS."), "{raw}: {reason}");
         assert!(reason.contains("Parsing adds a missing / and removes the default port."));
     }

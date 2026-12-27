@@ -448,8 +448,9 @@ const MAX_ENDPOINT_BYTES: usize = 2048;
 
 /// A canonical endpoint without credentials, query or fragment.
 ///
-/// Include a path (`/` for the root). For HTTPS, use a public DNS name and
-/// omit the port, even `:443`. HTTP is limited to loopback when `local` allows it.
+/// Use a lowercase host and a path (`/` for the root) without `.` or `..`
+/// segments. For HTTPS, use a public DNS name and omit the port, even `:443`.
+/// HTTP is limited to loopback when `local` allows it.
 ///
 /// # Errors
 ///
@@ -470,7 +471,8 @@ pub fn endpoint(raw: &str, local: bool) -> Result<Url, &'static str> {
         || url.fragment().is_some()
     {
         return Err(
-            "Use a canonical URL with a path (/ for the root). Omit :443 for HTTPS. \
+            "Use a canonical URL with a lowercase host and a path (/ for the root). \
+             Avoid . and .. path segments. Omit :443 for HTTPS. \
              Parsing adds a missing / and removes the default port. \
              Leave out credentials, query and fragment.",
         );
