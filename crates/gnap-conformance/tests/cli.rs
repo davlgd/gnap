@@ -92,6 +92,10 @@ fn usage_errors_exit_with_two_before_any_network() {
     assert!(usage.contains("as_discovery profile skips the digest check"));
     assert!(usage.contains("token_exchange, omit headers and content_digest"));
     assert!(usage.contains("--access=--rotate-key"));
+    assert!(usage.contains("This example exits with 0. Missing evidence can give not_tested"));
+    assert!(usage.contains("JSON also uses not_tested for undecided checks."));
+    assert!(usage.contains("If no check fails, an undecided check gives exit code 2."));
+    assert!(usage.contains("Omit --json to see which checks say not_tested (undecided)."));
 }
 
 #[test]

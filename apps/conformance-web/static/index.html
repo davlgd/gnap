@@ -104,6 +104,8 @@
 <pre class="command">gnap-conformance lifecycle https://as.example/gnap <span>--proof jwsd</span> <span>--alg EdDSA</span> <span>--access read</span></pre>
 <h3>Read the exit code</h3>
 <p>A failed check gives 1. With no failures, the command returns 2 if a check is inconclusive or none passed. Otherwise it returns 0.</p>
+<p>In the offline example, <code>request-proof</code> lacks evidence and shows <code>not_tested</code>. The command still exits with 0.</p>
+<p>For <code>analyze</code>, JSON also uses <code>not_tested</code> for undecided checks. If no check fails, an undecided check gives exit code 2. Omit <code>--json</code> to see which checks say <code>not_tested (undecided)</code>.</p>
 <p>Check stderr for input or output errors. These also give exit code 2.</p>
 <p>The <a href="https://github.com/davlgd/gnap/blob/main/crates/gnap-conformance/README.md" rel="noreferrer">command guide</a> lists every option and what each command sends.</p>
 </section>
