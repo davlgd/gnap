@@ -15,6 +15,9 @@ from tools import check_https_rotation as check
 
 
 class Rotation(unittest.TestCase):
+    def setUp(self):
+        self.stop = self.enterContext(patch("os.killpg", create=True))
+
     def test_published_sdk_and_actual_adapters(self):
         project = check.recipe()
         deps = tomllib.loads(project.manifest)["dependencies"]
@@ -83,19 +86,34 @@ class Rotation(unittest.TestCase):
                 check.run_case("binary", Path(directory), "allowed")
             self.assertEqual(log.getvalue(), "allowed passed\n")
 
+    def test_interrupt_stops_the_group_and_reaps_the_driver_before_cleanup(self):
+        for error in (KeyboardInterrupt(), OSError("pipe failed"), SystemExit(130)):
+            with (self.subTest(error=type(error)), tempfile.TemporaryDirectory() as directory,
+                  patch.object(subprocess, "Popen") as start):
+                child = start.return_value.__enter__.return_value
+                child.communicate.side_effect = error
+                order = Mock()
+                order.attach_mock(self.stop, "stop")
+                order.attach_mock(child.wait, "wait")
+                with self.assertRaises(type(error)) as raised:
+                    check.run_case("binary", Path(directory), "allowed")
+                self.assertIs(raised.exception, error)
+                self.assertTrue(start.call_args.kwargs["start_new_session"])
+                self.assertEqual(order.mock_calls, [call.stop(child.pid, signal.SIGKILL), call.wait()])
+
     def test_timeout_stops_the_whole_private_group(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "Popen") as start, \
-                patch.object(check.os, "killpg") as stop:
+        with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "Popen") as start:
             path = Path(directory)
             child = start.return_value.__enter__.return_value
-            child.communicate.side_effect = [subprocess.TimeoutExpired("private", 1), (b"", b"")]
+            child.communicate.side_effect = subprocess.TimeoutExpired("private", 1)
             with self.assertRaisesRegex(ValueError, "^allowed: exceeded local deadline$"):
                 check.run_case("binary", path, "allowed")
             self.assertTrue(start.call_args.kwargs["start_new_session"])
             self.assertEqual(start.call_args.kwargs["cwd"], path / "allowed")
-            self.assertEqual(child.communicate.call_args_list,
-                             [call(timeout=check.CASE_SECONDS), call()])
-            stop.assert_called_once_with(child.pid, signal.SIGKILL)
+            self.assertEqual(start.call_args.kwargs["stdin"], subprocess.PIPE)
+            child.communicate.assert_called_once_with(input=b"", timeout=check.CASE_SECONDS)
+            self.stop.assert_called_once_with(child.pid, signal.SIGKILL)
+            child.wait.assert_called_once_with()
 
 
 if __name__ == "__main__":

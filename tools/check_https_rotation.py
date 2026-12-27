@@ -1,11 +1,8 @@
 """Read, rotate and retire with published crates in a temporary HTTPS application."""
 
 import argparse
-from contextlib import suppress
 import hashlib
-import os
 from pathlib import Path
-import signal
 import subprocess
 import sys
 import tempfile
@@ -14,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.check_consumers import PUBLISHED, ROOT
 from tools.check_reservations_apps import select_compiler, worker_binary
 from tools.check_starters import Builder, TESTS, exercises
+from tools.peer_evidence import install_exit_handlers, run_process
 from tools.reader_recipes import Recipe, package, starter
 
 # Expected observations are independent of the Rust argument parser.
@@ -52,16 +50,13 @@ serde = { version = "1", features = ["derive"] }
 def run_case(binary, directory, case):
     path = directory / case
     path.mkdir()
-    with subprocess.Popen([binary, case], cwd=path, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, start_new_session=True) as process:
-        try:
-            output, errors = process.communicate(timeout=CASE_SECONDS)
-        except subprocess.TimeoutExpired:
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-            raise ValueError(f"{case}: exceeded local deadline") from None
-    if process.returncode or errors or output != (CASES[case] + "\n").encode():
+    try:
+        # Keep the application and its worker in a supervised group, even on Ctrl-C.
+        result = run_process([binary, case], cwd=path, timeout=CASE_SECONDS,
+                             data=b"", stderr=subprocess.PIPE)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{case}: exceeded local deadline") from None
+    if result.returncode or result.stderr or result.stdout != (CASES[case] + "\n").encode():
         raise ValueError(f"{case}: missing successful HTTPS exercise")
     print(f"{case} passed", flush=True)
 
@@ -99,4 +94,5 @@ def main():
 
 
 if __name__ == "__main__":
+    install_exit_handlers()
     main()
