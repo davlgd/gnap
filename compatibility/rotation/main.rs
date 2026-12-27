@@ -50,9 +50,12 @@ impl Case {
 
 async fn journey(mode: Case) -> Result<String> {
     storage::initialize()?;
+    let authority = Endpoint::new()?;
+    let files = Endpoint::new()?;
+    // Both routes share one network deadline after certificate setup.
     let deadline = Instant::now() + BUDGET;
-    let (authority, issuer) = Endpoint::new()?.bind(deadline).await?;
-    let (files, resource) = Endpoint::new()?.bind(deadline).await?;
+    let (authority, issuer) = authority.bind(deadline).await?;
+    let (files, resource) = files.bind(deadline).await?;
     let signer = Ed25519Signer::generate("files").map_err(|_| "RS signer")?;
     let registered: KeyObject = serde_json::from_value(serde_json::json!({
         "proof":"httpsig","jwk":signer.public_jwk().unwrap()
