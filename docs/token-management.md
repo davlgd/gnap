@@ -62,6 +62,8 @@ Even an empty object passes that check. Choose **Grant response** to inspect the
 
 The [Rafiki token formatter](https://github.com/interledger/rafiki/blob/414ae41fd8cddcd040730ddf3bd12eeae221edbb/packages/auth/src/accessToken/model.ts#L37-L48) writes a URL in `manage`. Its [grant test](https://github.com/interledger/rafiki/blob/414ae41fd8cddcd040730ddf3bd12eeae221edbb/packages/auth/src/grant/routes.test.ts#L243-L257) expects a string. Check the profile with the issuer.
 
+We kept the adapter, plan and reports for this comparison outside the repository. The reader checks below use separate fixtures. They do not replay the Rafiki trial.
+
 Five unmodified functions from [Rafiki 414ae41f](https://github.com/interledger/rafiki/tree/414ae41fd8cddcd040730ddf3bd12eeae221edbb) formatted synthetic [access](https://github.com/interledger/rafiki/blob/414ae41fd8cddcd040730ddf3bd12eeae221edbb/packages/auth/src/access/model.ts#L36-L46), a token and [three grant replies](https://github.com/interledger/rafiki/blob/414ae41fd8cddcd040730ddf3bd12eeae221edbb/packages/auth/src/grant/model.ts#L130-L205) in isolation.
 
 Rafiki specifies [Node.js 24](https://github.com/interledger/rafiki/blob/414ae41fd8cddcd040730ddf3bd12eeae221edbb/package.json#L6-L10). We checked the six messages separately on 24.22.1 (Linux). Their SHA-256 digests matched those from Node.js 26.13.0 (macOS). Only the macOS run included the Rust readers. Neither run started a Rafiki service.
@@ -78,15 +80,19 @@ In 0.25.0, `manage` and `interact.user_code_uri` must be objects whenever presen
 
 ### If the client cannot read the reply
 
-If a reply uses either of these forms, `Session::continue_grant` and `Session::modify_grant` return `ClientError::Parse`. The session keeps its previous state. The server may already have processed the request and replaced the continuation token.
+If the first reply uses either form, `Session::start` and `Session::start_from_challenge` return `ClientError::Parse`. The session has no token, management offer or continuation. It cannot revoke a token the server may have issued.
+
+Starting again can create a second grant while the first token is still active. Check the outcome with the server operator before sending another request.
+
+For the same error, `Session::continue_grant` and `Session::modify_grant` keep the previous state and return `ClientError::Parse`. The server may already have replaced the continuation token.
+
+### If the client cannot read a rotation reply
 
 A successful [token or key rotation](../crates/gnap-client/tests/key_rotation.rs) requires a `manage` object in the reply. The [management URI](https://www.rfc-editor.org/rfc/rfc9635.html#section-6.1-7) can stay the same.
 
 If `manage` is an array or `null`, `Session::rotate_token` and `Session::rotate_key` return `ClientError::Parse`. In 0.24.0 a pair could work. A null value already failed with `ClientError::Protocol`.
 
-After a decoding error, the session keeps the old token, management offer and signing key. It has no replacement values. Even if `usable_token` still returns the old token, the server may already have replaced it.
-
-Check the grant and its tokens with the server operator before retrying. A new attempt can fail while an issued token remains active.
+After either rotation fails to decode, the session keeps the old token, management offer and signing key. Even if `usable_token` still returns the old token, the server may already have replaced it. Check with the operator before retrying.
 
 ### Compare the readers
 
