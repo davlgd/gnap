@@ -37,7 +37,15 @@ Each run selects eight imports and compares 74 checks. The exit codes below come
 | Reconstructed discovery with `opaque` | 1 | 2 | The format check stays undecided. |
 | Same discovery with `biscuit` | 1 | 0 | The format name appears in the registry. |
 
-The script exits with 0 when all eight outcomes match, including the expected refusals. An unexpected result or a missing reader gives 1. Check the per-case status. An invalid command or a source file that differs from its pin gives 2.
+The script exits with 0 when all eight imports have status `observed`, including the expected refusals. Exit 1 means at least one import needs attention. Find its status in the report.
+
+| Status | What to check |
+| --- | --- |
+| `missing` | Check the path to the executable. |
+| `unavailable` | Check that the reader runs, supports `analyze --json` and finishes within ten seconds. |
+| `mismatched` | Compare the report format, check results and reader exit code with the expected values. |
+
+When the script itself exits with 2, read the diagnostic on standard error. Check the command and the full commit you supplied. If a file differs from its pin, select the matching checkout and repeat the comparison.
 
 ### Find the missing field
 
