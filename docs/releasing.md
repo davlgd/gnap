@@ -6,7 +6,7 @@ Publishing is a separate decision of the maintainer. Don't upload a package, cre
 
 ## Review the release
 
-Review the combined changes on `main` against the issues selected for the release. Ask an independent reviewer to challenge interactions between changes, including failure paths outside the individual diffs. For each additional fix, follow the [reporting and review process](../CONTRIBUTING.md#open-a-pull-request) and the [merge rules](../CONTRIBUTING.md#review-and-merge).
+Compare `main` with the release issues. Ask an independent reviewer to check how the changes interact, including failure paths outside the individual diffs. Follow the [reporting and review process](../CONTRIBUTING.md#open-a-pull-request) and [merge rules](../CONTRIBUTING.md#review-and-merge) for each fix.
 
 Run the [integrated operational review](verification.md#integrated-operational-review) on the proposed revision. Check the report for cleanup and recovery. Keep the report and any failed attempts with the other local results.
 

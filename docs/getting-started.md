@@ -180,7 +180,7 @@ gnap-types = "0.24"
 
 For the facade use `gnap = { version = "0.24", features = ["client", "rs"] }`. Use `gnap::rs`, `gnap::client`, `gnap::crypto` and `gnap::types` throughout. The helper imports `gnap::client::HttpTransport`, so enabling only `rs` won't compile it.
 
-Use the [resource-server SDK](resource-server-sdk.md) for opaque tokens with authenticated introspection. For Biscuit tokens, see the [file-profile verifier](../crates/gnap-biscuit/README.md) and its [example application](../apps/biscuit-files/README.md).
+Use the [resource-server SDK](resource-server-sdk.md) for opaque tokens with authenticated introspection. For Biscuit tokens, try the [file-profile verifier](../crates/gnap-biscuit/README.md) in the [example application](../apps/biscuit-files/README.md) and check which files a token can read.
 
 A token format doesn't replace the checks of the request proof, the rights, the lifetime, and revocation. The [architecture](architecture.md) shows how the responsibilities split, and the [support matrix](support-matrix.md) gives the exact profiles.
 

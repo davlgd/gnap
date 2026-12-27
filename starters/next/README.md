@@ -43,13 +43,13 @@ On `Step::Recoverable`, keep the same session. It adopts the replacement URI and
 
 Install a monotonic clock with `with_continuation_clock`. Four seconds after receipt, `session.continuation_wait_remaining()?` reports one second left. The client refuses an early poll locally.
 
-At five seconds the wait reaches zero and the client sends the third request. Approval ends the offer, so the same method returns `None`.
+At five seconds the wait reaches zero and the client sends the third request. This approval has no new continuation, so the same method returns `None`.
 
 A separate run loses the last reply. A `ClientError::Transport` leaves the outcome unknown. The AS may already have acted, so the example stops without retrying.
 
 ## Choose a token by label
 
-[The token exercise](src/labels.rs) scripts replies in reverse order with different lifetimes. The SDK AS issues a batch in request order with a common lifetime.
+[The token exercise](src/labels.rs) returns the two tokens in reverse order. The files token expires a second before the reports token. The SDK AS issues a batch in request order with a common lifetime.
 
 Use `session.usable_token(Some("files"), now)` to select the files token. Check its rights and pass its label to `signer_for`. The client signs and locally verifies the GET. The scripted receiver checks the destination and credential.
 
