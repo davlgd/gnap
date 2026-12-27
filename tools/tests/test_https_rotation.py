@@ -1,0 +1,85 @@
+"""Verify the published dependencies, reused source files and supervisor."""
+
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import Mock, call, patch
+
+from tools import check_https_rotation as check
+
+
+class Rotation(unittest.TestCase):
+    def test_published_sdk_and_actual_adapters(self):
+        project = check.recipe()
+        deps = tomllib.loads(project.manifest)["dependencies"]
+        self.assertEqual(deps["gnap"]["version"], "=" + check.PUBLISHED[-1])
+        for name in ("gnap-as", "gnap-core", "gnap-types"):
+            self.assertEqual(deps[name], "=" + check.PUBLISHED[-1])
+        originals = {
+            "checkpoint.rs": "compatibility/restart/store.rs",
+            "sqlite.rs": "compatibility/reservations/sqlite.rs",
+        }
+        for name in ("https.rs", "worker.rs", "transport.rs"):
+            originals[name] = "starters/https/src/" + name
+        for copy, source in originals.items():
+            self.assertEqual(project.sources[copy].encode(), (check.ROOT / source).read_bytes())
+
+    def test_exercise_each_path_once_on_the_fresh_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            package = root / check.CONSUMER
+            binary = root / "target/debug" / check.CONSUMER
+            (package / "src").mkdir(parents=True)
+            (package / "Cargo.lock").write_text("sample")
+            for name, text in check.recipe().sources.items():
+                (package / "src" / name).write_text(text)
+            builder = Mock(work=root)
+            builder.start.return_value = package, 9
+            builder.run.return_value = json.dumps({
+                "reason": "compiler-artifact", "fresh": False, "executable": str(binary),
+                "manifest_path": str(package / "Cargo.toml"), "target": {"name": check.CONSUMER},
+            })
+            with patch.object(check, "run_case") as launch, redirect_stdout(StringIO()):
+                check.check(builder)
+                expected = ("disabled", "refused", "allowed", "reopen-before", "reopen-after",
+                            "restart-before", "restart-after")
+                self.assertEqual(launch.call_args_list, [call(binary, root, case) for case in expected])
+                (package / "src/https.rs").write_text("different")
+                with self.assertRaisesRegex(ValueError, "Unexpected staged source https.rs"):
+                    check.check(builder)
+                self.assertEqual(launch.call_count, len(expected))
+
+    def test_wrong_output_diagnostics_and_crashes_stay_private(self):
+        success = b"allowed passed\n"
+        for code, output, error in ((0, b"private", b""), (0, success, b"private"),
+                                    (1, success, b""), (0, b"disabled passed\n", b"")):
+            with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "Popen") as start:
+                child = start.return_value.__enter__.return_value
+                child.returncode = code
+                child.communicate.return_value = output, error
+                with self.assertRaisesRegex(ValueError, "^allowed: missing successful HTTPS exercise$"):
+                    check.run_case("binary", Path(directory), "allowed")
+
+    def test_timeout_stops_the_whole_private_group(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "Popen") as start, \
+                patch.object(check.os, "killpg") as stop:
+            path = Path(directory)
+            child = start.return_value.__enter__.return_value
+            child.communicate.side_effect = [subprocess.TimeoutExpired("private", 1), (b"", b"")]
+            with self.assertRaisesRegex(ValueError, "^allowed: exceeded local deadline$"):
+                check.run_case("binary", path, "allowed")
+            self.assertTrue(start.call_args.kwargs["start_new_session"])
+            self.assertEqual(start.call_args.kwargs["cwd"], path / "allowed")
+            self.assertEqual(child.communicate.call_args_list,
+                             [call(timeout=check.CASE_SECONDS), call()])
+            stop.assert_called_once_with(child.pid, signal.SIGKILL)
+
+
+if __name__ == "__main__":
+    unittest.main()
