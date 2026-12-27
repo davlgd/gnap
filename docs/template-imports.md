@@ -51,7 +51,9 @@ The script exits with 0 when all eight imports have status `observed`, including
 | `unavailable` | Check that the reader runs, supports `analyze --json` and finishes within ten seconds. |
 | `mismatched` | Compare the report format, check results and reader exit code with the expected values. |
 
-When the script itself exits with 2, read the diagnostic on standard error. Check the reader path and the full commit you supplied. If the script names an unreadable file, check `INPUTS`. If a file differs from its pin, select the matching checkout and repeat the comparison.
+When the script exits with 2, read the diagnostic on standard error. Check the reader path and the full SDK commit. The script needs read access to itself and the executable to compute their digests.
+
+If the diagnostic names a JSON file, check `INPUTS`. If its digest differs from the pin, switch to the matching checkout.
 
 ### Find the missing field
 
