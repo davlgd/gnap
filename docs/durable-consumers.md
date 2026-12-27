@@ -119,6 +119,36 @@ Copying the module lets you choose the SQLite dependency and its build options. 
 
 Only HTTP signature nonces use SQLite in these routes. The applications keep grants in memory, and the lab keeps its separate JOSE replay cache. Reopening connections leaves the application running. The process test separately checks interruption and restart.
 
+## Rotate a key over HTTPS
+
+Run the [rotation check](verification.md#test-a-rotation-across-restarts) to combine the HTTPS starter with both SQLite adapters. The [temporary application](../compatibility/rotation/main.rs) keeps the client and the resource server running while it restarts the AS worker behind its TLS listener.
+
+The [grant store](../compatibility/restart/store.rs) supports one token per grant. Request two grants so you can retire the writer independently. The [resource server](../compatibility/rotation/roles.rs) checks each read and write through signed introspection. A refused write must leave the note unchanged.
+
+### Compare the policy decisions
+
+Give each token a finite lifetime so the resource server can check its expiry. To change the reader's key, enable `with_key_rotation` and check [both policy decisions](../crates/gnap-as/src/policy.rs). By default `may_rotate` allows a new token value and `may_rotate_key` refuses a new key.
+
+| Case | What the client observes |
+| --- | --- |
+| `disabled` | Discovery says rotation is off. The AS refuses the request. |
+| `refused` | Discovery advertises rotation, but the policy refuses it for this token. |
+| `allowed` | The replacement works with the new key. The old value and the previous key both fail. |
+
+Both refusals return `KeyRotationNotSupported`. Check the discovery flag and your local policy to tell them apart. Keep messages, credentials, rights and endpoint addresses out of the diagnostic.
+
+For introspection, return the key bound to the current token. Fall back to the client's original key only when the token has no explicit binding. A successful rotation changes the binding while the original client stays on the grant.
+
+### Lose the reply
+
+With `reopen-before` the AS rolls the transaction back. With `reopen-after` it commits and drops the reply. Each call opens a fresh database connection in the same process. The two `restart` cases instead stop the AS worker at the selected boundary and start a new process.
+
+In all four cases the [client](../compatibility/rotation/client.rs) sees a transport error and keeps the old value. Stop before retrying. The local token alone can't tell you whether the AS committed the change.
+
+The test checks the database separately. Before commit the old value still works. After commit the AS holds a replacement the client never received. The test retires the writer and leaves that unknown replacement in the temporary store until cleanup. It sends one rotation request per run.
+
+When rotation is enabled, two connections compete to reserve the same pair of proof nonces. One succeeds and the other reports a repeat. The [reservation test](../compatibility/rotation/storage.rs) covers HTTP message signatures. JOSE persistence and [CLI results](cli-compatibility.md) require separate checks.
+
 ## Check your deployment separately
 
 Collect the [five continuation cases](operator-delivery.md#compare-the-five-cases) and [verifier observations](operator-reservations.md) for the [offline review](operator-review.md). Compare them with the local exercises. Keep the local results and the operator’s records separate.
