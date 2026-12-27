@@ -467,7 +467,9 @@ pub fn endpoint(raw: &str, local: bool) -> Result<Url, &'static str> {
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err("Use a canonical URL without credentials, query or fragment.");
+        return Err(
+            "Use a canonical URL without credentials, query or fragment. Omit :443 for HTTPS.",
+        );
     }
     if url.scheme() == "http" && loopback(&url) {
         return if local {
@@ -485,7 +487,7 @@ pub fn endpoint(raw: &str, local: bool) -> Result<Url, &'static str> {
         || host.starts_with('[')
         || host.parse::<std::net::IpAddr>().is_ok()
     {
-        return Err("Use HTTPS on port 443 with a public DNS name.");
+        return Err("Use HTTPS with a public DNS name and no explicit port.");
     }
     Ok(url)
 }

@@ -85,6 +85,7 @@ fn usage_errors_exit_with_two_before_any_network() {
     assert_eq!(help.status.code(), Some(0));
     let usage = String::from_utf8_lossy(&help.stdout);
     assert!(usage.contains("discover"));
+    assert!(usage.contains("Omit the port, even :443."));
     assert!(usage.contains("analyze [--json] < import.json"));
     assert!(usage.contains("headers as an array of [name, value] pairs"));
     assert!(usage.contains("queried_endpoint and http_status"));
@@ -126,6 +127,26 @@ fn endpoint_refusals_name_the_command_and_send_nothing() {
             assert_eq!(diagnostic.lines().count(), 2);
             assert!(!diagnostic.contains("PRIVATE"));
         }
+    }
+}
+
+#[test]
+fn https_endpoints_use_the_default_port_without_spelling_it_out() {
+    use gnap_conformance::net::endpoint;
+
+    let plain = "https://as.example/gnap";
+    let url = endpoint(plain, false).unwrap();
+    assert_eq!(url.as_str(), plain);
+    assert_eq!(url.port(), None);
+    assert_eq!(url.port_or_known_default(), Some(443));
+
+    // Parse locally. No DNS lookup or connection is needed.
+    for (raw, hint) in [
+        ("https://as.example:443/gnap", "Omit :443 for HTTPS."),
+        ("https://as.example:8443/gnap", "no explicit port"),
+    ] {
+        let reason = endpoint(raw, false).unwrap_err();
+        assert!(reason.contains(hint), "expected {hint:?} in {reason:?}");
     }
 }
 
