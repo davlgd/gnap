@@ -26,7 +26,7 @@ On 27 December 2026 a coding agent started from the [public README](https://gith
 
 The first page fetch failed. After a DNS error the reader retrieved the raw README at the same revision. Cargo and the public index agreed on 0.24.0. Both examples produced the seven lines in their respective guides. All ten first-read tests and three continuation tests passed.
 
-Copying the three files and running the first example took 10.340 seconds locally, including dependency resolution and compilation. A later locked, offline run took 0.295 seconds. Reading overlapped the build. Neither time measures how long a person needs to complete the task.
+Copying the three files and running the first example took 10.340 seconds locally, including dependency resolution and compilation. A later locked, offline run took 0.295 seconds. Reading overlapped the build. Human completion time remains unmeasured.
 
 ### What the reader had to work out
 
@@ -52,7 +52,7 @@ The application passed six tests. The first run of the negative controls reused 
 
 ## Repeat with the revised guide
 
-A second coding agent received the task and a clean copy of the proposed guide at local revision `69641ef`. The two readers worked independently. The second used the same published SDK and Rust version, with a populated registry cache, fresh builds and no network access.
+A second coding agent independently tried the task using a clean copy of the proposed guide at local revision `69641ef`. It used the same published SDK and Rust version, a populated registry cache and fresh offline builds.
 
 The reader copied the [two-right policy](multiple-access-tokens.md#add-a-second-right-to-your-first-read) and both tests into `src/tests.rs`. All 12 tests in that project and all three continuation tests passed. The reader needed neither rustdoc nor SDK internals. Both programs kept their seven output lines.
 

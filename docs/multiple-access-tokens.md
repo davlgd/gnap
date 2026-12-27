@@ -66,7 +66,7 @@ Check the token's rights and pass the same label to `signer_for`. That method ca
 
 The session stops selecting a revoked token. To check the resource server separately, a [local test](first-integration.md#two-checks-the-reader-added) kept synthetic copies in memory and signed fresh requests.
 
-After revoking `edit`, the test saw PUT return 403 while GET still returned the last note. On a fresh grant it revoked `view` first and the next PUT succeeded.
+The test revoked `edit` first. PUT returned 403 and GET still returned the last note. On a fresh grant, the test revoked `view` first. GET then returned 403 and PUT still worked.
 
 This exercise uses a fixed server choice. For [owner consent](../starters/next/README.md#bind-the-decision-to-one-grant), return `RequireInteraction` first. After interaction, check the request again and apply only the decision for that grant. A refusal denies the grant.
 

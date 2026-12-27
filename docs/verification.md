@@ -157,7 +157,7 @@ Run the [three SQLite tests](durable-consumers.md) against the SDK in your check
 
 The [starter check](../tools/check_starters.py) reads the [installation guide](getting-started.md#add-the-libraries-to-your-application), crate introductions, READMEs and standalone projects. CI checks the inventory and compiles both RS imports at the compiler floor.
 
-For the [first read](../starters/read/README.md#run-your-first-read), the checker copies all three files, runs the program, checks formatting and runs ten tests. It then tries two extensions separately.
+For the [first read](../starters/read/README.md#run-your-first-read), the checker copies three files, runs the program and ten tests, and checks formatting. It adds each extension separately to the original test file.
 
 The [two approval tests](../compatibility/read_approval.rs) exercise the [policy from the guide](multiple-access-tokens.md#add-a-second-right-to-your-first-read). They check label and right pairs, partial approval, a write and a read after revoking the write token. The other extension [calls the RS helper](../compatibility/read_helper.rs) with and without a synthetic subject.
 
