@@ -8,6 +8,8 @@ For [`analyze --json`](../crates/gnap-conformance/README.md#check-a-saved-messag
 
 Require the relevant ID once in `checks` and read its `status`. For example, a `token_exchange` report can pass both label checks but fail `token-exchange-label-correspondence`. A missing comparison gives no evidence that the labels match.
 
+Exit 1 can also mean the reader couldn't represent a number or handle the nesting depth. For example, `{"extra":1e309}` is valid JSON but [fails the shape check](../crates/gnap-conformance/tests/analyze.rs) for a `continue_request`. Check the [exit table](../crates/gnap-conformance/README.md#check-a-saved-message-offline) for the other message kinds.
+
 Both missing evidence and undecided checks appear as `not_tested`. Missing headers leave the cache check unobserved. An unknown registry name can leave a check undecided. Use the exit code alongside the report. With no failures, an undecided check gives 2 even if another check passed.
 
 The text view marks undecided checks. The [import JSON](../apps/conformance-web/tests/cli_import.rs) keeps the workbench format. Read `detail`, `reference` and any `remediation` for guidance. Avoid parsing the wording or treating a successful exit as proof of grant state.

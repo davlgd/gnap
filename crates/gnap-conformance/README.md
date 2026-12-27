@@ -35,9 +35,11 @@ For automation, `analyze --json` writes the import report with `schema_version`,
 | Exit | How to read an import |
 | --- | --- |
 | 0 | At least one check passed. None failed or was undecided. Require a pass for the specific check you need. |
-| 1 | At least one check failed. A malformed message inside a valid envelope can give this result. |
+| 1 | At least one check failed. Check for malformed messages and reader limits, even with valid JSON. |
 | 2 with a report | No check failed, but one was undecided or none passed. Review the details before acting. |
 | 2 without a usable report | Read stderr. An invalid or oversized envelope produces no report. Check arguments and I/O errors too. |
+
+If a number or nesting level exceeds the reader's limits, `message-shape` fails for `grant_request`, `grant_response` and `continue_request`. Other kinds leave the JSON object check undecided. Read the advice before changing the sender.
 
 ## Exercise Web redirection locally
 
