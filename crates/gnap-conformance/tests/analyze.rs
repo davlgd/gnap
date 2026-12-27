@@ -259,6 +259,14 @@ fn misplaced_context_points_to_the_fields_for_the_selected_kind() {
         "queried_endpoint and http_status at the top level",
     );
 
+    // Explain where the comparison belongs before checking its value.
+    for input in [
+        json!({"kind":"as_discovery","body":"{}","http_status":600,"rs_context":{"http_status":200}}),
+        json!({"kind":"as_discovery","body":"{}","queried_endpoint":"x".repeat(4097),"rs_context":{}}),
+    ] {
+        refused(&serde_json::to_vec(&input).unwrap(), "omit rs_context");
+    }
+
     // The status is already in the right place. Drop only the extra field.
     let mut input = json!({
         "kind":"rs_error_response", "body":error,
@@ -302,6 +310,23 @@ fn captured_status_limits_are_inclusive_before_profile_checks() {
             }
         }
     }
+}
+
+#[test]
+fn as_discovery_counts_the_queried_endpoint_in_utf8_bytes() {
+    let body = r#"{"grant_request_endpoint":"https://as.example/gnap"}"#;
+    let input = |url: &str| {
+        let envelope = json!({"kind":"as_discovery","body":body,"queried_endpoint":url});
+        serde_json::to_vec(&envelope).unwrap()
+    };
+    let limit = "é".repeat(2048);
+    // The comparison runs at the limit, but the strings differ.
+    let wire = report(&input(&limit), 1);
+    assert_eq!(status(&wire, "discovery-endpoint-match"), "fail");
+    refused(
+        &input(&format!("{limit}x")),
+        "limit queried_endpoint to 4096 UTF-8 bytes",
+    );
 }
 
 #[test]

@@ -122,6 +122,8 @@ async fn the_import_route_rejects_cross_profile_context_without_echoing_it() {
     for envelope in [
         json!({"kind":"rs_discovery","body":"{}","queried_endpoint":"https://private-context.example/gnap"}),
         json!({"kind":"as_discovery","body":"{}","rs_context":{"grant_request_endpoint":"https://private-context.example/gnap"}}),
+        json!({"kind":"as_discovery","body":"{}","http_status":600,"rs_context":{"http_status":200}}),
+        json!({"kind":"as_discovery","body":"{}","queried_endpoint":"x".repeat(4097),"rs_context":{}}),
         json!({"kind":"rs_error_response","body":r#"{"error":"invalid_resource_server"}"#,"http_status":400}),
         json!({"kind":"rs_error_response","body":r#"{"error":"invalid_resource_server"}"#,"http_status":600}),
         json!({"kind":"rs_discovery","body":"{}","queried_endpoint":"x".repeat(4097)}),

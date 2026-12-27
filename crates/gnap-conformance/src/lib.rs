@@ -431,6 +431,7 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
             "Top-level queried_endpoint and http_status are only supported for kind as_discovery.",
         ));
     }
+    rs_import::validate_context(input)?;
     if input
         .queried_endpoint
         .as_ref()
@@ -444,7 +445,6 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
         );
     }
     let mut checks = Vec::new();
-    rs_import::validate_context(input)?;
     match input.kind {
         MessageKind::TokenExchange => return token_exchange::analyze(input),
         MessageKind::AsDiscovery => {
