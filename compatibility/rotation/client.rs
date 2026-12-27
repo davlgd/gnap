@@ -43,9 +43,9 @@ fn grant<'a>(
 }
 
 // Private test observation. No management credential or unknown token is returned to the client.
-fn committed(previous: &TokenValue, next: &Key, changed: bool) -> u64 {
+fn committed(id: GrantId, previous: &TokenValue, next: &Key, changed: bool) -> u64 {
     let db = Store::open();
-    let snapshot = db.lookup(GrantSelector::Id(GrantId(1))).unwrap().unwrap();
+    let snapshot = db.lookup(GrantSelector::Id(id)).unwrap().unwrap();
     assert_eq!(snapshot.revision.0, u64::from(changed));
     assert_eq!(snapshot.aggregate.tokens.len(), 1);
     let current = &snapshot.aggregate.tokens.values().next().unwrap().token;
@@ -92,7 +92,7 @@ pub fn exercise(
     let old = reader.usable_token(None, NOW).unwrap().value.clone();
     let write = writer.usable_token(None, NOW).unwrap().value.clone();
     assert!(old != write);
-    committed(&old, &binding, false);
+    committed(GrantId(1), &old, &binding, false);
 
     let send = |input: Option<&[u8]>,
                 value: &TokenValue,
@@ -152,10 +152,10 @@ pub fn exercise(
             "lost HTTPS reply"
         ),
     }
-    let reservations = storage::count() - before;
+    let mut reservations = storage::count() - before;
     assert_eq!(
-        storage::contested(),
-        mode != Case::Disabled,
+        storage::races(),
+        usize::from(mode != Case::Disabled),
         "two verifier outcomes"
     );
     assert_eq!(
@@ -163,6 +163,21 @@ pub fn exercise(
         if mode == Case::Disabled { 0 } else { 2 },
         "paired reservation"
     );
+    if success {
+        // The same server permits a new reader key but refuses a new writer key.
+        let other = Arc::new(Ed25519Signer::generate("writer-replacement").unwrap());
+        let target = key(&other);
+        let writer_result = writer.rotate_key(None, other, &target, NOW);
+        assert!(
+            matches!(writer_result, Err(ClientError::Server(e)) if e.code == ErrorCode::KeyRotationNotSupported),
+            "expected writer key refusal"
+        );
+        assert!(writer.usable_token(None, NOW).unwrap().value == write);
+        committed(GrantId(2), &write, &target, false);
+        assert_eq!(storage::races(), 2, "writer verifier outcomes");
+        reservations = storage::count() - before;
+        assert_eq!(reservations, 4, "both pairs reserved");
+    }
     let restarted = worker.lock().unwrap().pid() != before_pid;
     let lost = worker.lock().unwrap().dropped;
     assert_eq!(restarted, mode.interrupt().is_some(), "process boundary");
@@ -174,7 +189,7 @@ pub fn exercise(
         ),
         "controlled interruption"
     );
-    let revision = committed(&old, &binding, changed);
+    let revision = committed(GrantId(1), &old, &binding, changed);
     let local = reader.usable_token(None, NOW).unwrap().value.clone();
     assert_eq!(local != old, success, "local adoption only after a reply");
     send(
@@ -189,7 +204,14 @@ pub fn exercise(
         send(None, &local, &original, true, 403, b"");
         send(None, &local, &*new, true, 200, b"42");
     }
-    send(Some(b"73"), &write, &second, true, 204, b"");
+    send(
+        Some(b"73"),
+        &write,
+        writer.signer_for(None).unwrap(),
+        true,
+        204,
+        b"",
+    );
     writer.revoke_token(None, NOW).expect("retire writer");
     assert!(writer.usable_token(None, NOW).is_none());
     send(Some(b"99"), &write, &second, false, 403, b"");
@@ -209,8 +231,8 @@ pub fn exercise(
     }
     assert_eq!(
         observed.rotations.load(std::sync::atomic::Ordering::SeqCst),
-        1,
-        "one rotation attempt"
+        1 + usize::from(success),
+        "one rotation attempt per tested token"
     );
     // The supervisor checks these observations against the requested case.
     Ok(format!(

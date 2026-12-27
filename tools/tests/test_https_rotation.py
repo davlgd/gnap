@@ -67,7 +67,8 @@ class Rotation(unittest.TestCase):
 
     def test_wrong_output_diagnostics_and_crashes_stay_private(self):
         success = (check.CASES["allowed"] + "\n").encode()
-        for code, output, error in ((0, b"private", b""), (0, success, b"private"),
+        for code, output, error in ((0, success.replace(b"rows=4", b"rows=2"), b""),
+                                    (0, b"private", b""), (0, success, b"private"),
                                     (1, success, b""), (0, (check.CASES["refused"] + "\n").encode(), b"")):
             with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "Popen") as start:
                 child = start.return_value.__enter__.return_value
@@ -81,7 +82,7 @@ class Rotation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(subprocess, "Popen") as start:
             child = start.return_value.__enter__.return_value
             child.returncode = 0
-            child.communicate.return_value = b"advertised=true rows=2 lost=false revision=1 restarted=false\n", b""
+            child.communicate.return_value = b"advertised=true rows=4 lost=false revision=1 restarted=false\n", b""
             with redirect_stdout(StringIO()) as log:
                 check.run_case("binary", Path(directory), "allowed")
             self.assertEqual(log.getvalue(), "allowed passed\n")

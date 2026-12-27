@@ -31,16 +31,18 @@ pub fn initialize() -> Result<()> {
     Ok(())
 }
 
-pub fn contested() -> bool {
+pub fn races() -> usize {
     match fs::read_to_string(RACE) {
         Ok(s) => {
             assert!(
-                matches!(s.as_str(), "Reserved Replay" | "Replay Reserved"),
+                s.ends_with('\n')
+                    && s.lines()
+                        .all(|pair| matches!(pair, "Reserved Replay" | "Replay Reserved")),
                 "race results"
             );
-            true
+            s.lines().count()
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
         Err(_) => panic!("read reservation outcomes"),
     }
 }
@@ -102,9 +104,13 @@ impl RotationNonceStore for State {
         }
         assert!(results.contains(&Decision::Replay));
         assert_eq!(count(), before + 2);
-        // Keep only the two decisions so the parent can check them after a restart.
-        write!(
-            fs::File::create_new(RACE).unwrap(),
+        // Each verified pair leaves one line for the parent, including across a restart.
+        writeln!(
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(RACE)
+                .unwrap(),
             "{:?} {:?}",
             results[0],
             results[1]

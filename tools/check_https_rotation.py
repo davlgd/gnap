@@ -18,7 +18,7 @@ from tools.reader_recipes import Recipe, package, starter
 CASES = {
     "disabled":       "advertised=false rows=0 lost=false revision=0 restarted=false",
     "refused":        "advertised=true rows=2 lost=false revision=0 restarted=false",
-    "allowed":        "advertised=true rows=2 lost=false revision=1 restarted=false",
+    "allowed":        "advertised=true rows=4 lost=false revision=1 restarted=false",
     "reopen-before":  "advertised=true rows=2 lost=true revision=0 restarted=false",
     "reopen-after":   "advertised=true rows=2 lost=true revision=1 restarted=false",
     "restart-before": "advertised=true rows=2 lost=true revision=0 restarted=true",
