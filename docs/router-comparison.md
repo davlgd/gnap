@@ -60,4 +60,6 @@ The local control uses the same signed read, token, keys and authorizer settings
 
 Read the HTTP status and the SDK decision separately. If the router returns 405, the report marks the GET as `mismatched` and still records the SDK decision. Every decision needs a recorded request. In the local control, a POST also needs a successful discovery GET.
 
-The next exchange needs RS discovery metadata with the configured grant and introspection URLs. It also needs a registered identity and a live token at the receiver. Introspection remains unevaluated with TwigBush. Registration and derivation belong to the application. The [Files scenarios](resource-server-sdk.md#run-three-local-processes) start with registration and need their own peer runs.
+To try introspection with TwigBush, first obtain discovery metadata with the configured grant and introspection URLs. You also need a registered identity and a live token at the receiver.
+
+Registration and derivation belong to the application. Compare the [local Files scenarios](resource-server-sdk.md#run-three-local-processes) with the [separate trials](resource-exchanges.md) that reached introspection with gnap.net and iya-sts.

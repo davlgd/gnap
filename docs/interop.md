@@ -50,9 +50,9 @@ Use the [peer selection guide](peer-selection.md) to choose a sender and receive
 
 Run the [direction inventory](direction-inventory.md) to compare the SDK with TwigBush, SUNET Auth Server and Eclipse Biscuit Go. The project supplies the inputs, controls and adapters. Each receiver uses code maintained outside this repository.
 
-For gnap.net and iya-sts, follow the [grant requests](grant-exchanges.md) and [resource checks](resource-exchanges.md). See which requests reached consent and how Files handled a denial or a missing reply.
+The six baseline comparisons stop at different points. The [router](router-comparison.md) answers client discovery but returns 404 for resource discovery. The [interaction models](interaction-comparison.md) stop before the owner’s decision.
 
-The [router](router-comparison.md) answers AS discovery. The Rust resource authorizer gets a 404 and stops before introspection. The [interaction models](interaction-comparison.md) leave C.1 and C.2 decisions open.
+For gnap.net and iya-sts, follow the [grant requests](grant-exchanges.md) and [resource checks](resource-exchanges.md). See which requests reached consent and how Files handled a denial or a missing reply.
 
 The [JOSE trials](jose-interop.md#what-outside-implementations-verified) used an outside signer and verifier. See which side changed a grant and which side only checked the proof.
 
