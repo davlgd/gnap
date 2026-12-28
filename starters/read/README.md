@@ -6,7 +6,7 @@ Read a note, try to overwrite it and check that the original text survives. Revo
 
 Use Rust 1.95 or later with rustfmt. You don't need an account or a running service.
 
-Cargo uses `gnap` 0.24.0 from crates.io with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
+Cargo uses `gnap` 0.25.0 from crates.io with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
 
 If you have the repository locally and only want to run the example, open a terminal in `starters/read` and [skip the setup](#run-and-check-the-output).
 
