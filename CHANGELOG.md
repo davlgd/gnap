@@ -10,6 +10,8 @@ For token pairs and RFC 9767 imports, `Check::undecided` now distinguishes parse
 
 Resource server discovery and active introspection now [fail malformed IP literals](crates/gnap-conformance/tests/analyze.rs). IPvFuture addresses still leave the check undecided.
 
+The [workbench](apps/conformance-web/README.md) names the configuration variable and counts target positions from zero. If you embed the app, handle a `String` error instead of `&'static str` from `Probes::from_json`, `Probes::with_resource_targets` and `Lifecycle::from_json`.
+
 ## 0.24.0
 
 ### Try your first grant
