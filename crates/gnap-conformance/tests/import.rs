@@ -659,22 +659,25 @@ fn management_shape_and_credential_checks_answer_different_questions() {
             );
             assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
         }
-        for (input, status) in [
-            (None, Status::Pass),
-            (Some(valid.clone()), Status::Pass),
-            (Some(reused.clone()), Status::Fail),
+        let relative = json!({"uri":"relative","access_token":{"value":"different"}});
+        for (input, status, same_value) in [
+            (None, Status::Pass, false),
+            (Some(valid.clone()), Status::Pass, false),
+            (Some(relative), Status::Fail, false),
+            (Some(reused.clone()), Status::Fail, true),
         ] {
             let body = management_body(input, multiple);
             let result = report(MessageKind::GrantResponse, &body);
             assert_eq!(observed(&result, "message-shape").status, Status::Pass);
             let issued = observed(&result, "issued-token-constraints");
             assert_eq!(issued.status, status);
-            let same_value = "The management token has the same value as the token it manages.";
-            if status == Status::Fail {
-                assert_eq!(issued.detail, same_value);
+            let explanation = "The management token has the same value as the token it manages.";
+            if same_value {
+                assert_eq!(issued.detail, explanation);
                 assert!(issued.remediation.unwrap().contains("distinct"));
             } else {
-                assert_ne!(issued.detail, same_value);
+                assert_ne!(issued.detail, explanation);
+                assert!(!issued.remediation.is_some_and(|s| s.contains("distinct")));
             }
             assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
         }
