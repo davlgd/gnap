@@ -158,6 +158,8 @@ For `discover`, `probe` and `lifecycle`, use an HTTPS URL such as `https://as.ex
 
 Use a lowercase public DNS name and a path (`/` for the root). Omit the port, even `:443`. Avoid `.` and `..` path segments.
 
+Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`.
+
 Leave out credentials, query and fragment. The report names the endpoint, so keep sensitive data out of the path.
 
 Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Unreached steps in `c1` and `c2` appear as `inconclusive`.

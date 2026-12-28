@@ -348,6 +348,8 @@ All three probes share one cooldown and the same destination checks. For both `G
 
 Omit the port, even `:443`. Leave out credentials, query and fragment. Avoid `.` and `..` path segments. Use individual hostnames without IP literals, wildcards or suffix rules.
 
+Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`.
+
 The workbench resolves once and pins the results. It rejects more than 16 addresses or any private, metadata, special-use or transition address. Some legitimate special-purpose addresses can fail too.
 
 TLS certificate and hostname validation stay enabled. Redirects, environment proxies and decompression are disabled. The limits are two seconds to connect, three for HTTP, four overall and 32 KiB per response.

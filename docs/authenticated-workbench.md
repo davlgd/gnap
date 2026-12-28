@@ -10,7 +10,11 @@ The two processes exchange HTTP messages. They share neither private keys nor a 
 
 ## Approve the workbench's public key
 
-Signed runs are off by default. Set `GNAP_WORKBENCH_ORIGIN` to the workbench's canonical origin, such as `https://workbench.example`. Set `GNAP_LIFECYCLE_TARGETS` to a JSON array of up to four approved AS and RS pairs.
+Signed runs are off by default. Set `GNAP_WORKBENCH_ORIGIN` to the workbench's origin, such as `https://workbench.example`. Use a lowercase host. For HTTPS, omit the port, even `:443`. Leave out credentials, query, fragment and path, including any trailing slash.
+
+To use HTTP targets on loopback, set a loopback HTTP origin such as `http://127.0.0.1:8080`.
+
+Set `GNAP_LIFECYCLE_TARGETS` to a JSON array of up to four approved AS and RS pairs. Keep the array within 16 KiB. Give each pair only the six string fields below. Choose a name of 1 to 80 bytes without control characters.
 
 Replace the example origins. The lab serves the folder and grant endpoint at the same origin.
 
@@ -28,6 +32,8 @@ Replace the example origins. The lab serves the folder and grant endpoint at the
 ```
 
 For each HTTPS target, use a lowercase public DNS name and include a path. Use `/` for the root. Avoid `.` and `..` path segments. Omit the port, even `:443`. Leave out credentials, query and fragment.
+
+Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Use distinct URLs for the grant, continuation and resource. Keep each target URL within 2,048 bytes.
 
 End the interaction and management prefixes with `/`. Each takes one segment of 1 to 128 ASCII letters, digits, `-` or `_`.
 
