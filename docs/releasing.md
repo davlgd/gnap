@@ -84,7 +84,9 @@ The index can miss the loss of an auto trait such as `Send` or `Sync` because ru
 
 The [contract runner](../tools/check_contracts.py) builds [external calls](../compatibility/calls.rs). The compiler checks the generic adapters, the JSON extension accessor and the `Send + Sync` bounds on owned grant messages. The binary exercises typed errors. From 0.18 it also checks a borrowed transport, competing writes and a resource decision. Version 0.24.0 adds a labelled read after partial approval.
 
-Run all eight binaries with each toolchain and review the [decisions for each crate](contract-decisions.md). Use `--toolchain 1.98.0` for the second run. Expect 19 cases on 0.24.0 and the workspace, 18 from 0.18 through 0.23 and 15 from 0.7 through 0.17.
+Run all eight binaries with each toolchain and review the [decisions for each crate](contract-decisions.md). Use `--toolchain 1.98.0` for the second run. Expect 20 cases on 0.24.x and the workspace, 18 from 0.18 through 0.23 and 15 from 0.7 through 0.17.
+
+The [wire tests](../compatibility/wire.rs) use the same inputs to compare [response fields](token-management.md#upgrade-from-0240). The temporary consumer enables `wire-024` for every published 0.24.x version. That test records how the earlier reader rewrites arrays and nulls. The workspace test requires a refusal.
 
 Check which calls and assertions ran against the [support matrix](support-matrix.md) before relying on these counts.
 

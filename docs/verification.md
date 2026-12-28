@@ -68,7 +68,9 @@ GNAP_CONFORMANCE_BIN="$prefix/bin/gnap-conformance" cargo test --locked \
 python3 -B tools/check_cli.py --verify compatibility/c1-0.8.0.json
 ```
 
-The [import tests](../apps/conformance-web/tests/cli_import.rs) compare `analyze --json` with the library and `POST /api/analyze` in memory. They cover decoding, label mismatch, captured headers, exact body bytes, both size limits and a parser limit. Only the observation time can differ. The standalone workbench skips these tests until you supply the installed binary and include ignored tests.
+The [import tests](../apps/conformance-web/tests/cli_import.rs) compare `analyze --json` with the library and `POST /api/analyze` in memory. They cover decoding, label mismatch, [`manage` and `interact.user_code_uri`](token-management.md#upgrade-from-0240), headers, body bytes, both size limits and a parser limit.
+
+In a report, only the observation time can differ. To run these tests with the standalone workbench, supply the installed binary and include ignored tests as shown above.
 
 The last command checks the [published 0.8.0 example](../compatibility/c1-0.8.0.json) without executing it. The example wraps the exit status and both decoded streams in a repository-specific object. Parse its `stdout` as one JSON document.
 

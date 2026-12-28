@@ -51,6 +51,8 @@ A valid JSON object can exceed the reader's number or nesting limits. For `grant
 
 For those three kinds, `message-shape` fails if the SDK rejects the body. If the SDK reads it but the analyzer can't verify unique names in each object, `message-shape` stays `not_tested`. With no failed check, the command exits with 2.
 
+If a grant includes `manage`, [check the offer](https://github.com/davlgd/gnap/blob/main/docs/token-management.md). The reader distinguishes a missing object from a credential that repeats the resource token.
+
 ## Exercise Web redirection locally
 
 Run `c1` from the repository root to check the client and authorization server in memory.
@@ -150,9 +152,11 @@ Cleanup counts the advertised lifetime from receipt, since a slow response can l
 
 If the AS may have rotated the token but the client couldn't confirm the result, check the replacement at the AS. The client can manage only the last token it accepted. That token's expiry tells you nothing about a replacement.
 
-Cleanup has its own budget. It tries to revoke any remaining managed token, then the grant if it still has a continuation. It waits up to ten seconds before its first request. If the continuation wait still hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active.
+Press Ctrl+C once to let cleanup run. A second interrupt quits immediately. Cleanup has its own budget. It tries to revoke any remaining managed token, then the grant if it still has a continuation.
 
-If the AS creates a grant but its answer is lost or too large, the scenario receives no usable continuation. It can't revoke the grant, and the report omits `grant-revocation`. Check the grant at the AS. The first interrupt starts cleanup. A second interrupt quits.
+Cleanup waits up to ten seconds before its first request. If the continuation wait hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active.
+
+If the first grant reply is lost or too large, or the client rejects it, a token may still be active. Check the grant status at the AS, including any issued tokens. Without a usable continuation, the scenario can't revoke the grant. The report omits `grant-revocation`.
 
 The scenario contacts only the destinations you supply and the exact continuation and management URIs on the grant endpoint's origin that the AS returns. It reports other origins without following them. A denial by the resource owner ends the scenario without a failure. Other GNAP errors on continuation leave the interaction inconclusive.
 

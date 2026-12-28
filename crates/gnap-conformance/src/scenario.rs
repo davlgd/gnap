@@ -963,11 +963,13 @@ pub fn lifecycle<T: HttpTransport>(
         ),
         Err(ClientError::Parse(_) | ClientError::Protocol(_)) => (
             Outcome::Failed,
-            "The client rejected the grant response. Check the grant status at the AS.",
+            "The client rejected the grant response. A token may remain active. \
+             Check the grant status at the AS, including any issued tokens.",
         ),
         Err(_) => (
             Outcome::Inconclusive,
-            "The client couldn't complete the grant exchange. Check the grant status at the AS.",
+            "The client couldn't complete the grant exchange. \
+             Check the grant status at the AS, including any issued tokens.",
         ),
     };
     run.push("grant-request", answered, GRANT, detail);
@@ -1077,7 +1079,8 @@ pub fn lifecycle<T: HttpTransport>(
                     "interaction-outcome",
                     outcome,
                     CONTINUATION,
-                    "The continuation answer was refused by the client, or the exchange failed.",
+                    "The continuation answer was refused by the client, or the exchange failed. \
+                     A token may remain active. Check its status at the AS.",
                 );
                 return finish(run, transport, started);
             }

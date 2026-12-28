@@ -22,7 +22,7 @@ let browser;
 
 function check(condition, reason) {
   if (!condition) {
-    stage = reason;
+    stage += ' (' + reason + ')';
     throw new Error();
   }
 }
@@ -57,8 +57,8 @@ async function enter(control) {
   await control.press('Enter');
 }
 
-async function post(page, path, control) {
-  stage = path;
+async function post(page, path, control, label = path) {
+  stage = label;
   const [delivery] = await Promise.all([page.waitForResponse(origin + path), enter(control)]);
   check(delivery.status() === 200 && delivery.request().method() === 'POST', 'local action');
   // A full navigation can discard the response body after its headers
@@ -495,6 +495,34 @@ async function workbench() {
       'one targeted failure for ' + id);
     await visible(page.locator('#analysis-feedback', { hasText: failures[0].remediation }));
   }
+  stage = 'distinguishing response objects from a reused management value';
+  await page.locator('#kind').selectOption('grant_response');
+  const uri = 'https://as.example/private-marker';
+  const issued = {value: 'private-value', access: ['read']};
+  const reused = {uri, access_token: {value: issued.value}};
+  for (const [message, id, remedy] of [
+    [{access_token: {...issued, manage: uri}}, 'message-shape', 'object with uri and access_token'],
+    [{access_token: {...issued, manage: {uri, access_token: {value: 'private-other', flags: ['bearer']}}}},
+      'message-shape', 'without bearer, key or manage'],
+    [{access_token: {...issued, manage: {uri, access_token: {value: 'private-other', flags: 'durable'}}}},
+      'message-shape', 'array of strings'],
+    [{access_token: {...issued, manage: {uri, access_token: {value: 'private-other', flags: ['durable', 'durable']}}}},
+      'message-shape', 'each flag only once'],
+    [{access_token: {...issued, manage: reused}}, 'issued-token-constraints', 'distinct token'],
+    [{interact: {user_code_uri: null}}, 'message-shape', 'object with code and uri'],
+  ]) {
+    stage = 'analyzing the response that needs ' + remedy;
+    await body.fill(JSON.stringify(message));
+    const reply = await post(page, '/api/analyze', page.locator('#analyze'), stage);
+    const failures = reply.checks.filter(row => row.status === 'fail');
+    check(failures.length === 1 && failures[0].id === id && failures[0].remediation.includes(remedy),
+      'response finding for ' + id);
+    check(!JSON.stringify(reply).includes('private-'), 'fixed response diagnostics');
+    stage = 'showing the response repair beside Analyze for ' + remedy;
+    await visible(page.locator('#analysis-feedback', { hasText: failures[0].remediation }));
+  }
+  stage = 'returning to grant request analysis';
+  await page.locator('#kind').selectOption('grant_request');
   await compareLineEndings(page);
   await enter(page.locator('#clear'));
   await page.locator('#headers').fill('{');

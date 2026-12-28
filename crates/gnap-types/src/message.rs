@@ -184,6 +184,61 @@ pub(crate) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     T::deserialize(deserializer).map(Some)
 }
 
+// A derived struct also accepts a sequence in declaration order. Require
+// named members. Reject other JSON types without echoing their values.
+// Forward errors the deserializer reports while reading an object or
+// skipping array elements.
+pub(crate) fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+    description: &'static str,
+) -> Result<T, D::Error> {
+    struct Object<T>(&'static str, std::marker::PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+            out.write_str("a JSON object")
+        }
+
+        fn visit_map<M: de::MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
+            T::deserialize(de::value::MapAccessDeserializer::new(map))
+        }
+
+        fn visit_seq<S: de::SeqAccess<'de>>(self, mut seq: S) -> Result<T, S::Error> {
+            // Report the wrong type only once the array is complete.
+            while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+            Err(de::Error::custom(self.0))
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
+
+        fn visit_str<E: de::Error>(self, _: &str) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
+
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
+
+        fn visit_i64<E: de::Error>(self, _: i64) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
+
+        fn visit_u64<E: de::Error>(self, _: u64) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
+
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<T, E> {
+            Err(E::custom(self.0))
+        }
+    }
+
+    deserializer.deserialize_any(Object(description, std::marker::PhantomData))
+}
+
 /// What is needed to continue the request (§3.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Continue {
