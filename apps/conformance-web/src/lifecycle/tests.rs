@@ -89,27 +89,50 @@ fn configuration_and_destinations_never_follow_response_urls_freely() {
     assert!(config::endpoint("http://127.0.0.1:18081/gnap", false).is_err());
     assert!(config::endpoint("http://127.0.0.1:18081/gnap", true).is_ok());
     assert!(config::endpoint("http://10.0.0.1/gnap", true).is_err());
-    assert!(config::origin("https://workbench.example").is_ok());
+}
+
+fn startup_error(raw: &str, origin: &str) -> String {
+    let error = Lifecycle::from_json(raw, origin, crate::probe::Probes::disabled())
+        .err()
+        .expect("configuration should fail");
+    assert!(!error.contains("PRIVATE"));
+    error
+}
+
+#[test]
+fn workbench_origins_omit_the_https_port_and_path() {
+    assert_eq!(config::origin("https://workbench.example"), Ok(false));
+    assert_eq!(config::origin("http://127.0.0.1:8080"), Ok(true));
     for origin in [
         "https://workbench.example/",
         "https://user@workbench.example",
         "http://workbench.example",
         "https://workbench.example/path",
+        "https://workbench.example?token=PRIVATE",
+        "https://workbench.example#PRIVATE",
+        "https://workbench.example:443",
+        "https://workbench.example:8443",
     ] {
+        let reason = config::origin(origin).unwrap_err();
+        assert!(reason.starts_with("GNAP_WORKBENCH_ORIGIN"));
         assert!(
-            config::origin(origin)
-                .unwrap_err()
-                .starts_with("GNAP_WORKBENCH_ORIGIN")
+            reason.contains("For HTTPS, omit the port, even :443."),
+            "{origin}: {reason}"
         );
+        assert!(reason.contains("trailing slash"));
+        assert!(!reason.contains("PRIVATE"));
     }
-    let origin = "https://workbench.example";
-    let refusal = |raw: &str, origin: &str| {
-        let error = Lifecycle::from_json(raw, origin, crate::probe::Probes::disabled())
-            .err()
-            .expect("configuration should fail");
-        assert!(!error.contains("PRIVATE"));
-        error
-    };
+    let raw = serde_json::to_string(&[target()]).unwrap();
+    assert!(startup_error(&raw, "PRIVATE").starts_with("GNAP_WORKBENCH_ORIGIN"));
+}
+
+fn target_error(raw: &str) -> String {
+    startup_error(raw, "https://workbench.example")
+}
+
+#[test]
+fn lifecycle_target_errors_name_the_entry_and_url_field() {
+    let t = target();
     for field in [
         "grant",
         "continuation",
@@ -120,32 +143,88 @@ fn configuration_and_destinations_never_follow_response_urls_freely() {
         let mut bad = serde_json::to_value(&t).unwrap();
         bad[field] = "https://AS.example/PRIVATE/".into();
         let raw = serde_json::json!([t, bad]).to_string();
-        let error = refusal(&raw, origin);
+        let error = target_error(&raw);
         assert!(
             error.starts_with(&format!(
                 "GNAP_LIFECYCLE_TARGETS[1].{field} is invalid. Use a canonical URL"
             )),
             "{error}"
         );
+        assert!(error.contains("Percent-encode spaces and non-ASCII characters in the path."));
     }
     let mut local = t.clone();
     local.resource = "http://127.0.0.1:18081/PRIVATE".into();
     let raw = serde_json::to_string(&[local]).unwrap();
     assert!(config::targets(&raw, true).is_ok());
-    let error = refusal(&raw, origin);
+    let error = target_error(&raw);
     assert!(error.starts_with("GNAP_LIFECYCLE_TARGETS[0].resource is invalid."));
     assert!(error.contains("GNAP_WORKBENCH_ORIGIN"));
     assert!(!error.contains("--allow-loopback-http"));
-    assert!(refusal(&raw, "PRIVATE").starts_with("GNAP_WORKBENCH_ORIGIN"));
-    let json_error = refusal("[", origin);
-    assert!(json_error.starts_with("GNAP_LIFECYCLE_TARGETS must be a JSON array"));
-    assert_eq!(refusal(&" ".repeat(16_384), origin), json_error);
+}
+
+#[test]
+fn lifecycle_target_lists_require_six_string_fields() {
+    let t = target();
+    let valid = serde_json::to_value(&t).unwrap();
+    let mut extra = valid.clone();
+    extra["PRIVATE"] = "PRIVATE".into();
+    let mut missing = valid.clone();
+    missing.as_object_mut().unwrap().remove("resource").unwrap();
+    let mut wrong_type = valid.clone();
+    wrong_type["management"] = 42.into();
+    let json_error = target_error("[");
     assert_eq!(
-        refusal(&" ".repeat(16_385), origin),
+        json_error,
+        "GNAP_LIFECYCLE_TARGETS must be a JSON array of objects. \
+         Set name, grant, continuation, interaction, management and resource to strings. \
+         Omit other fields."
+    );
+    for bad in [extra, missing, wrong_type] {
+        assert_eq!(
+            target_error(&serde_json::json!([valid, bad]).to_string()),
+            json_error
+        );
+    }
+    assert_eq!(target_error(&" ".repeat(16_384)), json_error);
+    assert_eq!(
+        target_error(&" ".repeat(16_385)),
         "GNAP_LIFECYCLE_TARGETS exceeds 16 KiB."
     );
+    let four = serde_json::to_string(&vec![t.clone(); 4]).unwrap();
+    assert_eq!(config::targets(&four, false).unwrap().len(), 4);
+    let too_many = serde_json::to_string(&vec![t; 5]).unwrap();
+    assert!(config::targets(&too_many, false).is_err());
+    assert_eq!(
+        target_error(&too_many),
+        "GNAP_LIFECYCLE_TARGETS accepts at most four targets."
+    );
+}
+
+#[test]
+fn lifecycle_target_names_count_utf8_bytes() {
+    let limit = "é".repeat(40);
+    assert_eq!(limit.len(), 80);
+    for name in ["x", &limit] {
+        let mut t = target();
+        t.name = name.into();
+        let raw = serde_json::to_string(&[t]).unwrap();
+        assert_eq!(config::targets(&raw, false).unwrap()[0].name, name);
+    }
+    for name in ["", "PRIVATE\n", &format!("{limit}x")] {
+        let mut t = target();
+        t.name = name.into();
+        let raw = serde_json::to_string(&[target(), t]).unwrap();
+        assert_eq!(
+            target_error(&raw),
+            "GNAP_LIFECYCLE_TARGETS[1].name is invalid. Use 1 to 80 bytes without control characters."
+        );
+    }
+}
+
+#[test]
+fn lifecycle_prefixes_end_in_slashes_and_endpoints_differ() {
+    let t = target();
     for (field, value, hint) in [
-        ("name", "PRIVATE\n", ".name is invalid."),
         (
             "interaction",
             "https://as.example/PRIVATE",
@@ -157,18 +236,14 @@ fn configuration_and_destinations_never_follow_response_urls_freely() {
             ".management must end in a slash.",
         ),
         ("resource", t.grant.as_str(), " needs distinct grant"),
+        ("continuation", t.grant.as_str(), " needs distinct grant"),
+        ("resource", t.continuation.as_str(), " needs distinct grant"),
     ] {
         let mut bad = serde_json::to_value(&t).unwrap();
         bad[field] = value.into();
         let raw = serde_json::json!([t, bad]).to_string();
-        assert!(refusal(&raw, origin).starts_with(&format!("GNAP_LIFECYCLE_TARGETS[1]{hint}")));
+        assert!(target_error(&raw).starts_with(&format!("GNAP_LIFECYCLE_TARGETS[1]{hint}")));
     }
-    let too_many = serde_json::to_string(&vec![t; 5]).unwrap();
-    assert!(config::targets(&too_many, false).is_err());
-    assert_eq!(
-        refusal(&too_many, origin),
-        "GNAP_LIFECYCLE_TARGETS accepts at most four targets."
-    );
 }
 
 #[tokio::test]
