@@ -55,6 +55,8 @@ Where Python provides `os.openpty`, the check also runs `analyze --json` on a ps
 
 The check then sends an oversized import and malformed JSON in separate sessions. After one Ctrl-D, each run must exit with code 2, leave stdout empty and report the expected reason on stderr. The check fails if any input remains unread.
 
+The [template tests](../tools/interop/check_template_reader.py) compare the exit code and each check's name and status for four synthetic imports. They try a grant request with and without a client reference, then two token formats in resource server discovery.
+
 ```bash
 prefix=$(mktemp -d)
 cargo install --locked --debug --root "$prefix" --path crates/gnap-conformance
@@ -65,8 +67,6 @@ GNAP_CONFORMANCE_BIN="$prefix/bin/gnap-conformance" cargo test --locked \
   --manifest-path apps/conformance-web/Cargo.toml --test cli_import -- --include-ignored
 python3 -B tools/check_cli.py --verify compatibility/c1-0.8.0.json
 ```
-
-The [template tests](../tools/interop/check_template_reader.py) compare the exit code and each check's name and status for four synthetic imports. They try a grant request with and without a client reference, then two token formats in resource server discovery.
 
 The [import tests](../apps/conformance-web/tests/cli_import.rs) compare `analyze --json` with the library and `POST /api/analyze` in memory. They cover decoding, label mismatch, captured headers, exact body bytes, both size limits and a parser limit. Only the observation time can differ. The standalone workbench skips these tests until you supply the installed binary and include ignored tests.
 
