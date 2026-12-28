@@ -28,6 +28,7 @@ pub fn origin(raw: &str) -> Result<bool, &'static str> {
     {
         return Err("GNAP_WORKBENCH_ORIGIN must use HTTPS or loopback HTTP. \
              For HTTPS, omit the port, even :443. For loopback HTTP, omit :80. Use a lowercase host. \
+             Use Punycode (xn--) for non-ASCII domain labels. \
              Leave out credentials, query, fragment and path, including any trailing slash.");
     }
     Ok(local)

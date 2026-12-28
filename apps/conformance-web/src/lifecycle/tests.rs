@@ -102,6 +102,7 @@ fn startup_error(raw: &str, origin: &str) -> String {
 #[test]
 fn workbench_origins_omit_the_https_port_and_path() {
     assert_eq!(config::origin("https://workbench.example"), Ok(false));
+    assert_eq!(config::origin("https://xn--caf-dma.example"), Ok(false));
     assert_eq!(config::origin("http://127.0.0.1:8080"), Ok(true));
     assert_eq!(config::origin("http://127.0.0.1"), Ok(true));
     assert!(
@@ -118,6 +119,7 @@ fn workbench_origins_omit_the_https_port_and_path() {
         "https://workbench.example#PRIVATE",
         "https://workbench.example:443",
         "https://workbench.example:8443",
+        "https://café.example",
     ] {
         let reason = config::origin(origin).unwrap_err();
         assert!(reason.starts_with("GNAP_WORKBENCH_ORIGIN"));
@@ -126,6 +128,7 @@ fn workbench_origins_omit_the_https_port_and_path() {
             "{origin}: {reason}"
         );
         assert!(reason.contains("trailing slash"));
+        assert!(reason.contains("Use Punycode (xn--) for non-ASCII domain labels."));
         assert!(!reason.contains("PRIVATE"));
     }
     let raw = serde_json::to_string(&[target()]).unwrap();
@@ -156,7 +159,13 @@ fn lifecycle_target_errors_name_the_entry_and_url_field() {
             )),
             "{error}"
         );
+        assert!(error.contains("Use Punycode (xn--) for non-ASCII domain labels."));
         assert!(error.contains("Percent-encode spaces and non-ASCII characters in the path."));
+        assert!(
+            error.contains(
+                "Also encode braces, double quotes, angle brackets, carets and backticks."
+            )
+        );
     }
     let mut local = t.clone();
     local.resource = "http://127.0.0.1:18081/PRIVATE".into();
