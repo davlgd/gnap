@@ -53,6 +53,8 @@ Install the CLI under a fresh directory. The [consumer check](../tools/check_cli
 
 Where Python provides `os.openpty`, the check also runs `analyze --json` on a pseudo-terminal. It waits for the prompt, sends a short import and checks the warning about long lines, exit code and report kind.
 
+The check then sends an oversized import and malformed JSON in separate sessions. After one Ctrl-D, each run must exit with code 2, leave stdout empty and report the expected reason on stderr. The check fails if any input remains unread.
+
 ```bash
 prefix=$(mktemp -d)
 cargo install --locked --debug --root "$prefix" --path crates/gnap-conformance
