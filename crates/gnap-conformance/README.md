@@ -146,9 +146,11 @@ Cleanup counts the advertised lifetime from receipt, since a slow response can l
 
 If the AS may have rotated the token but the client couldn't confirm the result, check the replacement at the AS. The client can manage only the last token it accepted. That token's expiry tells you nothing about a replacement.
 
-Cleanup has its own budget. It tries to revoke any remaining managed token, then the grant if it still has a continuation. It waits up to ten seconds before its first request. If the continuation wait still hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active.
+Press Ctrl+C once to let cleanup run. A second interrupt quits immediately. Cleanup has its own budget. It tries to revoke any remaining managed token, then the grant if it still has a continuation.
 
-If the AS creates a grant but its answer is lost or too large, the scenario receives no usable continuation. It can't revoke the grant, and the report omits `grant-revocation`. Check the grant at the AS. The first interrupt starts cleanup. A second interrupt quits.
+Cleanup waits up to ten seconds before its first request. If the continuation wait hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active.
+
+If the first grant reply is lost or too large, check the grant status at the AS, including any issued tokens. Without a usable continuation, the scenario can't revoke the grant. The report omits `grant-revocation`.
 
 The scenario contacts only the destinations you supply and the exact continuation and management URIs on the grant endpoint's origin that the AS returns. It reports other origins without following them. A denial by the resource owner ends the scenario without a failure. Other GNAP errors on continuation leave the interaction inconclusive.
 
