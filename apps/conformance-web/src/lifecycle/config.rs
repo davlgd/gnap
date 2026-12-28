@@ -34,8 +34,16 @@ pub fn origin(raw: &str) -> Result<bool, &'static str> {
     Ok(local)
 }
 
-pub fn targets(raw: &str, local: bool) -> Result<Vec<Target>, String> {
-    if raw.len() > 16_384 {
+const MAX_LIST_BYTES: usize = 16 * 1024;
+const MAX_TARGETS: usize = 4;
+
+pub(super) struct Enabled {
+    pub targets: Vec<Target>,
+    pub local: bool,
+}
+
+pub(super) fn parse(raw: &str, workbench_origin: &str) -> Result<Option<Enabled>, String> {
+    if raw.len() > MAX_LIST_BYTES {
         return Err("GNAP_LIFECYCLE_TARGETS exceeds 16 KiB.".into());
     }
     let targets: Vec<Target> = serde_json::from_str(raw).map_err(|_| {
@@ -43,9 +51,13 @@ pub fn targets(raw: &str, local: bool) -> Result<Vec<Target>, String> {
          Set name, grant, continuation, interaction, management and resource to strings. \
          Omit other fields."
     })?;
-    if targets.len() > 4 {
+    if targets.is_empty() {
+        return Ok(None);
+    }
+    if targets.len() > MAX_TARGETS {
         return Err("GNAP_LIFECYCLE_TARGETS accepts at most four targets.".into());
     }
+    let local = origin(workbench_origin)?;
     for (index, target) in targets.iter().enumerate() {
         if target.name.is_empty()
             || target.name.len() > 80
@@ -93,7 +105,7 @@ pub fn targets(raw: &str, local: bool) -> Result<Vec<Target>, String> {
             ));
         }
     }
-    Ok(targets)
+    Ok(Some(Enabled { targets, local }))
 }
 
 pub fn member(url: &str, prefix: &str) -> bool {

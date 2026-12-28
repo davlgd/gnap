@@ -70,14 +70,9 @@ impl Lifecycle {
         origin: &str,
         probes: crate::probe::Probes,
     ) -> Result<Self, String> {
-        if raw.trim() == "[]" {
+        let Some(config::Enabled { targets, local }) = config::parse(raw, origin)? else {
             return Ok(Self::disabled());
-        }
-        let local = config::origin(origin)?;
-        let targets = config::targets(raw, local)?;
-        if targets.is_empty() {
-            return Ok(Self::disabled());
-        }
+        };
         let signer = Ps256Signer::generate(2048, "workbench-lifecycle")
             .map_err(|_| "Lifecycle client key generation failed")?;
         // A distinct key with the same public identifier exercises key binding,
