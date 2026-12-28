@@ -4,14 +4,22 @@ After your first signed read, try a grant that needs the owner's consent. You al
 
 ## Run the example
 
-Use Rust 1.95 or later outside any workspace. The manifest selects the published `gnap` client and server at 0.24.0.
+Use Rust 1.95 or later. Cargo uses `gnap` 0.24.0 from crates.io with the `client` and `server` features.
+
+If you have the repository locally and only want to run the example, open a terminal in `starters/next` and [skip the setup](#run-and-check-the-output).
+
+### Make a copy to edit
+
+If you plan to change the example or don't have a local checkout, start outside `first-read` and any other Cargo workspace.
 
 ```bash
 cargo new --bin gnap-starter-next
 cd gnap-starter-next
 ```
 
-Replace [Cargo.toml](Cargo.toml) and [src/main.rs](src/main.rs) with the linked files. Copy [consent.rs](src/consent.rs), [continuation.rs](src/continuation.rs) and [labels.rs](src/labels.rs) into `src/`. If you already have this directory in a checkout, run the following command here.
+Replace [Cargo.toml](Cargo.toml) and [src/main.rs](src/main.rs) with the linked files. Copy [consent.rs](src/consent.rs), [continuation.rs](src/continuation.rs) and [labels.rs](src/labels.rs) into `src/`.
+
+### Run and check the output
 
 ```bash
 cargo run --quiet
