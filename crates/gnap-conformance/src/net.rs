@@ -450,6 +450,7 @@ const MAX_ENDPOINT_BYTES: usize = 2048;
 ///
 /// Use a lowercase host and a path (`/` for the root) without `.` or `..`
 /// segments. For HTTPS, use a public DNS name and omit the port, even `:443`.
+/// Percent-encode spaces and non-ASCII characters in the path.
 /// HTTP is limited to loopback when `local` allows it.
 ///
 /// # Errors
@@ -474,6 +475,7 @@ pub fn endpoint(raw: &str, local: bool) -> Result<Url, &'static str> {
             "Use a canonical URL with a lowercase host and a path (/ for the root). \
              Avoid . and .. path segments. Omit :443 for HTTPS. \
              Parsing adds a missing / and removes the default port. \
+             Percent-encode spaces and non-ASCII characters in the path. \
              Leave out credentials, query and fragment.",
         );
     }

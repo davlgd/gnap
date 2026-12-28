@@ -93,6 +93,7 @@ fn usage_errors_exit_with_two_before_any_network() {
     assert!(usage.contains("Use a lowercase host. Avoid . and .. path segments."));
     assert!(usage.contains("HTTPS parsing adds a missing / and removes :443."));
     assert!(usage.contains("The CLI rejects both changes."));
+    assert!(usage.contains("Percent-encode spaces and non-ASCII characters in the path."));
     assert!(usage.contains("analyze [--json] < import.json"));
     assert!(usage.contains("headers as an array of [name, value] pairs"));
     assert!(usage.contains("queried_endpoint and http_status"));
@@ -143,6 +144,8 @@ fn endpoint_refusals_name_the_command_and_send_nothing() {
         "https://RS.example/PRIVATE",
         "https://rs.example/a/../PRIVATE",
         "https://rs.example/files?token=PRIVATE",
+        "https://rs.example/PRIVATE file",
+        "https://rs.example/PRIVATE-é",
     ] {
         for json in [false, true] {
             let mut invocation = cli();
@@ -171,6 +174,9 @@ fn endpoint_refusals_name_the_command_and_send_nothing() {
                 ),
                 "{resource}: {diagnostic}"
             );
+            assert!(
+                diagnostic.contains("Percent-encode spaces and non-ASCII characters in the path.")
+            );
             assert!(!diagnostic.contains("PRIVATE"));
         }
     }
@@ -188,6 +194,8 @@ fn https_endpoints_require_a_path_and_an_implicit_default_port() {
         ("https://as.example:443/gnap", "https://as.example/gnap"),
         ("https://as.example/./gnap", "https://as.example/gnap"),
         ("https://as.example/a/../gnap", "https://as.example/gnap"),
+        ("https://as.example/é", "https://as.example/%C3%A9"),
+        ("https://as.example/a b", "https://as.example/a%20b"),
     ] {
         let url = endpoint(canonical, false).unwrap();
         assert_eq!(url.as_str(), canonical);
@@ -204,6 +212,10 @@ fn https_endpoints_require_a_path_and_an_implicit_default_port() {
         );
         assert!(reason.contains("Omit :443 for HTTPS."), "{raw}: {reason}");
         assert!(reason.contains("Parsing adds a missing / and removes the default port."));
+        assert!(
+            reason.contains("Percent-encode spaces and non-ASCII characters in the path."),
+            "{raw}: {reason}"
+        );
     }
     let reason = endpoint("https://as.example:8443/gnap", false).unwrap_err();
     assert!(reason.contains("no explicit port"));
