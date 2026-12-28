@@ -92,6 +92,8 @@ jobs:
         run: |
           prefix=$(mktemp -d)
           cargo install --locked --debug --root "$prefix" --path crates/gnap-conformance
+          GNAP_CONFORMANCE_BIN="$prefix/bin/gnap-conformance" \
+            python3 -B -m unittest -v tools.interop.check_template_reader
           python3 -B tools/check_cli.py --binary "$prefix/bin/gnap-conformance" > "$prefix/current.json"
           python3 -B tools/check_cli.py --verify compatibility/c1-0.8.0.json
           GNAP_CONFORMANCE_BIN="$prefix/bin/gnap-conformance" cargo test --locked \

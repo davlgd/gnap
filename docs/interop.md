@@ -46,6 +46,8 @@ Removing a direction invalidates the matrix even if its reverse passed. A succes
 
 ## Third-party coverage
 
+Use the [peer selection guide](peer-selection.md) to choose a sender and receiver. To check a saved fragment without a server, try the [template comparison](template-imports.md).
+
 Run the [direction inventory](direction-inventory.md) to compare the SDK with TwigBush, SUNET Auth Server and Eclipse Biscuit Go. The project supplies the inputs, controls and adapters. Each receiver uses code maintained outside this repository.
 
 The [router](router-comparison.md) answers AS discovery. The Rust resource authorizer gets a 404 and stops before introspection. The [interaction models](interaction-comparison.md) leave C.1 and C.2 decisions open.
