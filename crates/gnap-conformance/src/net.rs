@@ -451,6 +451,7 @@ const MAX_ENDPOINT_BYTES: usize = 2048;
 /// Use a lowercase host and a path (`/` for the root) without `.` or `..`
 /// segments. For HTTPS, use a public DNS name and omit the port, even `:443`.
 /// Use Punycode (`xn--`) for non-ASCII domain labels.
+/// Use `/` between path segments and `%5C` for a literal backslash.
 /// Percent-encode spaces and non-ASCII characters in the path.
 /// Also encode braces, double quotes, angle brackets, carets and backticks.
 /// HTTP is limited to loopback when `local` allows it.
@@ -478,6 +479,7 @@ pub fn endpoint(raw: &str, local: bool) -> Result<Url, &'static str> {
              Avoid . and .. path segments. Omit :443 for HTTPS. \
              Parsing adds a missing / and removes the default port. \
              Use Punycode (xn--) for non-ASCII domain labels. \
+             Use / between path segments and %5C for a literal backslash. \
              Percent-encode spaces and non-ASCII characters in the path. \
              Also encode braces, double quotes, angle brackets, carets and backticks. \
              Leave out credentials, query and fragment.",

@@ -94,6 +94,7 @@ fn usage_errors_exit_with_two_before_any_network() {
     assert!(usage.contains("HTTPS parsing adds a missing / and removes :443."));
     assert!(usage.contains("The CLI rejects both changes."));
     assert!(usage.contains("Use Punycode (xn--) for non-ASCII domain labels."));
+    assert!(usage.contains("Use / between path segments and %5C for a literal backslash."));
     assert!(usage.contains("Percent-encode spaces and non-ASCII characters in the path."));
     assert!(
         usage.contains("Also encode braces, double quotes, angle brackets, carets and backticks.")
@@ -152,6 +153,7 @@ fn endpoint_refusals_name_the_command_and_send_nothing() {
         "https://rs.example/PRIVATE-é",
         "https://café.example/PRIVATE",
         "https://rs.example/PRIVATE/{id}",
+        r"https://rs.example/PRIVATE/a\b",
     ] {
         for json in [false, true] {
             let mut invocation = cli();
@@ -184,6 +186,9 @@ fn endpoint_refusals_name_the_command_and_send_nothing() {
                 diagnostic.contains("Percent-encode spaces and non-ASCII characters in the path.")
             );
             assert!(diagnostic.contains("Use Punycode (xn--) for non-ASCII domain labels."));
+            assert!(
+                diagnostic.contains("Use / between path segments and %5C for a literal backslash.")
+            );
             assert!(diagnostic.contains(
                 "Also encode braces, double quotes, angle brackets, carets and backticks."
             ));
@@ -206,6 +211,7 @@ fn https_endpoints_require_a_path_and_an_implicit_default_port() {
         ("https://as.example/a/../gnap", "https://as.example/gnap"),
         ("https://as.example/é", "https://as.example/%C3%A9"),
         ("https://as.example/a b", "https://as.example/a%20b"),
+        (r"https://rs.example/a\b", "https://rs.example/a/b"),
         (
             "https://café.example/gnap",
             "https://xn--caf-dma.example/gnap",
@@ -228,6 +234,10 @@ fn https_endpoints_require_a_path_and_an_implicit_default_port() {
         let reason = endpoint(raw, false).unwrap_err();
         assert!(reason.contains("lowercase host"), "{raw}: {reason}");
         assert!(
+            reason.contains("Use / between path segments and %5C for a literal backslash."),
+            "{raw}: {reason}"
+        );
+        assert!(
             reason.contains("Use Punycode (xn--) for non-ASCII domain labels."),
             "{raw}: {reason}"
         );
@@ -249,6 +259,8 @@ fn https_endpoints_require_a_path_and_an_implicit_default_port() {
             "{raw}: {reason}"
         );
     }
+    let literal = "https://rs.example/a%5Cb";
+    assert_eq!(endpoint(literal, false).unwrap().as_str(), literal);
     let reason = endpoint("https://as.example:8443/gnap", false).unwrap_err();
     assert!(reason.contains("no explicit port"));
 }
