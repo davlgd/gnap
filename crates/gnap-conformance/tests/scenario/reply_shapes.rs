@@ -67,6 +67,9 @@ fn report_with_management(reply: Reply, shape: Shape) -> Report {
 fn check_issuance(reply: Reply) {
     let control = report_with_management(reply, Shape::Object);
     assert_eq!(outcome(&control, "grant-request"), Some(Outcome::Passed));
+    if reply == Reply::Grant {
+        assert_eq!(outcome(&control, "grant-revocation"), Some(Outcome::Passed));
+    }
     assert_eq!(outcome(&control, "token-issued"), Some(Outcome::Passed));
     assert!(
         control
@@ -82,6 +85,7 @@ fn check_issuance(reply: Reply) {
             ("interaction-outcome", "Check its status at the AS")
         } else {
             assert_eq!(outcome(&report, "interaction-outcome"), None);
+            assert_eq!(outcome(&report, "grant-revocation"), None);
             (
                 "grant-request",
                 "Check the grant status at the AS, including any issued tokens",
@@ -178,6 +182,7 @@ fn a_null_user_code_uri_stops_the_grant_before_the_redirect_prompt() {
         if null {
             assert_eq!(outcome(&report, "grant-request"), Some(Outcome::Failed));
             assert_eq!(outcome(&report, "interaction-outcome"), None);
+            assert_eq!(outcome(&report, "grant-revocation"), None);
             assert_eq!(outcome(&report, "token-issued"), Some(Outcome::Skipped));
         }
     }

@@ -3846,6 +3846,7 @@ fn a_lost_grant_reply_calls_for_checking_issued_tokens() {
         &plan("httpsig", "EdDSA", false, false),
         false,
     );
+    assert_eq!(outcome(&report, "grant-revocation"), None);
     let value = transport.issued.into_inner().unwrap();
     assert!(
         transport
