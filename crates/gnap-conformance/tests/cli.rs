@@ -135,6 +135,45 @@ fn endpoint_refusals_name_the_command_and_send_nothing() {
             assert!(!diagnostic.contains("PRIVATE"));
         }
     }
+
+    // The grant endpoint is valid with local HTTP enabled. Reject the
+    // resource before sending the grant, even when the caller wants JSON.
+    for resource in [
+        "https://rs.example:443/PRIVATE",
+        "https://RS.example/PRIVATE",
+        "https://rs.example/a/../PRIVATE",
+        "https://rs.example/files?token=PRIVATE",
+    ] {
+        for json in [false, true] {
+            let mut invocation = cli();
+            invocation.args([
+                "lifecycle",
+                &endpoint,
+                "--allow-loopback-http",
+                "--access",
+                "read",
+                "--wait",
+                "0",
+                "--resource",
+                resource,
+            ]);
+            if json {
+                invocation.arg("--json");
+            }
+            let output = invocation.output().unwrap();
+            assert!(matches!(listener.accept(), Err(e) if e.kind() == ErrorKind::WouldBlock));
+            assert_eq!(output.status.code(), Some(2), "{resource}");
+            assert!(output.stdout.is_empty(), "{resource}: unexpected report");
+            let diagnostic = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                diagnostic.starts_with(
+                    "gnap-conformance: lifecycle refused the resource. Use a canonical URL"
+                ),
+                "{resource}: {diagnostic}"
+            );
+            assert!(!diagnostic.contains("PRIVATE"));
+        }
+    }
 }
 
 #[test]
