@@ -102,6 +102,7 @@ impl Probes {
                  Use a lowercase public DNS name and a path (/ for the root). \
                  Avoid . and .. path segments. \
                  Use Punycode (xn--) for non-ASCII domain labels. \
+                 Use / between path segments and %5C for a literal backslash. \
                  Percent-encode spaces and non-ASCII characters in the path. \
                  Also encode braces, double quotes, angle brackets, carets and backticks. \
                  Leave out credentials, query and fragment.",
@@ -647,7 +648,8 @@ mod tests {
         assert!(Probes::from_json(valid).is_ok());
         assert!(Probes::disabled().with_resource_targets(valid).is_ok());
         let encoded = r#"["https://example.com/caf%C3%A9%20menu",
-            "https://xn--caf-dma.example/gnap", "https://rs.example/files/%7Bid%7D"]"#;
+            "https://xn--caf-dma.example/gnap", "https://rs.example/files/%7Bid%7D",
+            "https://rs.example/a/b", "https://rs.example/a%5Cb"]"#;
         assert!(Probes::from_json(encoded).is_ok());
         assert!(Probes::disabled().with_resource_targets(encoded).is_ok());
         assert_eq!(
@@ -679,6 +681,7 @@ mod tests {
             "https://example.com/a b",
             "https://café.example/gnap",
             "https://rs.example/files/{id}",
+            r"https://rs.example/a\b",
             "https://rs.example/\"<>^`",
         ] {
             let reason = refusal(target);
@@ -689,6 +692,7 @@ mod tests {
                 "path (/ for the root)",
                 "Avoid . and .. path segments.",
                 "Use Punycode (xn--) for non-ASCII domain labels.",
+                "Use / between path segments and %5C for a literal backslash.",
                 "Percent-encode spaces and non-ASCII characters in the path.",
                 "Also encode braces, double quotes, angle brackets, carets and backticks.",
                 "credentials, query and fragment",

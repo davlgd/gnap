@@ -160,6 +160,7 @@ fn lifecycle_target_errors_name_the_entry_and_url_field() {
             "{error}"
         );
         assert!(error.contains("Use Punycode (xn--) for non-ASCII domain labels."));
+        assert!(error.contains("Use / between path segments and %5C for a literal backslash."));
         assert!(error.contains("Percent-encode spaces and non-ASCII characters in the path."));
         assert!(
             error.contains(
