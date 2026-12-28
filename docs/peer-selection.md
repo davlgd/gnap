@@ -4,7 +4,7 @@ Start with the operation you want to test. A client that builds a request, a ser
 
 ## Pick the direction
 
-We chose candidates from public code on 27 December 2026 and updated the table after local trials. Record a result only after running the [reviewed plan](interop.md#third-party-coverage).
+We reviewed public code on 27 December 2026 and updated these choices after local trials. For your own comparison, agree on the inputs and expected results before you [run the plan](interop.md#third-party-coverage).
 
 | Operation | First choice | Another route to try |
 | --- | --- | --- |
