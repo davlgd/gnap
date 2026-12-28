@@ -103,6 +103,12 @@ fn startup_error(raw: &str, origin: &str) -> String {
 fn workbench_origins_omit_the_https_port_and_path() {
     assert_eq!(config::origin("https://workbench.example"), Ok(false));
     assert_eq!(config::origin("http://127.0.0.1:8080"), Ok(true));
+    assert_eq!(config::origin("http://127.0.0.1"), Ok(true));
+    assert!(
+        config::origin("http://127.0.0.1:80")
+            .unwrap_err()
+            .contains("For loopback HTTP, omit :80.")
+    );
     for origin in [
         "https://workbench.example/",
         "https://user@workbench.example",
@@ -175,7 +181,7 @@ fn lifecycle_target_lists_require_six_string_fields() {
     let json_error = target_error("[");
     assert_eq!(
         json_error,
-        "GNAP_LIFECYCLE_TARGETS must be a JSON array of objects. \
+        "GNAP_LIFECYCLE_TARGETS takes a JSON array. Use one object per target. \
          Set name, grant, continuation, interaction, management and resource to strings. \
          Omit other fields."
     );

@@ -27,7 +27,7 @@ pub fn origin(raw: &str) -> Result<bool, &'static str> {
         || (!local && (url.scheme() != "https" || url.port_or_known_default() != Some(443)))
     {
         return Err("GNAP_WORKBENCH_ORIGIN must use HTTPS or loopback HTTP. \
-             For HTTPS, omit the port, even :443. Use a lowercase host. \
+             For HTTPS, omit the port, even :443. For loopback HTTP, omit :80. Use a lowercase host. \
              Leave out credentials, query, fragment and path, including any trailing slash.");
     }
     Ok(local)
@@ -38,7 +38,7 @@ pub fn targets(raw: &str, local: bool) -> Result<Vec<Target>, String> {
         return Err("GNAP_LIFECYCLE_TARGETS exceeds 16 KiB.".into());
     }
     let targets: Vec<Target> = serde_json::from_str(raw).map_err(|_| {
-        "GNAP_LIFECYCLE_TARGETS must be a JSON array of objects. \
+        "GNAP_LIFECYCLE_TARGETS takes a JSON array. Use one object per target. \
          Set name, grant, continuation, interaction, management and resource to strings. \
          Omit other fields."
     })?;
