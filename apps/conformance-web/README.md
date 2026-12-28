@@ -178,7 +178,9 @@ These eight imports use direct `serde_json` assertions. They share registry data
 | `derivation_request` | `gnap-derivation-request-import-v1` | None |
 | `derivation_response` | `gnap-derivation-response-import-v1` | None |
 
-In **Context JSON object**, enter just the comparison fields, for example `{"http_status":400}`. In a saved import, put that object under `rs_context`. Where the table says **None**, omit `rs_context`. Even `{}` is rejected.
+For an import that accepts context, open **Optional caller-declared comparison context**. Enter only the comparison fields in **Context JSON object**. For an RS error, try `{"http_status":400}`.
+
+In a saved import, put that object under `rs_context`. Where the table says **None**, omit `rs_context`. Even `{}` is rejected.
 
 Rust callers can use `RsContext` and `TokenBinding`. The analyzer uses the values you declare for comparison. These declarations can't establish network behavior, issuer trust or token properties.
 
@@ -192,7 +194,31 @@ Set `grant_request_endpoint` in the context to the URL your client expects. Use 
 
 The `rs-discovery-grant-identity` check compares the two strings exactly. Even a trailing slash matters. If you omit the expected URL, the check reports `not_tested`.
 
-Use `discovery_url` for the URL where you read the document. The analyzer checks for `/.well-known/gnap-as-rs` on the same scheme and authority as the advertised grant endpoint.
+Set `discovery_url` to the URL where you read the document. The `rs-discovery-declared-location` check looks for `/.well-known/gnap-as-rs` on the same scheme and authority as the advertised grant endpoint.
+
+The [RS discovery example](fixtures/rs-discovery.json) contains the whole import. In the [HTTP command](#inspect-a-sample-over-http), replace the filename `invalid-continuation.json` with `rs-discovery.json`. Expect HTTP 200 and a report with both comparisons passing.
+
+For the browser, choose **AS discovery for resource servers (RFC 9767)**. Select **Clear inputs and report** to remove the sample and any previous headers or digest. Paste the discovery document alone into **JSON body**.
+
+```json
+{
+  "grant_request_endpoint": "https://as.example/gnap",
+  "introspection_endpoint": "https://as.example/introspect",
+  "token_formats_supported": ["biscuit"],
+  "key_proofs_supported": ["httpsig"]
+}
+```
+
+Open **Optional caller-declared comparison context**. Paste these values into **Context JSON object** and select **Analyze the message**.
+
+```json
+{
+  "grant_request_endpoint": "https://as.example/gnap",
+  "discovery_url": "https://as.example/.well-known/gnap-as-rs"
+}
+```
+
+The two comparisons pass. Add a trailing slash to `grant_request_endpoint` in the context and analyze again. Restore the original URL, then replace `as.example` with `other.example` in `discovery_url` and analyze again. Each edit fails a different check.
 
 A missing introspection endpoint indicates no introspection support. Dynamic resource registration follows the same rule. Capability arrays are optional. Known names can't prove the service works. Unknown names remain `not_tested` pending registry review.
 
@@ -206,7 +232,9 @@ The [response](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3) needs a 
 
 Bound tokens require `key`. Bearer tokens forbid it. Without a deciding flag or declared context the condition stays `not_tested`. Bearer plus key always fails. The analyzer checks key shape and selected metadata types without validating the underlying claims.
 
-An [RS-facing error](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.5) has a single `error` member. Supply a string code or an object with an ASCII code and optional string description. The analyzer uses the RS error registry and compares HTTP 400 only when you declare the status.
+An [RS-facing error](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.5) has a single `error` member. Use a string or an object with a `code` field and an optional `description` string. The analyzer requires a nonempty ASCII code in both forms. The description can contain accents.
+
+It looks up the code in the RS error registry. If you recorded the HTTP status, put `http_status` inside `rs_context`. The analyzer can then [check for HTTP 400](../../docs/resource-exchanges.md#read-the-status-and-error-code-separately).
 
 ### Check resource registration
 

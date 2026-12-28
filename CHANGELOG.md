@@ -16,6 +16,8 @@ For token pairs and RFC 9767 imports, `Check::undecided` now distinguishes parse
 
 Resource server discovery and active introspection now [fail malformed IP literals](crates/gnap-conformance/tests/analyze.rs). IPvFuture addresses still leave the check undecided.
 
+The library and workbench now fail `rs-error-shape` for an empty error code in either form. Use a nonempty ASCII code. The [CLI](docs/cli-compatibility.md#read-an-import) returns the report and exits with 1 for an empty code.
+
 Use UTF-8 for `PORT`, the target lists and the origin. Version 0.24.0 treated invalid UTF-8 as an absent setting. The [workbench](apps/conformance-web/README.md) now names the variable and stops before listening.
 
 For an invalid target URL, count positions from zero within the named list. If you embed the app, handle a `String` error instead of `&'static str` from `Probes::from_json`, `Probes::with_resource_targets` and `Lifecycle::from_json`.

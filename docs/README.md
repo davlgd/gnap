@@ -46,7 +46,7 @@ The [interoperability matrix](interop.md) lists each direction and the gaps that
 
 Compare [JOSE signatures and key rotation](jose-interop.md) between Rust and Node.js. Then see what an [outside signer and verifier](jose-interop.md#what-outside-implementations-verified) checked.
 
-For third-party code, [prepare the grant and policy comparisons](upstream-comparisons.md). The [direction inventory](direction-inventory.md) records how far each exchange reached with TwigBush, SUNET and Biscuit Go.
+See [which exchanges have an outside peer](profile-decisions.md#which-exchanges-have-an-outside-peer) and [what still needs a person](profile-decisions.md#what-the-examples-can-tell-you). The [direction inventory](direction-inventory.md) covers the six baseline comparisons.
 
 The [grant trials](grant-exchanges.md) with gnap.net and iya-sts simulated consent when they reached it. In the [introspection trials](resource-exchanges.md), Files returned 503 even when iya-sts reported an active token.
 

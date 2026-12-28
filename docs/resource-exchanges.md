@@ -6,6 +6,8 @@ We used the [Rust SDK 0e71ecd2](https://github.com/davlgd/gnap/tree/0e71ecd20cab
 
 The commands below run synthetic SDK checks. We kept the trial adapters, plans and reports outside this repository. You cannot replay the exchanges with other servers or recalculate their counts from this checkout.
 
+See [which exchanges have an outside peer](profile-decisions.md#which-exchanges-have-an-outside-peer) for the other directions and what an operator could verify.
+
 ## Check the gnap.net destination before sending a token
 
 Files builds the [discovery URL](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.1) from the trusted grant endpoint. It replaces the path with `/.well-known/gnap-as-rs`.
@@ -69,7 +71,7 @@ Look for `pass` on both `rs-error-http-status` and `rs-error-code`. Remove the `
 
 Restore the original example and change `invalid_resource_server` to `invalid_client`. This time `not_tested` means the registry check is undecided. The [exit code](cli-compatibility.md#read-an-import) changes to 2.
 
-To repeat all four rows with both error forms, run the test below. Expect one passing test covering eight reports. Each invocation checks that only the status can fail.
+Expect one passing test covering 12 reports. It checks all four rows with both error forms. At HTTP 400, it also tries `x` and an empty code in each form. Both leave `rs-error-code` undecided. Only the empty code fails `rs-error-shape`.
 
 ```bash
 cargo test --locked -p gnap-conformance --test analyze \
