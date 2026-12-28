@@ -4,7 +4,7 @@
 
 `gnap-types` now requires JSON objects for `access_token.manage` and `interact.user_code_uri` when present. Version 0.24.0 also accepted positional pairs and treated `null` as omission. [Check live and saved responses](docs/token-management.md#upgrade-from-0240) before upgrading. You can keep the same Rust field names and types when you update the JSON.
 
-If either field is `null` or an array, `gnap-client` now returns `ClientError::Parse` when it decodes the reply. In 0.24.0, `Session::rotate_token` and `Session::rotate_key` returned `ClientError::Protocol` for `"manage": null`. Check any code that matches these errors.
+Check your `gnap-client` error handlers. If either field is `null` or an array, decoding now fails with `ClientError::Parse`. In 0.24.0, `Session::rotate_token` and `Session::rotate_key` returned `ClientError::Protocol` for `"manage": null`.
 
 `gnap-conformance lifecycle` can now exit 1 on a reply that gave 0 or 2 in 0.24.0. [Identify the failed step](docs/cli-compatibility.md#compare-reports-across-the-upgrade) and check the grant or token at the authorization server before retrying.
 
