@@ -4,7 +4,7 @@ After your first signed read, try a grant that needs the owner's consent. You al
 
 ## Run the example
 
-Use Rust 1.95 or later. Cargo uses `gnap` 0.24.0 from crates.io with the `client` and `server` features.
+Use Rust 1.95 or later. Cargo uses `gnap` 0.25.0 from crates.io with the `client` and `server` features.
 
 If you have the repository locally and only want to run the example, open a terminal in `starters/next` and [skip the setup](#run-and-check-the-output).
 

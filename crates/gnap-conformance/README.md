@@ -8,7 +8,7 @@ Install the command with `cargo install gnap-conformance`, or add the library wi
 
 ## Check a saved message offline
 
-Look for `analyze` in `gnap-conformance --help`. The 0.24.0 package on crates.io lacks this command. A local build can include it under the same version number.
+Version 0.25.0 adds `analyze` to the CLI on crates.io. If you built 0.24.0 from source, look for `analyze` in `gnap-conformance --help`.
 
 Write one [workbench import](https://github.com/davlgd/gnap/blob/main/apps/conformance-web/README.md#prepare-an-import) as a JSON object on standard input. The command uses the same decoder as the web route. It accepts no endpoint and sends nothing. Try this synthetic grant response.
 

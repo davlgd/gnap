@@ -33,7 +33,7 @@ Use one merged revision for the [integrated review](https://github.com/davlgd/gn
 | Question | Evidence to compare |
 | --- | --- |
 | Can a newcomer add a right? | Revisit each [trial](first-integration.md), including the refused write, partial approval and token selection. The guide tests each token as the first to revoke. The reader also tried revoking both tokens. Keep human timing separate. |
-| What if a rotation reply never arrives? | Use the published 0.24.0 SDK for the [HTTPS cases](durable-consumers.md#rotate-a-key-over-https). Compare a new database connection with a restarted worker before and after commit. |
+| What if a rotation reply never arrives? | At [v0.25.0](https://github.com/davlgd/gnap/tree/v0.25.0), the [HTTPS cases](durable-consumers.md#rotate-a-key-over-https) used the published 0.24.0 SDK. They compared a new database connection with a restarted worker before and after commit. |
 | What does the client keep? | Record the [workspace rotation tests](../crates/gnap-client/tests/key_rotation.rs) separately. Check the token and signing key after a transport failure or an unreadable reply. |
 | Which JSON forms does the SDK accept? | Compare [live and saved reply shapes](contract-decisions.md#upgrade-from-0240) in 0.24.0 and the workspace. Check the [new CLI and workbench](verification.md#installed-cli-and-automation) against the library. |
 | How far did another implementation get? | Compare the [six baseline plans](direction-inventory.md#read-the-results-by-operation) and [later trials](profile-decisions.md#which-exchanges-have-an-outside-peer). Check the last operation observed in each direction and credit the adapter separately. |
@@ -41,6 +41,8 @@ Use one merged revision for the [integrated review](https://github.com/davlgd/gn
 Revisit the [nine profile choices](profile-decisions.md). Record whether each still applies and the [limits on each claim](compatibility.md#decide-which-claims-the-evidence-supports) alongside the release decision.
 
 Keep the [eight operator criteria](operator-review.md) separate from the [integration procedures](../conformance/integration/README.md). A local test can't establish device delivery or production behavior.
+
+[Version 0.25.0 is published](https://crates.io/crates/gnap/0.25.0). The [release checks](https://github.com/davlgd/gnap/issues/403#issuecomment-8166214551) cover the twelve SDK crates. The [handoff](profile-decisions.md#which-exchanges-have-an-outside-peer) lists the evidence that still requires another integrator or operator.
 
 ### Evidence for the 0.24.0 decision
 
@@ -100,9 +102,9 @@ The index can miss the loss of an auto trait such as `Send` or `Sync` because ru
 
 The [contract runner](../tools/check_contracts.py) builds [external calls](../compatibility/calls.rs). The compiler checks the generic adapters, the JSON extension accessor and the `Send + Sync` bounds on owned grant messages. The binary exercises typed errors. From 0.18 it also checks a borrowed transport, competing writes and a resource decision. Version 0.24.0 adds a labelled read after partial approval.
 
-Run all eight binaries with each toolchain and review the [decisions for each crate](contract-decisions.md). Use `--toolchain 1.98.0` for the second run. Expect 20 cases on 0.24.x and the workspace, 18 from 0.18 through 0.23 and 15 from 0.7 through 0.17.
+Run all eight binaries with each toolchain and review the [decisions for each crate](contract-decisions.md). Use `--toolchain 1.98.0` for the second run. Expect 20 cases on 0.24.x, 0.25.0 and the workspace, 18 from 0.18 through 0.23 and 15 from 0.7 through 0.17.
 
-The [wire tests](../compatibility/wire.rs) use the same inputs to compare [response fields](token-management.md#upgrade-from-0240). The temporary consumer enables `wire-024` for every published 0.24.x version. That test records how the earlier reader rewrites arrays and nulls. The workspace test requires a refusal.
+The [wire tests](../compatibility/wire.rs) use the same inputs to compare [response fields](token-management.md#upgrade-from-0240). The temporary consumer enables `wire-024` for every published 0.24.x version. That test records how the earlier reader rewrites arrays and nulls. Version 0.25.0 and the workspace require a refusal.
 
 Check which calls and assertions ran against the [support matrix](support-matrix.md) before relying on these counts.
 
@@ -114,7 +116,7 @@ Check which calls and assertions ran against the [support matrix](support-matrix
 | 0.4.0 to 0.6.0 | 2,005 records. The additional `gnap_conformance::cli::c2` also appears under `gnap::conformance`. Both Appendix C checks inspect issued tokens. |
 | 0.7.0 to 0.9.0 | 2,010 records. The new `NameField` trait and four implementations accompany tighter Serde bounds on `MethodOrObject<T>`. Follow the [0.7.0 migration](../CHANGELOG.md#070) for custom types and detailed interaction starts. |
 | 0.10.0 through 0.23.0 | 2,012 records. `Grant::checkpoint` and `Grant::from_checkpoint` add [grant recovery](architecture.md#store-recovery). Existing stores can keep their current behavior. |
-| 0.24.0 and workspace | 2,014 records. `Session::usable_token` selects an unexpired token. `Session::continuation_wait_remaining` reads the [wait since receipt](getting-started.md#run-a-grant). |
+| 0.24.0, 0.25.0 and workspace | 2,014 records. `Session::usable_token` selects an unexpired token. `Session::continuation_wait_remaining` reads the [wait since receipt](getting-started.md#run-a-grant). |
 
 No public path was removed. The compiler floor and feature map stayed the same. The change to detailed starts affects stored JSON as well as messages. A parser and serializer built together can agree with each other while disagreeing with an earlier release.
 
@@ -288,12 +290,12 @@ Also append the version and the full commit ID of the tagged release to `RELEASE
 
 Update the [installation instructions](getting-started.md#add-the-libraries-to-your-application), registry examples and upgrade counts. Keep historical fixtures unchanged. Make these edits and any later [changelog](../CHANGELOG.md) corrections in a separate commit.
 
-Run these checks with the published version and its full release commit. For example, to check 0.24.0 from the checkout that lists it last:
+Run these checks with the published version and its full release commit. For example, to check 0.25.0 from the checkout that lists it last:
 
 ```bash
-python3 -B tools/check_published.py 0.24.0 3ddd7f3a60e5e7aa8895428de3d070b1275fc509
-python3 -B tools/check_consumers.py --published 0.24.0
-python3 -B tools/check_contracts.py --published 0.24.0
+python3 -B tools/check_published.py 0.25.0 81870efa3da7701091aec2470925ec78d6dedd80
+python3 -B tools/check_consumers.py --published 0.25.0
+python3 -B tools/check_contracts.py --published 0.25.0
 python3 -B tools/check_upgrade.py
 ```
 
