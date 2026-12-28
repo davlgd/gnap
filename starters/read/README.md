@@ -8,7 +8,11 @@ Use Rust 1.95 or later with rustfmt. You don't need an account or a running serv
 
 Cargo uses `gnap` 0.24.0 from crates.io with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
 
-If you have the repository, open a terminal in `starters/read` and [skip the setup](#run-and-check-the-output). Otherwise, create `first-read` outside any Cargo workspace and copy the three files below.
+If you have the repository locally and only want to run the example, open a terminal in `starters/read` and [skip the setup](#run-and-check-the-output).
+
+### Make a copy to edit
+
+If you plan to add a write token or don't have a local checkout, create `first-read` outside any Cargo workspace.
 
 ```bash
 cargo new --bin first-read
@@ -82,7 +86,7 @@ Files maps `Denied` to 403 and `Unavailable` to 503. Neither status tells you th
 
 ## Where to go next
 
-[Add a write token](../../docs/multiple-access-tokens.md#add-a-second-right-to-your-first-read) to the tests in this project. Try partial approval and check that revoking write access leaves your read token usable.
+Use [your own copy](#make-a-copy-to-edit) to [add a write token](../../docs/multiple-access-tokens.md#add-a-second-right-to-your-first-read). Try partial approval and check that revoking write access leaves your read token usable.
 
 Try [consent and token selection](../next/README.md) or [repeat the read over local HTTPS](../https/README.md) to see what happens when introspection fails.
 

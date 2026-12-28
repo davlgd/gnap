@@ -8,7 +8,11 @@ Use Rust 1.95 or later with a C toolchain for the TLS provider. Put OpenSSL 3 or
 
 Even inside the repository, Cargo gets `gnap` from crates.io at the version pinned in `Cargo.toml`.
 
-If you have the repository, open a terminal in `starters/https` and [skip the setup](#run-and-check-the-output). Otherwise, choose a directory outside `first-read` and any other Cargo workspace.
+If you have the repository locally and only want to run the example, open a terminal in `starters/https` and [skip the setup](#run-and-check-the-output).
+
+### Make a copy to edit
+
+If you plan to change the example or don't have a local checkout, start outside `first-read` and any other Cargo workspace.
 
 ```bash
 cargo new --bin --vcs none gnap-starter-https
