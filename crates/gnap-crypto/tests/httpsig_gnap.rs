@@ -133,7 +133,9 @@ fn rfc_key_rotation_vector() {
     let raw = input.serialize().unwrap();
     let base = signature_base(&msg, &input.components, &raw).unwrap();
 
-    // The base published in RFC 9635 §7.3.1.1, word for word.
+    // Use the old signature from the base in RFC 9635 §7.3.1.1 and join the
+    // final tag to the preceding line. Both HTTP messages show a different
+    // old signature. This test checks assembly of the base only.
     let expected = concat!(
         "\"@method\": POST\n",
         "\"@target-uri\": https://server.example.com/token/PRY5NM33\n",
