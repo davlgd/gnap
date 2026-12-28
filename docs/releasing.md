@@ -33,11 +33,14 @@ Use one merged revision for the [integrated review](https://github.com/davlgd/gn
 | Question | Evidence to compare |
 | --- | --- |
 | Can a newcomer add a right? | Revisit each [trial](first-integration.md), including the refused write, partial approval and token selection. The guide tests each token as the first to revoke. The reader also tried revoking both tokens. Keep human timing separate. |
-| What if a rotation reply never arrives? | Check the [HTTPS cases](durable-consumers.md#rotate-a-key-over-https) before and after commit. Compare a new database connection with a restarted worker. |
+| What if a rotation reply never arrives? | Use the published 0.24.0 SDK for the [HTTPS cases](durable-consumers.md#rotate-a-key-over-https). Compare a new database connection with a restarted worker before and after commit. |
+| What does the client keep? | Record the [workspace rotation tests](../crates/gnap-client/tests/key_rotation.rs) separately. Check the token and signing key after a transport failure or an unreadable reply. |
 | Which JSON forms does the SDK accept? | Compare [live and saved reply shapes](contract-decisions.md#upgrade-from-0240) in 0.24.0 and the workspace. Check the [new CLI and workbench](verification.md#installed-cli-and-automation) against the library. |
 | How far did another implementation get? | Compare the [six baseline plans](direction-inventory.md#read-the-results-by-operation) and [later trials](profile-decisions.md#which-exchanges-have-an-outside-peer). Check the last operation observed in each direction and credit the adapter separately. |
 
-Keep the [eight operator criteria](operator-review.md) separate from the [integration procedures](../conformance/integration/README.md). A local test can't establish device delivery or production behavior. Record the [limits on each claim](compatibility.md#decide-which-claims-the-evidence-supports) alongside the release decision.
+Revisit the [nine profile choices](profile-decisions.md). Record whether each still applies and the [limits on each claim](compatibility.md#decide-which-claims-the-evidence-supports) alongside the release decision.
+
+Keep the [eight operator criteria](operator-review.md) separate from the [integration procedures](../conformance/integration/README.md). A local test can't establish device delivery or production behavior.
 
 ### Evidence for the 0.24.0 decision
 
