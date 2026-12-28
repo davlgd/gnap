@@ -8,6 +8,13 @@ fn setting(name: &str, fallback: &str) -> Result<String, String> {
     }
 }
 
+fn startup_message(listener: &tokio::net::TcpListener) -> std::io::Result<String> {
+    let port = listener.local_addr()?.port();
+    Ok(format!(
+        "GNAP diagnostics listening on port {port}; no request/body logging; only explicitly configured probe targets"
+    ))
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let grants = setting("GNAP_TEST_TARGETS", "[]")?;
@@ -23,10 +30,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let lifecycle =
         gnap_conformance_web::lifecycle::Lifecycle::from_json(&targets, &origin, probes.clone())?;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await?;
-    let port = listener.local_addr()?.port();
-    eprintln!(
-        "GNAP diagnostics listening on port {port}; no request/body logging; only explicitly configured probe targets"
-    );
+    eprintln!("{}", startup_message(&listener)?);
     axum::serve(
         listener,
         gnap_conformance_web::app_with_lifecycle(probes, lifecycle),
@@ -36,4 +40,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::startup_message;
+
+    #[tokio::test]
+    async fn startup_message_reports_the_bound_port() {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert_ne!(port, 0);
+        let message = startup_message(&listener).unwrap();
+        assert!(message.starts_with(&format!("GNAP diagnostics listening on port {port};")));
+    }
 }
