@@ -192,7 +192,9 @@ Set `grant_request_endpoint` in the context to the URL your client expects. Use 
 
 The `rs-discovery-grant-identity` check compares the two strings exactly. Even a trailing slash matters. If you omit the expected URL, the check reports `not_tested`.
 
-Use `discovery_url` for the URL where you read the document. The analyzer checks for `/.well-known/gnap-as-rs` on the same scheme and authority as the advertised grant endpoint.
+Set `discovery_url` to the URL where you read the document. The `rs-discovery-declared-location` check looks for `/.well-known/gnap-as-rs` on the same scheme and authority as the advertised grant endpoint.
+
+Try the [RS discovery example](fixtures/rs-discovery.json). Add a trailing slash to the expected grant endpoint, then restore it and change the host in `discovery_url`. Each edit fails a different check.
 
 A missing introspection endpoint indicates no introspection support. Dynamic resource registration follows the same rule. Capability arrays are optional. Known names can't prove the service works. Unknown names remain `not_tested` pending registry review.
 
@@ -206,7 +208,7 @@ The [response](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3) needs a 
 
 Bound tokens require `key`. Bearer tokens forbid it. Without a deciding flag or declared context the condition stays `not_tested`. Bearer plus key always fails. The analyzer checks key shape and selected metadata types without validating the underlying claims.
 
-An [RS-facing error](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.5) has a single `error` member. Supply a string code or an object with an ASCII code and optional string description. The analyzer uses the RS error registry and compares HTTP 400 only when you declare the status.
+An [RS-facing error](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.5) has a single `error` member. Supply a string code or an object with an ASCII code and optional string description. The analyzer checks the code against the RS error registry. It [checks for HTTP 400](../../docs/resource-exchanges.md#read-the-status-and-error-code-separately) only if you supply `http_status` inside `rs_context`.
 
 ### Check resource registration
 

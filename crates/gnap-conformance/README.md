@@ -8,7 +8,9 @@ Install the command with `cargo install gnap-conformance`, or add the library wi
 
 ## Check a saved message offline
 
-Use a build that lists `analyze` in `gnap-conformance --help`. Write one [workbench import](https://github.com/davlgd/gnap/blob/main/apps/conformance-web/README.md#prepare-an-import) as a JSON object on standard input. The command uses the same decoder as the web route. It accepts no endpoint and sends nothing. Try this synthetic grant response.
+Look for `analyze` in `gnap-conformance --help`. The 0.24.0 package on crates.io lacks this command. A local build can include it under the same version number.
+
+Write one [workbench import](https://github.com/davlgd/gnap/blob/main/apps/conformance-web/README.md#prepare-an-import) as a JSON object on standard input. The command uses the same decoder as the web route. It accepts no endpoint and sends nothing. Try this synthetic grant response.
 
 ```bash
 gnap-conformance analyze --json <<'JSON'
@@ -33,6 +35,8 @@ cargo run --quiet --locked -p gnap-conformance -- analyze --json < import.json
 If the response had no headers, set `headers` to `[]`. The `response-no-store` check fails and the command exits with 1. If you didn't capture the headers, omit the field. The check then reads `not_tested`.
 
 Limit the envelope to 65,536 bytes including whitespace. After JSON unescaping, the `body` string can hold up to 32,768 UTF-8 bytes. Encode CRLF as `\r\n` and preserve repeated header pairs in order.
+
+For an [error sent to a resource server](https://github.com/davlgd/gnap/blob/main/docs/resource-exchanges.md#read-the-status-and-error-code-separately), use `rs_error_response`. If you captured the HTTP status, put `http_status` inside `rs_context`.
 
 Supply the captured `Content-Digest` field separately as `content_digest`. Changing even one byte of the body can invalidate the digest. The `as_discovery` profile skips this check. For `token_exchange`, omit both `headers` and `content_digest`.
 

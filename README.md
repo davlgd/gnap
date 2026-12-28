@@ -9,7 +9,7 @@ Use these Rust libraries to request access, negotiate a grant and protect a reso
 **Maintain the SDK.** [Run the checks](docs/verification.md) and [review a change](CONTRIBUTING.md) against the supported profiles.
 
 > [!WARNING]
-> **Experimental, unaudited libraries.** The crates are pre-1.0 and haven't had an independent security review. A minor version can change the public API and raise the minimum supported Rust version.
+> **Experimental, unaudited libraries.** The crates haven't had an independent security review. Before 1.0, a minor release can change the public API and raise the minimum Rust version.
 
 ## What the libraries support
 
@@ -41,7 +41,7 @@ cargo run -p gnap-as --example flow --locked
 
 It requests access, simulates the resource owner's approval, validates the callback, obtains a token, then rotates and revokes it. It uses the real SDK roles over an in-memory transport, without starting an HTTP server.
 
-The SDK workspace requires Rust 1.95 or newer. [Getting started](docs/getting-started.md#run-a-grant) shows the transcript and links to the HTTP applications, each with its own toolchain requirements.
+The SDK needs Rust 1.95 or later. [Check the transcript](docs/getting-started.md#run-a-grant) or [run an HTTP app](docs/getting-started.md#run-an-http-application) with its documented prerequisites.
 
 ## Use the libraries
 
@@ -59,7 +59,7 @@ Choose your HTTP framework and runtime. Supply the transport, trust rules and au
 | [`gnap-core`](crates/gnap-core)               | Apply grant-state transitions and response constraints                               |
 | [`gnap-registry`](crates/gnap-registry)       | Use the 23 GNAP IANA registries, generated from vendored copies                      |
 | [`gnap-net`](crates/gnap-net)                 | Filter public IP addresses at the network boundaries of an application               |
-| [`gnap-conformance`](crates/gnap-conformance) | Check messages and servers, as a library and the `gnap-conformance` command          |
+| [`gnap-conformance`](crates/gnap-conformance) | Use the CLI or library to check saved messages offline or test a server              |
 | [`gnap`](crates/gnap)                         | Reach the libraries through one dependency, with a feature per role, none by default |
 
 Compare the [library roles](docs/architecture.md) and [optional proof methods and token formats](docs/optional-profiles.md).
