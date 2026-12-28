@@ -58,11 +58,15 @@ The check then sends an oversized import and malformed JSON in separate sessions
 ```bash
 prefix=$(mktemp -d)
 cargo install --locked --debug --root "$prefix" --path crates/gnap-conformance
+GNAP_CONFORMANCE_BIN="$prefix/bin/gnap-conformance" \
+  python3 -B -m unittest -v tools.interop.check_template_reader
 python3 -B tools/check_cli.py --binary "$prefix/bin/gnap-conformance" > "$prefix/current.json"
 GNAP_CONFORMANCE_BIN="$prefix/bin/gnap-conformance" cargo test --locked \
   --manifest-path apps/conformance-web/Cargo.toml --test cli_import -- --include-ignored
 python3 -B tools/check_cli.py --verify compatibility/c1-0.8.0.json
 ```
+
+The [template tests](../tools/interop/check_template_reader.py) compare the exit code and each check's name and status for four synthetic imports. They try a grant request with and without a client reference, then two token formats in resource server discovery.
 
 The [import tests](../apps/conformance-web/tests/cli_import.rs) compare `analyze --json` with the library and `POST /api/analyze` in memory. They cover decoding, label mismatch, captured headers, exact body bytes, both size limits and a parser limit. Only the observation time can differ. The standalone workbench skips these tests until you supply the installed binary and include ignored tests.
 

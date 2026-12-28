@@ -19,6 +19,8 @@ The table records candidates from a public source review on 27 December 2026. A 
 | Rust signs a JOSE rotation | [iya-sts](https://github.com/rcbj/iya-sts/blob/95e31cfd70e8b6d0a594c4c973c5287d1abbdfe0/gnap/gnap_proof.ts#L1276-L1348) | [auth-framework](https://github.com/ciresnave/auth-framework/blob/2bb29a3d4954a7535f64eaf7299c9c0f8790400c/src/protocols/gnap_jws.rs#L363-L451) for a second verifier |
 | Another implementation reads a Rust Biscuit | Biscuit Go | [Biscuit Java](https://github.com/eclipse-biscuit/biscuit-java/blob/13f8577a16c16066de1fefc85e8be81d1dfb0120/biscuit-core/src/main/java/org/eclipse/biscuit/token/Biscuit.java#L223-L245) for a byte comparison |
 
+The [JOSE rotation trials](jose-interop.md#what-outside-implementations-verified) used both first choices. The Rust server issued a replacement token. In the other direction, the iya-sts module verified Rust proofs without updating a grant.
+
 To test [push](https://www.rfc-editor.org/rfc/rfc9635.html#section-4.2.2), record who receives the HTTP POST and who checks the interaction hash. With gnap.net, supply the listener yourself. The [pending grant](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.Client/GnapPendingGrant.cs#L72-L90) checks the callback before sending the continuation.
 
 The [gnap.net resource client](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.AspNetCore/ResourceServer/GnapAsRsClient.cs#L61-L150) offers discovery, introspection and registration. Among the projects we reviewed, we found no other resource client that offers all three calls.
