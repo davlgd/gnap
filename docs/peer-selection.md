@@ -2,22 +2,28 @@
 
 Start with the operation you want to test. A client that builds a request, a server that handles it and a reader that checks a saved response answer different questions. Keep the [six earlier comparisons](direction-inventory.md) as a baseline.
 
+The [results by direction](profile-decisions.md#which-exchanges-have-an-outside-peer) show which questions are still open. For a saved reply, see the [Open Payments example](token-management.md#compare-an-open-payments-reply).
+
 ## Pick the direction
 
-The table records candidates from a public source review on 27 December 2026. A route in the source is a reason to try an exchange. Record the result only after running the [reviewed plan](interop.md#third-party-coverage).
+We reviewed public code on 27 December 2026 and updated these choices after local trials. For your own comparison, agree on the inputs and expected results before you [run the plan](interop.md#third-party-coverage).
 
 | Operation | First choice | Another route to try |
 | --- | --- | --- |
-| Rust client requests a grant | iya-sts with consent or direct issuance | gnap.net with its own policy |
-| Rust client starts C.1 or C.2 | iya-sts with a separate interactive client | gnap.net for redirect and both code starts |
+| Rust client requests a grant | gnap.net for direct issuance or simulated consent | iya-sts for direct issuance |
+| Rust client starts C.1 or C.2 | gnap.net for redirect and both code starts | iya-sts once the owner can sign in |
 | Another client requests a Rust grant | [gnap.net](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.Client/GnapClient.cs#L145-L155) for a pending grant | [SUNET JS](https://github.com/SUNET/gnap-client-js/tree/4edb950718d09f7a4825e4e0f5cde8109180bd49) for redirect |
 | Rust AS sends a push | [gnap.net callback reader](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.Client/Interaction/GnapInteraction.cs#L85-L110) with a test listener | [Node.js](https://github.com/rcbj/gnap-caep-risc-nodejs/blob/0a839066c3b6c4bbac3cfb7dc26db5311a00aca9/packages/gnap-caep-risc-nodejs/src/client.ts#L290-L303) and [Go](https://github.com/rcbj/gnap-caep-risc-go/blob/4b650ec3bee2993fb5d83a22397c7e495993a6bd/client.go#L331-L350) helpers |
-| Rust resource server checks a token | gnap.net with a registered resource | iya-sts with signed introspection |
+| Rust resource server checks a token | gnap.net with a registered resource | iya-sts to compare active replies |
 | Another resource server calls Rust | [gnap.net](https://github.com/mszkb/gnap.net/tree/8d5e9ee113df625067434a7cc3d389bf12a3eb35) as the caller | Search for another caller of all three operations |
-| Rust requests registration or derivation | iya-sts with a downstream policy | gnap.net for registration, [auth-framework](https://github.com/ciresnave/auth-framework/blob/2bb29a3d4954a7535f64eaf7299c9c0f8790400c/src/protocols/gnap.rs#L7460-L7479) for derivation |
+| Rust requests registration or derivation | gnap.net for registration, [iya-sts](resource-exchanges.md#check-the-other-routes) for child issuance | [auth-framework](https://github.com/ciresnave/auth-framework/blob/2bb29a3d4954a7535f64eaf7299c9c0f8790400c/src/protocols/gnap.rs#L7460-L7479) for derivation |
 | Rust verifies a JOSE rotation | [id-proto-debugger](https://github.com/rcbj/id-proto-debugger/blob/9e8663ef388ac5a158f59d078e15f1c10e6a1cdf/client/src/gnap_client.js#L904-L958) for signed requests | [iya-sts test client](https://github.com/rcbj/iya-sts/blob/95e31cfd70e8b6d0a594c4c973c5287d1abbdfe0/tests/protocol/gnap_client.js#L441-L531) from the same owner |
 | Rust signs a JOSE rotation | [iya-sts](https://github.com/rcbj/iya-sts/blob/95e31cfd70e8b6d0a594c4c973c5287d1abbdfe0/gnap/gnap_proof.ts#L1276-L1348) | [auth-framework](https://github.com/ciresnave/auth-framework/blob/2bb29a3d4954a7535f64eaf7299c9c0f8790400c/src/protocols/gnap_jws.rs#L363-L451) for a second verifier |
 | Another implementation reads a Rust Biscuit | Biscuit Go | [Biscuit Java](https://github.com/eclipse-biscuit/biscuit-java/blob/13f8577a16c16066de1fefc85e8be81d1dfb0120/biscuit-core/src/main/java/org/eclipse/biscuit/token/Biscuit.java#L223-L245) for a byte comparison |
+
+In the [grant trials](grant-exchanges.md), we simulated approval and refusal with gnap.net in both directions. With iya-sts, direct issuance worked. All six interactive grants stopped at sign-in with HTTP 400 before consent.
+
+In the [resource trials](resource-exchanges.md), Files returned 200 for a read with a live token from gnap.net and 403 after revocation. With iya-sts, [three reads](resource-exchanges.md#when-an-active-reply-isnt-enough) returned 503 even though introspection reported an active token.
 
 The [JOSE rotation trials](jose-interop.md#what-outside-implementations-verified) used both first choices. The Rust server issued a replacement token. In the other direction, the iya-sts module verified Rust proofs without updating a grant.
 
@@ -25,7 +31,7 @@ To test [push](https://www.rfc-editor.org/rfc/rfc9635.html#section-4.2.2), recor
 
 The [gnap.net resource client](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.AspNetCore/ResourceServer/GnapAsRsClient.cs#L61-L150) offers discovery, introspection and registration. Among the projects we reviewed, we found no other resource client that offers all three calls.
 
-Compare the Open Payments profile separately. Pair the [Rafiki token writer](https://github.com/interledger/rafiki/blob/414ae41fd8cddcd040730ddf3bd12eeae221edbb/packages/auth/src/accessToken/model.ts#L37-L48) with a [reader that accepts both management forms](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/tests/Gnap.Core.Tests/InteropRegressionTests.cs#L14-L55). Use [saved templates](template-imports.md) to check a message shape without claiming an authenticated exchange.
+Compare the Open Payments profile separately. Pair the [Rafiki token writer](https://github.com/interledger/rafiki/blob/414ae41fd8cddcd040730ddf3bd12eeae221edbb/packages/auth/src/accessToken/model.ts#L37-L48) with a [reader that accepts both management forms](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/tests/Gnap.Core.Tests/InteropRegressionTests.cs#L14-L54). Use [saved templates](template-imports.md) to check a message shape without claiming an authenticated exchange.
 
 ## Check the relevant code
 

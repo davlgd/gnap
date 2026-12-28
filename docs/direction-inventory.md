@@ -6,7 +6,11 @@ The [local matrix](interop.md#what-each-direction-checks) covers seven direction
 
 ## Read the results by operation
 
-| SDK operation | Receiver and observed boundary | Next exchange |
+Read the last column in the context of each comparison. Other trials went further. With gnap.net, the [grant trials](grant-exchanges.md) reached approval and refusal with simulated consent. The [Files trials](resource-exchanges.md) covered discovery, introspection and registration.
+
+With iya-sts, we obtained a [child token](resource-exchanges.md#check-the-other-routes). We still need a read at Metadata and another after retirement. For the limits of each trial, see the [results by direction](profile-decisions.md#which-exchanges-have-an-outside-peer).
+
+| SDK operation | Receiver and observed boundary | Next step for this comparison |
 | --- | --- | --- |
 | Discover the AS | [TwigBush](router-comparison.md#client-discovery) returns seven fields on both OPTIONS requests. The Rust client also checks two synthetic variations. | Use the returned endpoint for a grant. |
 | Request a grant | [SUNET](upstream-comparisons.md#grant-model-and-proof) reads the model, checks the signed request and refuses its unsigned counterpart. | Have the AS issue a grant and consume its response. |
@@ -18,7 +22,7 @@ The [local matrix](interop.md#what-each-direction-checks) covers seven direction
 | Register | The comparison makes no registration call. | Register the resource and use its returned reference. |
 | Derive | The comparison makes no derivation call. | Use the child at Metadata, then check retirement. |
 | Rotate a JOSE key | [Separate trials](jose-interop.md#what-outside-implementations-verified) used an outside signer and verifier. The six plans here skip rotation. | Have an outside AS rotate the key, then use its replacement token at a resource. |
-| Compare file policy | [Eclipse Biscuit Go](upstream-comparisons.md#file-policy) issues its own tokens and checks seven decisions. | Compare the same decisions on the original Rust bytes. |
+| Compare file policy | [Eclipse Biscuit Go](upstream-comparisons.md#file-policy) issues its own tokens and checks seven decisions. | See the next row for the corresponding checks on Rust tokens. |
 | Read Rust Biscuit bytes | [Biscuit Go](biscuit-comparison.md) decodes and verifies three tokens. All seven policy decisions match. | Send a signed file request, check live status and repeat after parent retirement. |
 
 The file policy and byte comparisons answer different questions. Neither establishes possession or a live decision by a separate file service. A recorded 404 describes the pinned router. It establishes no general rule about another GNAP server.

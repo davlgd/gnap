@@ -59,9 +59,9 @@ An inactive answer can mean the authorization server couldn't determine validity
 
 ## Profile limits
 
-For HTTP signatures, use the string `"httpsig"` with a public PS256, ES256 or Ed25519 key. Ed25519 and P-256 also accept the [matching proof object](support-matrix.md#proofs-keys-and-interaction).
+For HTTP signatures, use `"httpsig"` with a public PS256, ES256 or Ed25519 key. With Ed25519 or P-256, you can also specify the signature and digest algorithms in the [proof object](support-matrix.md#proofs-keys-and-interaction).
 
-Sign with a nonempty nonce. Any `Content-Digest` must include SHA-256. A digest with SHA-512 alone leads to `Denied`.
+Give each HTTP signature a nonempty nonce. Any `Content-Digest` must include SHA-256. A digest with SHA-512 alone leads to `Denied`.
 
 These rules apply to the introspected key and the RS identity. When the RS presents its HTTP signature key by value, provide a public JWK. The SDK checks the proof parameters, algorithm and key identifier, then verifies its outgoing signature with that key. A mismatch or an unsupported key format returns `Unavailable` before the SDK contacts the AS. For key references, the deployment handles key resolution.
 
@@ -73,7 +73,7 @@ The SDK treats the token as opaque. It requires integer `iat` and `exp` claims i
 
 Token dates get no grace period: `nbf` and `iat` are inclusive, `exp` is exclusive, and a clock that goes backwards refuses access. Three non-decreasing clock readings frame the network work and the proof verification, and the last one must still precede expiry. The proof verifier's 300-second clock-skew allowance doesn't extend a token's validity, and a failed final check can spend a valid proof.
 
-The SDK decodes `aud`, `nbf`, `sub` and `instance_id` strictly. The inclusive `nbf` must be a nonnegative integer. Negative, fractional and null values fail. The SDK rejects unknown claims even though RFC 9767 permits extensions.
+The SDK checks `aud`, `nbf`, `sub` and `instance_id` strictly. The inclusive `nbf` must be a nonnegative integer. RFC 9767 allows extensions. The [typed reader](../crates/gnap-types/src/rs.rs) can keep them, but the [authorizer](resource-exchanges.md#when-an-active-reply-isnt-enough) refuses unknown claims.
 
 The profile excludes bearer tokens, referenced proof keys, `mtls` and other proof parameter sets. Omit `flags` or send an empty list. Even a registered flag such as `durable` fails here.
 
@@ -137,7 +137,9 @@ Both discovery and introspection normally succeed. With a two-second delay on ea
 
 Each child rejects a previous listener's configuration. The supervisor checks certificate isolation and waits for each child on shutdown. Children read the control pipe between commands and exit on EOF without draining incoming requests.
 
-The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository's crates. Interoperability with an independent server remains unverified.
+The transcript names the roles and outcomes without printing messages, keys or tokens. All three processes use this repository’s crates. This example only checks how they work together.
+
+In [separate trials](resource-exchanges.md), Files authorized reads with gnap.net and returned 503 on active replies from iya-sts. We did not test derivation with gnap.net. Neither trial established the child read or retirement at Metadata.
 
 ## Compare Files with the Node peer
 

@@ -52,4 +52,4 @@ Both variants request an opaque identifier and an ID Token. The SDK can send an 
 
 The driver compares the [Rust helper](../crates/gnap-crypto/src/hash.rs) and SUNET helper with the default SHA-256 and explicit `sha3-512`. Each computes both values for a synthetic grant endpoint with a query and for the [RFC example](https://www.rfc-editor.org/rfc/rfc9635.html#section-4.2.3). For the example, both results must also match the [published values](../crates/gnap-crypto/tests/fixtures/interaction-hash.json).
 
-These observations leave browser navigation, owner consent, push delivery, continuation and issuance open. To exercise either Appendix C flow with SUNET, you need an agreed request profile and a running peer.
+To try browser navigation, consent, push delivery, continuation and issuance with SUNET, agree on a request profile and run the peer. The [gnap.net trials](grant-exchanges.md) reached continuation and issuance with simulated consent.

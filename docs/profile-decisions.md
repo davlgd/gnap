@@ -84,17 +84,29 @@ Only rotation and revocation have [reviewed acceptance criteria](../conformance/
 
 Before adopting the [compatibility proposal](compatibility.md), agree which Rust APIs, compiler versions, features, stored forms and CLI schemas to preserve. Require callers, upgrade evidence and a deprecation window. Keep the [0.x release review](releasing.md#review-the-release) separate.
 
-Compare the [seven local directions](interop.md#what-each-direction-checks) with the [six upstream comparisons](direction-inventory.md#read-the-results-by-operation). TwigBush answers client discovery but returns 404 for RS discovery. SUNET covers request models, a grant proof and finish hashes. Biscuit Go checks policy and token bytes. This project supplies adapters and inputs. Review both revisions and peer ownership for each direction.
+### Which exchanges have an outside peer?
 
-| Direction | Evidence needed to extend the claim |
-| --- | --- |
-| Rust client to another AS | Check discovery, grant, owner decision and continuation for C.1 and C.2. |
-| Another client to the Rust AS | Complete the redirect and both code modes with approval and denial. |
-| Rust AS to another push receiver | Match the push to a pending session and collect each outcome. |
-| Rust Files to another AS | Check discovery, active and inactive introspection, outages, registration and derivation. Use and retire the child at Metadata. |
-| Rust signer to another JOSE verifier | The [outside verifier](jose-interop.md#rust-signs-for-the-outside-verifier) accepted linked rotations. Ask an outside AS for a key change, then use its new token at a resource. |
-| Another JOSE signer to the Rust verifier | The [outside signer](jose-interop.md#a-client-module-signs-for-the-rust-server) signed the grant request, the refused single-proof rotation and the accepted linked rotation. Check that a full client handles both rotation replies and adopts the new key and token. |
-| Rust client to another Biscuit service | Extend byte and policy checks to a signed request, live status and parent retirement. |
+The [local matrix](interop.md#what-each-direction-checks) exercises seven directions with code from this project. The [six baseline comparisons](direction-inventory.md#read-the-results-by-operation) use TwigBush for discovery, SUNET for models and proofs, and Biscuit Go for policy and bytes.
+
+The seven rows below group [trials with outside code](peer-selection.md#pick-the-direction) by sender and receiver. In the local matrix, Node.js Files calls the Rust AS. Here Rust Files calls an outside AS.
+
+Each link gives the revisions, controls and limits. We used synthetic data and kept the adapters, plans and reports outside the repository.
+
+| Direction | What we observed locally | What would extend the result |
+| --- | --- | --- |
+| Rust client to another AS | [gnap.net](grant-exchanges.md#rust-client-and-gnapnet-server) issued tokens. We simulated approval and refusal in C.1 and C.2. For C.2, Rust checked the captured push in memory. | An [iya-sts integrator](grant-exchanges.md#rust-client-and-iya-sts-server) could take a pending grant through sign-in and consent. |
+| Another client to the Rust AS | The [.NET client](grant-exchanges.md#gnapnet-client-and-rust-server) collected an approval and a refusal for the redirect and each code mode. On refusal its pending object still held the earlier continuation. | A client integrator could use the approved token at a resource, revoke it and repeat the read. |
+| Rust push to .NET callback helpers | A [local HTTPS listener](grant-exchanges.md#what-crossed-the-https-connection) used .NET helpers to check the push before collection. | A receiver operator could confirm delivery and collection on a service they run. |
+| Rust Files to another AS | [gnap.net](resource-exchanges.md) handled discovery, introspection and registration. A read succeeded after an interruption. A new read after revocation failed. [iya-sts](resource-exchanges.md#when-an-active-reply-isnt-enough) reported active tokens without a successful read. | Operators could use a child token at Metadata and repeat the read after retiring the parent. |
+| Rust signer to another JOSE verifier | The [iya-sts module](jose-interop.md#rust-signs-for-the-outside-verifier) accepted linked rotations and refused the replacement signature alone. | A server integrator could rotate the key at an outside AS and use the new token at a resource. |
+| Another JOSE signer to Rust | A [client module](jose-interop.md#a-client-module-signs-for-the-rust-server) signed the grant request and both rotations. Rust refused a single proof and accepted the linked proofs. Our Node.js adapter sent reads with each key. Rust Files checked them. | A client maintainer could demonstrate the whole exchange with their own response handling. |
+| Rust Biscuit issuer to Go readers | [Two Go readers](biscuit-comparison.md#compare-the-two-go-releases) agreed on Rust token bytes and seven policy decisions. | A file service operator could check a signed read and live status before and after retiring the parent. |
+
+In the [derivation trial](resource-exchanges.md#check-the-other-routes), iya-sts issued a child token. We did not try it at Metadata. Two later checks differed from the plan.
+
+An outside resource server still needs to try discovery, introspection, registration and derivation against the Rust AS. We supplied the test receivers in both push directions.
+
+The two JOSE modules share [one owner](peer-selection.md#count-independent-implementations). The Go releases belong to one project. Get the service owner’s permission before any hosted trial.
 
 Keep the [eight operator criteria](operator-review.md#collect-operator-observations) open until an integrator supplies attributable observations for the same revision and configuration. Six concern physical device delivery, receipt and display. Two concern a lost continuation reply and an atomic reservation across workers. Assess the [deployment procedures](../conformance/integration/README.md#collect-evidence) separately. A synthetic rehearsal provides no deployment observations.
 

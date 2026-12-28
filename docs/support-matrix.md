@@ -10,9 +10,11 @@ The **RFC condition** column says when GNAP requires a capability. *C1/C2 requir
 
 The **project decision** column says what this project aims to support, which isn't the same as what GNAP requires. The **state** is *implemented and tested*, *partial*, *model only* when the data types exist without a working implementation, or *missing*. Only a test or a recorded execution supports a claim that a behavior works.
 
-The project maintains both sides of the local exchanges. Separate Node.js peers exercise the [Rust client](verification.md#local-web-redirection-peer) and the [Rust AS](web-redirection.md#check-the-rust-as-with-a-nodejs-client). The [upstream comparisons](direction-inventory.md) cover discovery, grant and interaction models, a proof, finish values, file tokens and policy. The [evidence ledger](../conformance/README.md) keeps the RFC's normative text block by block, and maps reviewed observations to those blocks.
+The project maintains both sides of the local exchanges. Separate Node.js peers exercise the [Rust client](verification.md#local-web-redirection-peer) and the [Rust AS](web-redirection.md#check-the-rust-as-with-a-nodejs-client). The [upstream comparisons](direction-inventory.md) cover discovery, grant and interaction models, a proof, finish values, file tokens and policy. The [evidence ledger](../conformance/README.md) maps reviewed observations to the RFC text.
 
-[Replay the exchanges](interop.md) to check each result against its revision and see which comparisons are missing.
+In separate [grant trials](grant-exchanges.md) with gnap.net and iya-sts, the adapters simulated consent when they reached it. During [live introspection](resource-exchanges.md), Files authorized reads with gnap.net but returned 503 on active replies from iya-sts.
+
+Use the [interoperability matrix](interop.md) to find the commands you can run and the comparisons that remain open.
 
 ## Rust and JSON compatibility
 

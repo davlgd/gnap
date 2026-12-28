@@ -128,8 +128,8 @@ Sign all eight GETs separately with PS256 at the listed seconds. The driver veri
 
 The [Biscuit Go comparison](upstream-comparisons.md#file-policy) covers seven portable policy decisions on tokens issued by Go. A [second comparison](biscuit-comparison.md) checks Rust token bytes. The full file profile still needs an independent implementation of proof and retirement.
 
-SUNET checks the [grant and proof](upstream-comparisons.md#grant-model-and-proof) and the [interaction models](interaction-comparison.md). The [router comparison](router-comparison.md) stops at discovery.
+The [baseline](direction-inventory.md#read-the-results-by-operation) keeps the SUNET models and router results separate. Check the [grant trials](grant-exchanges.md) before assuming that every field of a C.1 or C.2 recipe was exercised.
 
-This project maintains the Node.js control. The [separate JOSE trials](jose-interop.md#what-outside-implementations-verified) used an outside signer and verifier. The verifier checked the proofs without changing a grant on an outside server.
+The [Files trials](resource-exchanges.md) use a separate adapter that maps a denial to 403. They leave the child read and retirement at Metadata open.
 
-Review the [remaining exchanges](direction-inventory.md#read-the-results-by-operation) and hold any release that requires a missing result.
+This project maintains the Node.js control. The [JOSE trials](jose-interop.md#what-outside-implementations-verified) use an outside signer and verifier. The verifier checked the proofs without changing a grant. Hold a release if it needs an operation that the comparison did not cover.

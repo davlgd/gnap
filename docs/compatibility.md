@@ -54,11 +54,13 @@ The [0.9 audit](https://github.com/davlgd/gnap/issues/208) carries forward the [
 
 | Scope | Required for these SDK releases | Evidence needed to extend the claim |
 | --- | --- | --- |
-| Client and AS | Local C.1 and C.2 decisions, browser approval and denial, project peers | A separate AS for the Rust client, including C.2 |
-| Resource server | Local Files and Metadata processes and the Node.js Files comparison | Rust Files against a separate AS for each claimed operation |
+| Client and AS | Local C.1 and C.2 decisions, browser approval and denial, project peers | The [gnap.net trials](grant-exchanges.md) used simulated consent. Check human consent and confirm push delivery to a separately operated receiver. |
+| Resource server | Local Files and Metadata processes and the Node.js Files comparison | The [Files trials](resource-exchanges.md) reached registration with gnap.net and child issuance with iya-sts. Use the child at Metadata and repeat the read after retiring the parent. |
 | JOSE | Both local signer and verifier directions | The [outside verifier](jose-interop.md#rust-signs-for-the-outside-verifier) accepted linked rotations. Have an outside AS rotate the key, then use its replacement token at a resource. |
-| Biscuit | Local file decisions, restriction and retirement | [Independent file policy](upstream-comparisons.md#file-policy) plus proof and live retirement |
+| Biscuit | Local file decisions, restriction and retirement | [Biscuit Go](biscuit-comparison.md) verified Rust tokens. Have a separate file service check a signed read and live status before and after retirement. |
 | Deployment | Document the integration contracts and limits of each example | Operator evidence for identity, persistence, recovery and transport |
+
+Use the [exchange results](profile-decisions.md#which-exchanges-have-an-outside-peer) to check which parts of the last column a local trial covered. Check the direction, the peer and the final operation before extending a claim.
 
 Hold the release if required evidence is missing or contradicts a supported behavior. Keep each unavailable [external comparison](interop.md#third-party-coverage) open. It limits the corresponding interoperability claim. If the maintainer makes that comparison mandatory, its absence also holds the release.
 

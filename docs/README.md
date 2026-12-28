@@ -48,6 +48,8 @@ Compare [JOSE signatures and key rotation](jose-interop.md) between Rust and Nod
 
 For third-party code, [prepare the grant and policy comparisons](upstream-comparisons.md). The [direction inventory](direction-inventory.md) records how far each exchange reached with TwigBush, SUNET and Biscuit Go.
 
+The [grant trials](grant-exchanges.md) with gnap.net and iya-sts simulated consent when they reached it. In the [introspection trials](resource-exchanges.md), Files returned 503 even when iya-sts reported an active token.
+
 ## Maintain the SDK
 
 [Run the checks](verification.md) and [review a change](contract-decisions.md) against callers of all twelve crates. Use the [profile decisions](profile-decisions.md) before extending a support claim.
