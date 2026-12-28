@@ -3284,6 +3284,9 @@ fn an_interaction_is_used_once_and_does_not_keep() {
 /// token before rotation."
 #[test]
 fn a_token_is_rotated_through_its_management_api() {
+    use gnap_as::{GrantSelector, GrantStore};
+    use gnap_registry::ErrorCode;
+
     let as_ = server();
     let signer = Ps256Signer::from_pkcs1_pem(RSA_PKCS1, "gnap-demo").unwrap();
     let transport = Direct::wrapping(&as_);
@@ -3300,6 +3303,14 @@ fn a_token_is_rotated_through_its_management_api() {
         manage.uri
     );
 
+    // Keep an unrotated copy with a separate proof history.
+    let unchanged = server();
+    let before = as_
+        .storage()
+        .lookup(GrantSelector::AccessToken(issued.value.as_str()))
+        .unwrap()
+        .unwrap();
+    unchanged.storage().create(before.aggregate).unwrap();
     transport.now.set(1_020);
     let rotated = client.rotate_token(None, 1_020).expect("the rotation");
 
@@ -3313,7 +3324,37 @@ fn a_token_is_rotated_through_its_management_api() {
         "§6.1-MN02"
     );
 
-    // §6.1-M01 — the value that was rotated away is gone with its URI.
+    // This issuer changes the URI. Use the saved offer as a client that
+    // missed the reply would. Both servers see their first token DELETE.
+    assert_ne!(manage.uri, new_manage.uri);
+    let replacement = || {
+        as_.storage()
+            .lookup(GrantSelector::AccessToken(rotated.value.as_str()))
+            .unwrap()
+            .unwrap()
+    };
+    let committed = replacement();
+    let delete = signed_continuation(
+        &signer,
+        "DELETE",
+        &manage.uri,
+        manage.access_token.value.as_str(),
+        None,
+        1_029,
+    );
+    assert_eq!(unchanged.handle(&delete, 1_029).status, 204);
+    let refused_delete = as_.handle(&delete, 1_029);
+    assert_grant_error(&refused_delete, &ErrorCode::InvalidClient);
+    let after = replacement();
+    assert_eq!(after.id, committed.id);
+    assert_eq!(after.revision, committed.revision);
+    assert!(!after.aggregate.revoked);
+    let handle = new_manage.uri.rsplit('/').next().unwrap();
+    let current = &after.aggregate.tokens[handle];
+    assert_eq!(current.token.value, rotated.value);
+    assert!(current.is_valid_at(1_029));
+
+    // §6.1-M01 — a new POST with the old offer also fails.
     let stale = signed_continuation(
         &signer,
         "POST",
@@ -3322,13 +3363,8 @@ fn a_token_is_rotated_through_its_management_api() {
         None,
         1_030,
     );
-    let response = as_.handle(&stale, 1_030);
-    assert_eq!(response.status, 400, "{}", body_of(&response));
-    assert!(
-        body_of(&response).contains("invalid_client"),
-        "{}",
-        body_of(&response)
-    );
+    let refused_post = as_.handle(&stale, 1_030);
+    assert_grant_error(&refused_post, &ErrorCode::InvalidClient);
 
     // §6.1-M04 — the new URI is the one that works now.
     transport.now.set(1_040);
