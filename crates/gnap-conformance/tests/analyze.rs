@@ -121,6 +121,16 @@ fn invalid_envelopes_have_no_report_or_parser_diagnostics() {
         );
     }
     for input in [
+        br#"{"kind":"rs_error_response","body":"{}","http_status":"400"}"#.as_slice(),
+        br#"{"kind":"rs_error_response","body":"{}","http_status":65536}"#,
+        br#"{"kind":"rs_error_response","body":"{}","http_status":-1}"#,
+    ] {
+        refused(
+            input,
+            "For rs_error_response, put http_status inside rs_context.",
+        );
+    }
+    for input in [
         br#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":65536}}"#
             .as_slice(),
         br#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":-1}}"#,

@@ -136,7 +136,8 @@ async fn import_handler(headers: axum::http::HeaderMap, body: Bytes) -> Response
              Provide content_digest as a string if known.\n\n\
              Use top-level queried_endpoint and http_status only for as_discovery.\n\
              Use rs_context only for rs_discovery, introspection_response or rs_error_response.\n\
-             Put grant_request_endpoint, discovery_url and token_binding inside rs_context.\n\n\
+             Put grant_request_endpoint, discovery_url and token_binding inside rs_context.\n\
+             For rs_error_response, put http_status inside rs_context.\n\n\
              Write http_status as an integer from 100 through 599, without quotes.\n\
              Set token_binding to \"bound\" or \"bearer\" in lowercase.",
         )
@@ -381,6 +382,9 @@ mod tests {
     #[tokio::test]
     async fn http_bad_envelope_does_not_echo_secret() {
         for envelope in [
+            r#"{"kind":"rs_error_response","body":"{}","http_status":"400"}"#,
+            r#"{"kind":"rs_error_response","body":"{}","http_status":65536}"#,
+            r#"{"kind":"rs_error_response","body":"{}","http_status":-1}"#,
             r#"{"kind":"TOP-SECRET"}"#,
             r#"{"kind":"rs_error","body":"{}"}"#,
             r#"{"kind":"grant_response","body":"{}","header":[]}"#,
@@ -420,6 +424,7 @@ mod tests {
             assert!(advice.contains(
                 "Put grant_request_endpoint, discovery_url and token_binding inside rs_context."
             ));
+            assert!(advice.contains("For rs_error_response, put http_status inside rs_context."));
             assert!(advice.contains("Use a known kind and a body string."));
             assert!(advice.contains("Check for unknown or repeated fields in the JSON object."));
             assert!(advice.contains("For headers, use an array of [name, value] pairs."));
