@@ -77,7 +77,9 @@ The same URL rules apply to --resource. Limit each URL to 2048 bytes.
 Use / for the root. Omit the port, even :443.
 HTTPS parsing adds a missing / and removes :443. The CLI rejects both changes.
 Use a lowercase host. Avoid . and .. path segments.
+Use Punycode (xn--) for non-ASCII domain labels.
 Percent-encode spaces and non-ASCII characters in the path.
+Also encode braces, double quotes, angle brackets, carets and backticks.
 Leave out credentials, the query string and the fragment.
 
 If a check fails, the command exits with 1. If none fails, it exits with 2

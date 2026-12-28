@@ -93,7 +93,11 @@ fn usage_errors_exit_with_two_before_any_network() {
     assert!(usage.contains("Use a lowercase host. Avoid . and .. path segments."));
     assert!(usage.contains("HTTPS parsing adds a missing / and removes :443."));
     assert!(usage.contains("The CLI rejects both changes."));
+    assert!(usage.contains("Use Punycode (xn--) for non-ASCII domain labels."));
     assert!(usage.contains("Percent-encode spaces and non-ASCII characters in the path."));
+    assert!(
+        usage.contains("Also encode braces, double quotes, angle brackets, carets and backticks.")
+    );
     assert!(usage.contains("analyze [--json] < import.json"));
     assert!(usage.contains("headers as an array of [name, value] pairs"));
     assert!(usage.contains("queried_endpoint and http_status"));
@@ -146,6 +150,8 @@ fn endpoint_refusals_name_the_command_and_send_nothing() {
         "https://rs.example/files?token=PRIVATE",
         "https://rs.example/PRIVATE file",
         "https://rs.example/PRIVATE-é",
+        "https://café.example/PRIVATE",
+        "https://rs.example/PRIVATE/{id}",
     ] {
         for json in [false, true] {
             let mut invocation = cli();
@@ -177,6 +183,10 @@ fn endpoint_refusals_name_the_command_and_send_nothing() {
             assert!(
                 diagnostic.contains("Percent-encode spaces and non-ASCII characters in the path.")
             );
+            assert!(diagnostic.contains("Use Punycode (xn--) for non-ASCII domain labels."));
+            assert!(diagnostic.contains(
+                "Also encode braces, double quotes, angle brackets, carets and backticks."
+            ));
             assert!(!diagnostic.contains("PRIVATE"));
         }
     }
@@ -196,6 +206,18 @@ fn https_endpoints_require_a_path_and_an_implicit_default_port() {
         ("https://as.example/a/../gnap", "https://as.example/gnap"),
         ("https://as.example/é", "https://as.example/%C3%A9"),
         ("https://as.example/a b", "https://as.example/a%20b"),
+        (
+            "https://café.example/gnap",
+            "https://xn--caf-dma.example/gnap",
+        ),
+        (
+            "https://rs.example/files/{id}",
+            "https://rs.example/files/%7Bid%7D",
+        ),
+        (
+            "https://rs.example/\"<>^`",
+            "https://rs.example/%22%3C%3E%5E%60",
+        ),
     ] {
         let url = endpoint(canonical, false).unwrap();
         assert_eq!(url.as_str(), canonical);
@@ -205,6 +227,16 @@ fn https_endpoints_require_a_path_and_an_implicit_default_port() {
 
         let reason = endpoint(raw, false).unwrap_err();
         assert!(reason.contains("lowercase host"), "{raw}: {reason}");
+        assert!(
+            reason.contains("Use Punycode (xn--) for non-ASCII domain labels."),
+            "{raw}: {reason}"
+        );
+        assert!(
+            reason.contains(
+                "Also encode braces, double quotes, angle brackets, carets and backticks."
+            ),
+            "{raw}: {reason}"
+        );
         assert!(reason.contains("path (/ for the root)"), "{raw}: {reason}");
         assert!(
             reason.contains("Avoid . and .. path segments."),
