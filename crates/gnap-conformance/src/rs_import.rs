@@ -475,7 +475,7 @@ fn error_response(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<
         checks,
         "rs-error-shape",
         Some(shape),
-        "RS-facing error: a single error member, string code or object with ASCII string code and optional string description. This is not the core AS error registry.",
+        "Use a single error field. Supply the code as a string or in the object's code field. This check requires an ASCII code in both forms. The optional description must be a string.",
         ERROR,
     );
     let registered = code.and_then(|s| {

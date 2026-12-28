@@ -352,20 +352,26 @@ fn rs_errors_are_separate_and_http_400_is_conditional_on_declared_context() {
     for error in [
         json!("invalid_access"),
         json!({"code":"invalid_request","description":"test"}),
+        json!({"code":"invalid_request","description":"Accès refusé"}),
     ] {
         let r = report("rs_error_response", json!({"error":error}), None);
-        assert_eq!(status(&r, "rs-error-shape"), Status::Pass);
+        assert_eq!(status(&r, "rs-error-shape"), Status::Pass, "{error}");
         assert_eq!(status(&r, "rs-error-http-status"), Status::NotTested);
     }
     for body in [
         json!({"error":42}),
         json!({"error":{"description":"test"}}),
         json!({"error":"invalid_request","active":false}),
+        json!({"error":"é"}),
         json!({"error":{"code":"é"}}),
     ] {
-        assert_eq!(
-            status(&report("rs_error_response", body, None), "rs-error-shape"),
-            Status::Fail
+        let r = report("rs_error_response", body.clone(), None);
+        let shape = r.checks.iter().find(|c| c.id == "rs-error-shape").unwrap();
+        assert_eq!(shape.status, Status::Fail, "{body}");
+        assert!(
+            shape.detail.contains("ASCII code in both forms"),
+            "{}",
+            shape.detail
         );
     }
     let r = report(
