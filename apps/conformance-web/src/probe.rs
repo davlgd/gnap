@@ -21,6 +21,7 @@ mod response_headers;
 
 const COOLDOWN: Duration = Duration::from_secs(60);
 const RESPONSE_LIMIT: usize = 32_768;
+const MAX_TARGETS_PER_LIST: usize = 8;
 
 #[derive(Clone)]
 pub struct Probes {
@@ -57,13 +58,29 @@ impl Probes {
     /// Configuration is operator consent to send the fixed malformed-grant or
     /// OPTIONS discovery probe. No third-party ownership verification is implied.
     pub fn from_json(configuration: &str) -> Result<Self, &'static str> {
-        let targets: Vec<String> = serde_json::from_str(configuration).map_err(
-            |_| "GNAP_TEST_TARGETS must be a JSON array of exact HTTPS grant endpoint URLs",
-        )?;
-        if targets.len() > 8 {
-            return Err("At most eight probe targets are permitted");
+        Ok(Self {
+            targets: Arc::new(Self::parse_targets(configuration, Role::As)?),
+            last_started: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    fn parse_targets(
+        configuration: &str,
+        role: Role,
+    ) -> Result<Vec<ConfiguredTarget>, &'static str> {
+        let targets: Vec<String> = serde_json::from_str(configuration).map_err(|_| match role {
+            Role::As => "GNAP_TEST_TARGETS must be a JSON array of exact HTTPS grant endpoint URLs",
+            Role::Rs => {
+                "GNAP_RS_TEST_TARGETS must be a JSON array of exact HTTPS protected resource URLs"
+            }
+        })?;
+        if targets.len() > MAX_TARGETS_PER_LIST {
+            return Err(match role {
+                Role::As => "GNAP_TEST_TARGETS accepts at most eight grant endpoint URLs",
+                Role::Rs => "GNAP_RS_TEST_TARGETS accepts at most eight protected resource URLs",
+            });
         }
-        let targets = targets.into_iter().map(|raw| {
+        targets.into_iter().map(|raw| {
             let url = reqwest::Url::parse(&raw).map_err(|_| "Invalid probe target URL")?;
             if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() || url.port_or_known_default() != Some(443) || url.query().is_some() || url.fragment().is_some() || url.as_str() != raw {
                 return Err(
@@ -75,12 +92,8 @@ impl Probes {
             if url.host_str().is_some_and(|host| host.parse::<IpAddr>().is_ok() || host.starts_with('[') || !host.contains('.')) {
                 return Err("Probe target requires a public DNS hostname, not an IP literal or single-label host");
             }
-            Ok(ConfiguredTarget { url, role: Role::As })
-        }).collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            targets: Arc::new(targets),
-            last_started: Arc::new(Mutex::new(None)),
-        })
+            Ok(ConfiguredTarget { url, role })
+        }).collect()
     }
 
     pub fn disabled() -> Self {
@@ -89,12 +102,9 @@ impl Probes {
 
     /// Protected RS endpoints use the identical URL and network safety policy.
     pub fn with_resource_targets(mut self, configuration: &str) -> Result<Self, &'static str> {
-        let resources = Self::from_json(configuration)?;
+        let resources = Self::parse_targets(configuration, Role::Rs)?;
         let mut combined = self.targets.as_ref().clone();
-        combined.extend(resources.targets.iter().cloned().map(|mut target| {
-            target.role = Role::Rs;
-            target
-        }));
+        combined.extend(resources);
         self.targets = Arc::new(combined);
         Ok(self)
     }
@@ -535,6 +545,54 @@ mod tests {
         }
         let old: ProbeRequest = serde_json::from_str(r#"{"target_id":0,"consent":true}"#).unwrap();
         assert_eq!(old.operation, Operation::Rejection);
+    }
+
+    #[test]
+    fn probe_target_errors_name_the_operators_list() {
+        for malformed in ["[", r#"{"url":"PRIVATE"}"#, r#"["PRIVATE",4]"#] {
+            assert_eq!(
+                Probes::from_json(malformed).err(),
+                Some("GNAP_TEST_TARGETS must be a JSON array of exact HTTPS grant endpoint URLs")
+            );
+            assert_eq!(
+                Probes::disabled().with_resource_targets(malformed).err(),
+                Some(
+                    "GNAP_RS_TEST_TARGETS must be a JSON array of exact HTTPS protected resource URLs"
+                )
+            );
+        }
+
+        let list = |host: &str, count: usize| {
+            let urls: Vec<_> = (0..count)
+                .map(|n| format!("https://{host}.example/{n}"))
+                .collect();
+            serde_json::to_string(&urls).unwrap()
+        };
+        let probes = Probes::from_json(&list("as", 8))
+            .unwrap()
+            .with_resource_targets(&list("rs", 8))
+            .unwrap();
+        assert_eq!(probes.targets.len(), 16);
+        for (i, target) in probes.targets.iter().enumerate() {
+            let (role, host) = if i < 8 {
+                (Role::As, "as")
+            } else {
+                (Role::Rs, "rs")
+            };
+            assert_eq!(target.role, role);
+            assert_eq!(
+                target.url.as_str(),
+                format!("https://{host}.example/{}", i % 8)
+            );
+        }
+        assert_eq!(
+            Probes::from_json(&list("as", 9)).err(),
+            Some("GNAP_TEST_TARGETS accepts at most eight grant endpoint URLs")
+        );
+        assert_eq!(
+            probes.with_resource_targets(&list("rs", 9)).err(),
+            Some("GNAP_RS_TEST_TARGETS accepts at most eight protected resource URLs")
+        );
     }
 
     #[test]
