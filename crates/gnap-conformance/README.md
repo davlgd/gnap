@@ -150,7 +150,7 @@ Press Ctrl+C once to let cleanup run. A second interrupt quits immediately. Clea
 
 Cleanup waits up to ten seconds before its first request. If the continuation wait hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active.
 
-If the first grant reply is lost or too large, check the grant status at the AS, including any issued tokens. Without a usable continuation, the scenario can't revoke the grant. The report omits `grant-revocation`.
+If the first grant reply is lost or too large, or the client rejects it, a token may still be active. Check the grant status at the AS, including any issued tokens. Without a usable continuation, the scenario can't revoke the grant. The report omits `grant-revocation`.
 
 The scenario contacts only the destinations you supply and the exact continuation and management URIs on the grant endpoint's origin that the AS returns. It reports other origins without following them. A denial by the resource owner ends the scenario without a failure. Other GNAP errors on continuation leave the interaction inconclusive.
 
