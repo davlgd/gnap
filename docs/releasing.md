@@ -24,7 +24,20 @@ Run `mise run lint:commits` while the release commit is ahead of `origin/main` a
 
 Review the release commit as a new revision. Wait for its CI and complete all the [publication checks](#publish) below on that commit. If the revision changes before the first upload, repeat the review and checks. The maintainer decides separately when to publish.
 
-For 0.10 through 0.24, use the [proposed compatibility policy](compatibility.md). Repeat the checks on each integrated revision and report any change in scope. Record the results and exact commit on the release review issue in the corresponding [milestone](https://github.com/davlgd/gnap/milestones).
+For 0.10 through 0.25, use the [proposed compatibility policy](compatibility.md). Repeat the checks on each integrated revision and report any change in scope. Record the results and exact commit on the release review issue in the corresponding [milestone](https://github.com/davlgd/gnap/milestones).
+
+### Evidence for the 0.25.0 decision
+
+Use one merged revision for the [integrated review](https://github.com/davlgd/gnap/issues/403). Repeat the [0.24.0 checks](#evidence-for-the-0240-decision) with the [published 0.24.0 baseline](https://github.com/davlgd/gnap/issues/393#issuecomment-8104809715). Keep the source revision, resolved SDK versions and CI run together.
+
+| Question | Evidence to compare |
+| --- | --- |
+| Can a newcomer add a right? | Revisit each [trial](first-integration.md), including the refused write, partial approval and token selection. The guide tests each token as the first to revoke. The reader also tried revoking both tokens. Keep human timing separate. |
+| What if a rotation reply never arrives? | Check the [HTTPS cases](durable-consumers.md#rotate-a-key-over-https) before and after commit. Compare a new database connection with a restarted worker. |
+| Which JSON forms does the SDK accept? | Compare [live and saved reply shapes](contract-decisions.md#upgrade-from-0240) in 0.24.0 and the workspace. Check the [new CLI and workbench](verification.md#installed-cli-and-automation) against the library. |
+| How far did another implementation get? | Compare the [six baseline plans](direction-inventory.md#read-the-results-by-operation) and [later trials](profile-decisions.md#which-exchanges-have-an-outside-peer). Check the last operation observed in each direction and credit the adapter separately. |
+
+Keep the [eight operator criteria](operator-review.md) separate from the [integration procedures](../conformance/integration/README.md). A local test can't establish device delivery or production behavior. Record the [limits on each claim](compatibility.md#decide-which-claims-the-evidence-supports) alongside the release decision.
 
 ### Evidence for the 0.24.0 decision
 

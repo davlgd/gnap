@@ -1,6 +1,22 @@
-# Review an SDK change for 0.24
+# Review an SDK change for 0.25
 
-Use these [proposed contracts](compatibility.md) to review the step from 0.23.0 to 0.24.0 and each patch in 0.24.x. The maintainer decides which patches to release and which guarantees to adopt for 1.0.
+Use these [proposed contracts](compatibility.md) to review the step from 0.24.0 to 0.25.0 and each patch in 0.25.x. The maintainer decides which patches to release and which guarantees to adopt for 1.0.
+
+## Upgrade from 0.24.0
+
+Test grants, continuations and token rotations with each server. Include grant changes and key rotations if you use them. Try both readers on live and saved replies. The 0.24.0 reader can turn a two-item array into an object or drop an explicit `null`.
+
+| If you use | What to check before switching |
+| --- | --- |
+| [Token management](token-management.md) | The issuer supplies `uri` and a separate `access_token` in the `manage` object. A successful rotation reply requires `manage`. |
+| [Interaction by code](secondary-device-interaction.md) | Supply `code` and `uri` as named strings inside `interact.user_code_uri`. A pair in an array fails to decode. |
+| [Rust report readers](../CHANGELOG.md) | Inspect `Check::undecided` for ambiguous grants, continuations, token pairs and RFC 9767 imports. JSON uses `not_tested` for both missing evidence and undecided checks. |
+| [Import automation](cli-compatibility.md#read-an-import) | Pass a workbench envelope to `gnap-conformance analyze --json` on standard input. Read its `checks` separately from the other commands' `findings`. |
+| [Lifecycle automation](cli-compatibility.md#compare-reports-across-the-upgrade) | A reply that gave exit 0 or 2 can now give 1. Check which step failed and confirm the grant or token status with the issuer. |
+
+The 0.25.0 reader rejects arrays and `null` for both `manage` and `interact.user_code_uri`. If the first reply fails to decode, starting again can create a second grant. [Check the result with the issuer](token-management.md#upgrade-from-0240) before retrying.
+
+The [client tests](../crates/gnap-client/tests/multiple_tokens.rs) check local state after a continuation or modification reply fails to decode. The [rotation tests](../crates/gnap-client/tests/key_rotation.rs) check which token, management offer and signing key the client keeps. Both use scripted replies.
 
 ## Upgrade from 0.23.0
 
@@ -97,15 +113,15 @@ Before switching readers, replay [saved requests and reports](upgrading.md#keep-
 
 Track fixes in each copy of a starter or adapter. These sources carry no compatibility guarantee. Pin private fixtures, runner commands, intermediate files, comparison plans and operator forms to the same revision. Write automation against the [CLI report](cli-compatibility.md). Accept extra fields and review new findings before relying on them.
 
-The [six comparisons](direction-inventory.md) constrain what you can claim. For example, the Rust RS stops at discovery with TwigBush. Biscuit Go reads Rust tokens without exercising the live authority. Review the [deployment criteria](operator-review.md) and [profile decisions](profile-decisions.md) separately before extending a claim.
+The [six baseline comparisons](direction-inventory.md) constrain what you can claim. For example, the Rust RS stops at discovery with TwigBush. Biscuit Go reads Rust tokens without exercising the live authority. Review the [deployment criteria](operator-review.md) and [profile decisions](profile-decisions.md) separately before extending a claim.
 
 ## Plan a change
 
-Record affected callers, replacements, support windows and migrations in the [changelog](../CHANGELOG.md). Keep deprecated APIs through every 0.24.x patch. Reserve breaking changes for a later minor. This proposal sets no release date, maintenance period or backport policy.
+Record affected callers, replacements, support windows and migrations in the [changelog](../CHANGELOG.md). Keep deprecated APIs through every 0.25.x patch. Reserve breaking changes for a later minor. This proposal sets no release date, maintenance period or backport policy.
 
 [Rehearse the upgrade](upgrading.md#rehearse-the-upgrade) from the preceding published version and compare the behavior of existing callers.
 
-| Change | What to preserve through 0.24.x | Your action |
+| Change | What to preserve through 0.25.x | Your action |
 | --- | --- | --- |
 | Add a helper such as [checkpoint recovery](../CHANGELOG.md#0100) | Test existing calls without the helper. | Adopt it when useful. |
 | Replace a constructor or rename a [feature](../crates/gnap/README.md#choose-the-features) | Offer the replacement and deprecate the old path. | Switch imports or Cargo features before removal. |
@@ -114,6 +130,10 @@ Record affected callers, replacements, support windows and migrations in the [ch
 | Promote a registry name or add an exhaustive variant | Keep the old variants. Announce a breaking minor. | [Update matches](support-matrix.md#upgrade-a-registry-enum) and compare saved wire names. |
 | Change [accepted JSON](../CHANGELOG.md#070), an error outcome or a checkpoint reader | Keep the old behavior. Offer new behavior separately, even with identical signatures. | Replay stored values and refusals. Migrate records with the old reader. |
 | Rename a [finding](cli-compatibility.md) or change its meaning | Keep the old default and IDs. Introduce a new schema for the change. | Accept both schemas before changing producers. |
+
+## Review an SDK change for 0.24
+
+For a patch, see the [0.24.x decisions](https://github.com/davlgd/gnap/blob/bb1ee9002bf2a548525bd18ceaf29c7f5e8a71b2/docs/contract-decisions.md) and [published 0.24.0 baseline](https://github.com/davlgd/gnap/issues/393#issuecomment-8104809715). The 0.24.0 package on crates.io has no `analyze` command.
 
 ## Review an SDK change for 0.23
 

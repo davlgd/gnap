@@ -55,6 +55,8 @@ A two-item array could pass in 0.24.0, even on rotation. It now fails `token-rot
 
 The scenario offers only a redirect. If the first grant reply sets `interact.user_code_uri` to `null`, `grant-request` now fails before the prompt. In 0.24.0 the reader treated it as an omitted field.
 
+### Changes introduced in 0.24.0
+
 In 0.24.0, an initial HTTP 200 with only `{}` makes the `lifecycle` finding `grant-request` fail. In 0.23.0 it was inconclusive. An explicit GNAP refusal still leaves this check inconclusive. Check the grant at the server before retrying.
 
 For `probe`, a large number such as `1e309` in an ignored error field no longer turns a valid refusal into a failure. The same number in place of the error code or description fails the check. Both fields take strings.
