@@ -27,7 +27,9 @@ node --test apps/ui/tests/*.test.mjs apps/conformance-web/tests/ui/*.test.mjs
 cargo run --manifest-path apps/conformance-web/Cargo.toml --locked
 ```
 
-Open <http://localhost:8080>. The inspector and probe share a report. Use `/inspect` and `/probe` for their sections. The signed lifecycle has its own `/lifecycle` page. Set `PORT` to change the default port of 8080. The health endpoint `/health` returns `ok`.
+Open <http://localhost:8080>. The inspector and probe share a report. Use `/inspect` and `/probe` for their sections. The signed lifecycle has its own `/lifecycle` page. The health endpoint `/health` returns `ok`.
+
+Set `PORT` to an integer from 0 to 65535 to change the default port of 8080. With `0`, the system chooses a port. The startup message gives its number.
 
 Use UTF-8 for `PORT`, target lists and the origin. The workbench stops and names any variable it can't decode.
 
@@ -351,6 +353,8 @@ All three probes share one cooldown and the same destination checks. For both `G
 Omit the port, even `:443`. Leave out credentials, query and fragment. Avoid `.` and `..` path segments. Use individual hostnames without IP literals, wildcards or suffix rules.
 
 Use Punycode for non-ASCII domain labels. For example, write `café.example` as `xn--caf-dma.example`.
+
+Use `/` between path segments. Write `/a/b` for two segments or `/a%5Cb` for one with a literal backslash.
 
 Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Also encode double quotes, angle brackets, carets, backticks and literal braces. Write `/files/{id}` as `/files/%7Bid%7D`.
 

@@ -160,6 +160,8 @@ Use a lowercase public DNS name and a path (`/` for the root). Omit the port, ev
 
 Use Punycode for non-ASCII domain labels. For example, write `café.example` as `xn--caf-dma.example`.
 
+Use `/` between path segments. Write `/a/b` for two segments or `/a%5Cb` for one with a literal backslash.
+
 Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Also encode double quotes, angle brackets, carets, backticks and literal braces. Write `/files/{id}` as `/files/%7Bid%7D`.
 
 Leave out credentials, query and fragment. The report names the endpoint, so keep sensitive data out of the path.

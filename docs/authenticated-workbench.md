@@ -35,6 +35,8 @@ For each HTTPS target, use a lowercase public DNS name and include a path. Use `
 
 For origins and targets, use Punycode for non-ASCII labels. Write `café.example` as `xn--caf-dma.example`.
 
+Use `/` between path segments. Write `/a/b` for two segments or `/a%5Cb` for one with a literal backslash.
+
 Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Also encode double quotes, angle brackets, carets, backticks and literal braces. Write `/files/{id}` as `/files/%7Bid%7D`.
 
 Use distinct URLs for the grant, continuation and resource. Keep each target URL within 2,048 bytes.
