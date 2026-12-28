@@ -88,6 +88,9 @@ fn usage_errors_exit_with_two_before_any_network() {
     assert!(usage.contains("Use a public DNS name and a path, as in https://as.example/gnap."));
     assert!(usage.contains("Use / for the root."));
     assert!(usage.contains("Omit the port, even :443."));
+    assert!(usage.contains("The same URL rules apply to --resource."));
+    assert!(usage.contains("Limit each URL to 2048 bytes."));
+    assert!(usage.contains("Use a lowercase host. Avoid . and .. path segments."));
     assert!(usage.contains("HTTPS parsing adds a missing / and removes :443."));
     assert!(usage.contains("The CLI rejects both changes."));
     assert!(usage.contains("analyze [--json] < import.json"));

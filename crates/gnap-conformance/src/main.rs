@@ -72,8 +72,11 @@ For rs_error_response with HTTP 400, add \"rs_context\":{\"http_status\":400}.
 
 For discover, probe and lifecycle, use an HTTPS URL for <grant-endpoint>.
 Use a public DNS name and a path, as in https://as.example/gnap.
+The same URL rules apply to --resource. Limit each URL to 2048 bytes.
+
 Use / for the root. Omit the port, even :443.
 HTTPS parsing adds a missing / and removes :443. The CLI rejects both changes.
+Use a lowercase host. Avoid . and .. path segments.
 Leave out credentials, the query string and the fragment.
 
 If a check fails, the command exits with 1. If none fails, it exits with 2
