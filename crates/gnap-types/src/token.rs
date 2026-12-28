@@ -284,7 +284,11 @@ pub struct AccessToken {
     pub label: Option<String>,
 
     /// Access to this token's management API (§6).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "crate::message::present"
+    )]
     pub manage: Option<TokenManage>,
 
     /// The rights actually attached. May differ from what was requested.
@@ -328,13 +332,29 @@ fn token_extensions<S: Serializer>(
 }
 
 /// Access to a token's management API (§3.2.1).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TokenManage {
     /// The management URI. Absolute, and contains no token value.
     pub uri: String,
 
     /// The token protecting this API. Bound to the client's key, never `bearer`.
     pub access_token: BoundToken,
+}
+
+impl<'de> Deserialize<'de> for TokenManage {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Fields {
+            uri: String,
+            access_token: BoundToken,
+        }
+
+        let Fields { uri, access_token } = crate::message::object(
+            deserializer,
+            "access_token.manage requires an object with uri and access_token (§3.2.1)",
+        )?;
+        Ok(Self { uri, access_token })
+    }
 }
 
 impl TokenManage {

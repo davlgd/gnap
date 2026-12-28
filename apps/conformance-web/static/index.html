@@ -90,10 +90,12 @@
 <h2 id="cli-title">Run a check from a terminal</h2>
 <pre class="command">cargo install <span>--locked</span> gnap-conformance</pre>
 <h3>Inspect a file offline</h3>
-<p>Check that <code>gnap-conformance --help</code> lists <code>analyze</code>. If it’s missing, update the CLI.</p>
 <p>Save this example as <code>import.json</code>. The envelope names the message type and keeps the original body as a string.</p>
 <pre class="command" id="cli-import">{"kind": "continue_request", "body": "{}"}</pre>
+<p>If <code>gnap-conformance --help</code> lists <code>analyze</code>, use your installed CLI.</p>
 <pre class="command" id="cli-analyze">gnap-conformance analyze <span>--json</span> &lt; import.json</pre>
+<p>If the command is missing, use a checkout with the offline reader. Save the same file at the repository root and run this command there.</p>
+<pre class="command" id="cli-from-source">cargo run <span>--quiet</span> <span>--locked</span> <span>-p gnap-conformance</span> <span>-- analyze</span> <span>--json</span> &lt; import.json</pre>
 <p>Look for <code>pass</code> on <code>message-shape</code>. The command sends nothing and can’t tell you whether the grant is active.</p>
 <h3>Contact a server</h3>
 <p>Replace the example address with one you have permission to test. For an anonymous resource server probe, use the web form above.</p>
@@ -102,6 +104,8 @@
 <pre class="command">gnap-conformance lifecycle https://as.example/gnap <span>--proof jwsd</span> <span>--alg EdDSA</span> <span>--access read</span></pre>
 <h3>Read the exit code</h3>
 <p>A failed check gives 1. With no failures, the command returns 2 if a check is inconclusive or none passed. Otherwise it returns 0.</p>
+<p>In the offline example, <code>request-proof</code> lacks evidence and shows <code>not_tested</code>. The command still exits with 0.</p>
+<p>For <code>analyze</code>, JSON also uses <code>not_tested</code> for undecided checks. If no check fails, an undecided check gives exit code 2. Omit <code>--json</code> to see which checks say <code>not_tested (undecided)</code>.</p>
 <p>Check stderr for input or output errors. These also give exit code 2.</p>
 <p>The <a href="https://github.com/davlgd/gnap/blob/main/crates/gnap-conformance/README.md" rel="noreferrer">command guide</a> lists every option and what each command sends.</p>
 </section>

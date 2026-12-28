@@ -4,7 +4,15 @@ Read a note, try to overwrite it and check that the original text survives. Revo
 
 ## Run your first read
 
-Use Rust 1.95 or later with rustfmt. Start outside any Cargo workspace. You don't need a checkout, account or running service.
+Use Rust 1.95 or later with rustfmt. You don't need an account or a running service.
+
+Cargo uses `gnap` 0.24.0 from crates.io with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
+
+If you have the repository locally and only want to run the example, open a terminal in `starters/read` and [skip the setup](#run-and-check-the-output).
+
+### Make a copy to edit
+
+If you plan to add a write token or don't have a local checkout, create `first-read` outside any Cargo workspace.
 
 ```bash
 cargo new --bin first-read
@@ -13,7 +21,7 @@ cd first-read
 
 Copy **three files** in full. Replace [`Cargo.toml`](Cargo.toml) and [`src/main.rs`](src/main.rs), then add [`src/tests.rs`](src/tests.rs) beside `main.rs`. Both rustfmt and the test runner need the third file.
 
-Cargo downloads `gnap` 0.24.0 with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
+### Run and check the output
 
 ```bash
 cargo run --quiet
@@ -77,6 +85,8 @@ Choose the subject variant only when your issuer agrees to disclose that claim. 
 Files maps `Denied` to 403 and `Unavailable` to 503. Neither status tells you the cause. The AS can also return an inactive result when it can't decide. Check the status, fields and call counts locally. Keep credentials, subject identifiers and raw messages out of errors.
 
 ## Where to go next
+
+Use [your own copy](#make-a-copy-to-edit) to [add a write token](../../docs/multiple-access-tokens.md#add-a-second-right-to-your-first-read). Try partial approval and check that revoking write access leaves your read token usable.
 
 Try [consent and token selection](../next/README.md) or [repeat the read over local HTTPS](../https/README.md) to see what happens when introspection fails.
 

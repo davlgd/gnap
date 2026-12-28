@@ -66,7 +66,7 @@ pub enum MessageKind {
     IntrospectionRequest,
     /// A token introspection response (RFC 9767 §3.3).
     IntrospectionResponse,
-    /// A resource server's error response (RFC 9767).
+    /// An error the authorization server returns to the resource server (RFC 9767 §3.5).
     RsErrorResponse,
     /// A resource-set registration request (RFC 9767 §3.4).
     ResourceRegistrationRequest,
@@ -91,15 +91,23 @@ pub struct Import {
     pub kind: MessageKind,
     /// The message body, exactly as captured.
     pub body: String,
-    /// The captured header fields, in order and with duplicates, if any were captured.
+    /// The captured headers, in order and with duplicates. For `token_exchange`,
+    /// use `None` even if the list is empty.
     pub headers: Option<Vec<(String, String)>>,
-    /// The captured `Content-Digest` field, checked against the exact body.
+    /// The captured `Content-Digest` value. Supply it separately from [`Self::headers`].
+    ///
+    /// For `as_discovery`, [`analyze`] checks only the 4096-byte limit on this field.
+    /// For `token_exchange`, both this field and [`Self::headers`] must be `None`.
+    /// For other kinds, [`analyze`] compares a supplied digest with the exact
+    /// UTF-8 bytes of [`Self::body`].
     pub content_digest: Option<String>,
-    /// Caller-declared comparison context for the RFC 9767 kinds only.
+    /// Optional comparison fields for `rs_discovery`, `introspection_response`
+    /// or `rs_error_response`. See [`RsContext`] for the fields each kind accepts.
     pub rs_context: Option<RsContext>,
-    /// Captured discovery context only. This value is never fetched.
+    /// The queried endpoint for `as_discovery` only. This URL is never fetched.
     pub queried_endpoint: Option<String>,
-    /// The captured HTTP status of a discovery response.
+    /// The captured HTTP status for `as_discovery` only. For `rs_error_response`,
+    /// put the status in [`RsContext::http_status`] instead.
     pub http_status: Option<u16>,
 }
 
@@ -128,9 +136,11 @@ pub struct Check {
     pub reference: &'static str,
     /// What to change, for a failed or undecided check. It never repeats the examined values.
     pub remediation: Option<&'static str>,
-    /// A check the oracle couldn't decide, as opposed to one it had nothing
-    /// to examine for: both are `NotTested` to the web view, which shows
-    /// their detail, and the command line tells them apart.
+    /// True when the check examined input but couldn't decide the outcome.
+    /// Both this case and a missing observation have status [`Status::NotTested`].
+    /// Rust callers can read this flag. The text output of `analyze` marks
+    /// undecided checks. The import JSON used by the workbench and
+    /// `analyze --json` omits the flag and reports `not_tested` for both.
     #[serde(skip)]
     pub undecided: bool,
 }
@@ -291,18 +301,90 @@ fn json_check(
 
 const RFC: &str = "https://www.rfc-editor.org/rfc/rfc9635.html";
 
+// Reuse the SDK decoders so that extensions follow the same rules as
+// the original parse. Only inspect the declared paths.
+fn management_advice(token: &serde_json::Value) -> Option<&'static str> {
+    let member = token.get("manage")?;
+    if !member.is_object() {
+        return Some(
+            "At initial issuance, omit manage or use an object with uri and access_token. Use a distinct management token.",
+        );
+    }
+    gnap_types::token::TokenManage::deserialize(member).err().map(|error| {
+        if member.pointer("/access_token/flags").is_some_and(|flags| {
+            flags.as_array().is_none_or(|items| items.iter().any(|item| !item.is_string()))
+        }) {
+            return "Set manage.access_token.flags to an array of strings.";
+        }
+        // The bound token decoder names the repeated flag. Keep that value out of the report.
+        if error.to_string().starts_with("access token flag `") {
+            "Use each flag only once in manage.access_token.flags."
+        } else {
+            "Check manage.uri and manage.access_token.value. Use a distinct bound token without bearer, key or manage."
+        }
+    })
+}
+
+fn response_advice(
+    fields: &serde_json::Map<String, serde_json::Value>,
+) -> Option<(&'static str, &'static str)> {
+    if fields.get("error").is_some_and(serde_json::Value::is_null) {
+        return Some((
+            "When present, error must name the error that occurred.",
+            "Omit error on success instead of sending null.",
+        ));
+    }
+    if let Some(advice) = fields.get("access_token").and_then(|tokens| match tokens {
+        serde_json::Value::Array(list) => list.iter().find_map(management_advice),
+        token => management_advice(token),
+    }) {
+        return Some(("The SDK cannot read access_token.manage.", advice));
+    }
+    let code = fields.get("interact")?.get("user_code_uri")?;
+    gnap_types::interact::UserCodeUri::deserialize(code)
+        .err()
+        .map(|_| {
+            (
+                "The SDK cannot read interact.user_code_uri.",
+                "Set user_code_uri to an object with code and uri as strings, or omit the field.",
+            )
+        })
+}
+
+fn issued_token_check(response: &GrantResponse) -> Check {
+    let validation = response
+        .access_token
+        .as_ref()
+        .map(gnap_types::token::AccessTokenResponse::validate);
+    let mut result = check(
+        "issued-token-constraints",
+        validation.as_ref().map(Result::is_ok),
+        "Selected access-token flags, key and management constraints implemented by the SDK. No lifecycle, rights or request/response cardinality comparison.",
+        "https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2",
+    );
+    if validation
+        == Some(Err(
+            gnap_types::token::AccessTokenError::ManageTokenIsTheManagedToken,
+        ))
+    {
+        result.detail = "The management token has the same value as the token it manages.";
+        result.remediation = Some("Issue a distinct token for access_token.manage.access_token.");
+    }
+    result
+}
+
 // Suggest just one repair. Only a fixed phrase leaves this function. Do not
 // copy a field value or a parser diagnostic into a downloadable report.
-fn shape_advice(input: &Import) -> (&'static str, &'static str) {
+fn shape_advice(input: &Import, unambiguous: bool) -> (&'static str, &'static str) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&input.body) else {
         return (
-            "The SDK cannot read this body as JSON.",
+            "The JSON reader couldn't check the whole message.",
             "Check the JSON syntax, nesting depth and number range.",
         );
     };
     // Value keeps a single entry per name. Do not select a repair from
     // its surviving fields when the original has conflicting copies.
-    if !rs_import::unambiguous(&input.body) {
+    if !unambiguous {
         return (
             "Repeated member names make the input ambiguous.",
             "Use each name only once per JSON object and check the message again.",
@@ -314,6 +396,11 @@ fn shape_advice(input: &Import) -> (&'static str, &'static str) {
             "Send one JSON object for this message.",
         );
     };
+    if matches!(input.kind, MessageKind::GrantResponse)
+        && let Some(advice) = response_advice(fields)
+    {
+        return advice;
+    }
     match input.kind {
         MessageKind::ContinueRequest if fields.contains_key("client") => (
             "The initial request already identifies the client.",
@@ -327,14 +414,6 @@ fn shape_advice(input: &Import) -> (&'static str, &'static str) {
             "A reference from an interaction belongs in a continuation.",
             "An initial grant request must not carry interact_ref.",
         ),
-        MessageKind::GrantResponse
-            if fields.get("error").is_some_and(serde_json::Value::is_null) =>
-        {
-            (
-                "When present, error must name the error that occurred.",
-                "Omit error on success instead of sending null.",
-            )
-        }
         _ if fields
             .get("access_token")
             .and_then(serde_json::Value::as_array)
@@ -359,31 +438,44 @@ fn parse_check<T: serde::de::DeserializeOwned>(
 ) -> Option<T> {
     // Error Display implementations can contain submitted secrets. Deliberately
     // return stable diagnostics, never the supplied field value or parser text.
-    let parsed = serde_json::from_str(&input.body);
-    let mut shape = check(
-        "message-shape",
-        Some(parsed.is_ok()),
-        "The SDK can read this JSON as the selected message type.",
-        reference,
-    );
-    if parsed.is_err() {
-        let (detail, advice) = shape_advice(input);
-        shape.detail = detail;
-        shape.remediation = Some(advice);
-    }
+    // A typed map can discard repeated names. Check the original body before
+    // using any decoded field, including ones outside the ambiguous object.
+    let unambiguous = rs_import::unambiguous(&input.body);
+    let outcome = match serde_json::from_str(&input.body) {
+        Ok(message) if unambiguous => {
+            checks.push(check(
+                "message-shape",
+                Some(true),
+                "The SDK can read this JSON as the selected message type.",
+                reference,
+            ));
+            return Some(message);
+        }
+        // A reader limit can also prevent checking every name.
+        Ok(_) => None,
+        Err(_) => Some(false),
+    };
+    let (detail, advice) = shape_advice(input, unambiguous);
+    let mut shape = check("message-shape", outcome, detail, reference);
+    shape.undecided = outcome.is_none();
+    shape.remediation = Some(advice);
     checks.push(shape);
-    parsed.ok()
+    None
 }
 
 /// Checks one captured message, offline: it fetches nothing the message names.
 ///
 /// # Errors
 ///
-/// Refuses, with a reason that repeats none of the input, a message over
-/// [`MAX_MESSAGE`] bytes, more than 64 headers or an oversized one, a header
-/// with a line break, an oversized digest or discovery context, a discovery
-/// context on another kind of message, or an RFC 9767 context that doesn't
-/// apply to the message.
+/// The reason repeats none of the input. The body can contain up to
+/// [`MAX_MESSAGE`] bytes. Supply at most 64 headers with names up to 128
+/// bytes and values up to 4096 bytes. Neither may contain CR or LF.
+/// The digest and `queried_endpoint` each allow up to 4096 bytes.
+/// For a `token_exchange` pair, omit `headers` and `content_digest`.
+///
+/// Context fields must apply to the message kind. Each URL in `rs_context`
+/// must contain 1 through 4096 UTF-8 bytes. An HTTP status at the top
+/// level or in `rs_context` must be in the range 100 through 599.
 #[allow(
     clippy::too_many_lines,
     reason = "Each message kind is one arm, with its checks in the order the report gives them"
@@ -493,7 +585,7 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
                 "https://www.rfc-editor.org/rfc/rfc9635.html#section-3",
             ) {
                 checks.push(check("continuation-uri", res.r#continue.as_ref().map(|c| c.validate().is_ok()), "Continuation URI absolute syntax only; reachability, transport and token validity are not checked.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-3.1"));
-                checks.push(check("issued-token-constraints", res.access_token.as_ref().map(|t| t.validate().is_ok()), "Selected access-token flags, key and management constraints implemented by the SDK. No lifecycle, rights or request/response cardinality comparison.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-3.2"));
+                checks.push(issued_token_check(&res));
                 checks.push(check("subject-identifiers", res.subject.as_ref().map(|s| s.validate().is_ok()), "Selected same-issuer subject identifier consistency only; assertions are not cryptographically verified.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-3.4"));
             }
             checks.push(check("response-no-store", input.headers.as_ref().map(|h| gnap_types::http::HttpResponse { status: 200, headers: h.clone(), body: vec![] }.has_no_store()), "The captured response must contain a no-store Cache-Control directive. Omitted headers mean not tested; an empty captured list fails.", "https://www.rfc-editor.org/rfc/rfc9635.html#section-3"));

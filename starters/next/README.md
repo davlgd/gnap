@@ -4,14 +4,22 @@ After your first signed read, try a grant that needs the owner's consent. You al
 
 ## Run the example
 
-Use Rust 1.95 or later outside any workspace. The manifest selects the published `gnap` client and server at 0.24.0.
+Use Rust 1.95 or later. Cargo uses `gnap` 0.24.0 from crates.io with the `client` and `server` features.
+
+If you have the repository locally and only want to run the example, open a terminal in `starters/next` and [skip the setup](#run-and-check-the-output).
+
+### Make a copy to edit
+
+If you plan to change the example or don't have a local checkout, start outside `first-read` and any other Cargo workspace.
 
 ```bash
 cargo new --bin gnap-starter-next
 cd gnap-starter-next
 ```
 
-Replace [Cargo.toml](Cargo.toml) and [src/main.rs](src/main.rs) with the linked files. Copy [consent.rs](src/consent.rs), [continuation.rs](src/continuation.rs) and [labels.rs](src/labels.rs) into `src/`. If you already have this directory in a checkout, run the following command here.
+Replace [Cargo.toml](Cargo.toml) and [src/main.rs](src/main.rs) with the linked files. Copy [consent.rs](src/consent.rs), [continuation.rs](src/continuation.rs) and [labels.rs](src/labels.rs) into `src/`.
+
+### Run and check the output
 
 ```bash
 cargo run --quiet
@@ -41,11 +49,13 @@ In [this exercise](src/continuation.rs), the first offer sets `wait` to zero. Th
 
 On `Step::Recoverable`, keep the same session. It adopts the replacement URI and credential.
 
-Install a monotonic clock with `with_continuation_clock`. Four seconds after receipt, `session.continuation_wait_remaining()?` reports one second left. The client refuses an early poll locally.
+Install a monotonic clock with `with_continuation_clock`. The client sends the request at 0 seconds and receives the new five-second wait at 3 seconds. Keep Unix time for signing and checking token lifetimes.
 
-At five seconds the wait reaches zero. The next reply approves the grant without a new offer, so the method returns `None`.
+At 7 seconds, `session.continuation_wait_remaining()?` reports one second left. The client refuses an early poll locally. At 8 seconds the wait reaches zero. The next reply approves the grant without a new offer, so the method returns `None`.
 
 A separate run loses the last reply. After `ClientError::Transport`, the wait still reads zero because the last known delay has elapsed. Stop without retrying. The AS may already have processed the request.
+
+To see the SDK server return `too_fast`, [run a grant](../../docs/getting-started.md#run-a-grant). That example advances the two clocks independently and shows which request reaches the server.
 
 ## Choose a token by label
 
@@ -55,6 +65,8 @@ Use `session.usable_token(Some("files"), now)` to select the files token. Check 
 
 After one token expires the session still holds two tokens. Neither `usable_token(None, now)` nor `signer_for(None)` can pick one. A partial approval can leave only the `reports` token.
 
-In both cases the client skips the files request. See [the client session rules](../../docs/multiple-access-tokens.md#client-session-rules) for details on labels, rights and audiences.
+In both cases the client skips the files request. With only `reports` in the session, implicit selection would return that token. See [the client session rules](../../docs/multiple-access-tokens.md#client-session-rules) for details.
 
 One extra scripted reply binds `reports` to an explicit key reference. The client needs an application adapter to resolve that reference. Only `files` can use this session's signer. This check catches a client that selects the right token but asks for its sibling's signer. The SDK AS uses the requesting key for the whole batch.
+
+To try partial approval with the SDK AS, [add a second right to your first read](../../docs/multiple-access-tokens.md#add-a-second-right-to-your-first-read). Use the first project's manifest for that exercise. This one enables only the client and the AS.

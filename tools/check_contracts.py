@@ -22,6 +22,8 @@ WIRE = (
     "typed_errors_keep_codes_and_canonicalize_descriptions",
     "local_name_type_preserves_method",
 )
+WIRE_024 = "the_024_reader_normalizes_non_object_fields"
+WIRE_NAMED = "present_response_fields_require_objects"
 
 BASE_CALLS = ("owned_messages_and_typed_errors",)
 ROLE_CALLS = (
@@ -33,13 +35,19 @@ SESSION_CALLS = ("roles::a_partial_grant_sends_only_the_named_read",)
 
 
 def consumers(published):
-    """Keep earlier releases on their original generic and typed error checks."""
+    """Keep earlier releases on the checks for their own public contract."""
+    version = tuple(map(int, published.split("."))) if published else None
+    wire = WIRE
+    if version is not None and version[:2] == (0, 24):
+        wire += (WIRE_024,)
+    elif version is None or version >= (0, 25, 0):
+        wire += (WIRE_NAMED,)
     calls = BASE_CALLS
-    if published is None or tuple(map(int, published.split("."))) >= (0, 18, 0):
+    if version is None or version >= (0, 18, 0):
         calls += ROLE_CALLS
-    if published is None or tuple(map(int, published.split("."))) >= (0, 24, 0):
+    if version is None or version >= (0, 24, 0):
         calls += SESSION_CALLS
-    return {"wire": WIRE, "calls": calls}
+    return {"wire": wire, "calls": calls}
 
 
 # Reuse the public integration examples, without their workspace, dev dependencies
@@ -72,8 +80,8 @@ base64 = "0.23"
 prost = "0.14"
 biscuit-auth = { version = "=7.0.0", default-features = false, features = ["regex-full", "datalog-macro", "unsafe-protobuf-access"] }
 """
-    # This feature belongs to the temporary consumer. It changes no SDK dependency.
-    project(path, dependencies, 'role-calls = []\nsession-calls = ["role-calls"]\n')
+    # These features select tests in the temporary consumer. They change no SDK dependency.
+    project(path, dependencies, 'role-calls = []\nsession-calls = ["role-calls"]\nwire-024 = []\n')
     resolved(path, published, SDK)
     digest = hashlib.sha256((path / "Cargo.lock").read_bytes()).hexdigest()
     print(f"{published or 'workspace'} consumer Cargo.lock SHA-256 {digest}", flush=True)
@@ -88,10 +96,16 @@ biscuit-auth = { version = "=7.0.0", default-features = false, features = ["rege
     for target, (owner, _) in ADAPTERS.items():
         name = target + ".rs"
         shutil.copyfile(ROOT / "crates" / owner / "tests" / name, tests / name)
+    # Cargo compiles the entire scenario target even when we select three tests.
+    module = Path("scenario/reply_shapes.rs")
+    (tests / module.parent).mkdir()
+    shutil.copyfile(ROOT / "crates/gnap-conformance/tests" / module, tests / module)
 
 
 def run(path, target, cases, show_failures=False):
     features = []
+    if target == "wire" and WIRE_024 in cases:
+        features = ["--features", "wire-024"]
     if target == "calls":
         if set(cases).intersection(SESSION_CALLS):
             features = ["--features", "session-calls"]

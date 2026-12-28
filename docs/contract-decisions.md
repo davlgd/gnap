@@ -37,7 +37,11 @@ An empty HTTP 204 confirms revocation for both grants and tokens. In 0.23.0, `re
 
 If you check response headers, [`HttpResponse::has_no_store()`](../crates/gnap-types/tests/cache_control.rs) now reads repeated `Cache-Control` fields as one list. Send a separate `no-store` directive without an argument. In the Biscuit demo, a reply with only `no-store=1` now leaves the live decision unavailable.
 
-Use [`gnap-conformance/1`](cli-compatibility.md) for CLI automation. The [import analyzer](../crates/gnap-conformance/tests/import.rs) gives more specific advice in a separate report with `schema_version` 1. The [`lint` example](../crates/gnap-types/README.md#inspect-a-message-from-the-command-line) checks selected message fields and has its own exit codes.
+With `--json`, `c1`, `c2`, `discover`, `probe` and `lifecycle` report `schema` and `findings` in the [`gnap-conformance/1` format](cli-compatibility.md#read-the-machine-fields).
+
+If your CLI supports [`analyze --json`](cli-compatibility.md#read-an-import), expect `schema_version` 1 and `checks` in its [import report](../crates/gnap-conformance/tests/analyze.rs).
+
+The [`lint` example](../crates/gnap-types/README.md#inspect-a-message-from-the-command-line) checks selected message fields and has its own exit codes.
 
 ## Check the twelve crates
 

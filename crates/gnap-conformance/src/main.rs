@@ -49,12 +49,17 @@ Lifecycle options:
 
 For analyze, write one JSON object with kind and a body string, for example
   {\"kind\":\"continue_request\",\"body\":\"{}\"}
+This example exits with 0. Missing evidence can give not_tested without
+changing that result. JSON also uses not_tested for undecided checks.
+If no check fails, an undecided check gives exit code 2.
+Omit --json to see which checks say not_tested (undecided).
+
 Keep the original body bytes. Omit headers if unknown.
 Otherwise add headers as an array of [name, value] pairs in the original order.
 Supply the captured digest as the content_digest string.
 Only as_discovery accepts queried_endpoint and http_status.
 The as_discovery profile skips the digest check.
-Use rs_context only for RFC 9767 messages.
+Use rs_context only for rs_discovery, introspection_response or rs_error_response.
 For token_exchange, omit headers and content_digest.
 A single message cannot establish grant state. An invalid import exits with 2
 and prints no report.
