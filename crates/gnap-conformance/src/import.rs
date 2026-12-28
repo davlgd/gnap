@@ -7,8 +7,10 @@ use std::io::{self, IsTerminal, Read};
 const INVALID_ENVELOPE: &str = "\
 invalid import envelope. Use a known kind and a body string.
 Check for unknown or repeated fields in the JSON object.
-If known, add headers as an array of [name, value] pairs.
-You can also supply content_digest as a string.
+
+For token_exchange, omit headers and content_digest.
+Other kinds accept headers as an array of [name, value] pairs
+and content_digest as a string. The as_discovery profile skips the digest check.
 
 Use top-level queried_endpoint and http_status only for as_discovery.
 Use rs_context only for rs_discovery, introspection_response or rs_error_response.

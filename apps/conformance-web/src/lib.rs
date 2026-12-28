@@ -131,9 +131,10 @@ async fn import_handler(headers: axum::http::HeaderMap, body: Bytes) -> Response
         return (
             StatusCode::BAD_REQUEST,
             "Invalid import envelope. Use a known kind and a body string.\n\
-             Check for unknown or repeated fields in the JSON object.\n\
-             For headers, use an array of [name, value] pairs.\n\
-             Provide content_digest as a string if known.\n\n\
+             Check for unknown or repeated fields in the JSON object.\n\n\
+             For token_exchange, omit headers and content_digest.\n\
+             Other kinds accept headers as an array of [name, value] pairs\n\
+             and content_digest as a string. The as_discovery profile skips the digest check.\n\n\
              Use top-level queried_endpoint and http_status only for as_discovery.\n\
              Use rs_context only for rs_discovery, introspection_response or rs_error_response.\n\
              Put grant_request_endpoint, discovery_url and token_binding inside rs_context.\n\
@@ -427,8 +428,9 @@ mod tests {
             assert!(advice.contains("For rs_error_response, put http_status inside rs_context."));
             assert!(advice.contains("Use a known kind and a body string."));
             assert!(advice.contains("Check for unknown or repeated fields in the JSON object."));
-            assert!(advice.contains("For headers, use an array of [name, value] pairs."));
-            assert!(advice.contains("Provide content_digest as a string if known."));
+            assert!(advice.contains("For token_exchange, omit headers and content_digest."));
+            assert!(advice.contains("headers as an array of [name, value] pairs"));
+            assert!(advice.contains("content_digest as a string"));
             assert!(
                 advice.contains(
                     "Write http_status as an integer from 100 through 599, without quotes."

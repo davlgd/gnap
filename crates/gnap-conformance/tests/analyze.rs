@@ -442,6 +442,16 @@ fn discovery_skips_the_digest_and_a_token_pair_rejects_http_context() {
     let pair = json!({"kind":"token_exchange","body":r#"{"request":{},"response":{}}"#});
     let valid = report(&serde_json::to_vec(&pair).unwrap(), 0);
     assert_eq!(status(&valid, "token-exchange-pair"), "pass");
+    for (field, value) in [("headers", json!({})), ("content_digest", json!([]))] {
+        let mut input = pair.clone();
+        input[field] = value;
+        let bytes = serde_json::to_vec(&input).unwrap();
+        refused(&bytes, "invalid import envelope.");
+        refused(
+            &bytes,
+            "For token_exchange, omit headers and content_digest.",
+        );
+    }
     for (field, value) in [
         ("headers", json!([])),
         ("content_digest", json!("SYNTHETIC")),
@@ -450,10 +460,9 @@ fn discovery_skips_the_digest_and_a_token_pair_rejects_http_context() {
     ] {
         let mut input = pair.clone();
         input[field] = value;
-        refused(
-            &serde_json::to_vec(&input).unwrap(),
-            "omit headers and content_digest",
-        );
+        let bytes = serde_json::to_vec(&input).unwrap();
+        refused(&bytes, "invalid import. A token_exchange import is a pair");
+        refused(&bytes, "omit headers and content_digest");
         input["body"] = json!(" ".repeat(MAX_MESSAGE + 1));
         refused(
             &serde_json::to_vec(&input).unwrap(),
