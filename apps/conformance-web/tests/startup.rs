@@ -1,10 +1,42 @@
 //! Test the executable without changing the environment of the test process.
-#![cfg(unix)]
-
-use std::{ffi::OsStr, os::unix::ffi::OsStrExt, process::Command};
+use std::process::Command;
 
 #[test]
+fn startup_names_port_for_invalid_numbers() {
+    // A malformed target list keeps valid ports from opening a listener.
+    let bad_port = "PORT must be an integer from 0 to 65535.";
+    let bad_list = "GNAP_TEST_TARGETS must be a JSON array of exact HTTPS grant endpoint URLs";
+    for (port, reason) in [
+        ("", bad_port),
+        ("PRIVATE", bad_port),
+        ("-1", bad_port),
+        ("65536", bad_port),
+        ("70000", bad_port),
+        ("0", bad_list),
+        ("65535", bad_list),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_gnap-conformance-web"))
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "1")
+            .env("PORT", port)
+            .env("GNAP_TEST_TARGETS", "[")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{port:?}");
+        assert!(output.stdout.is_empty(), "{port:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap().trim(),
+            format!("Error: \"{reason}\""),
+            "{port:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn startup_reports_non_utf8_settings_without_printing_values() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
     for name in [
         "GNAP_TEST_TARGETS",
         "GNAP_RS_TEST_TARGETS",
