@@ -53,6 +53,12 @@ class Qualifications(unittest.TestCase):
         self.assertEqual(browser["acceptance"]["kind"], "browser")
         self.assertIn("secondary-device.mjs", browser["acceptance"]["path"])
         self.assertIn("rs-publish", by_role[FORMATS, "AS"]["cases"])
+        deletion = by_role["rfc9635:section-6.2-6:bcp14-2", "AS"]
+        self.assertEqual(deletion["acceptance"]["reference"], "case:token-delete")
+        self.assertEqual(deletion["control"]["reference"], "case:token-delete-after-grant")
+        self.assertEqual(deletion["control"]["extent"], "partial")
+        self.assertEqual(deletion["control"]["test"],
+                         "the_first_token_delete_after_grant_revocation_finds_no_binding")
 
     def test_selected_pair_is_required_even_after_resealing(self):
         # Work on real qualification files. An absent pair used to turn into
