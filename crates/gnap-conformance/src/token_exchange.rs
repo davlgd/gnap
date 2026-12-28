@@ -167,7 +167,7 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
     let mut checks = Vec::new();
     let parsed = serde_json::from_str::<Value>(&input.body);
     let shape = crate::json_object(&parsed, input.body.as_bytes());
-    checks.push(check(
+    let mut object = check(
         "token-exchange-json-object",
         shape,
         concat!(
@@ -175,12 +175,13 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
             "limits are inconclusive, not GNAP violations.",
         ),
         "https://www.rfc-editor.org/rfc/rfc8259.html",
-    ));
+    );
+    object.undecided = shape.is_none();
     let unique = parsed
         .as_ref()
         .ok()
         .map(|_| rs_import::unambiguous(&input.body));
-    checks.push(check(
+    let mut names = check(
         "token-exchange-json-unambiguous",
         unique.filter(|ok| *ok),
         concat!(
@@ -189,7 +190,9 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
             "MUST for unique names.",
         ),
         "https://www.rfc-editor.org/rfc/rfc8259.html#section-4",
-    ));
+    );
+    names.undecided = unique == Some(false);
+    checks.extend([object, names]);
     if let Some(pair) = parsed
         .as_ref()
         .ok()

@@ -472,7 +472,7 @@ async function workbench() {
   await visible(page.locator('#analysis-feedback', { hasText: '0 failed' }));
   check(corrected.kind === 'continue_request' &&
     corrected.checks.some(c => c.id === 'message-shape' && c.status === 'pass') &&
-    corrected.checks.some(c => c.status === 'not_tested') &&
+    corrected.checks.some(c => c.id === 'request-proof' && c.status === 'not_tested') &&
     !corrected.checks.some(c => c.status === 'fail'), 'corrected continuation and remaining limits');
   check(await page.locator('#download').isEnabled(), 'only the new report is available');
   await enter(page.locator('#clear'));
@@ -519,6 +519,27 @@ async function workbench() {
   check(sent.length === 1 && sent[0] === null &&
     skipped.checks.some(c => c.id === 'discovery-http-200' && c.status === 'not_tested'),
     'a missing status skips the status check');
+  stage = 'checking the offline command for the corrected continuation';
+  await enter(page.getByRole('link', { name: 'Command line', exact: true }));
+  await page.waitForURL(origin + '/#cli');
+  const explanation = await page.locator('#cli').innerText();
+  check(explanation.includes('request-proof lacks evidence and shows not_tested. The command still exits with 0.') &&
+    explanation.includes('JSON also uses not_tested for undecided checks.') &&
+    explanation.includes('If no check fails, an undecided check gives exit code 2.') &&
+    explanation.includes('Omit --json to see which checks say not_tested (undecided).'),
+    'the offline example distinguishes missing evidence from an undecided check');
+  const saved = JSON.parse(await page.locator('#cli-import').innerText());
+  check(saved.kind === corrected.kind && saved.body === '{}' && Object.keys(saved).length === 2,
+    'the terminal example uses the corrected continuation');
+  check(await page.locator('#cli-analyze').innerText() === 'gnap-conformance analyze --json < import.json',
+    'the command reads the envelope from standard input');
+  const sourceCommand = page.locator('#cli-from-source');
+  check(await sourceCommand.count() === 1 &&
+    await sourceCommand.innerText() === 'cargo run --quiet --locked -p gnap-conformance -- analyze --json < import.json',
+    'a checkout can read the same file when the installed CLI lacks analyze');
+  check(await page.locator('#cli .command').evaluateAll(commands =>
+    commands.length > 0 && commands.every(el => el.scrollWidth <= el.clientWidth)),
+    'terminal commands fit without scrolling sideways');
   await page.goto(origin + '/lifecycle');
   await visible(page.locator('#lifecycle-availability', { hasText: 'No approved targets' }));
   check(await page.locator('#lifecycle-start').isDisabled() && await page.locator('#lifecycle-consent').isDisabled(),

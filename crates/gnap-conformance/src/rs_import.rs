@@ -2,6 +2,7 @@
 
 mod derivation;
 
+use crate::discovery::{has_userinfo, https_endpoint};
 use crate::{Check, Import, MessageKind, Report, check, observation};
 use serde::{
     Deserialize, Deserializer,
@@ -19,13 +20,13 @@ const ACCESS: &str = "https://www.rfc-editor.org/rfc/rfc9635.html#section-8";
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Context {
-    /// The grant endpoint the caller expects the AS to announce.
+    /// For `rs_discovery`, the grant endpoint the caller expects the AS to announce.
     pub grant_request_endpoint: Option<String>,
-    /// The URL the discovery document was read from.
+    /// For `rs_discovery`, the URL the discovery document was read from.
     pub discovery_url: Option<String>,
-    /// Whether the examined token is bound to a key or a bearer token.
+    /// For `introspection_response`, whether the token is bound to a key or is a bearer token.
     pub token_binding: Option<Binding>,
-    /// The captured HTTP status of the message.
+    /// For `rs_error_response`, the captured HTTP status (100 through 599).
     pub http_status: Option<u16>,
 }
 
@@ -71,16 +72,16 @@ pub(crate) fn validate_context(input: &Import) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn add(
-    checks: &mut Vec<Check>,
+fn add<'a>(
+    checks: &'a mut Vec<Check>,
     id: &'static str,
     outcome: Option<bool>,
     detail: &'static str,
     reference: &'static str,
-) {
+) -> &'a mut Check {
     let mut c = check(id, outcome, detail, reference);
     c.remediation = (outcome == Some(false)).then_some("Correct the named field or contradiction using the linked section. These checks do not validate server state, keys or rights; submitted values are never echoed.");
-    checks.push(c);
+    checks.push_mut(c)
 }
 
 // A separate recursive parse detects duplicate names before using Value's map.
@@ -166,57 +167,8 @@ fn registered_list(value: &Value, registry: &[&str]) -> Option<bool> {
         .then_some(true)
 }
 
-// Conservative lexical prechecks prevent WHATWG repair from hiding proven
-// violations. Unsupported URL-library cases remain inconclusive, not invalid.
-// In particular, this does not apply an extra GNAP prohibition on userinfo.
-fn endpoint(raw: &str) -> Option<bool> {
-    let Some((scheme, rest)) = raw.split_once("://") else {
-        return Some(false);
-    };
-    if !scheme.eq_ignore_ascii_case("https") || raw.contains('#') {
-        return Some(false);
-    }
-    let bytes = raw.as_bytes();
-    if bytes.iter().enumerate().any(|(i, b)| {
-        !(b.is_ascii_alphanumeric() || b"-._~:/?[]@!$&'()*+,;=%".contains(b))
-            || (*b == b'%'
-                && !(bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
-                    && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit)))
-    }) {
-        return Some(false);
-    }
-    let authority = rest.split(['/', '?']).next().unwrap_or("");
-    if authority.is_empty() || rest[authority.len()..].contains(['[', ']']) {
-        return Some(false);
-    }
-    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    if host_port.is_empty() {
-        return Some(false);
-    }
-    if !host_port.starts_with('[') {
-        let (host, port) = host_port
-            .rsplit_once(':')
-            .map_or((host_port, None), |(h, p)| (h, Some(p)));
-        if host.is_empty()
-            || host.contains(['[', ']', ':'])
-            || port.is_some_and(|p| !p.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return Some(false);
-        }
-    }
-    // Userinfo requires separate HTTP recipient-policy analysis; do not turn
-    // either acceptance or refusal here into an invented GNAP MUST.
-    if authority.contains('@') {
-        return None;
-    }
-    reqwest::Url::parse(raw).ok().and_then(|u| {
-        (u.host_str().is_some_and(|h| !h.is_empty()) && u.fragment().is_none()).then_some(true)
-    })
-}
-
-fn uri_field(o: &Map<String, Value>, field: &str) -> Option<bool> {
-    o.get(field)
-        .map_or(Some(false), |v| v.as_str().map_or(Some(false), endpoint))
+fn read_endpoint(value: &Value) -> Option<bool> {
+    value.as_str().map_or(Some(false), https_endpoint)
 }
 
 fn add_uri(
@@ -227,14 +179,7 @@ fn add_uri(
     detail: &'static str,
     reference: &'static str,
 ) {
-    let userinfo = raw.is_some_and(|raw| {
-        raw.split_once("://").is_some_and(|(_, rest)| {
-            rest.split(['/', '?', '#'])
-                .next()
-                .is_some_and(|authority| authority.contains('@'))
-        })
-    });
-    if userinfo {
+    if raw.is_some_and(has_userinfo) {
         add(
             checks,
             id,
@@ -243,7 +188,9 @@ fn add_uri(
             "https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.4",
         );
     } else {
-        add(checks, id, outcome, detail, reference);
+        // The URL parser can leave a supplied URI unresolved. Omission
+        // provides no evidence and must not change a command's exit code.
+        add(checks, id, outcome, detail, reference).undecided = raw.is_some() && outcome.is_none();
     }
 }
 
@@ -251,7 +198,8 @@ fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check
     add_uri(
         checks,
         "rs-discovery-grant-endpoint",
-        uri_field(o, "grant_request_endpoint"),
+        o.get("grant_request_endpoint")
+            .map_or(Some(false), read_endpoint),
         o.get("grant_request_endpoint").and_then(Value::as_str),
         "Required string endpoint: selected raw HTTPS/host/no-fragment URI checks. URL parser limitations are inconclusive; no URL is fetched.",
         DISCOVERY,
@@ -270,35 +218,39 @@ fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check
     // features on a well-known discovery document at the URL with the same
     // schema and authority as the grant request endpoint URL, at the path
     // /.well-known/gnap-as-rs."
-    let location = c
-        .and_then(|c| c.discovery_url.as_deref())
-        .and_then(|location| {
-            match endpoint(location) {
-                Some(false) => return Some(false),
-                None => return None,
-                Some(true) => {}
-            }
-            let grant = o.get("grant_request_endpoint")?.as_str()?;
-            let grant = reqwest::Url::parse(grant).ok()?;
-            let url = reqwest::Url::parse(location).ok()?;
-            let (_, authority_and_path) = location.split_once("://")?;
-            let raw_path = authority_and_path
-                .find('/')
-                .map(|start| &authority_and_path[start..]);
-            Some(
-                url.scheme() == grant.scheme()
-                    && url.host_str() == grant.host_str()
-                    && url.port() == grant.port()
-                    && raw_path == Some("/.well-known/gnap-as-rs")
-                    && url.query().is_none()
-                    && url.fragment().is_none(),
-            )
-        });
+    let declared = c.and_then(|c| c.discovery_url.as_deref());
+    let endpoint = o.get("grant_request_endpoint").and_then(Value::as_str);
+    let validity = declared.and_then(https_endpoint);
+    // A valid location needs a grant URL to compare it with. An invalid
+    // or unresolved location still has its own result without that URL.
+    let observed = match (validity, endpoint) {
+        (Some(true), None) => None,
+        _ => declared,
+    };
+    let location = observed.and_then(|location| {
+        if validity != Some(true) {
+            return validity;
+        }
+        let grant = reqwest::Url::parse(endpoint?).ok()?;
+        let url = reqwest::Url::parse(location).ok()?;
+        let (_, authority_and_path) = location.split_once("://")?;
+        let raw_path = authority_and_path
+            .find('/')
+            .map(|start| &authority_and_path[start..]);
+        Some(
+            url.scheme() == grant.scheme()
+                && url.host_str() == grant.host_str()
+                && url.port() == grant.port()
+                && raw_path == Some("/.well-known/gnap-as-rs")
+                && url.query().is_none()
+                && url.fragment().is_none(),
+        )
+    });
     add_uri(
         checks,
         "rs-discovery-declared-location",
         location,
-        c.and_then(|c| c.discovery_url.as_deref()),
+        observed,
         "Compare the caller-declared location to the same scheme/authority and /.well-known/gnap-as-rs path. No request or actual publication has been observed.",
         DISCOVERY,
     );
@@ -322,7 +274,7 @@ fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check
         add_uri(
             checks,
             id,
-            o.contains_key(field).then(|| uri_field(o, field)).flatten(),
+            o.get(field).and_then(read_endpoint),
             o.get(field).and_then(Value::as_str),
             detail,
             DISCOVERY,
@@ -340,13 +292,14 @@ fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check
             gnap_registry::KeyProofingMethod::REGISTERED,
         ),
     ] {
+        let outcome = o.get(field).and_then(|v| registered_list(v, registry));
         add(
             checks,
             id,
-            o.get(field).and_then(|v| registered_list(v, registry)),
+            outcome,
             "Optional string array. Known names match the vendored GNAP registry; unknown names need external registry review. Absence is optional/not announced, not a missing required field. Membership does not prove support.",
             DISCOVERY,
-        );
+        ).undecided = o.contains_key(field) && outcome.is_none();
     }
 }
 
@@ -382,7 +335,7 @@ fn request(o: &Map<String, Value>, checks: &mut Vec<Check>) {
         proof,
         "proof is RECOMMENDED, not REQUIRED. If supplied it must be a string naming a registered method. Absence needs recommendation/context review; an unknown name needs external registry review. This describes the client's proof, not the RS's signature.",
         INTRO,
-    );
+    ).undecided = o.contains_key("proof") && proof.is_none();
     add(
         checks,
         "introspection-request-access",
@@ -428,7 +381,7 @@ fn response(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check>
     add_uri(
         checks,
         "introspection-active-issuer",
-        uri_field(o, "iss"),
+        o.get("iss").map_or(Some(false), read_endpoint),
         o.get("iss").and_then(Value::as_str),
         "An active response requires iss, the issuer's grant endpoint URL, even though the RFC example omits it. Selected URL syntax only; issuer identity/trust is not verified.",
         INTRO,
@@ -499,17 +452,18 @@ fn error_response(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<
         "RS-facing error: a single error member, string code or object with ASCII string code and optional string description. This is not the core AS error registry.",
         ERROR,
     );
+    let registered = code.and_then(|s| {
+        gnap_registry::RsErrorCode::REGISTERED
+            .contains(&s)
+            .then_some(true)
+    });
     add(
         checks,
         "rs-error-code",
-        code.and_then(|s| {
-            gnap_registry::RsErrorCode::REGISTERED
-                .contains(&s)
-                .then_some(true)
-        }),
+        registered,
         "Known code in the vendored RS-facing registry. Unknown codes need external registry/extension review, not silent acceptance or a claim that registrations cannot change.",
         ERROR,
-    );
+    ).undecided = code.is_some() && registered.is_none();
     add(
         checks,
         "rs-error-http-status",
@@ -538,14 +492,16 @@ fn registration_request(o: &Map<String, Value>, checks: &mut Vec<Check>) {
         "resource_server is REQUIRED: an identity reference string or object containing key as object/reference. Only outer presentation is checked; key contents, mathematical validity, ownership, signature and RS authorization are not verified.",
         "https://www.rfc-editor.org/rfc/rfc9767.html#section-3.2",
     );
+    let formats = o.get("token_formats_supported");
+    let registered =
+        formats.and_then(|v| registered_list(v, gnap_registry::TokenFormat::REGISTERED));
     add(
         checks,
         "registration-request-token-formats",
-        o.get("token_formats_supported")
-            .and_then(|v| registered_list(v, gnap_registry::TokenFormat::REGISTERED)),
+        registered,
         "Optional string array whose values MUST be registered in the GNAP Token Formats registry. Known values match this build's registry snapshot; unknown values need external registry review and are inconclusive. Absence leaves the format to the AS. An empty array establishes no compatible format.",
         REGISTRATION,
-    );
+    ).undecided = formats.is_some() && registered.is_none();
     add(
         checks,
         "registration-request-introspection-required",
@@ -676,14 +632,14 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
         json_shape,
         "Selected RFC 9767 messages are JSON objects. No SDK message validator is used. Parser number-range/depth limits are inconclusive, not proof of invalid JSON.",
         reference,
-    );
+    ).undecided = json_shape.is_none();
     add(
         &mut checks,
         "rs-json-unambiguous",
         unique.filter(|u| *u),
         "Duplicate JSON members at any depth make interpretation inconclusive; no last-wins checks are applied. This is not a GNAP MUST for unique names.",
         "https://www.rfc-editor.org/rfc/rfc8259.html#section-4",
-    );
+    ).undecided = unique == Some(false);
     if let Some(o) = object.filter(|_| unique == Some(true)) {
         match input.kind {
             MessageKind::RsDiscovery => discovery(o, input.rs_context.as_ref(), &mut checks),
