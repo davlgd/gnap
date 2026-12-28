@@ -158,7 +158,9 @@ For `discover`, `probe` and `lifecycle`, use an HTTPS URL such as `https://as.ex
 
 Use a lowercase public DNS name and a path (`/` for the root). Omit the port, even `:443`. Avoid `.` and `..` path segments.
 
-Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`.
+Use Punycode for non-ASCII domain labels. For example, write `café.example` as `xn--caf-dma.example`.
+
+Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Also encode double quotes, angle brackets, carets, backticks and literal braces. Write `/files/{id}` as `/files/%7Bid%7D`.
 
 Leave out credentials, query and fragment. The report names the endpoint, so keep sensitive data out of the path.
 

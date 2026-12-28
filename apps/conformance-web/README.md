@@ -29,6 +29,8 @@ cargo run --manifest-path apps/conformance-web/Cargo.toml --locked
 
 Open <http://localhost:8080>. The inspector and probe share a report. Use `/inspect` and `/probe` for their sections. The signed lifecycle has its own `/lifecycle` page. Set `PORT` to change the default port of 8080. The health endpoint `/health` returns `ok`.
 
+Use UTF-8 for `PORT`, target lists and the origin. The workbench stops and names any variable it can't decode.
+
 UI tests run the scripts and shared `apps/ui` helpers with small DOM test doubles. They require no npm dependencies and don't render a browser. The executable embeds static assets.
 
 ### Inspect a sample over HTTP
@@ -348,7 +350,9 @@ All three probes share one cooldown and the same destination checks. For both `G
 
 Omit the port, even `:443`. Leave out credentials, query and fragment. Avoid `.` and `..` path segments. Use individual hostnames without IP literals, wildcards or suffix rules.
 
-Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`.
+Use Punycode for non-ASCII domain labels. For example, write `café.example` as `xn--caf-dma.example`.
+
+Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Also encode double quotes, angle brackets, carets, backticks and literal braces. Write `/files/{id}` as `/files/%7Bid%7D`.
 
 The workbench resolves once and pins the results. It rejects more than 16 addresses or any private, metadata, special-use or transition address. Some legitimate special-purpose addresses can fail too.
 

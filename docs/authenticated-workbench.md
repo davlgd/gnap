@@ -33,7 +33,11 @@ Replace the example origins. The lab serves the folder and grant endpoint at the
 
 For each HTTPS target, use a lowercase public DNS name and include a path. Use `/` for the root. Avoid `.` and `..` path segments. Omit the port, even `:443`. Leave out credentials, query and fragment.
 
-Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Use distinct URLs for the grant, continuation and resource. Keep each target URL within 2,048 bytes.
+For origins and targets, use Punycode for non-ASCII labels. Write `café.example` as `xn--caf-dma.example`.
+
+Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Also encode double quotes, angle brackets, carets, backticks and literal braces. Write `/files/{id}` as `/files/%7Bid%7D`.
+
+Use distinct URLs for the grant, continuation and resource. Keep each target URL within 2,048 bytes.
 
 End the interaction and management prefixes with `/`. Each takes one segment of 1 to 128 ASCII letters, digits, `-` or `_`.
 
