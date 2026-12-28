@@ -49,6 +49,39 @@ def one(matches, label):
     return matches[0]
 
 
+def rust_block(text, label):
+    """Use the one visible block as written, without adding or removing lines."""
+    one(re.findall(r"^```rust\b", text, re.M), label + " Rust block")
+    source = one(re.findall(r"^```rust\n(.*?)^```$", text, re.S | re.M), label + " Rust block")
+    if re.search(r"^\s*# ", source, re.M):
+        raise ValueError(f"{label}: hidden line")
+    return source
+
+
+def approval_exercise(root=ROOT):
+    """Copy the policy and the tests in the order shown to the reader."""
+    text = (root / "docs/multiple-access-tokens.md").read_text(encoding="utf-8")
+    source = rust_block(text, "approval")
+    before, _, after = text.partition("```rust\n" + source + "```")
+    tests = "compatibility/read_approval.rs"
+    steps = re.compile(r"`(?:src/[^`\n]+\.rs|cargo [^`\n]+)`|\]\(\.\./compatibility/[^)\n]+\.rs\)")
+    destination = "`src/tests.rs`"
+    link = f"](../{tests})"
+    command = "`cargo test --locked guide_approval`"
+    if steps.findall(before) != [destination]:
+        raise ValueError("approval: copy the policy once to src/tests.rs")
+    actions = steps.findall(after)
+    if [s for s in actions if s.startswith("](")] != [link]:
+        raise ValueError(f"approval: link once to {tests}")
+    if [s for s in actions if s.startswith("`src/")] != [destination]:
+        raise ValueError("approval: copy the tests once to src/tests.rs")
+    if [s for s in actions if s.startswith("`cargo ")] != [command]:
+        raise ValueError("approval: run cargo test --locked guide_approval once")
+    if actions != [link, destination, command]:
+        raise ValueError("approval: give the test link, destination and command in that order")
+    return source + "\n" + (root / tests).read_text(encoding="utf-8")
+
+
 def example(crate, text, label):
     """Use the visible block as written. In particular, never inject a missing main."""
     command = one(re.findall(r"`cargo add ([^`\n]+)`", text), label + " installation")
@@ -61,10 +94,7 @@ def example(crate, text, label):
     if (re.findall(r"\b(binary|library) project\b", intro) != [project]
             or steps != [f"cargo add {command}", f"src/{target}.rs", f"cargo {action}"]):
         raise ValueError(f"{label}: check project, destination and command")
-    one(re.findall(r"^```rust\b", text, re.M), label + " Rust block")
-    source = one(re.findall(r"^```rust\n(.*?)^```$", text, re.S | re.M), label + " Rust block")
-    if re.search(r"^\s*# ", source, re.M):
-        raise ValueError(f"{label}: hidden line")
+    source = rust_block(text, label)
     if crate == HELPER:
         if "pub fn authorize_read<" not in source:
             raise ValueError(f"{label}: missing resource helper")

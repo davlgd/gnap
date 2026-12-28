@@ -56,7 +56,7 @@ The [0.9 audit](https://github.com/davlgd/gnap/issues/208) carries forward the [
 | --- | --- | --- |
 | Client and AS | Local C.1 and C.2 decisions, browser approval and denial, project peers | A separate AS for the Rust client, including C.2 |
 | Resource server | Local Files and Metadata processes and the Node.js Files comparison | Rust Files against a separate AS for each claimed operation |
-| JOSE | Both local signer and verifier directions | Independent verification of the rotation profile |
+| JOSE | Both local signer and verifier directions | The [outside verifier](jose-interop.md#rust-signs-for-the-outside-verifier) accepted linked rotations. Have an outside AS rotate the key, then use its replacement token at a resource. |
 | Biscuit | Local file decisions, restriction and retirement | [Independent file policy](upstream-comparisons.md#file-policy) plus proof and live retirement |
 | Deployment | Document the integration contracts and limits of each example | Operator evidence for identity, persistence, recovery and transport |
 

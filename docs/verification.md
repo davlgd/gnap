@@ -12,7 +12,7 @@ CI runs these first, and starts the costly jobs only once they pass. They use th
 cargo fmt --all --check
 rustfmt --edition 2024 --check compatibility/registry.rs compatibility/wire.rs
 rustfmt --edition 2024 --check compatibility/recovery.rs compatibility/calls.rs
-rustfmt --edition 2024 --check compatibility/read_helper.rs crates/gnap-{as,client,rs}/src/intro.rs
+rustfmt --edition 2024 --check compatibility/read_{helper,approval}.rs crates/gnap-{as,client,rs}/src/intro.rs
 for starter in read next https; do
   cargo fmt --manifest-path "starters/$starter/Cargo.toml" --check
 done
@@ -53,9 +53,15 @@ Install the CLI under a fresh directory. The [consumer check](../tools/check_cli
 
 Where Python provides `os.openpty`, the check also runs `analyze --json` on a pseudo-terminal. It waits for the prompt, sends a short import and checks the warning about long lines, exit code and report kind.
 
+The check then sends an oversized import and malformed JSON in separate sessions. After one Ctrl-D, each run must exit with code 2, leave stdout empty and report the expected reason on stderr. The check fails if any input remains unread.
+
+The [template tests](../tools/interop/check_template_reader.py) compare the exit code and each check's name and status for four synthetic imports. They try a grant request with and without a client reference, then two token formats in resource server discovery.
+
 ```bash
 prefix=$(mktemp -d)
 cargo install --locked --debug --root "$prefix" --path crates/gnap-conformance
+GNAP_CONFORMANCE_BIN="$prefix/bin/gnap-conformance" \
+  python3 -B -m unittest -v tools.interop.check_template_reader
 python3 -B tools/check_cli.py --binary "$prefix/bin/gnap-conformance" > "$prefix/current.json"
 GNAP_CONFORMANCE_BIN="$prefix/bin/gnap-conformance" cargo test --locked \
   --manifest-path apps/conformance-web/Cargo.toml --test cli_import -- --include-ignored
@@ -168,7 +174,11 @@ Run the [three SQLite tests](durable-consumers.md) against the SDK in your check
 
 The [starter check](../tools/check_starters.py) reads the [installation guide](getting-started.md#add-the-libraries-to-your-application), crate introductions, READMEs and standalone projects. CI checks the inventory and compiles both RS imports at the compiler floor.
 
-For the [first read](../starters/read/README.md#run-your-first-read), the checker copies all three files, runs the program, checks formatting and runs ten tests. A separate test [calls the guide function](../compatibility/read_helper.rs) with and without a synthetic subject.
+For the [first read](../starters/read/README.md#run-your-first-read), the checker copies three files, runs the program and ten tests, and checks formatting. It adds each extension separately to the original test file.
+
+The [three approval tests](../compatibility/read_approval.rs) exercise the [policy from the guide](multiple-access-tokens.md#add-a-second-right-to-your-first-read). They check label and right pairs and partial approval. After revoking either token, the tests check that the resource server refuses that token and still accepts the other.
+
+The other extension [calls the RS helper](../compatibility/read_helper.rs) with and without a synthetic subject.
 
 Install both Rust toolchains with rustfmt and the [local HTTPS prerequisites](../starters/https/README.md#run-the-example). Use Cargo's standard crates.io sources. The full check resolves third-party dependencies afresh and verifies the published SDK archives and their recorded revisions.
 
@@ -177,7 +187,7 @@ python3 -B tools/check_starters.py --toolchain 1.95.0
 python3 -B tools/check_starters.py --toolchain 1.98.0
 ```
 
-Expect 19 recipes per toolchain. Three check the RS function as a library. Thirteen run assertions from the examples. The three starters compare their output with the guides and run 11, 3 and 7 tests respectively.
+Expect 19 recipes per toolchain. Three check the RS function as a library. Thirteen run assertions from the examples. The three starters compare their output with the guides and run 14, 3 and 7 tests respectively.
 
 Both CI and the full check also run the first read with only `Cargo.toml` and `src/main.rs` in a separate project. Two more projects share a Cargo package name and must print different results to rule out reuse of a cached executable.
 
@@ -199,6 +209,21 @@ Check the two lockfile digests for the reservation projects. Five storage scenar
 Run the [resource server tests and transcript check](#applications) separately on Rust 1.95.0 and 1.98.0. Select each toolchain for both Cargo commands that use `--example resource_servers`. Record the Cargo and rustc versions for each run. Expect twelve tests and the same fifteen lines of output on both toolchains.
 
 CI runs the copied note test with `--ci`. The workspace checks cover the process scenarios and the delegation lab separately. Each store lives in a temporary directory. Review deployment retention and recovery with the people who operate the database.
+
+### Test a rotation across restarts
+
+On Unix, use Python 3.11 or later. Install Rust 1.95.0 and 1.98.0 through rustup with rustfmt for both. Check the [HTTPS prerequisites](../starters/https/README.md#run-the-example).
+
+Run both commands from the repository root. The [runner](../tools/check_https_rotation.py) builds a separate project with the published SDK.
+
+```bash
+python3 -B tools/check_https_rotation.py --toolchain 1.95.0
+python3 -B tools/check_https_rotation.py --toolchain 1.98.0
+```
+
+Look for nine SDK packages, six tests of the copied modules and seven [rotation cases](durable-consumers.md#rotate-a-key-over-https). Keep the lockfile digest from each run. CI runs all seven cases with Rust 1.95.0.
+
+The runner checks what discovery advertised, how many nonces the AS reserved, whether the reply arrived, the stored revision and the change of process. It removes the temporary databases when the run ends.
 
 ## Claims about the RFCs
 

@@ -24,6 +24,12 @@ Both `message-shape` and `response-no-store` pass, so the command exits with 0 d
 
 For a text report, save the object as `import.json` and run `gnap-conformance analyze < import.json`. Prefer a file for long messages. Your terminal can cut a pasted line before the command sees it.
 
+If your CLI lacks `analyze`, save `import.json` at the root of a [checkout](https://github.com/davlgd/gnap) with the reader and run it there.
+
+```bash
+cargo run --quiet --locked -p gnap-conformance -- analyze --json < import.json
+```
+
 If the response had no headers, set `headers` to `[]`. The `response-no-store` check fails and the command exits with 1. If you didn't capture the headers, omit the field. The check then reads `not_tested`.
 
 Limit the envelope to 65,536 bytes including whitespace. After JSON unescaping, the `body` string can hold up to 32,768 UTF-8 bytes. Encode CRLF as `\r\n` and preserve repeated header pairs in order.
@@ -156,7 +162,7 @@ The scenario contacts only the destinations you supply and the exact continuatio
 
 ## Read the report
 
-For `analyze`, read the [import report](#check-a-saved-message-offline). The following fields apply to `c1`, `c2` and the three network commands.
+For `analyze`, read the [import report](https://github.com/davlgd/gnap/blob/main/crates/gnap-conformance/README.md#check-a-saved-message-offline). The following fields apply to `c1`, `c2` and the three network commands.
 
 For network commands, use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. The report names this endpoint. Keep sensitive data out of its path.
 

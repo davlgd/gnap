@@ -130,6 +130,48 @@ fn supplied_names_and_urls_can_be_undecided_while_omissions_stay_unobserved() {
 }
 
 #[test]
+fn discovery_needs_a_string_grant_endpoint_to_compare_a_valid_location() {
+    let discover = |body: &serde_json::Value, url: &str| {
+        let input = json!({
+            "kind": "rs_discovery",
+            "body": body.to_string(),
+            "rs_context": {"discovery_url": url},
+        });
+        analyze(&serde_json::from_value(input).unwrap()).unwrap()
+    };
+    let location = "rs-discovery-declared-location";
+    let valid = "https://as.example/.well-known/gnap-as-rs";
+    let unresolved = "https://as.example:70000/.well-known/gnap-as-rs";
+    for body in [
+        json!({}),
+        json!({"grant_request_endpoint": null}),
+        json!({"grant_request_endpoint": 42}),
+    ] {
+        let missing = discover(&body, valid);
+        assert!(missing.checks.iter().any(|c| {
+            c.id == "rs-discovery-grant-endpoint" && c.status == Status::Fail && !c.undecided
+        }));
+        not_tested(&missing, location, false);
+        not_tested(&discover(&body, unresolved), location, true);
+        let invalid = discover(&body, "http://as.example/.well-known/gnap-as-rs");
+        assert!(
+            invalid
+                .checks
+                .iter()
+                .any(|c| c.id == location && c.status == Status::Fail && !c.undecided)
+        );
+    }
+    let expected_only = json!({
+        "kind": "rs_discovery", "body": "{}",
+        "rs_context": {"discovery_url": valid, "grant_request_endpoint": "https://as.example/gnap"}
+    });
+    let missing = analyze(&serde_json::from_value(expected_only).unwrap()).unwrap();
+    not_tested(&missing, location, false);
+    let unsupported = json!({"grant_request_endpoint": "https://as.example:70000/gnap"});
+    not_tested(&discover(&unsupported, valid), location, true);
+}
+
+#[test]
 fn private_jwk_members_get_a_repair_without_echoing_key_material() {
     let mut jwk = json!({"kid":"synthetic-id","alg":"PS256","kty":"RSA"});
     let inspect = |key: &serde_json::Value| {

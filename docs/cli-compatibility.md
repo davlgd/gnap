@@ -10,7 +10,9 @@ Use a separate reader for import reports. Expect `schema_version: 1`, `observati
 
 Require the relevant ID once in `checks` and read its `status`. For example, a `token_exchange` report can pass both label checks but fail `token-exchange-label-correspondence`. A missing comparison gives no evidence that the labels match.
 
-Exit 1 can also mean the reader couldn't represent a number or handle the nesting depth. For example, `{"extra":1e309}` is valid JSON but [fails the shape check](../crates/gnap-conformance/tests/analyze.rs) for a `continue_request`. Check the [exit table](../crates/gnap-conformance/README.md#check-a-saved-message-offline) for the other message kinds.
+A valid JSON object can exceed the reader’s number or nesting limits. For `grant_request`, `grant_response` and `continue_request`, `message-shape` fails if the SDK rejects the body. For example, `{"extra":1e309}` [gives exit 1](../crates/gnap-conformance/tests/analyze.rs) for a `continue_request`.
+
+When the SDK skips a field and the reader can’t verify unique names, `message-shape` stays undecided. For other kinds, the same limit leaves the [JSON object check](../crates/gnap-conformance/README.md#check-a-saved-message-offline) undecided. Both give exit 2 unless another check fails.
 
 A `grant_response` such as `{"extra":{"page":1,"page":2}}` has two values for the same name. The [import reader](../crates/gnap-conformance/tests/import.rs) leaves `message-shape` undecided. Checks that depend on those fields, such as `issued-token-constraints`, are absent.
 

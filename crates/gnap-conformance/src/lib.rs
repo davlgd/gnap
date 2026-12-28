@@ -91,9 +91,15 @@ pub struct Import {
     pub kind: MessageKind,
     /// The message body, exactly as captured.
     pub body: String,
-    /// The captured header fields, in order and with duplicates, if any were captured.
+    /// The captured headers, in order and with duplicates. For `token_exchange`,
+    /// use `None` even if the list is empty.
     pub headers: Option<Vec<(String, String)>>,
-    /// The captured `Content-Digest` field, checked against the exact body.
+    /// The captured `Content-Digest` value. Supply it separately from [`Self::headers`].
+    ///
+    /// For `as_discovery`, [`analyze`] checks only the 4096-byte limit on this field.
+    /// For `token_exchange`, both this field and [`Self::headers`] must be `None`.
+    /// For other kinds, [`analyze`] compares a supplied digest with the exact
+    /// UTF-8 bytes of [`Self::body`].
     pub content_digest: Option<String>,
     /// Optional comparison fields for `rs_discovery`, `introspection_response`
     /// or `rs_error_response`. See [`RsContext`] for the fields each kind accepts.
@@ -461,11 +467,15 @@ fn parse_check<T: serde::de::DeserializeOwned>(
 ///
 /// # Errors
 ///
-/// Refuses, with a reason that repeats none of the input, a message over
-/// [`MAX_MESSAGE`] bytes, more than 64 headers or an oversized one, a header
-/// with a line break, an oversized digest or discovery context, a discovery
-/// context on another kind of message, or an RFC 9767 context that doesn't
-/// apply to the message.
+/// The reason repeats none of the input. The body can contain up to
+/// [`MAX_MESSAGE`] bytes. Supply at most 64 headers with names up to 128
+/// bytes and values up to 4096 bytes. Neither may contain CR or LF.
+/// The digest and `queried_endpoint` each allow up to 4096 bytes.
+/// For a `token_exchange` pair, omit `headers` and `content_digest`.
+///
+/// Context fields must apply to the message kind. Each URL in `rs_context`
+/// must contain 1 through 4096 UTF-8 bytes. An HTTP status at the top
+/// level or in `rs_context` must be in the range 100 through 599.
 #[allow(
     clippy::too_many_lines,
     reason = "Each message kind is one arm, with its checks in the order the report gives them"

@@ -14,9 +14,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import check_migration as migration
 from tools.check_consumers import CRATES_IO_INDEXES, PUBLISHED, REGISTRY, ROOT, SDK
 from tools.check_published import verify_package
-from tools.reader_recipes import STARTERS, Recipe, inventory, package
+from tools.reader_recipes import STARTERS, Recipe, approval_exercise, inventory, package
 
 CALLER = "tests::guide_helper_requires_an_agreed_subject"
+APPROVALS = {
+    "tests::guide_approval_selects_each_live_token_by_label",
+    "tests::guide_approval_revokes_view_before_edit",
+    "tests::guide_approval_requires_both_label_and_right_pairs",
+}
 TESTS = {
     "read": {"tests::" + name for name in (
         "both_constructors_send_the_expected_signed_read",
@@ -127,10 +132,10 @@ def transcript(name, output, expected):
         raise ValueError(f"{name}: unexpected transcript")
 
 
-def exercises(name, output, *, caller=False):
+def exercises(name, output, *, expected=None):
     passed = re.findall(r"^test (\S+) \.\.\. ok$", output, re.M)
-    expected = [CALLER] if caller else sorted(TESTS[name])
-    if (sorted(passed) != expected or not passed
+    expected = TESTS[name] if expected is None else expected
+    if (sorted(passed) != sorted(expected) or not passed
             or f"test result: ok. {len(passed)} passed; 0 failed; 0 ignored;" not in output):
         raise ValueError(f"{name}: incomplete exercise")
     return len(passed)
@@ -204,14 +209,18 @@ class Builder:
             tests = self.run(path, "test", "--locked", "--", "--color", "never")
             passed = exercises(recipe.name, tests)
             if recipe.name == "read":
-                # Exercise the actual guide function separately, through the SDK AS.
+                # Each extension starts from the three original files.
+                tests_file = path / "src/tests.rs"
+                starter = recipe.sources["tests.rs"] + "\n"
+                tests_file.write_text(starter + approval_exercise(), encoding="utf-8")
+                self.run(path, "fmt", "--check")
+                approvals = self.run(path, "test", "--locked", "guide_approval", "--", "--color", "never")
+                passed += exercises(recipe.name, approvals, expected=APPROVALS)
+
                 control = (ROOT / "compatibility/read_helper.rs").read_text(encoding="utf-8")
-                (path / "src/tests.rs").write_text(
-                    recipe.sources["tests.rs"] + "\nmod guide {\n" + helper + "\n}\n" + control,
-                    encoding="utf-8",
-                )
+                tests_file.write_text(starter + "mod guide {\n" + helper + "\n}\n" + control, encoding="utf-8")
                 caller = self.run(path, "test", "--locked", "--", CALLER, "--exact", "--color", "never")
-                passed += exercises(recipe.name, caller, caller=True)
+                passed += exercises(recipe.name, caller, expected=[CALLER])
             action += f" and {passed} tests"
         print(f"{recipe.name}: {count} SDK packages, {action}", flush=True)
 

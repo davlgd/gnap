@@ -34,7 +34,7 @@ Run `python3 -B tools/check_contracts.py` for the [downstream examples](architec
 
 ### Upgrade a registry enum
 
-All nine generated enums support exhaustive matches. Adding `#[non_exhaustive]` would break them by requiring a wildcard. Adding a variant also breaks existing matches. The [proposal for 0.24.x](contract-decisions.md#plan-a-change) reserves both changes for a later minor.
+All nine generated enums support exhaustive matches. Adding `#[non_exhaustive]` would break them by requiring a wildcard. Adding a variant also breaks existing matches. The [proposed patch policy](contract-decisions.md#plan-a-change) reserves both changes for a later minor.
 
 Install Rust 1.95.0 with rustfmt through rustup. Run `rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py` to try an upgrade in a temporary copy. The [consumer](../compatibility/registry.rs) matches each enum.
 
