@@ -219,7 +219,11 @@ pub struct InteractResponse {
     pub user_code: Option<String>,
 
     /// The short code and the short URI to enter it at (§3.3.4).
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "crate::message::present"
+    )]
     pub user_code_uri: Option<UserCodeUri>,
 
     /// The AS nonce, used to validate the callback (§3.3.5).
@@ -238,13 +242,29 @@ pub struct InteractResponse {
 /// A short code and its matching short URI (§3.3.4).
 ///
 /// Its `Debug` output hides the code.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct UserCodeUri {
     /// The code the end user types. Handled case-insensitively (§4.1.3).
     pub code: String,
 
     /// The entry URI, short enough to type. Does not contain the code.
     pub uri: String,
+}
+
+impl<'de> Deserialize<'de> for UserCodeUri {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Fields {
+            code: String,
+            uri: String,
+        }
+
+        let Fields { code, uri } = crate::message::object(
+            deserializer,
+            "interact.user_code_uri requires an object with code and uri (§3.3.4)",
+        )?;
+        Ok(Self { code, uri })
+    }
 }
 
 impl InteractCallback {

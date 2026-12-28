@@ -28,6 +28,7 @@ MARKER = "synthetic-option-3b1"
 TIMEOUT = 90
 PROMPT_TIMEOUT = 10
 MAX_PROMPT_BYTES = 1024
+MAX_IMPORT_BYTES = 65_536
 MAX_FIXTURE_BODY = 64 * 1024
 MAX_QUEUED_EOFS = 16
 OUTCOMES = ("passed", "failed", "inconclusive", "skipped", "not_applicable")
@@ -471,16 +472,43 @@ def terminal_report(out):
         raise LedgerError("analyze: invalid JSON report after terminal EOF") from None
 
 
-def terminal_import(binary, cwd):
-    """Wait for the prompt before supplying input on a Unix terminal."""
+def terminal_write(master, child, data):
+    """Use one deadline for all the input, including EOF, if the child stops reading."""
+    deadline = time.monotonic() + TIMEOUT
+    pending = memoryview(data + b"\x04")
+    while pending:
+        remaining = deadline - time.monotonic()
+        require(child.poll() is None, "Process exited before terminal EOF")
+        require(remaining > 0, "Timed out writing terminal input")
+        # A child which exits or refuses the input early can leave the terminal full.
+        early, writable, _ = select.select([child.stderr], [master], [], remaining)
+        require(not early, "Unexpected diagnostic or exit before terminal EOF")
+        require(writable, "Timed out writing terminal input")
+        try:
+            written = os.write(master, pending[:128])
+        except BlockingIOError:
+            continue
+        require(written > 0, "Incomplete terminal write")
+        pending = pending[written:]
+
+
+def terminal_session(binary, cwd, data):
+    """Send one submission and one EOF on a fresh Unix pseudo-terminal."""
+    import termios
+
     master, slave = os.openpty()
     try:
+        attrs = termios.tcgetattr(slave)
+        require(attrs[3] & termios.ICANON and attrs[6][termios.VEOF] == b"\x04",
+                "Expected a canonical terminal with Ctrl-D for EOF")
+        attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+        termios.tcsetattr(slave, termios.TCSANOW, attrs)
+        os.set_blocking(master, False)
         with subprocess.Popen([binary, "analyze", "--json"], cwd=cwd, stdin=slave,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
             try:
                 terminal_prompt(child)
-                # Ctrl-D on an empty line signals EOF in canonical mode.
-                os.write(master, b'{"kind":"grant_response","body":"{}"}\n\x04')
+                terminal_write(master, child, data)
                 try:
                     out, err = child.communicate(timeout=TIMEOUT)
                 except subprocess.TimeoutExpired:
@@ -488,13 +516,29 @@ def terminal_import(binary, cwd):
             finally:
                 if child.poll() is None:
                     child.kill()
-            require(not err, "Unexpected stderr after the terminal prompt")
-            report = terminal_report(out) if child.returncode == 0 else None
-            require(isinstance(report, dict) and report.get("kind") == "grant_response",
-                    "Expected the import report on stdout after terminal EOF")
+            require(not select.select([slave], [], [], 0)[0], "Unread terminal input after exit")
+            return child.returncode, out, err
     finally:
         os.close(slave)
         os.close(master)
+
+
+def terminal_import(binary, cwd):
+    code, out, err = terminal_session(binary, cwd, b'{"kind":"grant_response","body":"{}"}\n')
+    require(not err, "Unexpected stderr after the terminal prompt")
+    report = terminal_report(out) if code == 0 else None
+    require(isinstance(report, dict) and report.get("kind") == "grant_response",
+            "Expected the import report on stdout after terminal EOF")
+
+
+def terminal_refusals(binary, cwd):
+    line = b" " * 63 + b"\n"
+    oversized = line * (2 * MAX_IMPORT_BYTES // len(line))
+    for data, reason in [(oversized, f"import envelope exceeds {MAX_IMPORT_BYTES} bytes"),
+                         (b"{\n", "invalid import envelope. Use a known kind and a body string.")]:
+        code, out, err = terminal_session(binary, cwd, data)
+        require(code == 2 and not out and err.partition(b"\n")[0] == f"gnap-conformance: {reason}".encode(),
+                "Expected a terminal refusal after one EOF")
 
 
 def exercise(binary, cwd, version):
@@ -504,6 +548,7 @@ def exercise(binary, cwd, version):
     usage(binary, cwd, version)
     if hasattr(os, "openpty"):
         terminal_import(binary, cwd)
+        terminal_refusals(binary, cwd)
     index = idx.build()
     first = run("c1", "--json")
     local(index, "c1", version, first)

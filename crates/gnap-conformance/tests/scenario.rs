@@ -14,6 +14,9 @@ use gnap_types::client::Client;
 use gnap_types::message::GrantRequest;
 use std::cell::{Cell, RefCell};
 
+#[path = "scenario/reply_shapes.rs"]
+mod reply_shapes;
+
 const GRANT: &str = "https://as.example/gnap";
 const RESOURCE: &str = "https://rs.example/files";
 
@@ -3801,6 +3804,73 @@ fn the_final_grant_exchange_counts_toward_the_token_lifetime() {
         );
         assert_eq!(cleanup.detail.contains("may remain active"), lifetime == 8);
     }
+}
+
+/// The client cannot tell whether the initial POST reached the AS.
+#[test]
+fn a_lost_grant_reply_calls_for_checking_issued_tokens() {
+    struct LostGrant {
+        server: Server,
+        sent: Cell<bool>,
+        issued: RefCell<Option<String>>,
+    }
+
+    impl HttpTransport for LostGrant {
+        type Error = &'static str;
+
+        fn send(&self, request: HttpRequest) -> Result<HttpResponse, Self::Error> {
+            assert!(!self.sent.replace(true), "unexpected follow-up request");
+            assert_eq!(request.method, "POST");
+            assert_eq!(request.url, GRANT);
+            let response = self.server.handle(&request, 1_700_000_000);
+            assert_eq!(response.status, 200);
+            let body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            let value = body["access_token"]["value"].as_str().unwrap();
+            self.issued.replace(Some(value.to_owned()));
+            Err("lost grant reply")
+        }
+    }
+
+    let transport = LostGrant {
+        server: server(false, false),
+        sent: Cell::new(false),
+        issued: RefCell::new(None),
+    };
+    let admitted = Admitted::new(GRANT, false).unwrap();
+    admitted.allow("POST", GRANT);
+    let report = scenario::lifecycle(
+        &transport,
+        &Admit(&admitted),
+        &Virtual(Cell::new(1_700_000_000)),
+        &|_| panic!("unexpected interaction"),
+        &plan("httpsig", "EdDSA", false, false),
+        false,
+    );
+    assert_eq!(outcome(&report, "grant-revocation"), None);
+    let value = transport.issued.into_inner().unwrap();
+    assert!(
+        transport
+            .server
+            .storage()
+            .lookup(GrantSelector::AccessToken(&value))
+            .unwrap()
+            .is_some()
+    );
+    assert!(!report.text().contains(&value));
+    assert_eq!(report.exit_code(), 2);
+    let grant = report
+        .findings
+        .iter()
+        .find(|f| f.id == "grant-request")
+        .unwrap();
+    assert_eq!(grant.outcome, Outcome::Inconclusive);
+    assert!(
+        grant
+            .detail
+            .contains("Check the grant status at the AS, including any issued tokens"),
+        "{}",
+        grant.detail
+    );
 }
 
 /// Lose the reply only after the AS replaces the token. The last token

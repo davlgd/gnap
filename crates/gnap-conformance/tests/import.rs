@@ -130,6 +130,48 @@ fn supplied_names_and_urls_can_be_undecided_while_omissions_stay_unobserved() {
 }
 
 #[test]
+fn discovery_needs_a_string_grant_endpoint_to_compare_a_valid_location() {
+    let discover = |body: &serde_json::Value, url: &str| {
+        let input = json!({
+            "kind": "rs_discovery",
+            "body": body.to_string(),
+            "rs_context": {"discovery_url": url},
+        });
+        analyze(&serde_json::from_value(input).unwrap()).unwrap()
+    };
+    let location = "rs-discovery-declared-location";
+    let valid = "https://as.example/.well-known/gnap-as-rs";
+    let unresolved = "https://as.example:70000/.well-known/gnap-as-rs";
+    for body in [
+        json!({}),
+        json!({"grant_request_endpoint": null}),
+        json!({"grant_request_endpoint": 42}),
+    ] {
+        let missing = discover(&body, valid);
+        assert!(missing.checks.iter().any(|c| {
+            c.id == "rs-discovery-grant-endpoint" && c.status == Status::Fail && !c.undecided
+        }));
+        not_tested(&missing, location, false);
+        not_tested(&discover(&body, unresolved), location, true);
+        let invalid = discover(&body, "http://as.example/.well-known/gnap-as-rs");
+        assert!(
+            invalid
+                .checks
+                .iter()
+                .any(|c| c.id == location && c.status == Status::Fail && !c.undecided)
+        );
+    }
+    let expected_only = json!({
+        "kind": "rs_discovery", "body": "{}",
+        "rs_context": {"discovery_url": valid, "grant_request_endpoint": "https://as.example/gnap"}
+    });
+    let missing = analyze(&serde_json::from_value(expected_only).unwrap()).unwrap();
+    not_tested(&missing, location, false);
+    let unsupported = json!({"grant_request_endpoint": "https://as.example:70000/gnap"});
+    not_tested(&discover(&unsupported, valid), location, true);
+}
+
+#[test]
 fn private_jwk_members_get_a_repair_without_echoing_key_material() {
     let mut jwk = json!({"kid":"synthetic-id","alg":"PS256","kty":"RSA"});
     let inspect = |key: &serde_json::Value| {
@@ -526,6 +568,8 @@ fn ambiguous_names_do_not_select_a_repair_by_order() {
         r#"{"access_token":[],"access_\u0074oken":false}"#,
         r#"{"access_token":false,"access_\u0074oken":[]}"#,
         r#"{"error":null,"extra":{"private-name":1,"private-name":2}}"#,
+        r#"{"access_token":{"value":"V","manage":"private-a","manage":null}}"#,
+        r#"{"interact":{"user_code_uri":null,"user_code_uri":"private-a"}}"#,
     ] {
         let result = raw_report(MessageKind::GrantResponse, input);
         let shape = result
@@ -565,4 +609,224 @@ fn unreadable_json_advice_also_covers_number_range() {
             assert!(shape.remediation.is_none());
         }
     }
+}
+
+fn management_body(manage: Option<serde_json::Value>, multiple: bool) -> serde_json::Value {
+    let mut last = json!({"value":"private-token","access":["read"],"vendor":{"manage":null}});
+    if let Some(value) = manage {
+        last["manage"] = value;
+    }
+    let tokens = if multiple {
+        last["label"] = json!("two");
+        json!([{"label":"one","value":"first","access":["read"]}, last])
+    } else {
+        last
+    };
+    json!({"access_token":tokens})
+}
+
+fn observed<'a>(result: &'a Report, id: &str) -> &'a gnap_conformance::Check {
+    result.checks.iter().find(|c| c.id == id).unwrap()
+}
+
+#[test]
+fn management_shape_and_credential_checks_answer_different_questions() {
+    use serde_json::Value;
+    let uri = "https://as.example/private-marker";
+    let valid = json!({"uri":uri,"access_token":{"value":"different"}});
+    let reused = json!({"uri":uri,"access_token":{"value":"private-token"}});
+    for multiple in [false, true] {
+        for input in [
+            json!(uri),
+            Value::Null,
+            json!([uri,{"value":"different"}]),
+            json!({"uri":uri}),
+            json!({"uri":uri,"access_token":{"value":"private-other","flags":["bearer"]}}),
+            json!({"uri":uri,"access_token":{"value":"private-other","key":null}}),
+            json!({"uri":uri,"access_token":{"value":"private-other","manage":null}}),
+        ] {
+            let object = input.is_object();
+            let body = management_body(Some(input), multiple);
+            let result = report(MessageKind::GrantResponse, &body);
+            let shape = observed(&result, "message-shape");
+            assert_eq!(shape.status, Status::Fail);
+            assert!(shape.detail.contains("access_token.manage"));
+            let advice = shape.remediation.unwrap();
+            if object {
+                assert!(advice.contains("manage.access_token.value"));
+                assert!(advice.contains("without bearer, key or manage"));
+            } else {
+                assert!(advice.contains("At initial issuance, omit manage or use"));
+                assert!(advice.contains("object with uri and access_token"));
+            }
+            assert!(advice.contains("distinct"));
+            assert!(
+                !result
+                    .checks
+                    .iter()
+                    .any(|c| c.id == "issued-token-constraints")
+            );
+            assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
+        }
+        for flag in ["durable", "private-flag"] {
+            let offer = json!({"uri":uri,"access_token":{"value":"different","flags":[flag]}});
+            let control = management_body(Some(offer), multiple);
+            let result = report(MessageKind::GrantResponse, &control);
+            for id in ["message-shape", "issued-token-constraints"] {
+                assert_eq!(observed(&result, id).status, Status::Pass);
+            }
+        }
+        let array = "Set manage.access_token.flags to an array of strings.";
+        let duplicate = "Use each flag only once in manage.access_token.flags.";
+        for (flags, advice) in [
+            (json!("durable"), array),
+            (Value::Null, array),
+            (json!(["private-flag", 42]), array),
+            (json!([false, "durable"]), array),
+            (json!(["durable", "durable"]), duplicate),
+            (json!(["private-flag", "private-flag"]), duplicate),
+        ] {
+            let offer = json!({"uri":uri,"access_token":{"value":"different","flags":flags}});
+            let body = management_body(Some(offer), multiple);
+            let result = report(MessageKind::GrantResponse, &body);
+            let shape = observed(&result, "message-shape");
+            assert_eq!(shape.status, Status::Fail);
+            assert!(shape.detail.contains("access_token.manage"));
+            assert_eq!(shape.remediation, Some(advice));
+            assert!(
+                !result
+                    .checks
+                    .iter()
+                    .any(|c| c.id == "issued-token-constraints")
+            );
+            assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
+        }
+        let relative = json!({"uri":"relative","access_token":{"value":"different"}});
+        for (input, status, same_value) in [
+            (None, Status::Pass, false),
+            (Some(valid.clone()), Status::Pass, false),
+            (Some(relative), Status::Fail, false),
+            (Some(reused.clone()), Status::Fail, true),
+        ] {
+            let body = management_body(input, multiple);
+            let result = report(MessageKind::GrantResponse, &body);
+            assert_eq!(observed(&result, "message-shape").status, Status::Pass);
+            let issued = observed(&result, "issued-token-constraints");
+            assert_eq!(issued.status, status);
+            let explanation = "The management token has the same value as the token it manages.";
+            if same_value {
+                assert_eq!(issued.detail, explanation);
+                assert!(issued.remediation.unwrap().contains("distinct"));
+            } else {
+                assert_ne!(issued.detail, explanation);
+                assert!(!issued.remediation.is_some_and(|s| s.contains("distinct")));
+            }
+            assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
+        }
+    }
+}
+
+#[test]
+fn derivation_checks_the_outer_management_type_only() {
+    let uri = "https://as.example/private-marker";
+    let optional = "derivation-response-token-optionals";
+    for multiple in [false, true] {
+        for (input, status) in [
+            (None, Status::NotTested),
+            (Some(json!(null)), Status::Fail),
+            (Some(json!(uri)), Status::Fail),
+            (Some(json!([uri,{"value":"different"}])), Status::Fail),
+            (Some(json!({})), Status::Pass),
+            (
+                Some(json!({"uri":uri,"access_token":{"value":"different"}})),
+                Status::Pass,
+            ),
+            (
+                Some(json!({"uri":uri,"access_token":{"value":"private-token"}})),
+                Status::Pass,
+            ),
+        ] {
+            let body = management_body(input, multiple);
+            let result = report(MessageKind::DerivationResponse, &body);
+            assert_eq!(observed(&result, optional).status, status);
+            assert!(
+                !result
+                    .checks
+                    .iter()
+                    .any(|c| c.id == "issued-token-constraints")
+            );
+            assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
+        }
+    }
+}
+
+#[test]
+fn the_code_uri_repair_is_specific_to_the_interaction_response() {
+    let uri = "https://as.example/private-marker";
+    for input in [
+        json!(uri),
+        json!(null),
+        json!(["private-code", uri]),
+        json!({"uri":uri}),
+    ] {
+        let reply = json!({"interact":{"user_code_uri":input}});
+        let result = report(MessageKind::GrantResponse, &reply);
+        let shape = observed(&result, "message-shape");
+        assert_eq!(shape.status, Status::Fail);
+        assert!(shape.detail.contains("interact.user_code_uri"));
+        assert!(
+            shape
+                .remediation
+                .unwrap()
+                .contains("object with code and uri")
+        );
+        assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
+    }
+    let reply = json!({"interact":{"user_code_uri":{"code":"CODE","uri":uri}}});
+    assert_eq!(
+        observed(&report(MessageKind::GrantResponse, &reply), "message-shape").status,
+        Status::Pass
+    );
+}
+
+#[test]
+fn response_object_advice_skips_extensions_other_kinds_and_unrelated_errors() {
+    for (kind, body) in [
+        (
+            MessageKind::GrantResponse,
+            json!({"continue":false,"extra":{"access_token":{"manage":null}}}),
+        ),
+        (
+            MessageKind::GrantResponse,
+            json!({"continue":false,"interact":{"extra":{"user_code_uri":null}}}),
+        ),
+        (
+            MessageKind::GrantResponse,
+            json!({"continue":false,"interact":{
+                "user_code_uri":{"code":"CODE","uri":"https://as.example/code"},
+                "extra":{"user_code_uri":null}
+            }}),
+        ),
+        (
+            MessageKind::GrantResponse,
+            json!({"continue":false,"access_token":{"value":"V","manage":{"uri":"https://as.example","access_token":{"value":"T"}}}}),
+        ),
+        (
+            MessageKind::GrantRequest,
+            json!({"client":false,"access_token":{"manage":null}}),
+        ),
+    ] {
+        let result = report(kind, &body);
+        let shape = observed(&result, "message-shape");
+        assert_eq!(shape.status, Status::Fail);
+        for term in ["manage", "user_code_uri"] {
+            assert!(!shape.detail.contains(term));
+            assert!(!shape.remediation.unwrap().contains(term));
+        }
+    }
+    let reply = json!({"access_token":{"value":"v","access":["a"],"manage":{"uri":"relative","access_token":{"value":"other"}}}});
+    let invalid = report(MessageKind::GrantResponse, &reply);
+    let issued = observed(&invalid, "issued-token-constraints");
+    assert_eq!(issued.status, Status::Fail);
+    assert!(!issued.remediation.unwrap().contains("distinct"));
 }

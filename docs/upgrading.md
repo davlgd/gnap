@@ -1,6 +1,8 @@
 # Upgrade the GNAP libraries
 
-Start with the [changelog](../CHANGELOG.md) for your version. Before you update a running application, compare its public API calls, saved requests and command-line reports with the new release.
+Start with the [changelog](../CHANGELOG.md) for your version. Before you update a running application, compare its public API calls, saved messages and command-line reports with the new release.
+
+Before upgrading from 0.24.0, [check live and stored replies](token-management.md#upgrade-from-0240) from each authorization server. Include changes to a grant and rotations of a token or key. The server may have acted even if your client cannot read its reply.
 
 Use [the published examples](#rehearse-the-upgrade) to check direct and facade imports. Then [upgrade one application in place](#keep-the-lockfile-and-previous-data) to check whether the new version can read your saved records.
 

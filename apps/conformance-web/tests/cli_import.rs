@@ -232,3 +232,118 @@ async fn compare_exact_body_bytes_and_both_limits() {
         assert!(std::str::from_utf8(&cli.stderr).unwrap().contains(reason));
     }
 }
+
+#[tokio::test]
+#[ignore = "requires GNAP_CONFORMANCE_BIN from the installed CLI check"]
+async fn compare_user_code_uri_shapes() {
+    let uri = "https://as.example/private-marker";
+    for (field, code) in [
+        (None, 0),
+        (Some(json!({"code":"private-code","uri":uri})), 0),
+        (Some(Value::Null), 1),
+        (Some(json!(uri)), 1),
+        (Some(json!(["private-code", uri])), 1),
+        (Some(json!({"uri":uri})), 1),
+        (Some(json!({"code":42,"uri":uri})), 1),
+    ] {
+        let mut reply = json!({"interact":{}});
+        if let Some(value) = field {
+            reply["interact"]["user_code_uri"] = value;
+        }
+        let input = json!({"kind":"grant_response","body":reply.to_string()});
+        let bytes = serde_json::to_vec(&input).unwrap();
+        let status = if code == 0 { "pass" } else { "fail" };
+        let result = compare(&bytes, code, "message-shape", status).await;
+        assert!(!result.to_string().contains("private-"));
+        if code == 1 {
+            let checks = result["checks"].as_array().unwrap();
+            let shape = checks.iter().find(|c| c["id"] == "message-shape").unwrap();
+            assert!(
+                shape["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("interact.user_code_uri")
+            );
+            assert!(
+                shape["remediation"]
+                    .as_str()
+                    .unwrap()
+                    .contains("object with code and uri")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires GNAP_CONFORMANCE_BIN from the installed CLI check"]
+async fn compare_management_shape_and_validation() {
+    let uri = "https://as.example/private-marker";
+    let issued = "issued-token-constraints";
+    let with_flags =
+        |flags: Value| Some(json!({"uri":uri,"access_token":{"value":"different","flags":flags}}));
+    let array = Some("array of strings");
+    for multiple in [false, true] {
+        for (manage, id, remedy) in [
+            (None, issued, None),
+            (Some(json!(uri)), "message-shape", Some("distinct")),
+            (Some(Value::Null), "message-shape", Some("distinct")),
+            (
+                Some(json!([uri,{"value":"different"}])),
+                "message-shape",
+                Some("distinct"),
+            ),
+            (with_flags(json!(["durable"])), issued, None),
+            (with_flags(json!("durable")), "message-shape", array),
+            (with_flags(Value::Null), "message-shape", array),
+            (
+                with_flags(json!(["private-flag", 42])),
+                "message-shape",
+                array,
+            ),
+            (
+                with_flags(json!(["durable", "durable"])),
+                "message-shape",
+                Some("each flag only once"),
+            ),
+            (
+                Some(json!({"uri":uri,"access_token":{"value":"different"}})),
+                issued,
+                None,
+            ),
+            (
+                Some(json!({"uri":uri,"access_token":{"value":"private-token"}})),
+                issued,
+                Some("distinct"),
+            ),
+        ] {
+            let mut last = json!({"value":"private-token","access":["read"]});
+            if let Some(value) = manage {
+                last["manage"] = value;
+            }
+            let tokens = if multiple {
+                last["label"] = json!("two");
+                json!([{"label":"one","value":"first","access":["read"]}, last])
+            } else {
+                last
+            };
+            let body = json!({"access_token":tokens}).to_string();
+            let envelope = json!({"kind":"grant_response","body":body});
+            let input = serde_json::to_vec(&envelope).unwrap();
+            let (code, status) = if remedy.is_some() {
+                (1, "fail")
+            } else {
+                (0, "pass")
+            };
+            let result = compare(&input, code, id, status).await;
+            assert!(!result.to_string().contains("private-"));
+            if let Some(hint) = remedy {
+                let checks = result["checks"].as_array().unwrap();
+                let failed = checks.iter().find(|c| c["id"] == id).unwrap();
+                let advice = failed["remediation"].as_str().unwrap();
+                assert!(advice.contains(hint));
+                // Longer advice stays in the report but disappears beside Analyze.
+                assert!(advice.encode_utf16().count() <= 110, "{advice}");
+            }
+        }
+    }
+}

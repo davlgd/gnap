@@ -22,7 +22,7 @@ let browser;
 
 function check(condition, reason) {
   if (!condition) {
-    stage = reason;
+    stage += ' (' + reason + ')';
     throw new Error();
   }
 }
@@ -57,8 +57,8 @@ async function enter(control) {
   await control.press('Enter');
 }
 
-async function post(page, path, control) {
-  stage = path;
+async function post(page, path, control, label = path) {
+  stage = label;
   const [delivery] = await Promise.all([page.waitForResponse(origin + path), enter(control)]);
   check(delivery.status() === 200 && delivery.request().method() === 'POST', 'local action');
   // A full navigation can discard the response body after its headers
@@ -472,7 +472,7 @@ async function workbench() {
   await visible(page.locator('#analysis-feedback', { hasText: '0 failed' }));
   check(corrected.kind === 'continue_request' &&
     corrected.checks.some(c => c.id === 'message-shape' && c.status === 'pass') &&
-    corrected.checks.some(c => c.status === 'not_tested') &&
+    corrected.checks.some(c => c.id === 'request-proof' && c.status === 'not_tested') &&
     !corrected.checks.some(c => c.status === 'fail'), 'corrected continuation and remaining limits');
   check(await page.locator('#download').isEnabled(), 'only the new report is available');
   await enter(page.locator('#clear'));
@@ -495,6 +495,34 @@ async function workbench() {
       'one targeted failure for ' + id);
     await visible(page.locator('#analysis-feedback', { hasText: failures[0].remediation }));
   }
+  stage = 'distinguishing response objects from a reused management value';
+  await page.locator('#kind').selectOption('grant_response');
+  const uri = 'https://as.example/private-marker';
+  const issued = {value: 'private-value', access: ['read']};
+  const reused = {uri, access_token: {value: issued.value}};
+  for (const [message, id, remedy] of [
+    [{access_token: {...issued, manage: uri}}, 'message-shape', 'object with uri and access_token'],
+    [{access_token: {...issued, manage: {uri, access_token: {value: 'private-other', flags: ['bearer']}}}},
+      'message-shape', 'without bearer, key or manage'],
+    [{access_token: {...issued, manage: {uri, access_token: {value: 'private-other', flags: 'durable'}}}},
+      'message-shape', 'array of strings'],
+    [{access_token: {...issued, manage: {uri, access_token: {value: 'private-other', flags: ['durable', 'durable']}}}},
+      'message-shape', 'each flag only once'],
+    [{access_token: {...issued, manage: reused}}, 'issued-token-constraints', 'distinct token'],
+    [{interact: {user_code_uri: null}}, 'message-shape', 'object with code and uri'],
+  ]) {
+    stage = 'analyzing the response that needs ' + remedy;
+    await body.fill(JSON.stringify(message));
+    const reply = await post(page, '/api/analyze', page.locator('#analyze'), stage);
+    const failures = reply.checks.filter(row => row.status === 'fail');
+    check(failures.length === 1 && failures[0].id === id && failures[0].remediation.includes(remedy),
+      'response finding for ' + id);
+    check(!JSON.stringify(reply).includes('private-'), 'fixed response diagnostics');
+    stage = 'showing the response repair beside Analyze for ' + remedy;
+    await visible(page.locator('#analysis-feedback', { hasText: failures[0].remediation }));
+  }
+  stage = 'returning to grant request analysis';
+  await page.locator('#kind').selectOption('grant_request');
   await compareLineEndings(page);
   await enter(page.locator('#clear'));
   await page.locator('#headers').fill('{');
@@ -522,11 +550,21 @@ async function workbench() {
   stage = 'checking the offline command for the corrected continuation';
   await enter(page.getByRole('link', { name: 'Command line', exact: true }));
   await page.waitForURL(origin + '/#cli');
+  const explanation = await page.locator('#cli').innerText();
+  check(explanation.includes('request-proof lacks evidence and shows not_tested. The command still exits with 0.') &&
+    explanation.includes('JSON also uses not_tested for undecided checks.') &&
+    explanation.includes('If no check fails, an undecided check gives exit code 2.') &&
+    explanation.includes('Omit --json to see which checks say not_tested (undecided).'),
+    'the offline example distinguishes missing evidence from an undecided check');
   const saved = JSON.parse(await page.locator('#cli-import').innerText());
   check(saved.kind === corrected.kind && saved.body === '{}' && Object.keys(saved).length === 2,
     'the terminal example uses the corrected continuation');
   check(await page.locator('#cli-analyze').innerText() === 'gnap-conformance analyze --json < import.json',
     'the command reads the envelope from standard input');
+  const sourceCommand = page.locator('#cli-from-source');
+  check(await sourceCommand.count() === 1 &&
+    await sourceCommand.innerText() === 'cargo run --quiet --locked -p gnap-conformance -- analyze --json < import.json',
+    'a checkout can read the same file when the installed CLI lacks analyze');
   check(await page.locator('#cli .command').evaluateAll(commands =>
     commands.length > 0 && commands.every(el => el.scrollWidth <= el.clientWidth)),
     'terminal commands fit without scrolling sideways');

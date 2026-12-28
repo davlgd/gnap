@@ -244,35 +244,39 @@ fn discovery(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<Check
     // features on a well-known discovery document at the URL with the same
     // schema and authority as the grant request endpoint URL, at the path
     // /.well-known/gnap-as-rs."
-    let location = c
-        .and_then(|c| c.discovery_url.as_deref())
-        .and_then(|location| {
-            match https_endpoint(location) {
-                Some(false) => return Some(false),
-                None => return None,
-                Some(true) => {}
-            }
-            let grant = o.get("grant_request_endpoint")?.as_str()?;
-            let grant = reqwest::Url::parse(grant).ok()?;
-            let url = reqwest::Url::parse(location).ok()?;
-            let (_, authority_and_path) = location.split_once("://")?;
-            let raw_path = authority_and_path
-                .find('/')
-                .map(|start| &authority_and_path[start..]);
-            Some(
-                url.scheme() == grant.scheme()
-                    && url.host_str() == grant.host_str()
-                    && url.port() == grant.port()
-                    && raw_path == Some("/.well-known/gnap-as-rs")
-                    && url.query().is_none()
-                    && url.fragment().is_none(),
-            )
-        });
+    let declared = c.and_then(|c| c.discovery_url.as_deref());
+    let endpoint = o.get("grant_request_endpoint").and_then(Value::as_str);
+    let validity = declared.and_then(https_endpoint);
+    // A valid location needs a grant URL to compare it with. An invalid
+    // or unresolved location still has its own result without that URL.
+    let observed = match (validity, endpoint) {
+        (Some(true), None) => None,
+        _ => declared,
+    };
+    let location = observed.and_then(|location| {
+        if validity != Some(true) {
+            return validity;
+        }
+        let grant = reqwest::Url::parse(endpoint?).ok()?;
+        let url = reqwest::Url::parse(location).ok()?;
+        let (_, authority_and_path) = location.split_once("://")?;
+        let raw_path = authority_and_path
+            .find('/')
+            .map(|start| &authority_and_path[start..]);
+        Some(
+            url.scheme() == grant.scheme()
+                && url.host_str() == grant.host_str()
+                && url.port() == grant.port()
+                && raw_path == Some("/.well-known/gnap-as-rs")
+                && url.query().is_none()
+                && url.fragment().is_none(),
+        )
+    });
     add_uri(
         checks,
         "rs-discovery-declared-location",
         location,
-        c.and_then(|c| c.discovery_url.as_deref()),
+        observed,
         "Compare the caller-declared location to the same scheme/authority and /.well-known/gnap-as-rs path. No request or actual publication has been observed.",
         DISCOVERY,
     );

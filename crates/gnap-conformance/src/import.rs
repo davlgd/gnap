@@ -20,14 +20,21 @@ For rs_error_response, put http_status inside rs_context.
 Write http_status as an integer from 100 through 599, without quotes.
 Set token_binding to \"bound\" or \"bearer\" in lowercase.";
 
-fn read_import(reader: impl Read) -> Result<Import, String> {
+fn read_import(mut reader: impl Read, terminal: bool) -> Result<Import, String> {
+    let read_error = |_| "could not read the import from standard input".to_owned();
     // One extra byte distinguishes an exact fit from a truncated envelope.
     let mut bytes = Vec::new();
     reader
+        .by_ref()
         .take(MAX_UPLOAD as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| "could not read the import from standard input".to_owned())?;
+        .map_err(read_error)?;
     if bytes.len() > MAX_UPLOAD {
+        // Only this branch stopped before EOF. Finish the terminal submission
+        // without storing it. A pipe or file can stop at the first excess byte.
+        if terminal {
+            io::copy(&mut reader, &mut io::sink()).map_err(read_error)?;
+        }
         return Err(format!("import envelope exceeds {MAX_UPLOAD} bytes"));
     }
     // Share the workbench's Import decoder. Parsing directly preserves the
@@ -74,7 +81,8 @@ fn text(report: &Report) -> String {
 )]
 pub(super) fn run(json: bool) -> Result<u8, String> {
     let stdin = io::stdin();
-    if stdin.is_terminal() {
+    let terminal = stdin.is_terminal();
+    if terminal {
         let eof = if cfg!(windows) {
             "Ctrl-Z then Enter"
         } else {
@@ -85,7 +93,7 @@ pub(super) fn run(json: bool) -> Result<u8, String> {
              then press {eof} on an empty line."
         ));
     }
-    let input = read_import(stdin.lock())?;
+    let input = read_import(stdin.lock(), terminal)?;
     let report = analyze(&input).map_err(|reason| format!("invalid import. {reason}"))?;
     if json {
         super::print_json(&report)?;
@@ -102,7 +110,7 @@ mod tests {
     #[test]
     fn unobserved_checks_alone_do_not_make_a_pass() {
         let valid = br#"{"kind":"grant_response","body":"{}"}"#;
-        let mut report = analyze(&read_import(valid.as_slice()).unwrap()).unwrap();
+        let mut report = analyze(&read_import(valid.as_slice(), false).unwrap()).unwrap();
         assert_eq!(exit_code(&report), 0);
         report.checks.retain(|c| c.status == Status::NotTested);
         assert!(!report.checks.is_empty() && report.checks.iter().all(|c| !c.undecided));
@@ -112,9 +120,33 @@ mod tests {
     #[test]
     fn a_long_stream_stops_at_the_first_excess_byte() {
         let mut input = io::Cursor::new(vec![b' '; MAX_UPLOAD * 2]);
-        let error = read_import(&mut input).unwrap_err();
+        let error = read_import(&mut input, false).unwrap_err();
         assert!(error.contains("envelope exceeds"));
         assert_eq!(input.position(), MAX_UPLOAD as u64 + 1);
+    }
+
+    #[test]
+    fn terminal_refusals_consume_exactly_one_end_of_input() {
+        #[derive(Default)]
+        struct End(bool);
+
+        impl Read for End {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                assert!(!self.0, "waited for a second EOF");
+                self.0 = true;
+                Ok(0)
+            }
+        }
+
+        for (bytes, reason) in [
+            (vec![b' '; MAX_UPLOAD * 2], "envelope exceeds"),
+            (vec![b'{'], "invalid import envelope"),
+        ] {
+            let mut end = End::default();
+            let error = read_import(bytes.as_slice().chain(&mut end), true).unwrap_err();
+            assert!(error.contains(reason));
+            assert!(end.0, "returned before terminal EOF");
+        }
     }
 
     #[test]
@@ -126,8 +158,10 @@ mod tests {
             }
         }
         let valid = br#"{"kind":"grant_response","body":"{}"}"#;
-        assert!(read_import(valid.as_slice()).is_ok());
-        let error = read_import(valid.as_slice().chain(Interrupted)).unwrap_err();
-        assert_eq!(error, "could not read the import from standard input");
+        assert!(read_import(valid.as_slice(), false).is_ok());
+        for (bytes, terminal) in [(valid.to_vec(), false), (vec![b' '; MAX_UPLOAD + 1], true)] {
+            let error = read_import(bytes.as_slice().chain(Interrupted), terminal).unwrap_err();
+            assert_eq!(error, "could not read the import from standard input");
+        }
     }
 }

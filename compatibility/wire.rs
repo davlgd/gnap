@@ -110,3 +110,60 @@ fn local_name_type_preserves_method() {
     assert_eq!(item.method(), &Local("custom".to_owned()));
     assert_eq!(to_value(item).unwrap(), wire);
 }
+
+// Compare the same bytes across releases. Inspect the encoded reply as well
+// as the parse result so the old reader's normalization stays visible.
+fn check_response_fields() {
+    let url = "https://as.example/offer";
+    for (absent, parent, field, object, pair) in [
+        (
+            json!({"access_token":{"value":"read","access":["read"]}}),
+            "access_token",
+            "manage",
+            json!({"uri":url,"access_token":{"value":"manage"}}),
+            json!([url,{"value":"manage"}]),
+        ),
+        (
+            json!({"interact":{}}),
+            "interact",
+            "user_code_uri",
+            json!({"code":"ABCD","uri":url}),
+            json!(["ABCD", url]),
+        ),
+    ] {
+        let decode = |input: &Value| {
+            let bytes = serde_json::to_vec(input).unwrap();
+            serde_json::from_slice::<gnap::types::GrantResponse>(&bytes)
+                .map(|reply| to_value(reply).unwrap())
+        };
+        let with_field = |value: Value| {
+            let mut input = absent.clone();
+            input[parent][field] = value;
+            input
+        };
+        let named = with_field(object);
+        assert_eq!(decode(&absent).unwrap(), absent);
+        assert_eq!(decode(&named).unwrap(), named);
+        assert!(decode(&with_field(json!(url))).is_err());
+        for (supplied, normalized) in [(pair, &named), (Value::Null, &absent)] {
+            let result = decode(&with_field(supplied));
+            if cfg!(feature = "wire-024") {
+                assert_eq!(&result.unwrap(), normalized);
+            } else {
+                assert!(result.is_err(), "expected an object for {field}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "wire-024")]
+#[test]
+fn the_024_reader_normalizes_non_object_fields() {
+    check_response_fields();
+}
+
+#[cfg(not(feature = "wire-024"))]
+#[test]
+fn present_response_fields_require_objects() {
+    check_response_fields();
+}

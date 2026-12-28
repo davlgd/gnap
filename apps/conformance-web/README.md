@@ -62,6 +62,8 @@ The browser form converts line breaks to LF. For a message with CRLF, send the e
 }
 ```
 
+To check an issued token, [inspect a management offer](../../docs/token-management.md). Try replacing the object with a URL, then compare that result with a token that repeats its own value.
+
 Choose `grant_request`, `grant_response` or `continue_request` for core messages. The workbench also checks AS discovery, eight RFC 9767 messages and pairs of token requests and responses.
 
 For core messages, each name should appear only once per JSON object. If the SDK can read the message but the analyzer can't verify unique names, `message-shape` stays `not_tested`. Read the check for details.
@@ -78,7 +80,13 @@ Clearing the report or switching message type prevents late replies from restori
 
 ## Check a server from the command line
 
-Use [`gnap-conformance analyze`](../../crates/gnap-conformance/README.md#check-a-saved-message-offline) to check a saved message offline. Write the import as a JSON object on stdin. The command uses the same decoder as `POST /api/analyze`. Add `--json` for the workbench report.
+Check `gnap-conformance --help` for [`analyze`](../../crates/gnap-conformance/README.md#check-a-saved-message-offline). It reads one saved message offline using the same decoder as `POST /api/analyze`. Add `--json` for the workbench report.
+
+If your CLI lacks `analyze`, save the [example envelope](#prepare-an-import) as `import.json` at the root of this checkout. Run the reader from there.
+
+```bash
+cargo run --quiet --locked -p gnap-conformance -- analyze --json < import.json
+```
 
 Install the [command](../../crates/gnap-conformance/README.md) with `cargo install gnap-conformance`. Its `discover`, `probe` and `lifecycle` commands take an AS endpoint and print text or JSON. Use the workbench to paste messages or probe a resource server (RS) anonymously.
 
@@ -190,7 +198,7 @@ A missing introspection endpoint indicates no introspection support. Dynamic res
 
 ### Check introspection messages
 
-The [request](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.2) needs a token string and RS identity. The analyzer checks their outer shape and optional access. The `proof` name is recommended. Missing `access` is allowed.
+The [request](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3) needs a token string and RS identity. The analyzer checks their outer shape and optional access. The `proof` name is recommended. Missing `access` is allowed.
 
 The import can't verify a signature or match the original client presentation. Unknown extensions and rights semantics remain `not_tested`. A real AS that can't process a supplied parameter mustn't declare the token active.
 
@@ -285,7 +293,7 @@ The [RS](tests/rs_imports.rs), [registration](tests/resource_registration_import
 
 ## Comparing requested and issued token labels
 
-The `token_exchange` kind uses profile `gnap-token-exchange-import-v1`. Analyze sends both the `request` and `response` objects in `body` to the workbench server for comparison.
+The `token_exchange` kind uses profile `gnap-token-exchange-import-v1`. In the browser, Analyze sends the `request` and `response` objects in `body` to the workbench server. The CLI compares them locally.
 
 This pair is **not a GNAP wire message**. The server can't verify that both messages belong to the same exchange.
 
