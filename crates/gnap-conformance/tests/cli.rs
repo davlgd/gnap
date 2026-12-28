@@ -94,6 +94,8 @@ fn usage_errors_exit_with_two_before_any_network() {
     assert!(usage.contains("HTTPS parsing adds a missing / and removes :443."));
     assert!(usage.contains("The CLI rejects both changes."));
     assert!(usage.contains("Use Punycode (xn--) for non-ASCII domain labels."));
+    assert!(usage.lines().any(|line| line
+        == r#"Write "https://café.example/a b" as "https://xn--caf-dma.example/a%20b"."#));
     assert!(usage.contains("Use / between path segments and %5C for a literal backslash."));
     assert!(usage.contains("Percent-encode spaces and non-ASCII characters in the path."));
     assert!(
@@ -212,6 +214,10 @@ fn https_endpoints_require_a_path_and_an_implicit_default_port() {
         ("https://as.example/é", "https://as.example/%C3%A9"),
         ("https://as.example/a b", "https://as.example/a%20b"),
         (r"https://rs.example/a\b", "https://rs.example/a/b"),
+        (
+            "https://café.example/a b",
+            "https://xn--caf-dma.example/a%20b",
+        ),
         (
             "https://café.example/gnap",
             "https://xn--caf-dma.example/gnap",

@@ -77,11 +77,13 @@ The same URL rules apply to --resource. Limit each URL to 2048 bytes.
 Use / for the root. Omit the port, even :443.
 HTTPS parsing adds a missing / and removes :443. The CLI rejects both changes.
 Use a lowercase host. Avoid . and .. path segments.
+Leave out credentials, the query string and the fragment.
+
 Use Punycode (xn--) for non-ASCII domain labels.
 Use / between path segments and %5C for a literal backslash.
 Percent-encode spaces and non-ASCII characters in the path.
 Also encode braces, double quotes, angle brackets, carets and backticks.
-Leave out credentials, the query string and the fragment.
+Write \"https://café.example/a b\" as \"https://xn--caf-dma.example/a%20b\".
 
 If a check fails, the command exits with 1. If none fails, it exits with 2
 when any check is inconclusive or none passed. Otherwise it exits with 0.
