@@ -8,7 +8,7 @@ Use Rust 1.95 or later with rustfmt. You don't need an account or a running serv
 
 Cargo uses `gnap` 0.24.0 from crates.io with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
 
-In the repository, go to `starters/read` and [skip the setup](#run-and-check-the-output). Otherwise, start outside any Cargo workspace.
+If you have the repository, open a terminal in `starters/read` and [skip the setup](#run-and-check-the-output). Otherwise, create `first-read` outside any Cargo workspace and copy the three files below.
 
 ```bash
 cargo new --bin first-read
