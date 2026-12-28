@@ -427,6 +427,8 @@ fn rs_error_status_and_code_are_independent() {
     for (http, code, registry, status_check, exit) in [
         (400, "invalid_resource_server", "pass", "pass", 0),
         (400, "invalid_client", "not_tested", "pass", 2),
+        (400, "x", "not_tested", "pass", 2),
+        (400, "", "not_tested", "pass", 1),
         (401, "invalid_resource_server", "pass", "fail", 1),
         (401, "invalid_client", "not_tested", "fail", 1),
     ] {
@@ -439,7 +441,8 @@ fn rs_error_status_and_code_are_independent() {
             let wire = report(&serde_json::to_vec(&input).unwrap(), exit);
             assert_eq!(wire["kind"], "rs_error_response");
             assert_eq!(wire["profile"], "gnap-rs-error-import-v1");
-            assert_eq!(status(&wire, "rs-error-shape"), "pass");
+            let shape = if code.is_empty() { "fail" } else { "pass" };
+            assert_eq!(status(&wire, "rs-error-shape"), shape, "{error}");
             assert_eq!(status(&wire, "rs-error-code"), registry);
             assert_eq!(status(&wire, "rs-error-http-status"), status_check);
             let failures: Vec<_> = wire["checks"]
@@ -449,7 +452,9 @@ fn rs_error_status_and_code_are_independent() {
                 .filter(|check| check["status"] == "fail")
                 .map(|check| check["id"].as_str().unwrap())
                 .collect();
-            if http == 400 {
+            if code.is_empty() {
+                assert_eq!(failures, ["rs-error-shape"], "{error}");
+            } else if http == 400 {
                 assert!(failures.is_empty(), "unexpected failure for HTTP 400");
             } else {
                 assert_eq!(failures, ["rs-error-http-status"]);

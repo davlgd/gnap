@@ -465,7 +465,7 @@ fn error_response(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<
     let error = o.get("error");
     let code = error.and_then(|v| v.as_str().or_else(|| v.as_object()?.get("code")?.as_str()));
     let shape = o.len() == 1
-        && code.is_some_and(str::is_ascii)
+        && code.is_some_and(|s| !s.is_empty() && s.is_ascii())
         && error.is_some_and(|v| {
             v.is_string()
                 || v.as_object()
@@ -475,7 +475,7 @@ fn error_response(o: &Map<String, Value>, c: Option<&Context>, checks: &mut Vec<
         checks,
         "rs-error-shape",
         Some(shape),
-        "Use a single error field. Supply the code as a string or in the object's code field. This check requires an ASCII code in both forms. The optional description must be a string.",
+        "Use a single error field. Supply the code as a string or in the object's code field. This check requires a nonempty ASCII code in both forms. The optional description must be a string.",
         ERROR,
     );
     let registered = code.and_then(|s| {
