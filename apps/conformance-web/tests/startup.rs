@@ -32,6 +32,36 @@ fn startup_names_port_for_invalid_numbers() {
     }
 }
 
+#[test]
+fn startup_checks_the_target_lists_before_binding_the_port() {
+    // Reserve a port without listening. Binding too early would hide the list error.
+    let occupied = tokio::net::TcpSocket::new_v4().unwrap();
+    occupied
+        .bind((std::net::Ipv4Addr::UNSPECIFIED, 0).into())
+        .unwrap();
+    let port = occupied.local_addr().unwrap().port();
+    assert_ne!(port, 0);
+
+    for list in [
+        "GNAP_TEST_TARGETS",
+        "GNAP_RS_TEST_TARGETS",
+        "GNAP_LIFECYCLE_TARGETS",
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_gnap-conformance-web"))
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "1")
+            .env("PORT", port.to_string())
+            .env("GNAP_WORKBENCH_ORIGIN", "https://workbench.example")
+            .env(list, "[")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{list}");
+        assert!(output.stdout.is_empty(), "{list}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.starts_with(&format!("Error: \"{list} ")), "{error}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn startup_reports_non_utf8_settings_without_printing_values() {
