@@ -653,12 +653,37 @@ mod tests {
 
     #[tokio::test]
     async fn roles_use_server_selected_targets_and_shared_cooldown() {
-        let probes = Probes::from_json(r#"["https://example.com/gnap"]"#)
-            .unwrap()
+        use axum::{
+            body::{Body, to_bytes},
+            http::Request,
+        };
+        use tower::ServiceExt as _;
+
+        let probes = Probes::from_json(r#"["https://example.com/gnap"]"#).unwrap();
+        probes.admit().unwrap();
+        let started = probes.last_started.lock().unwrap().unwrap();
+        let probes = probes
             .with_resource_targets(r#"["https://example.com/resource"]"#)
             .unwrap();
+        assert_eq!(*probes.last_started.lock().unwrap(), Some(started));
         assert_eq!(probes.targets[0].role, Role::As);
         assert_eq!(probes.targets[1].role, Role::Rs);
+
+        let response = crate::app_with_probes(probes.clone())
+            .oneshot(Request::get("/api/targets").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!([
+                {"id":0, "role":"as", "url":"https://example.com/gnap"},
+                {"id":1, "role":"rs", "url":"https://example.com/resource"}
+            ])
+        );
+        assert_eq!(*probes.last_started.lock().unwrap(), Some(started));
+
         *probes.last_started.lock().unwrap() = Some(Instant::now());
         assert_eq!(
             run(
