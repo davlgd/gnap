@@ -191,6 +191,10 @@ With an inline `httpsig` JWK, [the client](../crates/gnap-client/tests/flow.rs) 
 
 A successful token DELETE also removes the binding. A newly signed retry gets the same error as a [request with a sibling’s management token](../crates/gnap-as/tests/multiple_tokens.rs). The token stays revoked. A [failed proof](../crates/gnap-as/tests/key_rotation.rs) can have a different description.
 
+Rotation can replace the binding. In the [rotation test](../crates/gnap-as/tests/interop.rs), a first DELETE with the old management URI and token gets 400 `invalid_client`. The replacement token stays active.
+
+If you [miss a rotation reply](token-management.md#if-the-client-cannot-read-a-rotation-reply), check with the server operator which tokens are still active. A refusal on the old URI cannot tell you whether the replacement was revoked.
+
 The [introspection tests](../crates/gnap-as/tests/rs.rs) compare structured and opaque rights exactly, including case and Unicode spelling. The deployment policy decides which RS may see which rights for an ordinary opaque token.
 
 ### Local RFC 9767 coverage by role

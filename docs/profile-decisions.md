@@ -50,7 +50,9 @@ Keep returning the [replacement public key](../crates/gnap-as/src/server/key_rot
 
 [AS · Management DELETE](../conformance/review/146.tsv) · `rfc9635:section-6.2-6:bcp14-2`
 
-Keep requiring a [management binding](../crates/gnap-as/src/server/management.rs). Clients retrying after a lost reply cannot assume [repeatable success](support-matrix.md#token-formats). The [in-memory test](../crates/gnap-as/tests/interop.rs) gets 204 after expiry with the binding intact, then 400 `invalid_client` after removal. A [separate test](../crates/gnap-as/tests/multiple_tokens.rs) crosses sibling credentials. To recognize retired handles, storage owners need a retention and cleanup policy and clients need an agreed retry outcome.
+Keep requiring a [management binding](../crates/gnap-as/src/server/management.rs). After a lost DELETE reply, a [signed retry](support-matrix.md#public-keys-and-management-credentials) can fail. The [in-memory test](../crates/gnap-as/tests/interop.rs) gets 204 after expiry with the binding intact, then 400 `invalid_client` after removal.
+
+Even a first token DELETE can fail after [grant revocation](../crates/gnap-as/tests/ongoing.rs). A [separate test](../crates/gnap-as/tests/multiple_tokens.rs) crosses sibling credentials. To recognize retired handles, storage owners need a retention and cleanup policy and clients need an agreed retry outcome.
 
 ### Denied writes to Files
 

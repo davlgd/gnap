@@ -50,6 +50,9 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
         // This departs from the §6.2-S04 recommendation to accept DELETE
         // after revocation by other means.
         //
+        // Rotation can replace the binding. A DELETE using the retired
+        // offer then fails even while the replacement token is active.
+        //
         // A missing binding and a wrong management token on a live handle
         // give the same error. Proof verification can report another cause.
         let snapshot = match self.storage.lookup(GrantSelector::Management(handle)) {
