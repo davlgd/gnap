@@ -2,11 +2,19 @@
 
 ## Unreleased
 
+### Check reply formats before upgrading
+
 `gnap-types` now requires JSON objects for `access_token.manage` and `interact.user_code_uri` when present. Version 0.24.0 also accepted positional pairs and treated `null` as omission. [Check live and saved responses](docs/token-management.md#upgrade-from-0240) before upgrading. You can keep the same Rust field names and types when you update the JSON.
 
 Check your `gnap-client` error handlers. If either field is `null` or an array, decoding now fails with `ClientError::Parse`. In 0.24.0, `Session::rotate_token` and `Session::rotate_key` returned `ClientError::Protocol` for `"manage": null`.
 
-`gnap-conformance lifecycle` can now exit 1 on a reply that gave 0 or 2 in 0.24.0. [Identify the failed step](docs/cli-compatibility.md#compare-reports-across-the-upgrade) and check the grant or token at the authorization server before retrying.
+`gnap-conformance lifecycle` can now exit 1 where 0.24.0 returned 0 or 2. Use the report to [find the failed step](docs/cli-compatibility.md#compare-reports-across-the-upgrade). It gives a short explanation and leaves out the response body.
+
+Before retrying, [check the grant and any issued tokens](docs/token-management.md#upgrade-from-0240) with the authorization server. Do the same if your client loses a grant, poll, modification or rotation reply or can't read it.
+
+A token may still be active. Starting over can create a second grant. After a [rotation](docs/token-management.md#if-the-client-cannot-read-a-rotation-reply), the client can hold a token the server has replaced.
+
+### Inspect a saved message
 
 Use [`gnap-conformance analyze`](crates/gnap-conformance/README.md#check-a-saved-message-offline) to check one saved message offline. With `--json`, read the workbench's `checks` array. The scenario and server commands keep their `gnap-conformance/1` reports.
 
@@ -18,11 +26,23 @@ Resource server discovery and active introspection now [fail malformed IP litera
 
 The library and workbench now fail `rs-error-shape` for an empty error code in either form. Use a nonempty ASCII code. The [CLI](docs/cli-compatibility.md#read-an-import) returns the report and exits with 1 for an empty code.
 
+### Configure the workbench
+
 Use UTF-8 for `PORT`, the target lists and the origin. Version 0.24.0 treated invalid UTF-8 as an absent setting. The [workbench](apps/conformance-web/README.md) now names the variable and stops before listening.
 
 For an invalid target URL, count positions from zero within the named list. If you embed the app, handle a `String` error instead of `&'static str` from `Probes::from_json`, `Probes::with_resource_targets` and `Lifecycle::from_json`.
 
 An empty `GNAP_LIFECYCLE_TARGETS` array now keeps signed runs off even with spaces or line breaks between the brackets. The 16 KiB limit includes whitespace around the array.
+
+### Try the examples
+
+[Add a write token](docs/multiple-access-tokens.md#add-a-second-right-to-your-first-read) to the first read. Try partial approval. Then grant both rights and check what still works when you revoke either token first.
+
+The [HTTPS example](docs/durable-consumers.md#rotate-a-key-over-https) stops the AS worker before or after it commits a key rotation to SQLite. See which token survives a restart.
+
+### Compare implementations
+
+Follow [grant requests](docs/grant-exchanges.md) and [resource checks](docs/resource-exchanges.md) with gnap.net and iya-sts. The [comparison table](docs/profile-decisions.md#which-exchanges-have-an-outside-peer) also covers JOSE rotation and Biscuit Go. It records where each trial stopped.
 
 ## 0.24.0
 
@@ -62,9 +82,9 @@ The [JSON linter](crates/gnap-types/README.md#inspect-a-message-from-the-command
 
 The `gnap-types` decoder identifies a missing error code or a wrong type in a code or description.
 
-The [CLI](crates/gnap-conformance/README.md) gives a short explanation when it refuses an endpoint. The JSON format and exit rules stay the same. An initial HTTP 200 with an empty JSON object now [fails the lifecycle profile](docs/cli-compatibility.md). The command exits with 1 where 0.23.0 returned 2.
+The [CLI](crates/gnap-conformance/README.md) gives a short explanation when it refuses an endpoint. The JSON format and exit rules stay the same. An initial HTTP 200 with an empty JSON object now [fails the lifecycle profile](docs/cli-compatibility.md#changes-introduced-in-0240). The command exits with 1 where 0.23.0 returned 2.
 
-The `probe` command now accepts a large number in an ignored error field. A numeric error code or description still fails. The command also rejects `"continue": null`. Both `probe` and `discover` can report a [JSON reader limit](docs/cli-compatibility.md#compare-reports-across-the-upgrade) as inconclusive.
+The `probe` command now accepts a large number in an ignored error field. A numeric error code or description still fails. The command also rejects `"continue": null`. Both `probe` and `discover` can report a [JSON reader limit](docs/cli-compatibility.md#changes-introduced-in-0240) as inconclusive.
 
 In `gnap-types`, `HttpResponse::has_no_store()` now checks the combined header for a separate directive without an argument. Both the SDK and the signed workbench skip `no-store` inside a quoted value.
 

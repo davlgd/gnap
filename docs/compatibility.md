@@ -1,10 +1,10 @@
 # Plan an SDK upgrade
 
-This proposal covers SDK releases from [0.10](https://github.com/davlgd/gnap/milestone/7) through [0.24](https://github.com/davlgd/gnap/milestone/21). Keep all GNAP dependencies on the same release. Read the [0.24 review](releasing.md#evidence-for-the-0240-decision) and [migration notes](../CHANGELOG.md) before changing a requirement.
+This proposal covers SDK releases from [0.10](https://github.com/davlgd/gnap/milestone/7) through [0.25](https://github.com/davlgd/gnap/milestone/22). Keep all GNAP dependencies on the same release. Read the [0.25 review](releasing.md#evidence-for-the-0250-decision) and [migration notes](../CHANGELOG.md) before changing a requirement.
 
 ## What a compatible upgrade preserves
 
-For [the upgrade from 0.23.0](contract-decisions.md#upgrade-from-0230), review how your client handles a success response without a grant outcome. Check whether each reader you plan to deploy can read the requests, reports and grant checkpoints your application has saved.
+For [the upgrade from 0.24.0](contract-decisions.md#upgrade-from-0240), check live replies from each authorization server as well as saved messages. Try each reader on the same JSON, reports and grant checkpoints before deployment.
 
 Within one 0.x minor, expect patches to preserve the contracts below. The maintainer decides which guarantees to adopt for 1.0.
 
@@ -31,7 +31,9 @@ Keep public paths, constructors, fields, exhaustive variants, trait implementati
 
 Match errors by typed variant or protocol code. Keep a fallback for non-exhaustive types. Human diagnostics, debug formatting, example configuration and internal test fixtures can change. Use the documented JSON representation for interchange. Field order, whitespace and in-memory layout carry no compatibility promise.
 
-For automation, preserve documented options, exit meanings, required JSON fields, finding IDs and their meaning within a report schema. Downstream readers should accept additional fields. Review new findings against your expected set before accepting a result. A renamed ID requires a new schema and a reader migration. A change to the default schema also needs a breaking release.
+For automation, preserve documented options, exit meanings and required JSON fields. Keep finding and check IDs stable within a report schema, including what each one means.
+
+Readers should accept additional fields. Review new findings and checks against your expected set. A renamed ID requires a new schema and a reader migration. Changing the default schema also requires a breaking release.
 
 ## Decide how to ship a change
 

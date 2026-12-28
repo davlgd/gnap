@@ -43,17 +43,24 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
             );
         };
 
+        // Expiry alone preserves the in-memory binding. Grant revocation
+        // (§5.4), approval of a modification and retirement of a parent
+        // can remove it. A successful token DELETE also removes it.
+        // Without it, the AS cannot authenticate even a first DELETE (§6).
+        // This departs from the §6.2-S04 recommendation to accept DELETE
+        // after revocation by other means.
+        //
+        // Rotation can replace the binding. A DELETE using the retired
+        // offer then fails even while the replacement token is active.
+        //
+        // A missing binding and a wrong management token on a live handle
+        // give the same error. Proof verification can report another cause.
         let snapshot = match self.storage.lookup(GrantSelector::Management(handle)) {
             Ok(Some(snapshot)) => snapshot,
             Ok(None) => return invalid_management_credentials(),
             Err(failure) => return storage_failure(failure),
         };
         let Some(record) = snapshot.aggregate.tokens.get(handle) else {
-            // §6 requires validation of the proof and its binding to the token.
-            // This store retains no revoked-token key metadata, so it cannot
-            // authenticate a request for a deleted handle. That prevents the
-            // idempotent success recommended by §6.2-S04. Report the same error
-            // as bad credentials for a live handle, without exposing existence.
             return invalid_management_credentials();
         };
 

@@ -1165,5 +1165,55 @@ fn approved_reference_precedes_other_post_fields() {
     }
 }
 
+#[test]
+fn the_first_token_delete_after_grant_revocation_finds_no_binding() {
+    let (revoked, _) = server();
+    let (live, _) = server();
+    let key = signer();
+    let transport = Direct {
+        server: &revoked,
+        now: Cell::new(1_000),
+    };
+    let mut client = Session::new(&transport, &key, GRANT);
+    client.start(&request(), 1_000).unwrap();
+    let token = held(&client, 1_000);
+    let manage = token.manage.as_ref().unwrap();
+    let handle = manage.uri.rsplit('/').next().unwrap();
+    let binding = || {
+        revoked
+            .storage()
+            .lookup(GrantSelector::Management(handle))
+            .unwrap()
+    };
+
+    // Preserve the same grant in a separate store with its own proof history.
+    let before = binding().unwrap();
+    live.storage().create(before.aggregate).unwrap();
+    transport.now.set(1_005);
+    client.revoke_grant(1_005).unwrap();
+    assert!(binding().is_none());
+    assert!(rs_accepts(&live, &token.value, "read", 1_006));
+    assert!(!rs_accepts(&revoked, &token.value, "read", 1_006));
+
+    // Send the same first token DELETE once to each AS. The live copy
+    // verifies the management URI, credential and proof on this request.
+    let delete = sign_request(
+        HttpRequest::new("DELETE", &manage.uri),
+        &key,
+        Some(&manage.access_token.value),
+        1_006,
+    )
+    .unwrap();
+    assert_eq!(live.handle(&delete, 1_006).status, 204);
+    let refused = revoked.handle(&delete, 1_006);
+    assert_eq!(refused.status, 400);
+    let body: GrantResponse = serde_json::from_slice(&refused.body).unwrap();
+    assert_eq!(
+        body.error.unwrap().code,
+        gnap_registry::ErrorCode::InvalidClient
+    );
+    assert!(!rs_accepts(&revoked, &token.value, "read", 1_006));
+}
+
 #[path = "support/continuation_wire.rs"]
 mod continuation_wire;

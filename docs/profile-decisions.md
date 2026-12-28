@@ -1,6 +1,6 @@
 # Review the nine GNAP profile choices
 
-Check whether your clients and servers can work with the [documented divergences](../conformance/integration/divergences.tsv). The [0.24 review](releasing.md#evidence-for-the-0240-decision) carries forward the nine choices proposed for 0.23.0. They change no RFC requirement, SDK contract or deployment setting. The maintainer decides which guarantees to adopt for 1.0.
+Check whether your clients and servers can work with the [documented divergences](../conformance/integration/divergences.tsv). The [0.25 review](releasing.md#evidence-for-the-0250-decision) revisits the nine choices proposed for 0.23.0. They change no RFC requirement, SDK contract or deployment setting. The maintainer decides which guarantees to adopt for 1.0.
 
 Each entry names the responsible authorization server (AS) or resource server (RS), configuration and RFC occurrence. Follow its role link to the original decision. The [scope review](../conformance/integration/scope.md) keeps these nine assignments separate from the 468 selected pairs, 76 integration contracts, 51 exclusions and 16 design duties.
 
@@ -50,7 +50,11 @@ Keep returning the [replacement public key](../crates/gnap-as/src/server/key_rot
 
 [AS · Management DELETE](../conformance/review/146.tsv) · `rfc9635:section-6.2-6:bcp14-2`
 
-Keep requiring a [management binding](../crates/gnap-as/src/server/management.rs). Clients retrying after a lost reply cannot assume [repeatable success](support-matrix.md#token-formats). The [in-memory test](../crates/gnap-as/tests/interop.rs) gets 204 after expiry with the binding intact, then 400 `invalid_client` after removal. A [separate test](../crates/gnap-as/tests/multiple_tokens.rs) crosses sibling credentials. To recognize retired handles, storage owners need a retention and cleanup policy and clients need an agreed retry outcome.
+Keep requiring a [management binding](../crates/gnap-as/src/server/management.rs). After a lost DELETE reply, a [signed retry](support-matrix.md#public-keys-and-management-credentials) can fail. The [in-memory test](../crates/gnap-as/tests/interop.rs) gets 204 after expiry with the binding intact, then 400 `invalid_client` after removal.
+
+Even a first token DELETE can fail after [grant revocation](../crates/gnap-as/tests/ongoing.rs). A [separate test](../crates/gnap-as/tests/multiple_tokens.rs) sends one sibling’s management token to the other’s URI.
+
+To recognize retired handles, the AS would need to consult retained records. Storage owners would need a retention and cleanup policy. Clients and the AS would need to agree on a response to retries.
 
 ### Denied writes to Files
 
