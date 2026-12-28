@@ -669,8 +669,12 @@ fn management_shape_and_credential_checks_answer_different_questions() {
             assert_eq!(observed(&result, "message-shape").status, Status::Pass);
             let issued = observed(&result, "issued-token-constraints");
             assert_eq!(issued.status, status);
+            let same_value = "The management token has the same value as the token it manages.";
             if status == Status::Fail {
+                assert_eq!(issued.detail, same_value);
                 assert!(issued.remediation.unwrap().contains("distinct"));
+            } else {
+                assert_ne!(issued.detail, same_value);
             }
             assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
         }
