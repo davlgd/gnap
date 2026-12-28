@@ -136,6 +136,14 @@ class Imports(unittest.TestCase):
                     self.assertEqual(compare()[case]["status"], "mismatched")
             observe.side_effect = lambda _, c: ((code + 1) % 3, expected) if c == case else reader.expected(c)
             self.assertEqual(compare()[case]["status"], "mismatched")
+            for status in ("pass", "fail", "not_tested"):
+                with self.subTest(case=case, extra=status):
+                    extra = dict(expected, unexpected=status)
+                    observe.side_effect = lambda _, c: (code, extra) if c == case else reader.expected(c)
+                    self.assertEqual(compare()[case], {
+                        "status": "mismatched", "exit": code, "checks": extra,
+                        "expected": {"exit": code, "checks": expected},
+                    })
         inputs.return_value.pop()
         with self.assertRaisesRegex(reader.ComparisonRefused, "missing import case"):
             compare()
@@ -347,6 +355,12 @@ class Imports(unittest.TestCase):
             return reader.outcome("cli", envelope, wanted)
 
         self.assertEqual(result(valid.encode())["status"], "observed")
+        extra = report["checks"] + [{"id": "future-check", "status": "fail"}]
+        self.assertEqual(result(json.dumps(dict(report, checks=extra)).encode()), {
+            "status": "mismatched", "exit": code, "checks": {**checks, "future-check": "fail"},
+            "expected": {"exit": code, "checks": checks},
+        })
+
         invalid = {
             "duplicate kind": ('{"kind":"grant_response",' + valid[1:]).encode(),
             "duplicate status": valid.replace('"status": "fail"', '"status": "pass", "status": "fail"').encode(),
