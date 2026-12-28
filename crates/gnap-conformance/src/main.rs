@@ -57,17 +57,42 @@ Omit --json to see which checks say not_tested (undecided).
 Keep the original body bytes. Omit headers if unknown.
 Otherwise add headers as an array of [name, value] pairs in the original order.
 Supply the captured digest as the content_digest string.
-Only as_discovery accepts queried_endpoint and http_status.
-The as_discovery profile skips the digest check.
-Use rs_context only for rs_discovery, introspection_response or rs_error_response.
-For token_exchange, omit headers and content_digest.
 A single message cannot establish grant state. An invalid import exits with 2
 and prints no report.
 
-The endpoint is HTTPS on port 443 with a public DNS name, without credentials, query or
-fragment. If a check fails, the command exits with 1. If none fails, it exits with 2
-when any check is inconclusive or none passed. Otherwise it exits with 0. Usage and
-output errors also give 2. Passing is not certification.";
+Kinds without extra context fields:
+  grant_request, grant_response, continue_request, introspection_request
+  resource_registration_request, resource_registration_response
+  derivation_request, derivation_response, token_exchange
+For token_exchange, omit headers and content_digest.
+
+Only as_discovery accepts queried_endpoint and http_status at the top level.
+The as_discovery profile skips the digest check.
+
+Only these kinds accept an optional rs_context object:
+  rs_discovery            grant_request_endpoint, discovery_url or both
+  introspection_response  token_binding (\"bound\" or \"bearer\")
+  rs_error_response       http_status (integer from 100 through 599)
+For rs_error_response with HTTP 400, add \"rs_context\":{\"http_status\":400}.
+
+For discover, probe and lifecycle, use an HTTPS URL for <grant-endpoint>.
+Use a public DNS name and a path, as in https://as.example/gnap.
+The same URL rules apply to --resource. Limit each URL to 2048 bytes.
+
+Use / for the root. Omit the port, even :443.
+HTTPS parsing adds a missing / and removes :443. The CLI rejects both changes.
+Use a lowercase host. Avoid . and .. path segments.
+Leave out credentials, the query string and the fragment.
+
+Use Punycode (xn--) for non-ASCII domain labels.
+Use / between path segments and %5C for a literal backslash.
+Percent-encode spaces and non-ASCII characters in the path.
+Also encode braces, double quotes, angle brackets, carets and backticks.
+Write \"https://café.example/a b\" as \"https://xn--caf-dma.example/a%20b\".
+
+If a check fails, the command exits with 1. If none fails, it exits with 2
+when any check is inconclusive or none passed. Otherwise it exits with 0.
+Usage and output errors also give 2. Passing is not certification.";
 
 /// A command's checks, which send through the bounded transport.
 type Command = fn(&Bounded<Exact>, &str, u64) -> cli::Report;

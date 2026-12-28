@@ -103,7 +103,7 @@ cargo run -q --locked -p gnap-conformance -- lifecycle "$endpoint" --allow-loopb
 
 Without `--allow-loopback-http`, each command refuses this address before sending a request. The option permits HTTP to `localhost`, `127.0.0.1` or `[::1]` for local tests. It doesn't change the discovery checks.
 
-An endpoint URL can take up to 2,048 bytes. A refusal names the command and explains what to change. Run `gnap-conformance --help` for all commands and options.
+The grant endpoint and `--resource` URL can each take up to 2,048 bytes. A refusal names the command and explains what to change. Run `gnap-conformance --help` for all commands and options.
 
 - `discover` exits with 1. HTTP 200 and the URL match pass, but `discovery-endpoint` requires HTTPS.
 - `probe` exits with 0. The lab refuses the malformed grant. Five checks pass and one is skipped.
@@ -164,7 +164,17 @@ The scenario contacts only the destinations you supply and the exact continuatio
 
 For `analyze`, read the [import report](https://github.com/davlgd/gnap/blob/main/crates/gnap-conformance/README.md#check-a-saved-message-offline). The following fields apply to `c1`, `c2` and the three network commands.
 
-For network commands, use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. The report names this endpoint. Keep sensitive data out of its path.
+For `discover`, `probe` and `lifecycle`, use an HTTPS URL such as `https://as.example/gnap`. The same URL rules apply to `--resource`, as in `https://rs.example/files`.
+
+Use a lowercase public DNS name and a path (`/` for the root). Omit the port, even `:443`. Avoid `.` and `..` path segments.
+
+Use Punycode for non-ASCII domain labels. For example, write `café.example` as `xn--caf-dma.example`.
+
+Use `/` between path segments. Write `/a/b` for two segments or `/a%5Cb` for one with a literal backslash.
+
+Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Also encode double quotes, angle brackets, carets, backticks and literal braces. Write `/files/{id}` as `/files/%7Bid%7D`.
+
+Leave out credentials, query and fragment. The report names the endpoint, so keep sensitive data out of the path.
 
 Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Unreached steps in `c1` and `c2` appear as `inconclusive`.
 

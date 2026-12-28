@@ -490,6 +490,34 @@ test('the stub select follows DOM value semantics', async () => {
   assert.equal(el('kind').selectedOptions[0].value, 'as_discovery');
 });
 
+test('RS discovery shows the URL limit and restores its context help after a profile change', async () => {
+  const { el } = await loadApp();
+  const select = async kind => {
+    el('kind').value = kind;
+    assert.equal(el('kind').value, kind);
+    await el('kind').emit('change');
+    return el('context-help').textContent;
+  };
+  const help = await select('rs_discovery');
+  assert.equal(el('context-section').hidden, false);
+  assert.match(help, /1 to 4,096 UTF-8 bytes per URL/);
+  assert.match(help, /discovery_url/);
+  const example = help.match(/\{[^}]+\}/)?.[0];
+  assert.ok(example, 'expected a context JSON example');
+  assert.deepEqual(JSON.parse(example), { grant_request_endpoint: 'https://as.example/gnap' });
+  el('rs-context').value = example;
+
+  const errorHelp = await select('rs_error_response');
+  assert.match(errorHelp, /integer from 100 through 599 for http_status/);
+  assert.ok(errorHelp.includes('{"http_status":400}'), errorHelp);
+  assert.doesNotMatch(errorHelp, /UTF-8|discovery_url/);
+  assert.equal(el('rs-context').value, '');
+  assert.equal(await select('as_discovery'), '');
+  assert.equal(el('context-section').hidden, true);
+  assert.equal(await select('rs_discovery'), help);
+  assert.equal(el('context-section').hidden, false);
+});
+
 test('discovery and token-pair fixtures keep their controls and request contexts separate', async () => {
   const { el, take } = await loadApp();
   await el('discovery-fixture').emit('click');

@@ -128,7 +128,21 @@ async fn import_handler(headers: axum::http::HeaderMap, body: Bytes) -> Response
             .into_response();
     }
     let Ok(input) = serde_json::from_slice::<Import>(&body) else {
-        return (StatusCode::BAD_REQUEST, "Invalid import envelope. Expected kind and body string, with optional headers array and content_digest string. Use queried_endpoint and http_status for as_discovery, or an applicable rs_context object for RFC 9767 messages.").into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            "Invalid import envelope. Use a known kind and a body string.\n\
+             Check for unknown or repeated fields in the JSON object.\n\n\
+             For token_exchange, omit headers and content_digest.\n\
+             Other kinds accept headers as an array of [name, value] pairs\n\
+             and content_digest as a string. The as_discovery profile skips the digest check.\n\n\
+             Use top-level queried_endpoint and http_status only for as_discovery.\n\
+             Use rs_context only for rs_discovery, introspection_response or rs_error_response.\n\
+             Put grant_request_endpoint, discovery_url and token_binding inside rs_context.\n\
+             For rs_error_response, put http_status inside rs_context.\n\n\
+             Write http_status as an integer from 100 through 599, without quotes.\n\
+             Set token_binding to \"bound\" or \"bearer\" in lowercase.",
+        )
+            .into_response();
     };
     match analyze(&input) {
         Ok(report) => Json(report).into_response(),
@@ -368,28 +382,62 @@ mod tests {
 
     #[tokio::test]
     async fn http_bad_envelope_does_not_echo_secret() {
-        let response = app()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/analyze")
-                    .header("content-type", "application/json")
-                    .body(Body::from(r#"{"kind":"TOP-SECRET"}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert!(
-            !String::from_utf8(
-                to_bytes(response.into_body(), MAX_UPLOAD)
-                    .await
-                    .unwrap()
-                    .to_vec()
-            )
-            .unwrap()
-            .contains("TOP-SECRET")
-        );
+        for envelope in [
+            r#"{"kind":"rs_error_response","body":"{}","http_status":"400"}"#,
+            r#"{"kind":"rs_error_response","body":"{}","http_status":65536}"#,
+            r#"{"kind":"rs_error_response","body":"{}","http_status":-1}"#,
+            r#"{"kind":"TOP-SECRET"}"#,
+            r#"{"kind":"rs_error","body":"{}"}"#,
+            r#"{"kind":"grant_response","body":"{}","header":[]}"#,
+            r#"{"kind":"grant_response","body":"{}","body":"{}"}"#,
+            r#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":65536}}"#,
+            r#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":-1}}"#,
+            r#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":"400"}}"#,
+            r#"{"kind":"as_discovery","body":"{}","http_status":"400"}"#,
+            r#"{"kind":"introspection_response","body":"{}","rs_context":{"token_binding":"Bound"}}"#,
+            r#"{"kind":"introspection_response","body":"{\"active\":false}","token_binding":"bound"}"#,
+            r#"{"kind":"rs_discovery","body":"{}","grant_request_endpoint":"https://as.example/gnap"}"#,
+            r#"{"kind":"rs_discovery","body":"{}","discovery_url":"https://as.example/rs"}"#,
+        ] {
+            let response = app()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/analyze")
+                        .header("content-type", "application/json")
+                        .body(Body::from(envelope))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let body = to_bytes(response.into_body(), MAX_UPLOAD).await.unwrap();
+            let advice = std::str::from_utf8(&body).unwrap();
+            assert!(!advice.contains("TOP-SECRET"));
+            assert!(advice.contains(
+                "Use rs_context only for rs_discovery, introspection_response or rs_error_response."
+            ));
+            assert!(
+                advice.contains(
+                    "Use top-level queried_endpoint and http_status only for as_discovery."
+                )
+            );
+            assert!(advice.contains(
+                "Put grant_request_endpoint, discovery_url and token_binding inside rs_context."
+            ));
+            assert!(advice.contains("For rs_error_response, put http_status inside rs_context."));
+            assert!(advice.contains("Use a known kind and a body string."));
+            assert!(advice.contains("Check for unknown or repeated fields in the JSON object."));
+            assert!(advice.contains("For token_exchange, omit headers and content_digest."));
+            assert!(advice.contains("headers as an array of [name, value] pairs"));
+            assert!(advice.contains("content_digest as a string"));
+            assert!(
+                advice.contains(
+                    "Write http_status as an integer from 100 through 599, without quotes."
+                )
+            );
+            assert!(advice.contains(r#"Set token_binding to "bound" or "bearer" in lowercase."#));
+        }
     }
 
     #[test]

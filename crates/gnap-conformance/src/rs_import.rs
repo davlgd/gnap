@@ -40,6 +40,25 @@ pub enum Binding {
     Bearer,
 }
 
+// A field can be misplaced at the top level or inside rs_context.
+pub(crate) const fn context_error(kind: MessageKind, fallback: &'static str) -> &'static str {
+    match kind {
+        MessageKind::AsDiscovery => {
+            "For as_discovery, omit rs_context. Put queried_endpoint and http_status at the top level if known."
+        }
+        MessageKind::RsDiscovery => {
+            "For rs_discovery, the only optional context fields are rs_context.grant_request_endpoint and rs_context.discovery_url."
+        }
+        MessageKind::IntrospectionResponse => {
+            r#"For introspection_response, use only rs_context.token_binding ("bound" or "bearer") if known."#
+        }
+        MessageKind::RsErrorResponse => {
+            r#"For rs_error_response, remove all context fields except the optional rs_context.http_status (100 through 599). For HTTP 400, use "rs_context":{"http_status":400}."#
+        }
+        _ => fallback,
+    }
+}
+
 pub(crate) fn validate_context(input: &Import) -> Result<(), &'static str> {
     let Some(c) = &input.rs_context else {
         return Ok(());
@@ -59,15 +78,22 @@ pub(crate) fn validate_context(input: &Import) -> Result<(), &'static str> {
         _ => false,
     };
     if !valid {
-        return Err("rs_context fields are not applicable to this message kind.");
+        return Err(context_error(
+            input.kind,
+            "rs_context fields are not applicable to this message kind.",
+        ));
     }
     if [&c.grant_request_endpoint, &c.discovery_url]
         .into_iter()
         .flatten()
         .any(|s| s.is_empty() || s.len() > 4096)
-        || c.http_status.is_some_and(|s| !(100..=599).contains(&s))
     {
-        return Err("Context URLs must contain 1..4096 UTF-8 bytes; HTTP status must be 100..599.");
+        return Err("For rs_discovery, use 1 through 4096 UTF-8 bytes per context URL.");
+    }
+    if c.http_status.is_some_and(|s| !(100..=599).contains(&s)) {
+        return Err(
+            "For rs_error_response, use an integer from 100 through 599 for rs_context.http_status.",
+        );
     }
     Ok(())
 }

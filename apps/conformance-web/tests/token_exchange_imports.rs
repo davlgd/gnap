@@ -267,6 +267,44 @@ async fn http_import_is_bounded_stateless_and_not_a_probe() {
     let report: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(report["certification"], false);
     assert_eq!(report["profile"], "gnap-token-exchange-import-v1");
+    for (field, value, malformed) in [
+        ("headers", json!({}), true),
+        ("content_digest", json!([]), true),
+        ("content_digest", json!("x".repeat(4097)), false),
+        ("headers", json!(vec![["X-Test", "value"]; 65]), false),
+    ] {
+        let mut envelope = input.clone();
+        envelope[field] = value;
+        let response = app()
+            .oneshot(
+                Request::post("/api/analyze")
+                    .header("content-type", "application/json")
+                    .body(Body::from(envelope.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let advice = std::str::from_utf8(&body).unwrap();
+        if malformed {
+            assert!(advice.starts_with("Invalid import envelope."), "{advice}");
+            assert!(
+                advice.contains("For token_exchange, omit headers and content_digest."),
+                "{advice}"
+            );
+        } else {
+            assert!(
+                advice.starts_with("A token_exchange import is a pair"),
+                "{advice}"
+            );
+            assert!(
+                advice.contains("omit headers and content_digest"),
+                "{advice}"
+            );
+        }
+    }
+
     let oversized = json!({"kind":"token_exchange","body":" ".repeat(MAX_MESSAGE + 1)});
     let response = app()
         .oneshot(

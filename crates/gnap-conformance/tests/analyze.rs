@@ -5,9 +5,6 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-const CONTEXT_HINT: &str =
-    "Use rs_context only for rs_discovery, introspection_response or rs_error_response.";
-
 fn analyze(input: &[u8], json: bool, code: i32) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_gnap-conformance"));
     command.arg("analyze");
@@ -65,7 +62,11 @@ fn refused(input: &[u8], reason: &str) {
             result.stdout.is_empty(),
             "a refused import must leave stdout empty"
         );
-        assert!(String::from_utf8(result.stderr).unwrap().contains(reason));
+        let diagnostic = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            diagnostic.contains(reason),
+            "expected {reason:?} in {diagnostic:?}"
+        );
     }
 }
 
@@ -127,12 +128,49 @@ fn invalid_envelopes_have_no_report_or_parser_diagnostics() {
             "invalid import envelope. Use a known kind and a body string.",
         );
     }
+    for input in [
+        br#"{"kind":"rs_error_response","body":"{}","http_status":"400"}"#.as_slice(),
+        br#"{"kind":"rs_error_response","body":"{}","http_status":65536}"#,
+        br#"{"kind":"rs_error_response","body":"{}","http_status":-1}"#,
+    ] {
+        refused(
+            input,
+            "For rs_error_response, put http_status inside rs_context.",
+        );
+    }
+    for input in [
+        br#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":65536}}"#
+            .as_slice(),
+        br#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":-1}}"#,
+        br#"{"kind":"rs_error_response","body":"{}","rs_context":{"http_status":"400"}}"#,
+        br#"{"kind":"as_discovery","body":"{}","http_status":"400"}"#,
+    ] {
+        refused(
+            input,
+            "Write http_status as an integer from 100 through 599, without quotes.",
+        );
+    }
+    refused(
+        br#"{"kind":"introspection_response","body":"{}","rs_context":{"token_binding":"Bound"}}"#,
+        r#"Set token_binding to "bound" or "bearer" in lowercase."#,
+    );
+    for input in [
+        br#"{"kind":"introspection_response","body":"{\"active\":false}","token_binding":"bound"}"#
+            .as_slice(),
+        br#"{"kind":"rs_discovery","body":"{}","grant_request_endpoint":"https://as.example/gnap"}"#,
+        br#"{"kind":"rs_discovery","body":"{}","discovery_url":"https://as.example/rs"}"#,
+    ] {
+        refused(
+            input,
+            "Put grant_request_endpoint, discovery_url and token_binding inside rs_context.",
+        );
+    }
     let typo = br#"{"kind":"grant_response","body":"{}","header":[]}"#;
     for hint in [
         "headers as an array of [name, value] pairs",
         "content_digest as a string",
-        "queried_endpoint and http_status only for as_discovery",
-        CONTEXT_HINT,
+        "top-level queried_endpoint and http_status only for as_discovery",
+        "Use rs_context only for rs_discovery, introspection_response or rs_error_response.",
         "unknown or repeated fields",
     ] {
         refused(typo, hint);
@@ -142,23 +180,64 @@ fn invalid_envelopes_have_no_report_or_parser_diagnostics() {
 }
 
 #[test]
-fn help_limits_rs_context_to_the_three_kinds_that_accept_it() {
+fn help_lists_the_analyze_kinds_and_their_context_fields() {
     let help = Command::new(env!("CARGO_BIN_EXE_gnap-conformance"))
         .arg("--help")
         .output()
         .unwrap();
     assert!(help.status.success());
-    assert!(
-        String::from_utf8(help.stdout)
-            .unwrap()
-            .contains(CONTEXT_HINT)
+    let text = String::from_utf8(help.stdout).unwrap();
+    let (_, kinds) = text
+        .split_once("Kinds without extra context fields:")
+        .expect("missing kind list");
+    let (list, _) = kinds.split_once("For token_exchange,").unwrap();
+    let names: Vec<_> = list
+        .split_whitespace()
+        .map(|name| name.trim_end_matches(','))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "grant_request",
+            "grant_response",
+            "continue_request",
+            "introspection_request",
+            "resource_registration_request",
+            "resource_registration_response",
+            "derivation_request",
+            "derivation_response",
+            "token_exchange",
+        ]
     );
-
-    for kind in [
-        "rs_discovery",
-        "introspection_response",
-        "rs_error_response",
+    assert!(
+        kinds.contains(
+            "Only as_discovery accepts queried_endpoint and http_status at the top level."
+        )
+    );
+    let (_, fields) = kinds
+        .split_once("Only these kinds accept an optional rs_context object:")
+        .expect("missing rs_context fields");
+    for (kind, allowed) in [
+        (
+            "rs_discovery",
+            "grant_request_endpoint, discovery_url or both",
+        ),
+        (
+            "introspection_response",
+            r#"token_binding ("bound" or "bearer")"#,
+        ),
+        (
+            "rs_error_response",
+            "http_status (integer from 100 through 599)",
+        ),
     ] {
+        assert!(
+            fields.lines().any(|line| line
+                .trim_start()
+                .strip_prefix(kind)
+                .is_some_and(|rest| rest.trim() == allowed)),
+            "wrong rs_context fields for {kind}"
+        );
         let input = json!({"kind":kind, "body":"{}", "rs_context":{}});
         // The envelope is accepted. The empty message fails a check.
         assert_eq!(
@@ -166,6 +245,11 @@ fn help_limits_rs_context_to_the_three_kinds_that_accept_it() {
             kind
         );
     }
+    assert!(fields.contains(r#""rs_context":{"http_status":400}"#));
+    assert!(
+        fields
+            .contains("For discover, probe and lifecycle, use an HTTPS URL for <grant-endpoint>.")
+    );
     for kind in [
         "introspection_request",
         "resource_registration_request",
@@ -178,6 +262,137 @@ fn help_limits_rs_context_to_the_three_kinds_that_accept_it() {
             &serde_json::to_vec(&input).unwrap(),
             "rs_context fields are not applicable to this message kind.",
         );
+    }
+}
+
+#[test]
+fn misplaced_context_points_to_the_fields_for_the_selected_kind() {
+    let error = r#"{"error":"invalid_resource_server"}"#;
+    for (kind, body, misplaced, hint) in [
+        (
+            "rs_error_response",
+            error,
+            json!({"token_binding":"bearer"}),
+            "rs_context.http_status (100 through 599)",
+        ),
+        (
+            "introspection_response",
+            r#"{"active":false}"#,
+            json!({"http_status":400}),
+            "rs_context.token_binding",
+        ),
+        (
+            "rs_discovery",
+            "{}",
+            json!({"http_status":400}),
+            "rs_context.grant_request_endpoint and rs_context.discovery_url",
+        ),
+    ] {
+        for input in [
+            json!({"kind":kind,"body":body,"http_status":400}),
+            // Field placement still depends on the selected kind when a value
+            // also exceeds the limit for AS discovery.
+            json!({"kind":kind,"body":body,"http_status":600}),
+            json!({"kind":kind,"body":body,"http_status":400,"rs_context":{"http_status":600}}),
+            json!({"kind":kind,"body":body,"queried_endpoint":"x".repeat(4097)}),
+            json!({"kind":kind,"body":body,"rs_context":misplaced}),
+        ] {
+            refused(&serde_json::to_vec(&input).unwrap(), hint);
+        }
+    }
+    refused(
+        br#"{"kind":"as_discovery","body":"{}","rs_context":{"http_status":200}}"#,
+        "queried_endpoint and http_status at the top level",
+    );
+
+    // Explain where the comparison belongs before checking its value.
+    for input in [
+        json!({"kind":"as_discovery","body":"{}","http_status":600,"rs_context":{"http_status":200}}),
+        json!({"kind":"as_discovery","body":"{}","queried_endpoint":"x".repeat(4097),"rs_context":{}}),
+    ] {
+        refused(&serde_json::to_vec(&input).unwrap(), "omit rs_context");
+    }
+
+    // The status is already in the right place. Drop only the extra field.
+    let mut input = json!({
+        "kind":"rs_error_response", "body":error,
+        "rs_context":{"http_status":400, "token_binding":"bound"}
+    });
+    refused(
+        &serde_json::to_vec(&input).unwrap(),
+        "remove all context fields except the optional rs_context.http_status",
+    );
+    input["rs_context"]
+        .as_object_mut()
+        .unwrap()
+        .remove("token_binding");
+    let wire = report(&serde_json::to_vec(&input).unwrap(), 0);
+    assert_eq!(status(&wire, "rs-error-http-status"), "pass");
+}
+
+#[test]
+fn captured_status_limits_are_inclusive_before_profile_checks() {
+    let discovery = r#"{"grant_request_endpoint":"https://as.example/gnap"}"#;
+    let error = r#"{"error":"invalid_resource_server"}"#;
+    for http in [99, 100, 599, 600] {
+        for (input, check, advice) in [
+            (
+                json!({"kind":"as_discovery","body":discovery,"http_status":http}),
+                "discovery-http-200",
+                "http_status to 100 through 599",
+            ),
+            (
+                json!({"kind":"rs_error_response","body":error,"rs_context":{"http_status":http}}),
+                "rs-error-http-status",
+                "100 through 599 for rs_context.http_status",
+            ),
+        ] {
+            let bytes = serde_json::to_vec(&input).unwrap();
+            if matches!(http, 100 | 599) {
+                // Both are valid captures. Neither matches the expected 200 or 400.
+                assert_eq!(status(&report(&bytes, 1), check), "fail");
+            } else {
+                refused(&bytes, advice);
+            }
+        }
+    }
+}
+
+#[test]
+fn as_discovery_counts_the_queried_endpoint_in_utf8_bytes() {
+    let body = r#"{"grant_request_endpoint":"https://as.example/gnap"}"#;
+    let input = |url: &str| {
+        let envelope = json!({"kind":"as_discovery","body":body,"queried_endpoint":url});
+        serde_json::to_vec(&envelope).unwrap()
+    };
+    let limit = "é".repeat(2048);
+    // The comparison runs at the limit, but the strings differ.
+    let wire = report(&input(&limit), 1);
+    assert_eq!(status(&wire, "discovery-endpoint-match"), "fail");
+    refused(
+        &input(&format!("{limit}x")),
+        "limit queried_endpoint to 4096 UTF-8 bytes",
+    );
+}
+
+#[test]
+fn rs_context_urls_are_limited_in_utf8_bytes() {
+    let body = r#"{"grant_request_endpoint":"https://as.example/gnap"}"#;
+    let limit = "é".repeat(2048);
+    for (field, check) in [
+        ("grant_request_endpoint", "rs-discovery-grant-identity"),
+        ("discovery_url", "rs-discovery-declared-location"),
+    ] {
+        let input = |url: &str| {
+            let envelope = json!({"kind":"rs_discovery","body":body,"rs_context":{(field):url}});
+            serde_json::to_vec(&envelope).unwrap()
+        };
+        for value in ["x", limit.as_str()] {
+            assert_eq!(status(&report(&input(value), 1), check), "fail");
+        }
+        for value in ["", &format!("{limit}x")] {
+            refused(&input(value), "1 through 4096 UTF-8 bytes");
+        }
     }
 }
 
@@ -272,16 +487,49 @@ fn discovery_skips_the_digest_and_a_token_pair_rejects_http_context() {
     let pair = json!({"kind":"token_exchange","body":r#"{"request":{},"response":{}}"#});
     let valid = report(&serde_json::to_vec(&pair).unwrap(), 0);
     assert_eq!(status(&valid, "token-exchange-pair"), "pass");
+    for (field, value) in [("headers", json!({})), ("content_digest", json!([]))] {
+        let mut input = pair.clone();
+        input[field] = value;
+        let bytes = serde_json::to_vec(&input).unwrap();
+        refused(&bytes, "invalid import envelope.");
+        refused(
+            &bytes,
+            "For token_exchange, omit headers and content_digest.",
+        );
+    }
     for (field, value) in [
         ("headers", json!([])),
         ("content_digest", json!("SYNTHETIC")),
+        ("content_digest", json!("x".repeat(4097))),
+        ("headers", json!(vec![["X-Test", "value"]; 65])),
     ] {
         let mut input = pair.clone();
         input[field] = value;
+        let bytes = serde_json::to_vec(&input).unwrap();
+        refused(&bytes, "invalid import. A token_exchange import is a pair");
+        refused(&bytes, "omit headers and content_digest");
+        input["body"] = json!(" ".repeat(MAX_MESSAGE + 1));
         refused(
             &serde_json::to_vec(&input).unwrap(),
-            "omit headers and content_digest",
+            "Message exceeds 32768 UTF-8 bytes",
         );
+    }
+
+    for (field, value, reason) in [
+        (
+            "content_digest",
+            json!("x".repeat(4097)),
+            "Content-Digest exceeds 4096 bytes",
+        ),
+        (
+            "headers",
+            json!(vec![["X-Test", "value"]; 65]),
+            "At most 64 headers",
+        ),
+    ] {
+        let mut single = json!({"kind":"as_discovery","body":"{}"});
+        single[field] = value;
+        refused(&serde_json::to_vec(&single).unwrap(), reason);
     }
 }
 

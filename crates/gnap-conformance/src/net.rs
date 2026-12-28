@@ -446,8 +446,15 @@ impl<D: Destinations> HttpTransport for Bounded<D> {
 
 const MAX_ENDPOINT_BYTES: usize = 2048;
 
-/// A canonical endpoint: no credentials, query, or fragment, and HTTPS on
-/// port 443 to a public DNS name, or HTTP loopback when `local` allows it.
+/// A canonical endpoint without credentials, query or fragment.
+///
+/// Use a lowercase host and a path (`/` for the root) without `.` or `..`
+/// segments. For HTTPS, use a public DNS name and omit the port, even `:443`.
+/// Use Punycode (`xn--`) for non-ASCII domain labels.
+/// Use `/` between path segments and `%5C` for a literal backslash.
+/// Percent-encode spaces and non-ASCII characters in the path.
+/// Also encode braces, double quotes, angle brackets, carets and backticks.
+/// HTTP is limited to loopback when `local` allows it.
 ///
 /// # Errors
 ///
@@ -467,7 +474,16 @@ pub fn endpoint(raw: &str, local: bool) -> Result<Url, &'static str> {
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err("Use a canonical URL without credentials, query or fragment.");
+        return Err(
+            "Use a canonical URL with a lowercase host and a path (/ for the root). \
+             Avoid . and .. path segments. Omit :443 for HTTPS. \
+             Parsing adds a missing / and removes the default port. \
+             Use Punycode (xn--) for non-ASCII domain labels. \
+             Use / between path segments and %5C for a literal backslash. \
+             Percent-encode spaces and non-ASCII characters in the path. \
+             Also encode braces, double quotes, angle brackets, carets and backticks. \
+             Leave out credentials, query and fragment.",
+        );
     }
     if url.scheme() == "http" && loopback(&url) {
         return if local {
@@ -485,7 +501,7 @@ pub fn endpoint(raw: &str, local: bool) -> Result<Url, &'static str> {
         || host.starts_with('[')
         || host.parse::<std::net::IpAddr>().is_ok()
     {
-        return Err("Use HTTPS on port 443 with a public DNS name.");
+        return Err("Use HTTPS with a public DNS name and no explicit port.");
     }
     Ok(url)
 }

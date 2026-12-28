@@ -157,13 +157,7 @@ fn pair_checks(pair: &Map<String, Value>, checks: &mut Vec<Check>) {
     ));
 }
 
-pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
-    if input.headers.is_some() || input.content_digest.is_some() {
-        return Err(concat!(
-            "A token_exchange import is a pair, not one HTTP message; ",
-            "omit headers and content_digest.",
-        ));
-    }
+pub(crate) fn analyze(input: &Import) -> Report {
     let mut checks = Vec::new();
     let parsed = serde_json::from_str::<Value>(&input.body);
     let shape = crate::json_object(&parsed, input.body.as_bytes());
@@ -233,7 +227,7 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
             "https://www.rfc-editor.org/rfc/rfc9635.html#section-6",
         ),
     ]);
-    Ok(Report {
+    Report {
         schema_version: 1,
         profile: "gnap-token-exchange-import-v1",
         kind: input.kind,
@@ -245,5 +239,5 @@ pub(crate) fn analyze(input: &Import) -> Result<Report, &'static str> {
         ),
         observation: observation("import"),
         checks,
-    })
+    }
 }

@@ -484,6 +484,14 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
     if input.body.len() > MAX_MESSAGE {
         return Err("Message exceeds 32768 UTF-8 bytes.");
     }
+    if matches!(input.kind, MessageKind::TokenExchange)
+        && (input.headers.is_some() || input.content_digest.is_some())
+    {
+        return Err(concat!(
+            "A token_exchange import is a pair, not one HTTP message; ",
+            "omit headers and content_digest.",
+        ));
+    }
     if input.headers.as_ref().is_some_and(|h| {
         h.len() > 64
             || h.iter().any(|(n, v)| {
@@ -502,6 +510,15 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
     {
         return Err("Content-Digest exceeds 4096 bytes.");
     }
+    if !matches!(input.kind, MessageKind::AsDiscovery)
+        && (input.queried_endpoint.is_some() || input.http_status.is_some())
+    {
+        return Err(rs_import::context_error(
+            input.kind,
+            "Top-level queried_endpoint and http_status are only supported for kind as_discovery.",
+        ));
+    }
+    rs_import::validate_context(input)?;
     if input
         .queried_endpoint
         .as_ref()
@@ -511,18 +528,12 @@ pub fn analyze(input: &Import) -> Result<Report, &'static str> {
             .is_some_and(|status| !(100..=599).contains(&status))
     {
         return Err(
-            "Discovery context requires an endpoint <=4096 bytes and HTTP status 100..599.",
+            "For as_discovery, limit queried_endpoint to 4096 UTF-8 bytes and http_status to 100 through 599.",
         );
     }
-    if !matches!(input.kind, MessageKind::AsDiscovery)
-        && (input.queried_endpoint.is_some() || input.http_status.is_some())
-    {
-        return Err("queried_endpoint and http_status are only supported for kind as_discovery.");
-    }
     let mut checks = Vec::new();
-    rs_import::validate_context(input)?;
     match input.kind {
-        MessageKind::TokenExchange => return token_exchange::analyze(input),
+        MessageKind::TokenExchange => return Ok(token_exchange::analyze(input)),
         MessageKind::AsDiscovery => {
             return Ok(Report {
                 schema_version: 1,
