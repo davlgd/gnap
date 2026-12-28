@@ -14,6 +14,8 @@ Use UTF-8 for `PORT`, the target lists and the origin. Version 0.24.0 treated in
 
 For an invalid target URL, count positions from zero within the named list. If you embed the app, handle a `String` error instead of `&'static str` from `Probes::from_json`, `Probes::with_resource_targets` and `Lifecycle::from_json`.
 
+An empty `GNAP_LIFECYCLE_TARGETS` array now keeps signed runs off even with spaces or line breaks between the brackets. The 16 KiB limit includes whitespace around the array.
+
 ## 0.24.0
 
 ### Try your first grant

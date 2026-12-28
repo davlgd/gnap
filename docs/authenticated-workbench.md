@@ -12,9 +12,11 @@ The two processes exchange HTTP messages. They share neither private keys nor a 
 
 Signed runs are off by default. Set `GNAP_WORKBENCH_ORIGIN` to the workbench's origin, such as `https://workbench.example`. Use a lowercase host. For HTTPS, omit the port, even `:443`. Leave out credentials, query, fragment and path, including any trailing slash.
 
-For loopback HTTP targets, use an origin such as `http://127.0.0.1:8080`. Omit the default port `:80`.
+For loopback HTTP targets, use a loopback HTTP origin. If you connect directly, choose a fixed `PORT` and open the page at that exact origin. With `PORT=8080`, use `http://127.0.0.1:8080` for both the origin and the browser. With `PORT=80`, omit `:80` from the origin.
 
-Set `GNAP_LIFECYCLE_TARGETS` to a JSON array of up to four approved AS and RS pairs. Keep the array within 16 KiB. Give each pair only the six string fields below. Choose a name of 1 to 80 bytes without control characters.
+Set `GNAP_LIFECYCLE_TARGETS` to a JSON array of up to four approved AS and RS pairs. Keep the array within 16 KiB, including whitespace. An empty array keeps signed runs off and needs no origin.
+
+Give each pair only the six string fields below. Choose a name of 1 to 80 bytes without control characters.
 
 Replace the example origins. The lab serves the folder and grant endpoint at the same origin.
 

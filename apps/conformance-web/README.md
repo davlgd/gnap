@@ -31,6 +31,8 @@ Open <http://localhost:8080>. The inspector and probe share a report. Use `/insp
 
 Set `PORT` to an integer from 0 to 65535 to change the default port of 8080. With `0`, the system chooses a port. The startup message gives its number.
 
+For a [signed run](../../docs/authenticated-workbench.md#approve-the-workbenchs-public-key) directly on loopback, use a fixed port. With `PORT=8080` and `GNAP_WORKBENCH_ORIGIN=http://127.0.0.1:8080`, open <http://127.0.0.1:8080/lifecycle>. The host and port must both match.
+
 Use UTF-8 for `PORT`, target lists and the origin. The workbench stops and names any variable it can't decode.
 
 UI tests run the scripts and shared `apps/ui` helpers with small DOM test doubles. They require no npm dependencies and don't render a browser. The executable embeds static assets.
