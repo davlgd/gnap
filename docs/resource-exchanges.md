@@ -71,7 +71,9 @@ Look for `pass` on both `rs-error-http-status` and `rs-error-code`. Remove the `
 
 Restore the original example and change `invalid_resource_server` to `invalid_client`. This time `not_tested` means the registry check is undecided. The [exit code](cli-compatibility.md#read-an-import) changes to 2.
 
-To repeat all four rows with both error forms, run the test below. Expect one passing test covering eight reports. Each invocation checks that only the status can fail.
+The test below repeats all four rows with both error forms. It also checks `x` and an empty code at HTTP 400, each as a string and as an object.
+
+Expect one passing test covering 12 reports. The code `x` passes `rs-error-shape` and leaves `rs-error-code` undecided. An empty code fails `rs-error-shape`.
 
 ```bash
 cargo test --locked -p gnap-conformance --test analyze \
