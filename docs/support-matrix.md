@@ -133,7 +133,9 @@ This SDK rejects other parameter sets and preserves the declaration on rotation.
 
 ### What the RFC 9635 signature examples prove
 
-The [JOSE tests](../crates/gnap-crypto/tests/jws.rs) verify the two published RS256 signatures. They use a synthetic body for the detached proof. The SDK rejects both proofs because their protected headers use `gnap-binding+jwsd` for `typ`. For ordinary requests, the RFC requires `gnap-binding-jwsd` for detached proofs and `gnap-binding-jws` for attached proofs. See the [detached example report](https://www.rfc-editor.org/errata/eid9442) and [attached example report](https://www.rfc-editor.org/errata/eid9443).
+The [JOSE tests](../crates/gnap-crypto/tests/jws.rs) verify both published RS256 signatures. They use a synthetic body for the detached example. The SDK rejects both proofs because their protected headers set `typ` to `gnap-binding+jwsd`. See the [detached example report](https://www.rfc-editor.org/errata/eid9442) and the [attached example report](https://www.rfc-editor.org/errata/eid9443).
+
+For an ordinary request, choose `typ` by proof method. Use `gnap-binding-jwsd` with [`jwsd`](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.3) and `gnap-binding-jws` with [`jws`](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.4). A `jws` request without content carries the proof in `Detached-JWS` and keeps `gnap-binding-jws`.
 
 The [HTTP rotation test](../crates/gnap-crypto/tests/httpsig_gnap.rs) builds a signature base from the values printed in [§7.3.1.1](https://www.rfc-editor.org/rfc/rfc9635.html#section-7.3.1.1). The test joins the final `tag` to the preceding line. It uses the old signature shown in that base, which [differs from the one in both HTTP messages](https://www.rfc-editor.org/errata/eid9444). It doesn't verify the new signature.
 
