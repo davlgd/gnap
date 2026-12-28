@@ -1508,9 +1508,10 @@ fn reading_an_active_extension_and_authorizing_a_request_are_separate() {
         assert_eq!(calls[1].method, "POST");
         assert_eq!(calls[1].url, INTROSPECT);
         if with_format || with_grant {
-            assert_eq!(result, Err(AuthorizationError::Unavailable));
-            assert_eq!(decisions.get(), 0);
-            assert!(nonces.0.borrow().is_empty());
+            let fields = format_args!("format={with_format}, grant_id={with_grant}");
+            assert_eq!(result, Err(AuthorizationError::Unavailable), "{fields}");
+            assert_eq!(decisions.get(), 0, "{fields}");
+            assert!(nonces.0.borrow().is_empty(), "{fields}");
         } else {
             assert_eq!(result, Ok(()));
             assert_eq!(decisions.get(), 1);

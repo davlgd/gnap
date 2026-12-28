@@ -10,7 +10,13 @@ The two processes exchange HTTP messages. They share neither private keys nor a 
 
 ## Approve the workbench's public key
 
-Signed runs are off by default. Set `GNAP_WORKBENCH_ORIGIN` to the workbench's canonical origin, such as `https://workbench.example`. Set `GNAP_LIFECYCLE_TARGETS` to a JSON array of up to four approved AS and RS pairs.
+Signed runs are off by default. Set `GNAP_WORKBENCH_ORIGIN` to the workbench's origin, such as `https://workbench.example`. Use a lowercase host. For HTTPS, omit the port, even `:443`. Leave out credentials, query, fragment and path, including any trailing slash.
+
+For loopback HTTP targets, use a loopback HTTP origin. If you connect directly, choose a fixed `PORT` and open the page at that exact origin. With `PORT=8080`, use `http://127.0.0.1:8080` for both the origin and the browser. With `PORT=80`, omit `:80` from the origin.
+
+Set `GNAP_LIFECYCLE_TARGETS` to a JSON array of up to four approved AS and RS pairs. Keep the array within 16 KiB, including whitespace. An empty array keeps signed runs off and needs no origin.
+
+Give each pair only the six string fields below. Choose a name of 1 to 80 bytes without control characters.
 
 Replace the example origins. The lab serves the folder and grant endpoint at the same origin.
 
@@ -27,7 +33,17 @@ Replace the example origins. The lab serves the folder and grant endpoint at the
 ]
 ```
 
-Use canonical DNS names on port 443 for HTTPS targets. End the interaction and management prefixes with `/`. Each accepts one segment of up to 128 ASCII letters, digits, hyphens or underscores.
+For each HTTPS target, use a lowercase public DNS name and include a path. Use `/` for the root. Avoid `.` and `..` path segments. Omit the port, even `:443`. Leave out credentials, query and fragment.
+
+For origins and targets, use Punycode for non-ASCII labels. Write `café.example` as `xn--caf-dma.example`.
+
+Use `/` between path segments. Write `/a/b` for two segments or `/a%5Cb` for one with a literal backslash.
+
+Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Also encode double quotes, angle brackets, carets, backticks and literal braces. Write `/files/{id}` as `/files/%7Bid%7D`.
+
+Use distinct URLs for the grant, continuation and resource. Keep each target URL within 2,048 bytes.
+
+End the interaction and management prefixes with `/`. Each takes one segment of 1 to 128 ASCII letters, digits, `-` or `_`.
 
 The workbench expects the lab's synthetic document. Operators approve each target. Other applications need a profile that specifies their own test data and expected results.
 

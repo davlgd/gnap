@@ -1,14 +1,22 @@
 # Upgrade a reader of GNAP CLI reports
 
-Save the exit code, stdout and stderr separately when you run the [installed CLI](verification.md#installed-cli-and-automation). With `--json`, parse stdout as one report. Treat help, text layout and stderr as information for people. An interactive run can print instructions on stderr.
+Save the exit code, stdout and stderr separately when you run the [installed CLI](verification.md#installed-cli-and-automation). If `--json` produces a report, parse stdout as one JSON document. Help, text layout and stderr are for people. An interactive run can print instructions on stderr.
 
 ## Read an import
 
-For [`analyze --json`](../crates/gnap-conformance/README.md#check-a-saved-message-offline), use a separate reader. Expect `schema_version: 1`, `observation.source` set to `import` and `certification` set to `false`. Match `kind` and `profile` to the input. Check `observation.harness_version` against your installed version.
+If [`analyze --json`](../crates/gnap-conformance/README.md#check-a-saved-message-offline) rejects the envelope, it exits with 2 and leaves stdout empty. With a report, exit 2 means no check failed, but at least one was undecided or none passed.
+
+Use a separate reader for import reports. Expect `schema_version: 1`, `observation.source` set to `import` and `certification` set to `false`. Match `kind` and `profile` to the input. Check `observation.harness_version` against your installed version.
 
 Require the relevant ID once in `checks` and read its `status`. For example, a `token_exchange` report can pass both label checks but fail `token-exchange-label-correspondence`. A missing comparison gives no evidence that the labels match.
 
-Exit 1 can also mean the reader couldn't represent a number or handle the nesting depth. For example, `{"extra":1e309}` is valid JSON but [fails the shape check](../crates/gnap-conformance/tests/analyze.rs) for a `continue_request`. Check the [exit table](../crates/gnap-conformance/README.md#check-a-saved-message-offline) for the other message kinds.
+A valid JSON object can exceed the reader’s number or nesting limits. For `grant_request`, `grant_response` and `continue_request`, `message-shape` fails if the SDK rejects the body. For example, `{"extra":1e309}` [gives exit 1](../crates/gnap-conformance/tests/analyze.rs) for a `continue_request`.
+
+When the SDK skips a field and the reader can’t verify unique names, `message-shape` stays undecided. For other kinds, the same limit leaves the [JSON object check](../crates/gnap-conformance/README.md#check-a-saved-message-offline) undecided. Both give exit 2 unless another check fails.
+
+A `grant_response` such as `{"extra":{"page":1,"page":2}}` has two values for the same name. The [import reader](../crates/gnap-conformance/tests/import.rs) leaves `message-shape` undecided. Checks that depend on those fields, such as `issued-token-constraints`, are absent.
+
+With a captured `Cache-Control: no-store`, the [command exits with 2](../crates/gnap-conformance/tests/analyze.rs). Supply `"headers": []` for a response that came without headers and `response-no-store` fails, giving exit 1.
 
 Both missing evidence and undecided checks appear as `not_tested`. Missing headers leave the cache check unobserved. An unknown registry name can leave a check undecided. Use the exit code alongside the report. With no failures, an undecided check gives 2 even if another check passed.
 
@@ -36,6 +44,14 @@ For unreached steps, `c1` and `c2` use `inconclusive`. The `lifecycle` command u
 Any `failed` finding gives exit 1. Otherwise, an inconclusive finding or zero passes gives 2. Other reports give 0. [Usage and output errors](../crates/gnap-conformance/README.md#read-the-report) can also give 2 without a usable report. Require a result for the operation you need even when the command exits successfully.
 
 ## Compare reports across the upgrade
+
+In 0.25.0, [`lifecycle`](../crates/gnap-conformance/tests/scenario/reply_shapes.rs) exits 1 if `access_token.manage` is an array or `null`. The failed finding is `grant-request` on the first grant reply or `interaction-outcome` on a poll. Both leave `token-issued` as `skipped`.
+
+In 0.24.0, `"manage": null` on issuance could pass `grant-request` and `token-issued` but leave `token-rotation` and `token-revocation` `inconclusive`. The CLI warned that the token might remain active and exited 2.
+
+A two-item array could pass in 0.24.0, even on rotation. It now fails `token-rotation` or `key-rotation` in the corresponding reply. A null value already failed that check. [Confirm the token’s status](token-management.md#if-the-client-cannot-read-a-rotation-reply) with the authorization server before retrying.
+
+The scenario offers only a redirect. If the first grant reply sets `interact.user_code_uri` to `null`, `grant-request` now fails before the prompt. In 0.24.0 the reader treated it as an omitted field.
 
 In 0.24.0, an initial HTTP 200 with only `{}` makes the `lifecycle` finding `grant-request` fail. In 0.23.0 it was inconclusive. An explicit GNAP refusal still leaves this check inconclusive. Check the grant at the server before retrying.
 

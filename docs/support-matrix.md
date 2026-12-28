@@ -28,6 +28,7 @@ Use the [facade](../crates/gnap/README.md) or the corresponding component crate 
 | Errors | Match typed variants and GNAP codes. Keep a fallback for `#[non_exhaustive]` errors such as `ClientError`. Diagnostic wording and debug output can change. |
 | Error representations | A code with a description uses an object. A code alone serializes as a string, even when read from an object. `GnapError` drops unknown members. |
 | Optional fields | Check the field's own contract. A grant request accepts a null `subject` as absent and omits it on output. An explicit null `existing_access_token` is invalid. |
+| Response objects | When present, [`manage` and `interact.user_code_uri`](token-management.md#upgrade-from-0240) require objects. Arrays and nulls fail decoding. |
 | Extensions | The grant request's `extra` map and a detailed start's parameters preserve unknown JSON values. Keep the distinction between an unknown string and a malformed value. |
 | Detailed names | Since 0.7.0 a detailed start uses `mode`. Proofs still use `method`. Custom names need [`NameField`](../crates/gnap-types/src/polymorphic.rs) for Serde. |
 
@@ -35,7 +36,7 @@ Run `python3 -B tools/check_contracts.py` for the [downstream examples](architec
 
 ### Upgrade a registry enum
 
-All nine generated enums support exhaustive matches. Adding `#[non_exhaustive]` would break them by requiring a wildcard. Adding a variant also breaks existing matches. The [proposal for 0.24.x](contract-decisions.md#plan-a-change) reserves both changes for a later minor.
+All nine generated enums support exhaustive matches. Adding `#[non_exhaustive]` would break them by requiring a wildcard. Adding a variant also breaks existing matches. The [proposed patch policy](contract-decisions.md#plan-a-change) reserves both changes for a later minor.
 
 Install Rust 1.95.0 with rustfmt through rustup. Run `rustup run 1.95.0 python3 -B tools/check_registry_upgrade.py` to try an upgrade in a temporary copy. The [consumer](../compatibility/registry.rs) matches each enum.
 

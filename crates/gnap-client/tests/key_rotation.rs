@@ -803,6 +803,61 @@ fn a_rotated_value_that_repeats_a_sibling_is_refused_and_both_keep_their_signers
     assert_eq!(s.signer_for(Some("reports")).unwrap().key_id(), "gnap-demo");
 }
 
+#[test]
+fn a_rotation_only_adopts_a_reply_with_a_management_object() {
+    let sk = signer();
+    let new = Arc::new(replacement());
+    let key = presented(&new);
+    for change_key in [false, true] {
+        let binding = change_key.then(|| serde_json::to_value(&key).unwrap());
+        let mut token = rebound_token(REBOUND, binding, "R2");
+        // The AS may keep the management URI when it replaces the token.
+        token["manage"]["uri"] = json!(MANAGE_URI);
+        let object = &token["manage"];
+        let pair = json!([object["uri"], object["access_token"]]);
+        for manage in [Some(object.clone()), Some(pair), Some(Value::Null), None] {
+            let mut answer = token.clone();
+            if let Some(value) = &manage {
+                answer["manage"] = value.clone();
+            } else {
+                answer.as_object_mut().unwrap().remove("manage");
+            }
+            let body = json!({"access_token":answer}).to_string();
+            let as_ = FakeAs::with(vec![&managed(false), &body]);
+            let mut s = Session::new(&as_, &sk, ENDPOINT);
+            s.start(&request(), 1_000).unwrap();
+            let before = s.usable_token(None, 1_000).unwrap().clone();
+
+            let result = if change_key {
+                s.rotate_key(None, new.clone(), &key, 1_050)
+            } else {
+                s.rotate_token(None, 1_050)
+            };
+            assert_eq!(as_.sent(), 2);
+            if manage.as_ref().is_some_and(Value::is_object) {
+                let rotated = result.unwrap();
+                assert_eq!(rotated.value.as_str(), REBOUND);
+                assert_eq!(rotated.manage.as_ref().unwrap().uri, MANAGE_URI);
+                assert_eq!(s.usable_token(None, 1_050), Some(&rotated));
+                continue;
+            }
+
+            if manage.is_none() {
+                assert!(
+                    matches!(result, Err(ClientError::Protocol(ref m)) if m.contains("no management URI"))
+                );
+            } else {
+                assert!(
+                    matches!(result, Err(ClientError::Parse(ref m)) if m.contains("access_token.manage"))
+                );
+            }
+            assert_eq!(s.usable_token(None, 1_050), Some(&before));
+            assert_eq!(s.signer_for(None).unwrap().key_id(), "gnap-demo");
+            assert!(s.usable_token(None, 1_100).is_none());
+        }
+    }
+}
+
 /// An HTTP answer that is not a usable GNAP message says nothing about the
 /// token: a non-success status, a foreign media type, a transport failure or
 /// unreadable content leave the token and its key exactly as they were, for

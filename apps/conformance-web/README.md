@@ -27,7 +27,13 @@ node --test apps/ui/tests/*.test.mjs apps/conformance-web/tests/ui/*.test.mjs
 cargo run --manifest-path apps/conformance-web/Cargo.toml --locked
 ```
 
-Open <http://localhost:8080>. The inspector and probe share a report. Use `/inspect` and `/probe` for their sections. The signed lifecycle has its own `/lifecycle` page. Set `PORT` to change the default port of 8080. The health endpoint `/health` returns `ok`.
+Open <http://localhost:8080>. The inspector and probe share a report. Use `/inspect` and `/probe` for their sections. The signed lifecycle has its own `/lifecycle` page. The health endpoint `/health` returns `ok`.
+
+Set `PORT` to an integer from 0 to 65535 to change the default port of 8080. With `0`, the system chooses a port. The startup message gives its number.
+
+For a [signed run](../../docs/authenticated-workbench.md#approve-the-workbenchs-public-key) directly on loopback, use a fixed port. With `PORT=8080` and `GNAP_WORKBENCH_ORIGIN=http://127.0.0.1:8080`, open <http://127.0.0.1:8080/lifecycle>. The host and port must both match.
+
+Use UTF-8 for `PORT`, target lists and the origin. The workbench stops and names any variable it can't decode.
 
 UI tests run the scripts and shared `apps/ui` helpers with small DOM test doubles. They require no npm dependencies and don't render a browser. The executable embeds static assets.
 
@@ -56,7 +62,11 @@ The browser form converts line breaks to LF. For a message with CRLF, send the e
 }
 ```
 
+To check an issued token, [inspect a management offer](../../docs/token-management.md). Try replacing the object with a URL, then compare that result with a token that repeats its own value.
+
 Choose `grant_request`, `grant_response` or `continue_request` for core messages. The workbench also checks AS discovery, eight RFC 9767 messages and pairs of token requests and responses.
+
+For core messages, each name should appear only once per JSON object. If the SDK can read the message but the analyzer can't verify unique names, `message-shape` stays `not_tested`. Read the check for details.
 
 Omit `headers` if you didn't capture them. Send `[]` if none arrived. Keep repeated fields separate. The analyzer doesn't infer a signed request from the headers.
 
@@ -70,7 +80,13 @@ Clearing the report or switching message type prevents late replies from restori
 
 ## Check a server from the command line
 
-Use [`gnap-conformance analyze`](../../crates/gnap-conformance/README.md#check-a-saved-message-offline) to check a saved message offline. Write the import as a JSON object on stdin. The command uses the same decoder as `POST /api/analyze`. Add `--json` for the workbench report.
+Check `gnap-conformance --help` for [`analyze`](../../crates/gnap-conformance/README.md#check-a-saved-message-offline). It reads one saved message offline using the same decoder as `POST /api/analyze`. Add `--json` for the workbench report.
+
+If your CLI lacks `analyze`, save the [example envelope](#prepare-an-import) as `import.json` at the root of this checkout. Run the reader from there.
+
+```bash
+cargo run --quiet --locked -p gnap-conformance -- analyze --json < import.json
+```
 
 Install the [command](../../crates/gnap-conformance/README.md) with `cargo install gnap-conformance`. Its `discover`, `probe` and `lifecycle` commands take an AS endpoint and print text or JSON. Use the workbench to paste messages or probe a resource server (RS) anonymously.
 
@@ -141,7 +157,7 @@ The analyzer never queries IANA. Review unknown names against the [GNAP registri
 | Import | `gnap-as-discovery-diagnostics-v1` | `Report` with `kind` and `independence` |
 | Live OPTIONS | `gnap-as-discovery-probe-v1` | `ProbeReport` with `target_id`, `role`, `operation` and `limitations` |
 
-Both paths use the same discovery checks. Neither exercises advertised capabilities or the SDK's discovery helper. The RFC 9767 imports below cover discovery and introspection message shapes only.
+Both paths use the same discovery checks. Neither exercises advertised capabilities or the SDK's discovery helper. The [eight RFC 9767 imports](#rfc-9767-imported-message-diagnostics) cover discovery, introspection, errors, registration and derivation.
 
 A [dated network test](LIVE_SMOKE.md) records a local workbench calling a deployed HTTPS AS. It records individual results, the shared cooldown, reproduction commands and remaining fixture limits. It doesn't attest to a revision or certify a deployment.
 
@@ -156,25 +172,33 @@ These eight imports use direct `serde_json` assertions. They share registry data
 | `rs_discovery` | `gnap-rs-discovery-import-v1` | `grant_request_endpoint`, `discovery_url` |
 | `introspection_request` | `gnap-introspection-request-import-v1` | None |
 | `introspection_response` | `gnap-introspection-response-import-v1` | `token_binding`: `bound` or `bearer` |
-| `rs_error_response` | `gnap-rs-error-import-v1` | `http_status`: integer 100..599 |
-| `resource_registration_request` | `gnap-resource-registration-request-import-v1` | None; even `{}` is rejected |
-| `resource_registration_response` | `gnap-resource-registration-response-import-v1` | None; even `{}` is rejected |
-| `derivation_request` | `gnap-derivation-request-import-v1` | None; even `{}` is rejected |
-| `derivation_response` | `gnap-derivation-response-import-v1` | None; even `{}` is rejected |
+| `rs_error_response` | `gnap-rs-error-import-v1` | `http_status`: integer from 100 through 599 |
+| `resource_registration_request` | `gnap-resource-registration-request-import-v1` | None |
+| `resource_registration_response` | `gnap-resource-registration-response-import-v1` | None |
+| `derivation_request` | `gnap-derivation-request-import-v1` | None |
+| `derivation_response` | `gnap-derivation-response-import-v1` | None |
 
-Use `rs_context` in the optional context section to declare a comparison. It can't establish network behavior, issuer trust or token properties. Rust callers can use `RsContext` and `TokenBinding`.
+In **Context JSON object**, enter just the comparison fields, for example `{"http_status":400}`. In a saved import, put that object under `rs_context`. Where the table says **None**, omit `rs_context`. Even `{}` is rejected.
 
-Inapplicable fields fail the import. URLs have a 4,096-byte UTF-8 limit and are never fetched. Omitting context leaves unobservable conditions `not_tested`. Malformed JSON and contradictions still fail.
+Rust callers can use `RsContext` and `TokenBinding`. The analyzer uses the values you declare for comparison. These declarations can't establish network behavior, issuer trust or token properties.
+
+Inapplicable fields fail the import. Each context URL must contain 1 through 4,096 UTF-8 bytes. The workbench never fetches these URLs. Omitting context leaves unobservable conditions `not_tested`. Malformed JSON and contradictions still fail.
 
 ### Discover AS services for a resource server
 
-[Section 3.1](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.1) describes AS metadata for the RS. The analyzer requires the grant endpoint and checks selected HTTPS, host and fragment rules. It compares a declared client endpoint exactly and checks `/.well-known/gnap-as-rs` on the same scheme and authority.
+[Section 3.1](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.1) describes AS metadata for the RS. The analyzer requires the document to include the grant endpoint and checks selected HTTPS, host and fragment rules.
+
+Set `grant_request_endpoint` in the context to the URL your client expects. Use an independent source such as the client's configuration. Copying the advertised URL from the document would compare it with itself.
+
+The `rs-discovery-grant-identity` check compares the two strings exactly. Even a trailing slash matters. If you omit the expected URL, the check reports `not_tested`.
+
+Use `discovery_url` for the URL where you read the document. The analyzer checks for `/.well-known/gnap-as-rs` on the same scheme and authority as the advertised grant endpoint.
 
 A missing introspection endpoint indicates no introspection support. Dynamic resource registration follows the same rule. Capability arrays are optional. Known names can't prove the service works. Unknown names remain `not_tested` pending registry review.
 
 ### Check introspection messages
 
-The [request](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.2) needs a token string and RS identity. The analyzer checks their outer shape and optional access. The `proof` name is recommended. Missing `access` is allowed.
+The [request](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3) needs a token string and RS identity. The analyzer checks their outer shape and optional access. The `proof` name is recommended. Missing `access` is allowed.
 
 The import can't verify a signature or match the original client presentation. Unknown extensions and rights semantics remain `not_tested`. A real AS that can't process a supplied parameter mustn't declare the token active.
 
@@ -253,7 +277,9 @@ Each message must be a JSON object. An array or number at the root fails this ch
 
 Discovery and active issuer checks use the recipient policy from RFC 9110 §4.2.4. They reject user information, even an empty prefix before `@`. The finding names this policy and its source.
 
-URL checks reject missing HTTPS or host, fragments, literal spaces, non-ASCII IRI characters and malformed percent escapes. Unsupported forms such as IPvFuture, large numeric ports and some numeric or percent-encoded hosts remain inconclusive.
+URL checks reject missing HTTPS or host, fragments, literal spaces, non-ASCII IRI characters and malformed percent escapes. A malformed IP literal such as `[zz]` fails the check.
+
+[IPvFuture](https://www.rfc-editor.org/rfc/rfc3986.html#section-3.2.2) allows forms such as `[v1.a]` that the parser cannot handle. These remain inconclusive, as do large numeric ports and some numeric or percent-encoded hosts.
 
 Try the [synthetic fixtures](fixtures/) for discovery, introspection, RS errors and registration. The `invalid-` examples deliberately fail. The files contain no usable token or private key. To inspect an active response, run the following command.
 
@@ -267,7 +293,7 @@ The [RS](tests/rs_imports.rs), [registration](tests/resource_registration_import
 
 ## Comparing requested and issued token labels
 
-The `token_exchange` kind uses profile `gnap-token-exchange-import-v1`. Analyze sends both the `request` and `response` objects in `body` to the workbench server for comparison.
+The `token_exchange` kind uses profile `gnap-token-exchange-import-v1`. In the browser, Analyze sends the `request` and `response` objects in `body` to the workbench server. The CLI compares them locally.
 
 This pair is **not a GNAP wire message**. The server can't verify that both messages belong to the same exchange.
 
@@ -332,7 +358,15 @@ This tests a local access policy. Even a server that denies everyone can pass. V
 
 ### Probe limits
 
-All three probes share one cooldown and the same destination checks. Only exact names qualify. The workbench refuses wildcards, suffix rules, queries, credentials, IP literals and ports other than 443.
+All three probes share one cooldown and the same destination checks. For both `GNAP_TEST_TARGETS` and `GNAP_RS_TEST_TARGETS`, list exact HTTPS URLs. Use a lowercase public DNS name and a path (`/` for the root).
+
+Omit the port, even `:443`. Leave out credentials, query and fragment. Avoid `.` and `..` path segments. Use individual hostnames without IP literals, wildcards or suffix rules.
+
+Use Punycode for non-ASCII domain labels. For example, write `café.example` as `xn--caf-dma.example`.
+
+Use `/` between path segments. Write `/a/b` for two segments or `/a%5Cb` for one with a literal backslash.
+
+Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Also encode double quotes, angle brackets, carets, backticks and literal braces. Write `/files/{id}` as `/files/%7Bid%7D`.
 
 The workbench resolves once and pins the results. It rejects more than 16 addresses or any private, metadata, special-use or transition address. Some legitimate special-purpose addresses can fail too.
 

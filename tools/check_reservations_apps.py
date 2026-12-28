@@ -69,9 +69,9 @@ def copied(path, names):
     print(f"{path.name}: Cargo.lock SHA-256 {digest}", flush=True)
 
 
-def worker_binary(path, output, target):
+def worker_binary(path, output, target, name=WORKER):
     binaries = [Path(row["executable"]).resolve() for row in map(json.loads, output.splitlines())
-                if row["reason"] == "compiler-artifact" and row["target"]["name"] == WORKER
+                if row["reason"] == "compiler-artifact" and row["target"]["name"] == name
                 and row["executable"] and not row["fresh"]
                 and Path(row["manifest_path"]).resolve() == path / "Cargo.toml"]
     if len(binaries) != 1 or not binaries[0].is_relative_to(target):

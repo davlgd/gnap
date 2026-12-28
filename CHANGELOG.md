@@ -2,9 +2,25 @@
 
 ## Unreleased
 
+`gnap-types` now requires JSON objects for `access_token.manage` and `interact.user_code_uri` when present. Version 0.24.0 also accepted positional pairs and treated `null` as omission. [Check live and saved responses](docs/token-management.md#upgrade-from-0240) before upgrading. You can keep the same Rust field names and types when you update the JSON.
+
+Check your `gnap-client` error handlers. If either field is `null` or an array, decoding now fails with `ClientError::Parse`. In 0.24.0, `Session::rotate_token` and `Session::rotate_key` returned `ClientError::Protocol` for `"manage": null`.
+
+`gnap-conformance lifecycle` can now exit 1 on a reply that gave 0 or 2 in 0.24.0. [Identify the failed step](docs/cli-compatibility.md#compare-reports-across-the-upgrade) and check the grant or token at the authorization server before retrying.
+
 Use [`gnap-conformance analyze`](crates/gnap-conformance/README.md#check-a-saved-message-offline) to check one saved message offline. With `--json`, read the workbench's `checks` array. The scenario and server commands keep their `gnap-conformance/1` reports.
 
+For grant requests, grant responses and continuations, the [reader](docs/cli-compatibility.md#read-an-import) no longer passes `message-shape` when the SDK reads the body but the reader cannot verify unique names in each JSON object. It skips checks that depend on those fields.
+
 For token pairs and RFC 9767 imports, `Check::undecided` now distinguishes parser limits and ambiguous names from missing observations. RFC 9767 checks also flag unresolved URLs and unknown registry names. Both cases keep the JSON status `not_tested`.
+
+Resource server discovery and active introspection now [fail malformed IP literals](crates/gnap-conformance/tests/analyze.rs). IPvFuture addresses still leave the check undecided.
+
+Use UTF-8 for `PORT`, the target lists and the origin. Version 0.24.0 treated invalid UTF-8 as an absent setting. The [workbench](apps/conformance-web/README.md) now names the variable and stops before listening.
+
+For an invalid target URL, count positions from zero within the named list. If you embed the app, handle a `String` error instead of `&'static str` from `Probes::from_json`, `Probes::with_resource_targets` and `Lifecycle::from_json`.
+
+An empty `GNAP_LIFECYCLE_TARGETS` array now keeps signed runs off even with spaces or line breaks between the brackets. The 16 KiB limit includes whitespace around the array.
 
 ## 0.24.0
 

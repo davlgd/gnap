@@ -3,9 +3,7 @@
 import copy
 import hashlib
 import io
-import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,6 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from tools import sdk_evidence as sdk
+from tools.tests.git_fixture import git_checkout
 
 
 def result(names):
@@ -33,19 +32,7 @@ class SdkEvidenceTests(unittest.TestCase):
         self.assertIn("Paths must be nonempty", errors.getvalue())
 
     def test_inputs_bind_clean_sources_to_the_actual_commit(self):
-        # Keep Git away from the calling worktree, global hooks and signing settings.
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True):
-            root = Path(tmp).resolve()
-
-            def git(*args):
-                return subprocess.check_output(
-                    ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
-                    cwd=root, text=True,
-                ).strip()
-
-            git("init", "--quiet", "--template=")
+        with git_checkout() as (root, git):
             files = {"Cargo.lock": b"locked", "tools/sdk_evidence.py": b"runner",
                      "crates/example/src/lib.rs": b"pub fn first() {}"}
             for name, content in files.items():

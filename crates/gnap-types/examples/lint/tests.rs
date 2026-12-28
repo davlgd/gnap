@@ -197,7 +197,54 @@ fn manage_must_be_an_object_on_each_issued_token() {
         for response in responses(&token) {
             check_object_hint(
                 &response,
-                "access_token.manage must be an object when present (§3.2.1).",
+                "At initial issuance, omit access_token.manage or use an object with uri and access_token. Use a distinct management token (§3.2.1).",
+            );
+        }
+    }
+    for (incomplete, missing) in [
+        (json!({"uri":uri}), "access_token"),
+        (json!({"access_token":bound}), "uri"),
+        (
+            json!({"uri":uri,"access_token":{"extension":"PRIVATE"}}),
+            "value",
+        ),
+    ] {
+        token["manage"] = incomplete;
+        for response in responses(&token) {
+            check(
+                "response",
+                &response,
+                1,
+                &format!("missing field `{missing}`"),
+            );
+        }
+    }
+    for field in [
+        json!({"flags":["bearer"]}),
+        json!({"key":null}),
+        json!({"manage":null}),
+    ] {
+        let mut credential = field;
+        credential["value"] = json!("PRIVATE-management");
+        token["manage"] = json!({"uri":uri,"access_token":credential});
+        for response in responses(&token) {
+            check_object_hint(
+                &response,
+                "Use a bound token for continuation or management. Leave out the bearer flag, key and manage.",
+            );
+        }
+    }
+    for flag in ["durable", "PRIVATE-flag"] {
+        token["manage"] =
+            json!({"uri":uri,"access_token":{"value":"PRIVATE-management","flags":[flag]}});
+        for response in responses(&token) {
+            check("response", &response, 0, "management constraints");
+        }
+        token["manage"]["access_token"]["flags"] = json!([flag, flag]);
+        for response in responses(&token) {
+            check_object_hint(
+                &response,
+                "Use each flag only once on a continuation or management token (§3.2.1).",
             );
         }
     }
@@ -205,6 +252,18 @@ fn manage_must_be_an_object_on_each_issued_token() {
         let report = check("response", &response, 0, "Checked issued token fields");
         assert!(!report.contains("management"), "{report}");
     }
+}
+
+#[test]
+fn repeated_continuation_flags_get_the_bound_token_hint() {
+    let mut reply = json!({"continue":{"uri":"https://as.example/continue",
+        "access_token":{"value":"PRIVATE", "flags":["PRIVATE-flag"]}}});
+    check("response", &reply, 0, "Checked the continuation URI");
+    reply["continue"]["access_token"]["flags"] = json!(["PRIVATE-flag", "PRIVATE-flag"]);
+    check_object_hint(
+        &reply,
+        "Use each flag only once on a continuation or management token (§3.2.1).",
+    );
 }
 
 #[test]
@@ -222,9 +281,13 @@ fn user_code_uri_must_be_an_object_when_present() {
         response["interact"]["user_code_uri"] = invalid;
         check_object_hint(
             &response,
-            "interact.user_code_uri must be an object when present (§3.3.4).",
+            "interact.user_code_uri needs an object with code and uri as strings (§3.3.4).",
         );
     }
+    response["interact"]["user_code_uri"] = json!({"uri":uri});
+    check("response", &response, 1, "missing field `code`");
+    response["interact"]["user_code_uri"] = json!({"code":"PRIVATE"});
+    check("response", &response, 1, "missing field `uri`");
 }
 
 #[test]
@@ -259,7 +322,26 @@ fn the_typed_response_parser_still_sees_repeated_members() {
             "interact":{"user_code_uri":null,
                 "user_code_uri":{"code":"PRIVATE","uri":"https://as.example/code"}}}"#,
     ] {
-        check_text("response", message, 1, "check the field types");
+        // The initial null now fails at its own field, before a second
+        // occurrence can replace it.
+        let (hint, valid) = if message.contains("interact") {
+            (
+                "interact.user_code_uri",
+                r#"{"code":"PRIVATE","uri":"https://as.example/code"}"#,
+            )
+        } else {
+            (
+                "access_token.manage",
+                r#"{"uri":"https://as.example/manage","access_token":{"value":"other"}}"#,
+            )
+        };
+        check_text("response", message, 1, hint);
+        // Ensure only the repetition can explain the second refusal.
+        let twice = message.replacen("null", valid, 1);
+        let field = hint.rsplit_once('.').unwrap().1;
+        let once = twice.replacen(&format!(r#""{field}":{valid},"#), "", 1);
+        check_text("response", &once, 0, "checks passed");
+        check_text("response", &twice, 1, "check the field types");
     }
 }
 

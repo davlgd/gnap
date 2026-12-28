@@ -85,6 +85,22 @@ fn usage_errors_exit_with_two_before_any_network() {
     assert_eq!(help.status.code(), Some(0));
     let usage = String::from_utf8_lossy(&help.stdout);
     assert!(usage.contains("discover"));
+    assert!(usage.contains("Use a public DNS name and a path, as in https://as.example/gnap."));
+    assert!(usage.contains("Use / for the root."));
+    assert!(usage.contains("Omit the port, even :443."));
+    assert!(usage.contains("The same URL rules apply to --resource."));
+    assert!(usage.contains("Limit each URL to 2048 bytes."));
+    assert!(usage.contains("Use a lowercase host. Avoid . and .. path segments."));
+    assert!(usage.contains("HTTPS parsing adds a missing / and removes :443."));
+    assert!(usage.contains("The CLI rejects both changes."));
+    assert!(usage.contains("Use Punycode (xn--) for non-ASCII domain labels."));
+    assert!(usage.lines().any(|line| line
+        == r#"Write "https://café.example/a b" as "https://xn--caf-dma.example/a%20b"."#));
+    assert!(usage.contains("Use / between path segments and %5C for a literal backslash."));
+    assert!(usage.contains("Percent-encode spaces and non-ASCII characters in the path."));
+    assert!(
+        usage.contains("Also encode braces, double quotes, angle brackets, carets and backticks.")
+    );
     assert!(usage.contains("analyze [--json] < import.json"));
     assert!(usage.contains("headers as an array of [name, value] pairs"));
     assert!(usage.contains("queried_endpoint and http_status"));
@@ -92,6 +108,10 @@ fn usage_errors_exit_with_two_before_any_network() {
     assert!(usage.contains("as_discovery profile skips the digest check"));
     assert!(usage.contains("token_exchange, omit headers and content_digest"));
     assert!(usage.contains("--access=--rotate-key"));
+    assert!(usage.contains("This example exits with 0. Missing evidence can give not_tested"));
+    assert!(usage.contains("JSON also uses not_tested for undecided checks."));
+    assert!(usage.contains("If no check fails, an undecided check gives exit code 2."));
+    assert!(usage.contains("Omit --json to see which checks say not_tested (undecided)."));
 }
 
 #[test]
@@ -127,6 +147,132 @@ fn endpoint_refusals_name_the_command_and_send_nothing() {
             assert!(!diagnostic.contains("PRIVATE"));
         }
     }
+
+    // The grant endpoint is valid with local HTTP enabled. Reject the
+    // resource before sending the grant, even when the caller wants JSON.
+    for resource in [
+        "https://rs.example:443/PRIVATE",
+        "https://RS.example/PRIVATE",
+        "https://rs.example/a/../PRIVATE",
+        "https://rs.example/files?token=PRIVATE",
+        "https://rs.example/PRIVATE file",
+        "https://rs.example/PRIVATE-é",
+        "https://café.example/PRIVATE",
+        "https://rs.example/PRIVATE/{id}",
+        r"https://rs.example/PRIVATE/a\b",
+    ] {
+        for json in [false, true] {
+            let mut invocation = cli();
+            invocation.args([
+                "lifecycle",
+                &endpoint,
+                "--allow-loopback-http",
+                "--access",
+                "read",
+                "--wait",
+                "0",
+                "--resource",
+                resource,
+            ]);
+            if json {
+                invocation.arg("--json");
+            }
+            let output = invocation.output().unwrap();
+            assert!(matches!(listener.accept(), Err(e) if e.kind() == ErrorKind::WouldBlock));
+            assert_eq!(output.status.code(), Some(2), "{resource}");
+            assert!(output.stdout.is_empty(), "{resource}: unexpected report");
+            let diagnostic = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                diagnostic.starts_with(
+                    "gnap-conformance: lifecycle refused the resource. Use a canonical URL"
+                ),
+                "{resource}: {diagnostic}"
+            );
+            assert!(
+                diagnostic.contains("Percent-encode spaces and non-ASCII characters in the path.")
+            );
+            assert!(diagnostic.contains("Use Punycode (xn--) for non-ASCII domain labels."));
+            assert!(
+                diagnostic.contains("Use / between path segments and %5C for a literal backslash.")
+            );
+            assert!(diagnostic.contains(
+                "Also encode braces, double quotes, angle brackets, carets and backticks."
+            ));
+            assert!(!diagnostic.contains("PRIVATE"));
+        }
+    }
+}
+
+#[test]
+fn https_endpoints_require_a_path_and_an_implicit_default_port() {
+    use gnap_conformance::net::endpoint;
+
+    // Parse locally. No DNS lookup or connection is needed.
+    for (raw, canonical) in [
+        ("https://AS.Example/Notes.v1", "https://as.example/Notes.v1"),
+        ("https://as.example", "https://as.example/"),
+        ("https://as.example:443", "https://as.example/"),
+        ("https://as.example:443/gnap", "https://as.example/gnap"),
+        ("https://as.example/./gnap", "https://as.example/gnap"),
+        ("https://as.example/a/../gnap", "https://as.example/gnap"),
+        ("https://as.example/é", "https://as.example/%C3%A9"),
+        ("https://as.example/a b", "https://as.example/a%20b"),
+        (r"https://rs.example/a\b", "https://rs.example/a/b"),
+        (
+            "https://café.example/a b",
+            "https://xn--caf-dma.example/a%20b",
+        ),
+        (
+            "https://café.example/gnap",
+            "https://xn--caf-dma.example/gnap",
+        ),
+        (
+            "https://rs.example/files/{id}",
+            "https://rs.example/files/%7Bid%7D",
+        ),
+        (
+            "https://rs.example/\"<>^`",
+            "https://rs.example/%22%3C%3E%5E%60",
+        ),
+    ] {
+        let url = endpoint(canonical, false).unwrap();
+        assert_eq!(url.as_str(), canonical);
+        assert_eq!(url.port(), None);
+        assert_eq!(url.port_or_known_default(), Some(443));
+        assert_eq!(reqwest::Url::parse(raw).unwrap(), url);
+
+        let reason = endpoint(raw, false).unwrap_err();
+        assert!(reason.contains("lowercase host"), "{raw}: {reason}");
+        assert!(
+            reason.contains("Use / between path segments and %5C for a literal backslash."),
+            "{raw}: {reason}"
+        );
+        assert!(
+            reason.contains("Use Punycode (xn--) for non-ASCII domain labels."),
+            "{raw}: {reason}"
+        );
+        assert!(
+            reason.contains(
+                "Also encode braces, double quotes, angle brackets, carets and backticks."
+            ),
+            "{raw}: {reason}"
+        );
+        assert!(reason.contains("path (/ for the root)"), "{raw}: {reason}");
+        assert!(
+            reason.contains("Avoid . and .. path segments."),
+            "{raw}: {reason}"
+        );
+        assert!(reason.contains("Omit :443 for HTTPS."), "{raw}: {reason}");
+        assert!(reason.contains("Parsing adds a missing / and removes the default port."));
+        assert!(
+            reason.contains("Percent-encode spaces and non-ASCII characters in the path."),
+            "{raw}: {reason}"
+        );
+    }
+    let literal = "https://rs.example/a%5Cb";
+    assert_eq!(endpoint(literal, false).unwrap().as_str(), literal);
+    let reason = endpoint("https://as.example:8443/gnap", false).unwrap_err();
+    assert!(reason.contains("no explicit port"));
 }
 
 #[test]
@@ -294,12 +440,9 @@ fn only_lifecycle_accepts_scenario_options_even_with_default_values() {
         .find(|f| f["id"] == "grant-request")
         .unwrap();
     assert_eq!(grant["outcome"], "inconclusive");
-    assert!(
-        grant["detail"]
-            .as_str()
-            .unwrap()
-            .contains("couldn't complete the grant exchange")
-    );
+    let detail = grant["detail"].as_str().unwrap();
+    assert!(detail.contains("couldn't complete the grant exchange"));
+    assert!(detail.contains("including any issued tokens"), "{detail}");
     assert_eq!(output.status.code(), Some(2));
 }
 

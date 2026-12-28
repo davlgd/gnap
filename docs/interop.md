@@ -46,13 +46,17 @@ Removing a direction invalidates the matrix even if its reverse passed. A succes
 
 ## Third-party coverage
 
+Use the [peer selection guide](peer-selection.md) to choose a sender and receiver. To check a saved fragment without a server, try the [template comparison](template-imports.md).
+
 Run the [direction inventory](direction-inventory.md) to compare the SDK with TwigBush, SUNET Auth Server and Eclipse Biscuit Go. The project supplies the inputs, controls and adapters. Each receiver uses code maintained outside this repository.
 
 For gnap.net and iya-sts, follow the [grant requests](grant-exchanges.md) and [resource checks](resource-exchanges.md). See which requests reached consent and how Files handled a denial or a missing reply.
 
 The [router](router-comparison.md) answers AS discovery. The Rust resource authorizer gets a 404 and stops before introspection. The [interaction models](interaction-comparison.md) leave C.1 and C.2 decisions open.
 
-The [file receiver](biscuit-comparison.md) checks Rust tokens and policy. We still need independent comparisons for JOSE rotation and for the complete file exchange with live status checks.
+The [JOSE trials](jose-interop.md#what-outside-implementations-verified) used an outside signer and verifier. See which side changed a grant and which side only checked the proof.
+
+The [Biscuit reader](biscuit-comparison.md) checks Rust tokens and policy. We still need a separate service to check a signed read and live retirement.
 
 Run the [comparison controls](peer-controls.md) for a Rust C.2 client, Rust Files, JOSE rotation and Biscuit policy. Follow the recipe for your profile and record each observation it calls for.
 

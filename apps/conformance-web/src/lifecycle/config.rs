@@ -18,7 +18,7 @@ pub struct Target {
 }
 
 pub fn origin(raw: &str) -> Result<bool, &'static str> {
-    let url = Url::parse(raw).map_err(|_| "Invalid workbench origin")?;
+    let url = Url::parse(raw).map_err(|_| "GNAP_WORKBENCH_ORIGIN needs an absolute URL.")?;
     let local = url.scheme() == "http" && loopback(&url);
     if url.origin().ascii_serialization() != raw
         || !url.username().is_empty()
@@ -26,46 +26,86 @@ pub fn origin(raw: &str) -> Result<bool, &'static str> {
         || raw.contains('@')
         || (!local && (url.scheme() != "https" || url.port_or_known_default() != Some(443)))
     {
-        return Err("Workbench origin must be canonical HTTPS or explicit HTTP loopback");
+        return Err("GNAP_WORKBENCH_ORIGIN must use HTTPS or loopback HTTP. \
+             For HTTPS, omit the port, even :443. For loopback HTTP, omit :80. Use a lowercase host. \
+             Use Punycode (xn--) for non-ASCII domain labels. \
+             Leave out credentials, query, fragment and path, including any trailing slash.");
     }
     Ok(local)
 }
 
-pub fn targets(raw: &str, local: bool) -> Result<Vec<Target>, &'static str> {
-    if raw.len() > 16_384 {
-        return Err("Lifecycle target configuration exceeds 16 KiB");
+const MAX_LIST_BYTES: usize = 16 * 1024;
+const MAX_TARGETS: usize = 4;
+
+pub(super) struct Enabled {
+    pub targets: Vec<Target>,
+    pub local: bool,
+}
+
+pub(super) fn parse(raw: &str, workbench_origin: &str) -> Result<Option<Enabled>, String> {
+    if raw.len() > MAX_LIST_BYTES {
+        return Err("GNAP_LIFECYCLE_TARGETS exceeds 16 KiB.".into());
     }
-    let targets: Vec<Target> =
-        serde_json::from_str(raw).map_err(|_| "Invalid lifecycle target configuration")?;
-    if targets.len() > 4 {
-        return Err("At most four lifecycle targets are permitted");
+    let targets: Vec<Target> = serde_json::from_str(raw).map_err(|_| {
+        "GNAP_LIFECYCLE_TARGETS takes a JSON array. Use one object per target. \
+         Set name, grant, continuation, interaction, management and resource to strings. \
+         Omit other fields."
+    })?;
+    if targets.is_empty() {
+        return Ok(None);
     }
-    for target in &targets {
+    if targets.len() > MAX_TARGETS {
+        return Err("GNAP_LIFECYCLE_TARGETS accepts at most four targets.".into());
+    }
+    let local = origin(workbench_origin)?;
+    for (index, target) in targets.iter().enumerate() {
         if target.name.is_empty()
             || target.name.len() > 80
             || target.name.chars().any(char::is_control)
         {
-            return Err("Invalid lifecycle target name");
+            return Err(format!(
+                "GNAP_LIFECYCLE_TARGETS[{index}].name is invalid. Use 1 to 80 bytes without control characters."
+            ));
         }
-        for value in [
-            &target.grant,
-            &target.continuation,
-            &target.interaction,
-            &target.management,
-            &target.resource,
+        for (field, value) in [
+            ("grant", &target.grant),
+            ("continuation", &target.continuation),
+            ("interaction", &target.interaction),
+            ("management", &target.management),
+            ("resource", &target.resource),
         ] {
-            endpoint(value, local)?;
+            if let Err(reason) = endpoint(value, local) {
+                // Only change the hint if the origin alone rules out local HTTP.
+                let hint = if !local && endpoint(value, true).is_ok() {
+                    "Loopback HTTP targets require an HTTP loopback origin in GNAP_WORKBENCH_ORIGIN."
+                } else {
+                    reason
+                };
+                return Err(format!(
+                    "GNAP_LIFECYCLE_TARGETS[{index}].{field} is invalid. {hint}"
+                ));
+            }
         }
-        if !target.interaction.ends_with('/')
-            || !target.management.ends_with('/')
-            || target.grant == target.continuation
+        for (field, prefix) in [
+            ("interaction", &target.interaction),
+            ("management", &target.management),
+        ] {
+            if !prefix.ends_with('/') {
+                return Err(format!(
+                    "GNAP_LIFECYCLE_TARGETS[{index}].{field} must end in a slash."
+                ));
+            }
+        }
+        if target.grant == target.continuation
             || target.resource == target.grant
             || target.resource == target.continuation
         {
-            return Err("Lifecycle endpoints must be distinct; prefixes must end in a slash");
+            return Err(format!(
+                "GNAP_LIFECYCLE_TARGETS[{index}] needs distinct grant, continuation and resource URLs."
+            ));
         }
     }
-    Ok(targets)
+    Ok(Some(Enabled { targets, local }))
 }
 
 pub fn member(url: &str, prefix: &str) -> bool {

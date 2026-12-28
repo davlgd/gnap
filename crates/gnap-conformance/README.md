@@ -24,6 +24,12 @@ Both `message-shape` and `response-no-store` pass, so the command exits with 0 d
 
 For a text report, save the object as `import.json` and run `gnap-conformance analyze < import.json`. Prefer a file for long messages. Your terminal can cut a pasted line before the command sees it.
 
+If your CLI lacks `analyze`, save `import.json` at the root of a [checkout](https://github.com/davlgd/gnap) with the reader and run it there.
+
+```bash
+cargo run --quiet --locked -p gnap-conformance -- analyze --json < import.json
+```
+
 If the response had no headers, set `headers` to `[]`. The `response-no-store` check fails and the command exits with 1. If you didn't capture the headers, omit the field. The check then reads `not_tested`.
 
 Limit the envelope to 65,536 bytes including whitespace. After JSON unescaping, the `body` string can hold up to 32,768 UTF-8 bytes. Encode CRLF as `\r\n` and preserve repeated header pairs in order.
@@ -42,6 +48,10 @@ For automation, `analyze --json` writes the import report with `schema_version`,
 | 2 without a usable report | Read stderr. An invalid or oversized envelope produces no report. Check arguments and I/O errors too. |
 
 A valid JSON object can exceed the reader's number or nesting limits. For `grant_request`, `grant_response` and `continue_request`, this can fail `message-shape`. Other kinds leave the JSON object check undecided in this case. An array still fails that check.
+
+For those three kinds, `message-shape` fails if the SDK rejects the body. If the SDK reads it but the analyzer can't verify unique names in each object, `message-shape` stays `not_tested`. With no failed check, the command exits with 2.
+
+If a grant includes `manage`, [check the offer](https://github.com/davlgd/gnap/blob/main/docs/token-management.md). The reader distinguishes a missing object from a credential that repeats the resource token.
 
 ## Exercise Web redirection locally
 
@@ -93,7 +103,7 @@ cargo run -q --locked -p gnap-conformance -- lifecycle "$endpoint" --allow-loopb
 
 Without `--allow-loopback-http`, each command refuses this address before sending a request. The option permits HTTP to `localhost`, `127.0.0.1` or `[::1]` for local tests. It doesn't change the discovery checks.
 
-An endpoint URL can take up to 2,048 bytes. A refusal names the command and explains what to change. Run `gnap-conformance --help` for all commands and options.
+The grant endpoint and `--resource` URL can each take up to 2,048 bytes. A refusal names the command and explains what to change. Run `gnap-conformance --help` for all commands and options.
 
 - `discover` exits with 1. HTTP 200 and the URL match pass, but `discovery-endpoint` requires HTTPS.
 - `probe` exits with 0. The lab refuses the malformed grant. Five checks pass and one is skipped.
@@ -142,17 +152,29 @@ Cleanup counts the advertised lifetime from receipt, since a slow response can l
 
 If the AS may have rotated the token but the client couldn't confirm the result, check the replacement at the AS. The client can manage only the last token it accepted. That token's expiry tells you nothing about a replacement.
 
-Cleanup has its own budget. It tries to revoke any remaining managed token, then the grant if it still has a continuation. It waits up to ten seconds before its first request. If the continuation wait still hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active.
+Press Ctrl+C once to let cleanup run. A second interrupt quits immediately. Cleanup has its own budget. It tries to revoke any remaining managed token, then the grant if it still has a continuation.
 
-If the AS creates a grant but its answer is lost or too large, the scenario receives no usable continuation. It can't revoke the grant, and the report omits `grant-revocation`. Check the grant at the AS. The first interrupt starts cleanup. A second interrupt quits.
+Cleanup waits up to ten seconds before its first request. If the continuation wait hasn't elapsed when cleanup reaches the grant, the report says it sent no grant DELETE. The grant may remain active.
+
+If the first grant reply is lost or too large, or the client rejects it, a token may still be active. Check the grant status at the AS, including any issued tokens. Without a usable continuation, the scenario can't revoke the grant. The report omits `grant-revocation`.
 
 The scenario contacts only the destinations you supply and the exact continuation and management URIs on the grant endpoint's origin that the AS returns. It reports other origins without following them. A denial by the resource owner ends the scenario without a failure. Other GNAP errors on continuation leave the interaction inconclusive.
 
 ## Read the report
 
-For `analyze`, read the [import report](#check-a-saved-message-offline). The following fields apply to `c1`, `c2` and the three network commands.
+For `analyze`, read the [import report](https://github.com/davlgd/gnap/blob/main/crates/gnap-conformance/README.md#check-a-saved-message-offline). The following fields apply to `c1`, `c2` and the three network commands.
 
-For network commands, use an HTTPS endpoint on port 443 with a public DNS name and no credentials, query or fragment. The report names this endpoint. Keep sensitive data out of its path.
+For `discover`, `probe` and `lifecycle`, use an HTTPS URL such as `https://as.example/gnap`. The same URL rules apply to `--resource`, as in `https://rs.example/files`.
+
+Use a lowercase public DNS name and a path (`/` for the root). Omit the port, even `:443`. Avoid `.` and `..` path segments.
+
+Use Punycode for non-ASCII domain labels. For example, write `café.example` as `xn--caf-dma.example`.
+
+Use `/` between path segments. Write `/a/b` for two segments or `/a%5Cb` for one with a literal backslash.
+
+Percent-encode spaces and non-ASCII characters in the path. Write `/café menu` as `/caf%C3%A9%20menu`. Also encode double quotes, angle brackets, carets, backticks and literal braces. Write `/files/{id}` as `/files/%7Bid%7D`.
+
+Leave out credentials, query and fragment. The report names the endpoint, so keep sensitive data out of the path.
 
 Each check cites its clause and reports `passed`, `failed`, `inconclusive`, `skipped` or `not_applicable`. Unreached steps in `c1` and `c2` appear as `inconclusive`.
 
