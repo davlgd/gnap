@@ -4,7 +4,11 @@ Read a note, try to overwrite it and check that the original text survives. Revo
 
 ## Run your first read
 
-Use Rust 1.95 or later with rustfmt. Start outside any Cargo workspace. You don't need a checkout, account or running service.
+Use Rust 1.95 or later with rustfmt. You don't need an account or a running service.
+
+Cargo uses `gnap` 0.24.0 from crates.io with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
+
+In the repository, go to `starters/read` and [skip the setup](#run-and-check-the-output). Otherwise, start outside any Cargo workspace.
 
 ```bash
 cargo new --bin first-read
@@ -13,7 +17,7 @@ cd first-read
 
 Copy **three files** in full. Replace [`Cargo.toml`](Cargo.toml) and [`src/main.rs`](src/main.rs), then add [`src/tests.rs`](src/tests.rs) beside `main.rs`. Both rustfmt and the test runner need the third file.
 
-Cargo downloads `gnap` 0.24.0 with the `client`, `server` and `rs` features, plus `serde_json` 1. Once built, the example runs entirely in memory and makes no network requests.
+### Run and check the output
 
 ```bash
 cargo run --quiet

@@ -6,14 +6,18 @@ Keep the signed read, denied write and revocation. Move the requests onto two te
 
 Use Rust 1.95 or later with a C toolchain for the TLS provider. Put OpenSSL 3 or later on your `PATH`. Allow two ephemeral ports on `127.0.0.1`. Once Cargo has the dependencies, you need no external service.
 
-Start outside any workspace.
+Even inside the repository, Cargo gets `gnap` from crates.io at the version pinned in `Cargo.toml`.
+
+If you have the repository, open a terminal in `starters/https` and [skip the setup](#run-and-check-the-output). Otherwise, choose a directory outside `first-read` and any other Cargo workspace.
 
 ```bash
 cargo new --bin --vcs none gnap-starter-https
 cd gnap-starter-https
 ```
 
-Replace [Cargo.toml](Cargo.toml) and [src/main.rs](src/main.rs) with the linked files. Save [https.rs](src/https.rs), [messages.rs](src/messages.rs), [roles.rs](src/roles.rs), [transport.rs](src/transport.rs) and [worker.rs](src/worker.rs) alongside `main.rs`. If you already have this directory, run the following command here.
+Replace [Cargo.toml](Cargo.toml) and [src/main.rs](src/main.rs) with the linked files. Save [https.rs](src/https.rs), [messages.rs](src/messages.rs), [roles.rs](src/roles.rs), [transport.rs](src/transport.rs) and [worker.rs](src/worker.rs) alongside `main.rs`.
+
+### Run and check the output
 
 ```bash
 cargo run --quiet
