@@ -12,7 +12,7 @@ use gnap_rs::{
 use gnap_types::{
     access::AccessItem,
     http::{HttpRequest, HttpResponse},
-    rs::ResourceServer,
+    rs::{IntrospectionResponse, ResourceServer},
     token::TokenValue,
 };
 use serde_json::{Value, json};
@@ -1456,4 +1456,66 @@ fn an_omitted_introspection_endpoint_stops_the_resource_server() {
     let calls = transport.calls.borrow();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].method, "GET");
+}
+
+#[test]
+fn reading_an_active_extension_and_authorizing_a_request_are_separate() {
+    let mut baseline = active();
+    baseline["aud"] = json!("photos");
+    let request = request();
+    let audience = AudiencePolicy::Exact("photos".into());
+    // Synthetic response fields. Keep the key, audience, times and rights fixed.
+    for (with_format, with_grant) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut reply = baseline.clone();
+        if with_format {
+            reply["format"] = json!("opaque");
+        }
+        if with_grant {
+            reply["grant_id"] = json!("example-grant");
+        }
+        let transport = Scripted {
+            introspection: response(&reply),
+            ..Scripted::new()
+        };
+        let parsed: IntrospectionResponse =
+            serde_json::from_slice(&transport.introspection.body).unwrap();
+        let IntrospectionResponse::Active(token) = parsed else {
+            panic!("expected an active reply");
+        };
+        token.validate().unwrap();
+        for (field, expected) in [
+            ("format", with_format.then(|| json!("opaque"))),
+            ("grant_id", with_grant.then(|| json!("example-grant"))),
+            ("aud", Some(json!("photos"))),
+        ] {
+            assert_eq!(reply.get(field), expected.as_ref(), "{field}");
+            assert_eq!(token.extra.get(field), reply.get(field), "{field}");
+        }
+
+        let nonces = Replay::default();
+        let decisions = Cell::new(0);
+        let policy = |_: &TokenInfo<'_>| {
+            decisions.set(decisions.get() + 1);
+            Ok(())
+        };
+        let result = authorize(&transport, &nonces, &request, &audience, &policy, || 1000);
+        let calls = transport.calls.borrow();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[0],
+            HttpRequest::new("GET", "https://as.example/.well-known/gnap-as-rs")
+        );
+        assert_eq!(calls[1].method, "POST");
+        assert_eq!(calls[1].url, INTROSPECT);
+        if with_format || with_grant {
+            let fields = format_args!("format={with_format}, grant_id={with_grant}");
+            assert_eq!(result, Err(AuthorizationError::Unavailable), "{fields}");
+            assert_eq!(decisions.get(), 0, "{fields}");
+            assert!(nonces.0.borrow().is_empty(), "{fields}");
+        } else {
+            assert_eq!(result, Ok(()));
+            assert_eq!(decisions.get(), 1);
+            assert_eq!(nonces.0.borrow().len(), 1);
+        }
+    }
 }
