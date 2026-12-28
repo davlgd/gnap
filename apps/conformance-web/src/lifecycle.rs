@@ -69,7 +69,7 @@ impl Lifecycle {
         raw: &str,
         origin: &str,
         probes: crate::probe::Probes,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, String> {
         if raw.trim() == "[]" {
             return Ok(Self::disabled());
         }

@@ -57,43 +57,59 @@ impl Probes {
     }
     /// Configuration is operator consent to send the fixed malformed-grant or
     /// OPTIONS discovery probe. No third-party ownership verification is implied.
-    pub fn from_json(configuration: &str) -> Result<Self, &'static str> {
+    pub fn from_json(configuration: &str) -> Result<Self, String> {
         Ok(Self {
             targets: Arc::new(Self::parse_targets(configuration, Role::As)?),
             last_started: Arc::new(Mutex::new(None)),
         })
     }
 
-    fn parse_targets(
-        configuration: &str,
-        role: Role,
-    ) -> Result<Vec<ConfiguredTarget>, &'static str> {
-        let targets: Vec<String> = serde_json::from_str(configuration).map_err(|_| match role {
-            Role::As => "GNAP_TEST_TARGETS must be a JSON array of exact HTTPS grant endpoint URLs",
-            Role::Rs => {
-                "GNAP_RS_TEST_TARGETS must be a JSON array of exact HTTPS protected resource URLs"
-            }
-        })?;
+    fn parse_targets(configuration: &str, role: Role) -> Result<Vec<ConfiguredTarget>, String> {
+        let (list, kind) = match role {
+            Role::As => ("GNAP_TEST_TARGETS", "grant endpoint"),
+            Role::Rs => ("GNAP_RS_TEST_TARGETS", "protected resource"),
+        };
+        let targets: Vec<String> = serde_json::from_str(configuration)
+            .map_err(|_| format!("{list} must be a JSON array of exact HTTPS {kind} URLs"))?;
         if targets.len() > MAX_TARGETS_PER_LIST {
-            return Err(match role {
-                Role::As => "GNAP_TEST_TARGETS accepts at most eight grant endpoint URLs",
-                Role::Rs => "GNAP_RS_TEST_TARGETS accepts at most eight protected resource URLs",
-            });
+            return Err(format!("{list} accepts at most eight {kind} URLs"));
         }
-        targets.into_iter().map(|raw| {
-            let url = reqwest::Url::parse(&raw).map_err(|_| "Invalid probe target URL")?;
-            if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() || url.port_or_known_default() != Some(443) || url.query().is_some() || url.fragment().is_some() || url.as_str() != raw {
-                return Err(
-                    "Use an exact, canonical HTTPS URL for each probe target. Omit the port, even :443. \
-                     Use a lowercase public DNS name and a path (/ for the root). \
-                     Avoid . and .. path segments. Leave out credentials, query and fragment.",
-                );
-            }
-            if url.host_str().is_some_and(|host| host.parse::<IpAddr>().is_ok() || host.starts_with('[') || !host.contains('.')) {
-                return Err("Probe target requires a public DNS hostname, not an IP literal or single-label host");
-            }
-            Ok(ConfiguredTarget { url, role })
-        }).collect()
+        targets
+            .into_iter()
+            .enumerate()
+            .map(|(index, raw)| {
+                let url = Self::target_url(&raw)
+                    .map_err(|reason| format!("{list}[{index}] is invalid. {reason}"))?;
+                Ok(ConfiguredTarget { url, role })
+            })
+            .collect()
+    }
+
+    fn target_url(raw: &str) -> Result<reqwest::Url, &'static str> {
+        let url = reqwest::Url::parse(raw).map_err(|_| "Invalid probe target URL")?;
+        if url.scheme() != "https"
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port_or_known_default() != Some(443)
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || url.as_str() != raw
+        {
+            return Err(
+                "Use an exact, canonical HTTPS URL for each probe target. Omit the port, even :443. \
+                 Use a lowercase public DNS name and a path (/ for the root). \
+                 Avoid . and .. path segments. Leave out credentials, query and fragment.",
+            );
+        }
+        if url.host_str().is_some_and(|host| {
+            host.parse::<IpAddr>().is_ok() || host.starts_with('[') || !host.contains('.')
+        }) {
+            return Err(
+                "Probe target requires a public DNS hostname, not an IP literal or single-label host",
+            );
+        }
+        Ok(url)
     }
 
     pub fn disabled() -> Self {
@@ -101,7 +117,7 @@ impl Probes {
     }
 
     /// Protected RS endpoints use the identical URL and network safety policy.
-    pub fn with_resource_targets(mut self, configuration: &str) -> Result<Self, &'static str> {
+    pub fn with_resource_targets(mut self, configuration: &str) -> Result<Self, String> {
         let resources = Self::parse_targets(configuration, Role::Rs)?;
         let mut combined = self.targets.as_ref().clone();
         combined.extend(resources);
@@ -551,11 +567,14 @@ mod tests {
     fn probe_target_errors_name_the_operators_list() {
         for malformed in ["[", r#"{"url":"PRIVATE"}"#, r#"["PRIVATE",4]"#] {
             assert_eq!(
-                Probes::from_json(malformed).err(),
+                Probes::from_json(malformed).err().as_deref(),
                 Some("GNAP_TEST_TARGETS must be a JSON array of exact HTTPS grant endpoint URLs")
             );
             assert_eq!(
-                Probes::disabled().with_resource_targets(malformed).err(),
+                Probes::disabled()
+                    .with_resource_targets(malformed)
+                    .err()
+                    .as_deref(),
                 Some(
                     "GNAP_RS_TEST_TARGETS must be a JSON array of exact HTTPS protected resource URLs"
                 )
@@ -586,19 +605,50 @@ mod tests {
             );
         }
         assert_eq!(
-            Probes::from_json(&list("as", 9)).err(),
+            Probes::from_json(&list("as", 9)).err().as_deref(),
             Some("GNAP_TEST_TARGETS accepts at most eight grant endpoint URLs")
         );
         assert_eq!(
-            probes.with_resource_targets(&list("rs", 9)).err(),
+            probes
+                .with_resource_targets(&list("rs", 9))
+                .err()
+                .as_deref(),
             Some("GNAP_RS_TEST_TARGETS accepts at most eight protected resource URLs")
         );
     }
 
     #[test]
     fn targets_are_exact_canonical_operator_config_not_user_urls() {
+        fn refusal(target: &str) -> String {
+            let config = serde_json::to_string(&["https://example.com/ok", target]).unwrap();
+            let grants = Probes::from_json(&config).err().expect("invalid grant URL");
+            let resources = Probes::disabled()
+                .with_resource_targets(&config)
+                .err()
+                .expect("invalid resource URL");
+            let reason = grants
+                .strip_prefix("GNAP_TEST_TARGETS[1] is invalid. ")
+                .unwrap_or_else(|| panic!("{grants}"));
+            assert_eq!(
+                resources,
+                format!("GNAP_RS_TEST_TARGETS[1] is invalid. {reason}")
+            );
+            assert!(!reason.contains(target));
+            assert!(!reason.contains("PRIVATE"));
+            reason.to_owned()
+        }
+
         let valid = r#"["https://example.com/", "https://example.com/gnap", "https://example.com/Notes.v1"]"#;
         assert!(Probes::from_json(valid).is_ok());
+        assert!(Probes::disabled().with_resource_targets(valid).is_ok());
+        assert_eq!(refusal("PRIVATE"), "Invalid probe target URL");
+        for target in [
+            "https://localhost/gnap",
+            "https://127.0.0.1/gnap",
+            "https://[::1]/gnap",
+        ] {
+            assert!(refusal(target).contains("public DNS hostname"));
+        }
         for target in [
             "https://example.com:443/gnap",
             "https://example.com",
@@ -606,11 +656,12 @@ mod tests {
             "https://EXAMPLE.com/Notes.v1",
             "https://example.com/./gnap",
             "https://example.com/a/../gnap",
+            "http://example.com/gnap",
+            "https://user:PRIVATE@example.com/gnap",
+            "https://example.com/gnap?token=PRIVATE",
+            "https://example.com/gnap#PRIVATE",
         ] {
-            let config = serde_json::to_string(&[target]).unwrap();
-            let reason = Probes::from_json(&config)
-                .err()
-                .expect("target must be refused");
+            let reason = refusal(target);
             for hint in [
                 "Omit the port, even :443.",
                 "canonical HTTPS URL",
@@ -624,24 +675,6 @@ mod tests {
                     "{target}: missing {hint:?} in {reason}"
                 );
             }
-            assert_eq!(
-                Probes::disabled().with_resource_targets(&config).err(),
-                Some(reason)
-            );
-        }
-        for target in [
-            "http://example.com/gnap",
-            "https://localhost/gnap",
-            "https://127.0.0.1/gnap",
-            "https://[::1]/gnap",
-            "https://user:secret@example.com/gnap",
-            "https://example.com/gnap?token=secret",
-            "https://example.com/gnap#x",
-        ] {
-            assert!(
-                Probes::from_json(&serde_json::to_string(&vec![target]).unwrap()).is_err(),
-                "{target}"
-            );
         }
         assert!(
             serde_json::from_str::<ProbeRequest>(
