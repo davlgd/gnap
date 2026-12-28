@@ -100,7 +100,9 @@ impl Probes {
             return Err(
                 "Use an exact, canonical HTTPS URL for each probe target. Omit the port, even :443. \
                  Use a lowercase public DNS name and a path (/ for the root). \
-                 Avoid . and .. path segments. Leave out credentials, query and fragment.",
+                 Avoid . and .. path segments. \
+                 Percent-encode spaces and non-ASCII characters in the path. \
+                 Leave out credentials, query and fragment.",
             );
         }
         if url.host_str().is_some_and(|host| {
@@ -642,6 +644,9 @@ mod tests {
         let valid = r#"["https://example.com/", "https://example.com/gnap", "https://example.com/Notes.v1"]"#;
         assert!(Probes::from_json(valid).is_ok());
         assert!(Probes::disabled().with_resource_targets(valid).is_ok());
+        let encoded = r#"["https://example.com/caf%C3%A9%20menu"]"#;
+        assert!(Probes::from_json(encoded).is_ok());
+        assert!(Probes::disabled().with_resource_targets(encoded).is_ok());
         assert_eq!(
             refusal("PRIVATE"),
             "Use an absolute HTTPS URL with a host and a path."
@@ -667,6 +672,8 @@ mod tests {
             "https://user:PRIVATE@example.com/gnap",
             "https://example.com/gnap?token=PRIVATE",
             "https://example.com/gnap#PRIVATE",
+            "https://example.com/café",
+            "https://example.com/a b",
         ] {
             let reason = refusal(target);
             for hint in [
@@ -675,6 +682,7 @@ mod tests {
                 "lowercase public DNS name",
                 "path (/ for the root)",
                 "Avoid . and .. path segments.",
+                "Percent-encode spaces and non-ASCII characters in the path.",
                 "credentials, query and fragment",
             ] {
                 assert!(
