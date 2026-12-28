@@ -43,17 +43,17 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
             );
         };
 
+        // §6 requires a binding to authenticate the request. In the memory
+        // store, expiry alone leaves that binding intact. A successful DELETE
+        // removes it, so the AS cannot authenticate a newly signed retry.
+        // Return the same error for a missing binding and bad credentials
+        // on a live handle.
         let snapshot = match self.storage.lookup(GrantSelector::Management(handle)) {
             Ok(Some(snapshot)) => snapshot,
             Ok(None) => return invalid_management_credentials(),
             Err(failure) => return storage_failure(failure),
         };
         let Some(record) = snapshot.aggregate.tokens.get(handle) else {
-            // §6 requires validation of the proof and its binding to the token.
-            // This store retains no revoked-token key metadata, so it cannot
-            // authenticate a request for a deleted handle. That prevents the
-            // idempotent success recommended by §6.2-S04. Report the same error
-            // as bad credentials for a live handle, without exposing existence.
             return invalid_management_credentials();
         };
 

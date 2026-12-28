@@ -3356,8 +3356,8 @@ fn a_token_is_revoked_through_its_management_api() {
         "the client no longer holds it"
     );
 
-    // §6.2-S04 recommends success on repeated revocation. This store cannot
-    // authenticate deleted handles, so it refuses rather than bypassing §6.
+    // §6.2-S04 covers expiry or revocation by other means. After DELETE
+    // removes the binding, this store cannot authenticate a second DELETE.
     let again = signed_continuation(
         &signer,
         "DELETE",
