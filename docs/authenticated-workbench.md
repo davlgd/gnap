@@ -12,7 +12,7 @@ The two processes exchange HTTP messages. They share neither private keys nor a 
 
 Signed runs are off by default. Set `GNAP_WORKBENCH_ORIGIN` to the workbench's origin, such as `https://workbench.example`. Use a lowercase host. For HTTPS, omit the port, even `:443`. Leave out credentials, query, fragment and path, including any trailing slash.
 
-To use HTTP targets on loopback, set a loopback HTTP origin such as `http://127.0.0.1:8080`.
+For loopback HTTP targets, use an origin such as `http://127.0.0.1:8080`. Omit the default port `:80`.
 
 Set `GNAP_LIFECYCLE_TARGETS` to a JSON array of up to four approved AS and RS pairs. Keep the array within 16 KiB. Give each pair only the six string fields below. Choose a name of 1 to 80 bytes without control characters.
 
