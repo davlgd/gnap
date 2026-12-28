@@ -344,7 +344,9 @@ This tests a local access policy. Even a server that denies everyone can pass. V
 
 ### Probe limits
 
-All three probes share one cooldown and the same destination checks. Only exact names qualify. The workbench refuses wildcards, suffix rules, queries, credentials, IP literals and ports other than 443.
+All three probes share one cooldown and the same destination checks. For both `GNAP_TEST_TARGETS` and `GNAP_RS_TEST_TARGETS`, list exact HTTPS URLs. Use a lowercase public DNS name and a path (`/` for the root).
+
+Omit the port, even `:443`. Leave out credentials, query and fragment. Avoid `.` and `..` path segments. Use individual hostnames without IP literals, wildcards or suffix rules.
 
 The workbench resolves once and pins the results. It rejects more than 16 addresses or any private, metadata, special-use or transition address. Some legitimate special-purpose addresses can fail too.
 

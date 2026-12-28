@@ -95,7 +95,7 @@ cargo run -q --locked -p gnap-conformance -- lifecycle "$endpoint" --allow-loopb
 
 Without `--allow-loopback-http`, each command refuses this address before sending a request. The option permits HTTP to `localhost`, `127.0.0.1` or `[::1]` for local tests. It doesn't change the discovery checks.
 
-An endpoint URL can take up to 2,048 bytes. A refusal names the command and explains what to change. Run `gnap-conformance --help` for all commands and options.
+The grant endpoint and `--resource` URL can each take up to 2,048 bytes. A refusal names the command and explains what to change. Run `gnap-conformance --help` for all commands and options.
 
 - `discover` exits with 1. HTTP 200 and the URL match pass, but `discovery-endpoint` requires HTTPS.
 - `probe` exits with 0. The lab refuses the malformed grant. Five checks pass and one is skipped.
@@ -154,7 +154,9 @@ The scenario contacts only the destinations you supply and the exact continuatio
 
 For `analyze`, read the [import report](#check-a-saved-message-offline). The following fields apply to `c1`, `c2` and the three network commands.
 
-For `discover`, `probe` and `lifecycle`, use an HTTPS URL such as `https://as.example/gnap`. Supply a public DNS name and a path. Omit the port, even `:443`.
+For `discover`, `probe` and `lifecycle`, use an HTTPS URL such as `https://as.example/gnap`. The same URL rules apply to `--resource`, as in `https://rs.example/files`.
+
+Use a lowercase public DNS name and a path (`/` for the root). Omit the port, even `:443`. Avoid `.` and `..` path segments.
 
 Leave out credentials, query and fragment. The report names the endpoint, so keep sensitive data out of the path.
 
