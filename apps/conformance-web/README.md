@@ -198,7 +198,7 @@ Set `discovery_url` to the URL where you read the document. The `rs-discovery-de
 
 The [RS discovery example](fixtures/rs-discovery.json) contains the whole import. In the [HTTP command](#inspect-a-sample-over-http), replace the filename `invalid-continuation.json` with `rs-discovery.json`. Expect HTTP 200 and a report with both comparisons passing.
 
-For the browser, choose **AS discovery for resource servers (RFC 9767)**. Paste the discovery document by itself into **JSON body**.
+For the browser, choose **AS discovery for resource servers (RFC 9767)**. Select **Clear inputs and report** to remove the sample and any previous headers or digest. Paste the discovery document alone into **JSON body**.
 
 ```json
 {
@@ -232,7 +232,7 @@ The [response](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.3) needs a 
 
 Bound tokens require `key`. Bearer tokens forbid it. Without a deciding flag or declared context the condition stays `not_tested`. Bearer plus key always fails. The analyzer checks key shape and selected metadata types without validating the underlying claims.
 
-An [RS-facing error](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.5) has a single `error` member. Use a string or an object with a `code` field and an optional `description` string. The analyzer checks for an ASCII code in both forms.
+An [RS-facing error](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.5) has a single `error` member. Use a string or an object with a `code` field and an optional `description` string. The analyzer requires a nonempty ASCII code in both forms. The description can contain accents.
 
 It looks up the code in the RS error registry. If you recorded the HTTP status, put `http_status` inside `rs_context`. The analyzer can then [check for HTTP 400](../../docs/resource-exchanges.md#read-the-status-and-error-code-separately).
 

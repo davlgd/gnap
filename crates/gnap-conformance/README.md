@@ -36,7 +36,7 @@ If the response had no headers, set `headers` to `[]`. The `response-no-store` c
 
 Limit the envelope to 65,536 bytes including whitespace. After JSON unescaping, the `body` string can hold up to 32,768 UTF-8 bytes. Encode CRLF as `\r\n` and preserve repeated header pairs in order.
 
-For an [error sent to a resource server](https://github.com/davlgd/gnap/blob/main/docs/resource-exchanges.md#read-the-status-and-error-code-separately), use `rs_error_response`. If you captured the HTTP status, put `http_status` inside `rs_context`.
+For an [error sent to a resource server](https://github.com/davlgd/gnap/blob/main/docs/resource-exchanges.md#read-the-status-and-error-code-separately), use `rs_error_response`. Supply a nonempty ASCII code as a string or in the object’s `code` field. If you captured the HTTP status, put `http_status` inside `rs_context`.
 
 Supply the captured `Content-Digest` field separately as `content_digest`. Changing even one byte of the body can invalidate the digest. The `as_discovery` profile skips this check. For `token_exchange`, omit both `headers` and `content_digest`.
 

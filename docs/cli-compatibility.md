@@ -20,6 +20,8 @@ With a captured `Cache-Control: no-store`, the [command exits with 2](../crates/
 
 Both missing evidence and undecided checks appear as `not_tested`. Missing headers leave the cache check unobserved. An [unknown registry name](resource-exchanges.md#read-the-status-and-error-code-separately) can leave a check undecided. Use the exit code alongside the report. With no failures, an undecided check gives 2 even if another check passed.
 
+For `rs_error_response`, an empty code fails `rs-error-shape` and gives exit 1. An unknown code such as `future_error` can pass the shape check while `rs-error-code` stays undecided. Check the [HTTP status](resource-exchanges.md#read-the-status-and-error-code-separately) separately.
+
 The text view marks undecided checks. The [import JSON](../apps/conformance-web/tests/cli_import.rs) keeps the workbench format. Read `detail`, `reference` and any `remediation` for guidance. Avoid parsing the wording or treating a successful exit as proof of grant state.
 
 ## Read the machine fields
