@@ -108,9 +108,25 @@ An outside resource server still needs to try discovery, introspection, registra
 
 The two JOSE modules share [one owner](peer-selection.md#count-independent-implementations). The Go releases belong to one project. Get the service owner’s permission before any hosted trial.
 
-Keep the [eight operator criteria](operator-review.md#collect-operator-observations) open until an integrator supplies attributable observations for the same revision and configuration. Six concern physical device delivery, receipt and display. Two concern a lost continuation reply and an atomic reservation across workers. Assess the [deployment procedures](../conformance/integration/README.md#collect-evidence) separately. A synthetic rehearsal provides no deployment observations.
+### What the examples can tell you
 
-Revisit [optional mechanisms](optional-profiles.md#decisions-by-consumer) when a named consumer meets the stated trust conditions and can demonstrate the exchange and refusal cases. The [first integration target](first-integration.md#repeat-the-trial) of under 15 minutes still lacks an unaided human measurement. Time a new reader through the refused write and the second successful read.
+Two coding agents completed a [first integration](first-integration.md). The revised guide shows how to approve two rights and what still works after you revoke either token first. The target of **under 15 minutes** remains unmeasured.
+
+Time an [unaided human reader](first-integration.md#repeat-the-trial) from opening the guide through the first read, the refused write and the unchanged second read. Include downloads and builds. Record the cache state and any help separately.
+
+The [HTTPS example](durable-consumers.md#rotate-a-key-over-https) ran at [1d1d5534](https://github.com/davlgd/gnap/tree/1d1d5534b2e7f99ad0f1b0acd4478d4f6b9d4006) with the published 0.24.0 SDK. It covered a lost rotation reply and process restarts with a temporary store. An integrator needs observations from the deployed workers and database.
+
+The [offline CLI](../crates/gnap-conformance/README.md#check-a-saved-message-offline) at [c044e292](https://github.com/davlgd/gnap/tree/c044e29213b4069719ee626d0fec740c8a2e049e) checked [saved templates](template-imports.md). The [Open Payments example](token-management.md#compare-an-open-payments-reply) uses a synthetic reply to show how the CLI handles a URL in `manage`. A peer integrator can show how a running client fills the template or how a server manages an issued token.
+
+### Which evidence stays private?
+
+The integrator owns the [eight partial criteria](operator-review.md#collect-operator-observations). An authorized operator supplies observations from the deployment. Six cover delivery, receipt and display on physical devices. Two cover a lost continuation reply and an atomic reservation across workers.
+
+Keep the records outside Git and shared logs. Use the same revision and redacted configuration for the [76 integration procedures](../conformance/integration/README.md#collect-evidence). Assess those separately. A rehearsal supplies no deployment observations.
+
+For a new comparison, agree on the profile and [expected results](interop.md#check-an-independent-comparison-offline) before running it. Share only an approved summary with the direction, revisions, observed outcomes and limits. Keep raw traffic, identifiers and private reports out of issues.
+
+Revisit [optional mechanisms](optional-profiles.md#decisions-by-consumer) when a named consumer meets the trust conditions and can demonstrate success and refusal.
 
 ## Scope an independent review
 

@@ -6,6 +6,8 @@ We used the [Rust SDK 0e71ecd2](https://github.com/davlgd/gnap/tree/0e71ecd20cab
 
 The commands below run synthetic SDK checks. We kept the trial adapters, plans and reports outside this repository. You cannot replay the exchanges with other servers or recalculate their counts from this checkout.
 
+See [which exchanges have an outside peer](profile-decisions.md#which-exchanges-have-an-outside-peer) for the other directions and what an operator could verify.
+
 ## Check the gnap.net destination before sending a token
 
 Files builds the [discovery URL](https://www.rfc-editor.org/rfc/rfc9767.html#section-3.1) from the trusted grant endpoint. It replaces the path with `/.well-known/gnap-as-rs`.
