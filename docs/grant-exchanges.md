@@ -4,7 +4,7 @@ An approval can produce a token before anyone tries it at a resource. Track thos
 
 If a `user_denied` reply offers no new continuation, [stop](https://www.rfc-editor.org/rfc/rfc9635.html#section-5). Discard the old continuation even if the grant still looks pending.
 
-These local trials used the [Rust SDK 0e71ecd2](https://github.com/davlgd/gnap/tree/0e71ecd20cabbb5fbbadaf7bcf346f97a6b09587) with synthetic identities, temporary Ed25519 keys and HTTP Message Signatures. Each side ran its own GNAP code. Test adapters handled transport and timing. When a trial reached consent, they simulated the decision.
+These [local trials](peer-selection.md#pick-the-direction) used the [Rust SDK 0e71ecd2](https://github.com/davlgd/gnap/tree/0e71ecd20cabbb5fbbadaf7bcf346f97a6b09587) with synthetic identities, temporary Ed25519 keys and HTTP Message Signatures. Each side ran its own GNAP code. Test adapters handled transport and timing. When a trial reached consent, they simulated the decision.
 
 We kept the adapters, plans and reports, including the two early stops, outside this repository. You cannot replay the trials or recalculate the counts from this checkout.
 
@@ -39,7 +39,7 @@ The client had already [consumed the callback](https://github.com/mszkb/gnap.net
 
 ### What crossed the HTTPS connection
 
-The Rust server produced the finish body. The adapter sent it unchanged over loopback to its own Kestrel listener. The [.NET parser](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.Client/Interaction/GnapInteraction.cs#L94-L106) and [hash check](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.Core/Models/InteractionFinishCallback.cs#L103-L106) ran before the listener returned 204. The [client](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.Client/GnapPendingGrant.cs#L72-L91) checked the callback again when collecting the decision.
+The Rust server produced the finish body. The adapter sent it unchanged over loopback to its own Kestrel listener. The [.NET parser](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.Client/Interaction/GnapInteraction.cs#L94-L110) and [hash check](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.Core/Models/InteractionFinishCallback.cs#L103-L106) ran before the listener returned 204. The [client](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.Client/GnapPendingGrant.cs#L72-L91) checked the callback again when collecting the decision.
 
 A separate receiver trial repeated the four code cases with fresh grants. Each trial saw four readiness requests and four finish notifications over TLS 1.2. The receiver trial reproduced both approvals and the same two local state differences on refusal.
 

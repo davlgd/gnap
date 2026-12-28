@@ -49,7 +49,7 @@ Rust uses `gnap-crypto` and the authorization server. This example skips `Author
 
 The command above runs the local example only. We kept the adapters, plans and reports for the following trials outside this repository. You cannot replay these trials from this checkout.
 
-Three local trials used the [Rust SDK 0e71ecd2](https://github.com/davlgd/gnap/tree/0e71ecd20cabbb5fbbadaf7bcf346f97a6b09587) in two directions with synthetic requests and temporary keys. The same owner, `rcbj`, maintains both outside projects.
+Three local trials used the [Rust SDK 0e71ecd2](https://github.com/davlgd/gnap/tree/0e71ecd20cabbb5fbbadaf7bcf346f97a6b09587) in two directions with synthetic requests and temporary keys. The [peer inventory](peer-selection.md#check-the-relevant-code) records the source revisions and licenses. The same owner, `rcbj`, maintains both outside projects.
 
 Each comparison used `jws` and `jwsd` with EdDSA, ES256 and RS256. The method and algorithm stayed the same across each key change. Rust 1.98.0 and Node.js 26.13.0 ran locally. No requests went to a remote service.
 

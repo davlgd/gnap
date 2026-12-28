@@ -2,6 +2,8 @@
 
 Start with the operation you want to test. A client that builds a request, a server that handles it and a reader that checks a saved response answer different questions. Keep the [six earlier comparisons](direction-inventory.md) as a baseline.
 
+The [results by direction](profile-decisions.md#which-exchanges-have-an-outside-peer) show which questions are still open. For a saved reply, see the [Open Payments example](token-management.md#compare-an-open-payments-reply).
+
 ## Pick the direction
 
 We reviewed public code on 27 December 2026 and updated these choices after local trials. For your own comparison, agree on the inputs and expected results before you [run the plan](interop.md#third-party-coverage).
@@ -29,7 +31,7 @@ To test [push](https://www.rfc-editor.org/rfc/rfc9635.html#section-4.2.2), recor
 
 The [gnap.net resource client](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/src/Gnap.AspNetCore/ResourceServer/GnapAsRsClient.cs#L61-L150) offers discovery, introspection and registration. Among the projects we reviewed, we found no other resource client that offers all three calls.
 
-Compare the Open Payments profile separately. Pair the [Rafiki token writer](https://github.com/interledger/rafiki/blob/414ae41fd8cddcd040730ddf3bd12eeae221edbb/packages/auth/src/accessToken/model.ts#L37-L48) with a [reader that accepts both management forms](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/tests/Gnap.Core.Tests/InteropRegressionTests.cs#L14-L55). Use [saved templates](template-imports.md) to check a message shape without claiming an authenticated exchange.
+Compare the Open Payments profile separately. Pair the [Rafiki token writer](https://github.com/interledger/rafiki/blob/414ae41fd8cddcd040730ddf3bd12eeae221edbb/packages/auth/src/accessToken/model.ts#L37-L48) with a [reader that accepts both management forms](https://github.com/mszkb/gnap.net/blob/8d5e9ee113df625067434a7cc3d389bf12a3eb35/tests/Gnap.Core.Tests/InteropRegressionTests.cs#L14-L54). Use [saved templates](template-imports.md) to check a message shape without claiming an authenticated exchange.
 
 ## Check the relevant code
 
