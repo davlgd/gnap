@@ -2,11 +2,19 @@
 
 ## Unreleased
 
+### Check reply formats before upgrading
+
 `gnap-types` now requires JSON objects for `access_token.manage` and `interact.user_code_uri` when present. Version 0.24.0 also accepted positional pairs and treated `null` as omission. [Check live and saved responses](docs/token-management.md#upgrade-from-0240) before upgrading. You can keep the same Rust field names and types when you update the JSON.
 
 Check your `gnap-client` error handlers. If either field is `null` or an array, decoding now fails with `ClientError::Parse`. In 0.24.0, `Session::rotate_token` and `Session::rotate_key` returned `ClientError::Protocol` for `"manage": null`.
 
-`gnap-conformance lifecycle` can now exit 1 on a reply that gave 0 or 2 in 0.24.0. [Identify the failed step](docs/cli-compatibility.md#compare-reports-across-the-upgrade) and check the grant or token at the authorization server before retrying.
+`gnap-conformance lifecycle` can now exit 1 where 0.24.0 returned 0 or 2. [Identify the failed step](docs/cli-compatibility.md#compare-reports-across-the-upgrade) and inspect any reply you received.
+
+If a grant, poll, modification or rotation reply is lost or unreadable, [check the outcome with the issuer](docs/token-management.md#upgrade-from-0240) before retrying.
+
+A token may still be active. Starting over can create a second grant. After a [rotation](docs/contract-decisions.md#upgrade-from-0240), the client can hold a token the server has replaced.
+
+### Inspect a saved message
 
 Use [`gnap-conformance analyze`](crates/gnap-conformance/README.md#check-a-saved-message-offline) to check one saved message offline. With `--json`, read the workbench's `checks` array. The scenario and server commands keep their `gnap-conformance/1` reports.
 
@@ -18,11 +26,23 @@ Resource server discovery and active introspection now [fail malformed IP litera
 
 The library and workbench now fail `rs-error-shape` for an empty error code in either form. Use a nonempty ASCII code. The [CLI](docs/cli-compatibility.md#read-an-import) returns the report and exits with 1 for an empty code.
 
+### Configure the workbench
+
 Use UTF-8 for `PORT`, the target lists and the origin. Version 0.24.0 treated invalid UTF-8 as an absent setting. The [workbench](apps/conformance-web/README.md) now names the variable and stops before listening.
 
 For an invalid target URL, count positions from zero within the named list. If you embed the app, handle a `String` error instead of `&'static str` from `Probes::from_json`, `Probes::with_resource_targets` and `Lifecycle::from_json`.
 
 An empty `GNAP_LIFECYCLE_TARGETS` array now keeps signed runs off even with spaces or line breaks between the brackets. The 16 KiB limit includes whitespace around the array.
+
+### Try the examples
+
+[Add a write token](docs/multiple-access-tokens.md#add-a-second-right-to-your-first-read) to the first read. Try partial approval. Then grant both rights and check what still works when you revoke either token first.
+
+The [HTTPS example](docs/durable-consumers.md#rotate-a-key-over-https) stops the AS worker before or after it commits a key rotation to SQLite. See which token survives a restart.
+
+### Compare implementations
+
+Follow [grant requests](docs/grant-exchanges.md) and [resource checks](docs/resource-exchanges.md) with gnap.net and iya-sts. The [comparison table](docs/profile-decisions.md#which-exchanges-have-an-outside-peer) also covers JOSE rotation and Biscuit Go. It records where each trial stopped.
 
 ## 0.24.0
 
