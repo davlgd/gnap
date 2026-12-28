@@ -187,7 +187,9 @@ With an inline `httpsig` JWK, [the client](../crates/gnap-client/tests/flow.rs) 
 
 [RFC 9635 §6.2](https://www.rfc-editor.org/rfc/rfc9635.html#section-6.2) recommends accepting a token DELETE after expiry or revocation by other means. Expiry alone leaves the management binding in memory. The server can still authenticate the request and return 204.
 
-[Section 5.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.4) also recommends disabling token management when revoking a grant. The in-memory store removes the binding. The [grant test](../crates/gnap-as/tests/ongoing.rs) sends the same first token DELETE to two servers. The live copy returns 204. After grant revocation the server returns 400 `invalid_client`, departing from the §6.2 recommendation.
+[Section 5.4](https://www.rfc-editor.org/rfc/rfc9635.html#section-5.4) also recommends disabling token management when revoking a grant. The [AS](../crates/gnap-as/src/server/continuation.rs) clears every token record from the grant before it asks the store to save the change. This also applies to durable stores.
+
+The [grant test](../crates/gnap-as/tests/ongoing.rs) sends the same first token DELETE to two servers with separate in-memory stores. The live copy returns 204. After grant revocation the server returns 400 `invalid_client`, departing from the §6.2 recommendation.
 
 A successful token DELETE also removes the binding. A newly signed retry gets the same error as a [request with a sibling’s management token](../crates/gnap-as/tests/multiple_tokens.rs). The token stays revoked. A [failed proof](../crates/gnap-as/tests/key_rotation.rs) can have a different description.
 
