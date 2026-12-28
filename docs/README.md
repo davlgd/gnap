@@ -40,7 +40,9 @@ The [Biscuit file profile](../crates/gnap-biscuit/README.md) lets a client add r
 
 ### Compare implementations
 
-The [interoperability matrix](interop.md) lists each direction and the gaps that remain. Try [Web-Based Redirection](web-redirection.md) in the CLI and Chromium, or compare [JOSE signatures and key rotation](jose-interop.md) between Rust and Node.js.
+The [interoperability matrix](interop.md) lists each direction and the gaps that remain. Try [Web-Based Redirection](web-redirection.md) in the CLI and Chromium.
+
+Compare [JOSE signatures and key rotation](jose-interop.md) between Rust and Node.js. Then see what an [outside signer and verifier](jose-interop.md#what-outside-implementations-verified) checked.
 
 For third-party code, [prepare the grant and policy comparisons](upstream-comparisons.md). The [direction inventory](direction-inventory.md) records how far each exchange reached with TwigBush, SUNET and Biscuit Go.
 

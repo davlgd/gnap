@@ -52,7 +52,9 @@ Run the [direction inventory](direction-inventory.md) to compare the SDK with Tw
 
 The [router](router-comparison.md) answers AS discovery. The Rust resource authorizer gets a 404 and stops before introspection. The [interaction models](interaction-comparison.md) leave C.1 and C.2 decisions open.
 
-The [file receiver](biscuit-comparison.md) checks Rust tokens and policy. We still need independent comparisons for JOSE rotation and for the complete file exchange with live status checks.
+The [JOSE trials](jose-interop.md#what-outside-implementations-verified) used an outside signer and verifier. See which side changed a grant and which side only checked the proof.
+
+The [Biscuit reader](biscuit-comparison.md) checks Rust tokens and policy. We still need a separate service to check a signed read and live retirement.
 
 Run the [comparison controls](peer-controls.md) for a Rust C.2 client, Rust Files, JOSE rotation and Biscuit policy. Follow the recipe for your profile and record each observation it calls for.
 

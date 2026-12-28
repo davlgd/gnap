@@ -6,7 +6,9 @@ import errno
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 from pathlib import Path
+import select
 import socket
 import subprocess
 import sys
@@ -24,6 +26,9 @@ from tools.conformance_ledger import LedgerError, fields, require
 EXAMPLE_SHA256 = "e0129a53fa8fb2295e1b2ce617901206529d670c23c1982eaa22786dd127e264"
 MARKER = "synthetic-option-3b1"
 TIMEOUT = 90
+PROMPT_TIMEOUT = 10
+MAX_PROMPT_BYTES = 1024
+MAX_IMPORT_BYTES = 65_536
 MAX_FIXTURE_BODY = 64 * 1024
 MAX_QUEUED_EOFS = 16
 OUTCOMES = ("passed", "failed", "inconclusive", "skipped", "not_applicable")
@@ -438,11 +443,112 @@ def usage(binary, cwd, version):
             "Invalid arguments must produce a usage error")
 
 
+def terminal_prompt(child):
+    """Wait for the whole prompt, even if stderr arrives in several writes."""
+    deadline = time.monotonic() + PROMPT_TIMEOUT
+    prompt = bytearray()
+    while b"\n" not in prompt:
+        remaining = deadline - time.monotonic()
+        require(len(prompt) < MAX_PROMPT_BYTES, "Terminal prompt too long")
+        require(remaining > 0 and select.select([child.stderr], [], [], remaining)[0],
+                "Missing prompt before terminal input")
+        data = os.read(child.stderr.fileno(), MAX_PROMPT_BYTES - len(prompt))
+        require(data, "Incomplete terminal prompt")
+        prompt.extend(data)
+    require(prompt.endswith(b"\n") and len(prompt.splitlines()) == 1 and b"Ctrl-D" in prompt,
+            "Expected one end-of-file prompt on stderr")
+    require(b"long lines" in prompt and b"file" in prompt,
+            "Expected the terminal prompt to recommend a file for long lines")
+    require(child.poll() is None, "Process exited before terminal input")
+
+
+def terminal_report(out):
+    def reject_constant(_):
+        raise ValueError
+
+    try:
+        return json.loads(out.decode("utf-8"), object_pairs_hook=profiles.unique, parse_constant=reject_constant)
+    except (ValueError, RecursionError, LedgerError):
+        raise LedgerError("analyze: invalid JSON report after terminal EOF") from None
+
+
+def terminal_write(master, child, data):
+    """Use one deadline for all the input, including EOF, if the child stops reading."""
+    deadline = time.monotonic() + TIMEOUT
+    pending = memoryview(data + b"\x04")
+    while pending:
+        remaining = deadline - time.monotonic()
+        require(child.poll() is None, "Process exited before terminal EOF")
+        require(remaining > 0, "Timed out writing terminal input")
+        # A child which exits or refuses the input early can leave the terminal full.
+        early, writable, _ = select.select([child.stderr], [master], [], remaining)
+        require(not early, "Unexpected diagnostic or exit before terminal EOF")
+        require(writable, "Timed out writing terminal input")
+        try:
+            written = os.write(master, pending[:128])
+        except BlockingIOError:
+            continue
+        require(written > 0, "Incomplete terminal write")
+        pending = pending[written:]
+
+
+def terminal_session(binary, cwd, data):
+    """Send one submission and one EOF on a fresh Unix pseudo-terminal."""
+    import termios
+
+    master, slave = os.openpty()
+    try:
+        attrs = termios.tcgetattr(slave)
+        require(attrs[3] & termios.ICANON and attrs[6][termios.VEOF] == b"\x04",
+                "Expected a canonical terminal with Ctrl-D for EOF")
+        attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+        termios.tcsetattr(slave, termios.TCSANOW, attrs)
+        os.set_blocking(master, False)
+        with subprocess.Popen([binary, "analyze", "--json"], cwd=cwd, stdin=slave,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                terminal_prompt(child)
+                terminal_write(master, child, data)
+                try:
+                    out, err = child.communicate(timeout=TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    raise LedgerError(f"analyze: no exit within {TIMEOUT} seconds of terminal EOF") from None
+            finally:
+                if child.poll() is None:
+                    child.kill()
+            require(not select.select([slave], [], [], 0)[0], "Unread terminal input after exit")
+            return child.returncode, out, err
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+def terminal_import(binary, cwd):
+    code, out, err = terminal_session(binary, cwd, b'{"kind":"grant_response","body":"{}"}\n')
+    require(not err, "Unexpected stderr after the terminal prompt")
+    report = terminal_report(out) if code == 0 else None
+    require(isinstance(report, dict) and report.get("kind") == "grant_response",
+            "Expected the import report on stdout after terminal EOF")
+
+
+def terminal_refusals(binary, cwd):
+    line = b" " * 63 + b"\n"
+    oversized = line * (2 * MAX_IMPORT_BYTES // len(line))
+    for data, reason in [(oversized, f"import envelope exceeds {MAX_IMPORT_BYTES} bytes"),
+                         (b"{\n", "invalid import envelope. Use a known kind and a body string.")]:
+        code, out, err = terminal_session(binary, cwd, data)
+        require(code == 2 and not out and err.partition(b"\n")[0] == f"gnap-conformance: {reason}".encode(),
+                "Expected a terminal refusal after one EOF")
+
+
 def exercise(binary, cwd, version):
     def run(*args):
         return live(binary, cwd, *args)
 
     usage(binary, cwd, version)
+    if hasattr(os, "openpty"):
+        terminal_import(binary, cwd)
+        terminal_refusals(binary, cwd)
     index = idx.build()
     first = run("c1", "--json")
     local(index, "c1", version, first)

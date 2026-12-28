@@ -37,7 +37,7 @@ fn usage_errors_exit_with_two_before_any_network() {
             assert_eq!(
                 error.lines().next(),
                 Some(
-                    "gnap-conformance: use c1 or c2 without an endpoint or supply one grant endpoint for discover, probe or lifecycle"
+                    "gnap-conformance: use analyze, c1 or c2 without an endpoint or supply one grant endpoint for discover, probe or lifecycle"
                 ),
                 "{arguments:?}"
             );
@@ -85,7 +85,17 @@ fn usage_errors_exit_with_two_before_any_network() {
     assert_eq!(help.status.code(), Some(0));
     let usage = String::from_utf8_lossy(&help.stdout);
     assert!(usage.contains("discover"));
+    assert!(usage.contains("analyze [--json] < import.json"));
+    assert!(usage.contains("headers as an array of [name, value] pairs"));
+    assert!(usage.contains("queried_endpoint and http_status"));
+    assert!(usage.contains("rs_context"));
+    assert!(usage.contains("as_discovery profile skips the digest check"));
+    assert!(usage.contains("token_exchange, omit headers and content_digest"));
     assert!(usage.contains("--access=--rotate-key"));
+    assert!(usage.contains("This example exits with 0. Missing evidence can give not_tested"));
+    assert!(usage.contains("JSON also uses not_tested for undecided checks."));
+    assert!(usage.contains("If no check fails, an undecided check gives exit code 2."));
+    assert!(usage.contains("Omit --json to see which checks say not_tested (undecided)."));
 }
 
 #[test]
@@ -588,6 +598,11 @@ fn the_profile_reports_requested_reads_even_when_the_grant_exchange_fails() {
 }
 
 #[test]
+fn analyze_accepts_no_endpoint_or_network_or_lifecycle_option() {
+    refuse_unrelated_options("analyze");
+}
+
+#[test]
 fn c1_accepts_no_endpoint_or_network_or_lifecycle_option() {
     refuse_unrelated_options("c1");
 }
@@ -600,6 +615,7 @@ fn c2_accepts_no_endpoint_or_network_or_lifecycle_option() {
 fn refuse_unrelated_options(profile: &str) {
     for args in [
         vec!["https://as.example/PRIVATE_SENTINEL"],
+        vec!["PRIVATE_SENTINEL.json"],
         vec!["--allow-loopback-http"],
         vec!["--access=PRIVATE_SENTINEL"],
         vec!["--wait", "120"],
@@ -613,6 +629,12 @@ fn refuse_unrelated_options(profile: &str) {
         assert!(output.stdout.is_empty(), "a usage error printed a report");
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(error.contains(&format!("{profile} runs locally and accepts only --json")));
+        if profile == "analyze" {
+            assert!(error.contains("standard input"));
+            assert!(error.contains("analyze < import.json"));
+        } else {
+            assert!(!error.contains("import.json"));
+        }
         assert!(!error.contains("PRIVATE_SENTINEL"));
     }
 }

@@ -78,6 +78,176 @@ class CliContract(unittest.TestCase):
                 self.assertRaisesRegex(cli.LedgerError, f"^probe: no exit within {cli.TIMEOUT} seconds$"):
             cli.execute("cli", ".", "probe", cli.MARKER)
 
+    def test_terminal_waits_for_a_complete_prompt_within_one_deadline(self):
+        child = MagicMock()
+        child.poll.return_value = None
+        prefix = b"Use a file for long lines. Press Ctrl-D."
+        ready = ([child.stderr], [], [])
+        with patch.object(cli.select, "select", return_value=ready) as wait, \
+                patch.object(cli.time, "monotonic", side_effect=[0, 0, 1]), \
+                patch.object(cli.os, "read", side_effect=[prefix, b"\n"]) as read:
+            cli.terminal_prompt(child)
+            self.assertEqual([c.args[-1] for c in wait.call_args_list], [cli.PROMPT_TIMEOUT, cli.PROMPT_TIMEOUT - 1])
+            self.assertEqual([c.args[-1] for c in read.call_args_list],
+                             [cli.MAX_PROMPT_BYTES, cli.MAX_PROMPT_BYTES - len(prefix)])
+        with patch.object(cli.select, "select", return_value=ready), \
+                patch.object(cli.time, "monotonic", side_effect=[0, 0, cli.PROMPT_TIMEOUT]), \
+                patch.object(cli.os, "read", return_value=prefix), \
+                self.assertRaisesRegex(cli.LedgerError, "Missing prompt"):
+            cli.terminal_prompt(child)
+        with patch.object(cli.select, "select", side_effect=[ready, ([], [], [])]), \
+                patch.object(cli.os, "read", return_value=prefix), \
+                self.assertRaisesRegex(cli.LedgerError, "Missing prompt"):
+            cli.terminal_prompt(child)
+
+    def test_terminal_requires_one_bounded_prompt_from_a_running_command(self):
+        child = MagicMock()
+        child.poll.return_value = None
+        exact = b"Use a file for long lines. Press Ctrl-D.".ljust(cli.MAX_PROMPT_BYTES - 1) + b"\n"
+        with patch.object(cli.select, "select", return_value=([child.stderr], [], [])):
+            with patch.object(cli.os, "read", return_value=exact):
+                cli.terminal_prompt(child)
+            for output, reason in [
+                (b"", "Incomplete"),
+                (exact.rstrip(b"\n") + b" ", "too long"),
+                (b"\n", "end-of-file"),
+                (b"file for long lines\n", "end-of-file"),
+                (b"Ctrl-D\nfile for long lines\n", "end-of-file"),
+                (b"Ctrl-D file for long lines\nextra", "end-of-file"),
+                (b"Ctrl-D file\n", "recommend a file"),
+                (b"Ctrl-D long lines\n", "recommend a file"),
+            ]:
+                with self.subTest(reason=reason), patch.object(cli.os, "read", side_effect=[output, b""]), \
+                        self.assertRaisesRegex(cli.LedgerError, reason):
+                    cli.terminal_prompt(child)
+            child.poll.return_value = 0
+            with patch.object(cli.os, "read", return_value=exact), self.assertRaisesRegex(cli.LedgerError, "exited"):
+                cli.terminal_prompt(child)
+
+    def test_terminal_writer_handles_partial_writes_and_one_eof(self):
+        child = MagicMock()
+        child.poll.return_value = None
+        ready = ([], [7], [])
+        with patch.object(cli.select, "select", return_value=ready) as wait, \
+                patch.object(cli.time, "monotonic", side_effect=[0, 0, 1, 2]), \
+                patch.object(cli.os, "write", side_effect=[BlockingIOError(), 2, 1]) as write:
+            cli.terminal_write(7, child, b"{\n")
+        self.assertEqual([c.args for c in wait.call_args_list],
+                         [([child.stderr], [7], [], cli.TIMEOUT - n) for n in range(3)])
+        self.assertEqual([bytes(c.args[1]) for c in write.call_args_list], [b"{\n\x04", b"{\n\x04", b"\x04"])
+
+    def test_terminal_writer_stops_on_a_stalled_or_closed_terminal(self):
+        child = MagicMock()
+        child.poll.return_value = None
+        ready = ([], [7], [])
+        for result, reason in [(([child.stderr], [], []), "before terminal EOF"),
+                               (([], [], []), "Timed out writing")]:
+            with patch.object(cli.select, "select", return_value=result), \
+                    patch.object(cli.os, "write", side_effect=AssertionError("write before terminal was ready")), \
+                    self.assertRaisesRegex(cli.LedgerError, reason):
+                cli.terminal_write(7, child, b"{\n")
+        with patch.object(cli.select, "select", return_value=ready), \
+                patch.object(cli.time, "monotonic", side_effect=[0, 0, cli.TIMEOUT]), \
+                patch.object(cli.os, "write", side_effect=[1, 2]), self.assertRaisesRegex(cli.LedgerError, "Timed out writing"):
+            cli.terminal_write(7, child, b"{\n")
+        with patch.object(cli.select, "select", return_value=ready), patch.object(cli.os, "write", side_effect=[0, 3]), \
+                self.assertRaisesRegex(cli.LedgerError, "Incomplete terminal write"):
+            cli.terminal_write(7, child, b"{\n")
+        child.poll.return_value = 2
+        with self.assertRaisesRegex(cli.LedgerError, "Process exited"):
+            cli.terminal_write(7, child, b"{\n")
+
+    def test_terminal_requires_utf8_json(self):
+        body = '{"kind":"grant_response","n":1}'
+        self.assertEqual(cli.terminal_report(body.encode()), json.loads(body))
+        invalid = [body.encode("utf-16"), body.encode("utf-32"), b"\xff"]
+        invalid.extend(body.replace("1", literal).encode() for literal in ("NaN", "Infinity", "-Infinity"))
+        for data in invalid:
+            with self.subTest(data=data), self.assertRaisesRegex(cli.LedgerError, "invalid JSON report"):
+                cli.terminal_report(data)
+
+    @unittest.skipUnless(hasattr(cli.os, "openpty"), "needs a pseudo-terminal")
+    def test_terminal_timeout_reports_eof_and_stops_the_process(self):
+        with patch.object(cli.subprocess, "Popen") as start, \
+                patch.object(cli, "terminal_prompt"), patch.object(cli, "terminal_write"):
+            child = start.return_value.__enter__.return_value
+            child.poll.return_value = None
+            child.communicate.side_effect = subprocess.TimeoutExpired([cli.MARKER], cli.TIMEOUT)
+            with self.assertRaisesRegex(cli.LedgerError, f"^analyze: no exit within {cli.TIMEOUT} seconds of terminal EOF$"):
+                cli.terminal_import("cli", ".")
+            child.communicate.assert_called_once_with(timeout=cli.TIMEOUT)
+            child.kill.assert_called_once_with()
+
+    @unittest.skipUnless(hasattr(cli.os, "openpty"), "needs a pseudo-terminal")
+    def test_terminal_check_requires_all_input_to_be_consumed(self):
+        with patch.object(cli.subprocess, "Popen") as start, patch.object(cli, "terminal_prompt"), \
+                patch.object(cli, "terminal_write") as write:
+            child = start.return_value.__enter__.return_value
+            child.poll.return_value = 2
+            child.communicate.return_value = (b"", b"")
+
+            def leave_input(master, _, data):
+                slave = start.call_args.kwargs["stdin"]
+                self.assertEqual(cli.os.write(master, data), len(data))
+                self.assertEqual(cli.select.select([slave], [], [], 5)[0], [slave])
+
+            write.side_effect = leave_input
+            with self.assertRaisesRegex(cli.LedgerError, "Unread terminal input"):
+                cli.terminal_session("cli", ".", b"{\n")
+
+    def test_terminal_refusals_require_the_exit_code_empty_stdout_and_exact_reason(self):
+        large = b"gnap-conformance: import envelope exceeds 65536 bytes"
+        invalid = b"gnap-conformance: invalid import envelope. Use a known kind and a body string."
+        with patch.object(cli, "terminal_session", side_effect=[(2, b"", large), (2, b"", invalid)]) as run:
+            cli.terminal_refusals("cli", ".")
+            long, short = [call.args[-1] for call in run.call_args_list]
+            self.assertGreater(len(long), 65_536)
+            self.assertTrue(long.endswith(b"\n") and long.isspace())
+            self.assertLess(max(map(len, long.splitlines())), 128)
+            self.assertEqual(short, b"{\n")
+        for result in [(0, b"", large), (1, b"", large), (2, b"{}", large), (2, b"", invalid),
+                       (2, b"", large + b"x")]:
+            with self.subTest(result=result), patch.object(cli, "terminal_session", side_effect=[result, (2, b"", invalid)]), \
+                    self.assertRaisesRegex(cli.LedgerError, "Expected a terminal refusal"):
+                cli.terminal_refusals("cli", ".")
+
+    @unittest.skipUnless(hasattr(cli.os, "openpty"), "needs a pseudo-terminal")
+    def test_terminal_check_requires_the_warning_and_import_report(self):
+        prompt = "Use a file for long lines. Press Ctrl-D to finish."
+        report = '{"kind":"grant_response"}'
+        with tempfile.TemporaryDirectory() as work:
+            binary = Path(work) / "cli"
+
+            def run(message, output, extra="", code=0):
+                binary.write_text(
+                    "#!/usr/bin/env python3\nimport sys\n"
+                    f"print({message!r}, file=sys.stderr, flush=True)\n"
+                    "assert sys.stdin.isatty() and sys.stdin.read().endswith('}\\n')\n"
+                    f"sys.stderr.write({extra!r})\n"
+                    f"print({output!r})\n"
+                    f"sys.exit({code})\n"
+                )
+                binary.chmod(0o700)
+                cli.terminal_import(binary, work)
+
+            run(prompt, report)
+            for code in (1, 2):
+                with self.subTest(code=code), self.assertRaisesRegex(cli.LedgerError, "Expected the import report"):
+                    run(prompt, report, code=code)
+            with self.assertRaisesRegex(cli.LedgerError, "Unexpected stderr"):
+                run(prompt, report, "extra")
+            for message, output, reason in [
+                ("Press Ctrl-D.", report, "recommend a file"),
+                (prompt, "{", "invalid JSON report"),
+                (prompt, '{"kind":"a","kind":"grant_response"}', "invalid JSON report"),
+                (prompt, '{"kind":"grant_response","n":NaN}', "invalid JSON report"),
+                (prompt, "[]", "Expected the import report"),
+                (prompt, "{}", "Expected the import report"),
+                (prompt, '{"kind":"grant_request"}', "Expected the import report"),
+            ]:
+                with self.subTest(message=message, output=output), self.assertRaisesRegex(cli.LedgerError, reason):
+                    run(message, output)
+
     def send_extra(self, port, raw, status):
         with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
             client.sendall(raw)

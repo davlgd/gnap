@@ -211,7 +211,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .output { background: var(--ground); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.75rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--step--1); }
 
 /* Commands to copy */
-.command { background: var(--ground); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.75rem 1rem; overflow-x: auto; white-space: pre; }
+.command { background: var(--ground); border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.75rem 1rem; text-wrap: balance; }
+.command span, #cli code { white-space: nowrap; }
 
 /* Steps of a guided flow: the number is the order you take them in. */
 .step h2 { display: flex; align-items: baseline; gap: 0.75rem; }

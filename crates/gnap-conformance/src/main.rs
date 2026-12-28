@@ -1,10 +1,11 @@
-//! `gnap-conformance`: selected GNAP checks against a server, from a terminal.
+//! `gnap-conformance`: selected GNAP checks from a terminal.
 //!
-//! The C.1 and C.2 commands run in memory. Network commands use this crate's
-//! bounded transport. The report goes to standard output as text or JSON.
-//! If a check fails, the command exits
-//! with 1. If none fails, it exits with 2 when any check is inconclusive or
-//! none passed. Otherwise it exits with 0. Usage and output errors also give 2.
+//! Imports and the C.1 and C.2 commands run offline. Network commands use
+//! this crate's bounded transport. Reports go to stdout as text or JSON.
+//! A failed check gives exit 1. Otherwise an undecided check or zero passes
+//! gives 2. Other reports give 0. Usage, input and output errors also give 2.
+
+mod import;
 
 use gnap_conformance::net::{self, Admitted, Bounded, Exact, Limits, Phased};
 use gnap_conformance::{cli, scenario};
@@ -14,10 +15,12 @@ use std::sync::Arc;
 
 const USAGE: &str = "\
 Usage: gnap-conformance <command> <grant-endpoint> [options]
+       gnap-conformance analyze [--json] < import.json
        gnap-conformance c1 [--json]
        gnap-conformance c2 [--json]
 
 Commands:
+  analyze    check one workbench import envelope from standard input (no network)
   c1         check Web redirection with local SDK roles, approval and denial (no network)
   c2         check both Secondary Device starts and push with local SDK roles (no network)
   discover   send OPTIONS to the grant endpoint and check its discovery document (RFC 9635 §9)
@@ -26,7 +29,8 @@ Commands:
              rotation, optional key rotation, revocation, and optional resource access
 
 Options:
-  --json                 print the report as JSON (schema gnap-conformance/1)
+  --json                 print the workbench import report for analyze
+                         or a gnap-conformance/1 report for other commands
   --allow-loopback-http  send HTTP to localhost, 127.0.0.1 or [::1] for local tests
                          discovery still checks for an HTTPS endpoint
   -h, --help             print this help
@@ -42,6 +46,23 @@ Lifecycle options:
   --resource <url>       a resource to read with the token, before and after revocation
   --rotate-key           also change the token's key, when the AS announces it
   --wait <seconds>       how long to wait for the interaction (default 120, at most 600)
+
+For analyze, write one JSON object with kind and a body string, for example
+  {\"kind\":\"continue_request\",\"body\":\"{}\"}
+This example exits with 0. Missing evidence can give not_tested without
+changing that result. JSON also uses not_tested for undecided checks.
+If no check fails, an undecided check gives exit code 2.
+Omit --json to see which checks say not_tested (undecided).
+
+Keep the original body bytes. Omit headers if unknown.
+Otherwise add headers as an array of [name, value] pairs in the original order.
+Supply the captured digest as the content_digest string.
+Only as_discovery accepts queried_endpoint and http_status.
+The as_discovery profile skips the digest check.
+Use rs_context only for rs_discovery, introspection_response or rs_error_response.
+For token_exchange, omit headers and content_digest.
+A single message cannot establish grant state. An invalid import exits with 2
+and prints no report.
 
 The endpoint is HTTPS on port 443 with a public DNS name, without credentials, query or
 fragment. If a check fails, the command exits with 1. If none fails, it exits with 2
@@ -90,11 +111,15 @@ fn output(args: std::fmt::Arguments<'_>) -> Result<(), String> {
         .map_err(|_| "could not write to standard output".to_owned())
 }
 
+fn print_json(report: &impl serde::Serialize) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(report)
+        .map_err(|_| "the report could not be serialized".to_owned())?;
+    output(format_args!("{text}\n"))
+}
+
 fn print_report(report: &cli::Report, json: bool) -> Result<u8, String> {
     if json {
-        let text = serde_json::to_string_pretty(report)
-            .map_err(|_| "the report could not be serialized".to_owned())?;
-        output(format_args!("{text}\n"))?;
+        print_json(report)?;
     } else {
         output(format_args!("{}", report.text()))?;
     }
@@ -184,15 +209,25 @@ fn run(arguments: Vec<String>) -> Result<u8, String> {
             Argument::Other => positional.push(argument),
         }
     }
-    if let Some(command @ ("c1" | "c2")) = positional.first().map(String::as_str) {
+    if let Some(command @ ("analyze" | "c1" | "c2")) = positional.first().map(String::as_str) {
         if positional.len() != 1 || local || options.is_some() {
-            return Err(format!("{command} runs locally and accepts only --json"));
+            let hint = if command == "analyze" {
+                ". Use standard input, for example gnap-conformance analyze < import.json"
+            } else {
+                ""
+            };
+            return Err(format!(
+                "{command} runs locally and accepts only --json{hint}"
+            ));
+        }
+        if command == "analyze" {
+            return import::run(json);
         }
         let local_check = if command == "c1" { cli::c1 } else { cli::c2 };
         return print_report(&local_check(unix_time()), json);
     }
     let [command, endpoint] = positional.as_slice() else {
-        return Err("use c1 or c2 without an endpoint or supply one grant endpoint for discover, probe or lifecycle".into());
+        return Err("use analyze, c1 or c2 without an endpoint or supply one grant endpoint for discover, probe or lifecycle".into());
     };
     let (method, check): (&'static str, Command) = match command.as_str() {
         "lifecycle" => return lifecycle(endpoint, &options.unwrap_or_default(), local, json),

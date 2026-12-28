@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Use [`gnap-conformance analyze`](crates/gnap-conformance/README.md#check-a-saved-message-offline) to check one saved message offline. With `--json`, read the workbench's `checks` array. The scenario and server commands keep their `gnap-conformance/1` reports.
+
+For grant requests, grant responses and continuations, the [reader](docs/cli-compatibility.md#read-an-import) no longer passes `message-shape` when the SDK reads the body but the reader cannot verify unique names in each JSON object. It skips checks that depend on those fields.
+
+For token pairs and RFC 9767 imports, `Check::undecided` now distinguishes parser limits and ambiguous names from missing observations. RFC 9767 checks also flag unresolved URLs and unknown registry names. Both cases keep the JSON status `not_tested`.
+
+Resource server discovery and active introspection now [fail malformed IP literals](crates/gnap-conformance/tests/analyze.rs). IPvFuture addresses still leave the check undecided.
+
 ## 0.24.0
 
 ### Try your first grant

@@ -4,7 +4,9 @@ GNAP lets a client request several access tokens in one grant, each under a uniq
 
 ## Add a second right to your first read
 
-Start from [your first read](../starters/read/README.md#run-your-first-read). Keep its manifest and lockfile. It already enables the client, the authorization server (AS) and the resource server that protects the note.
+Work in [a separate `first-read` project](../starters/read/README.md#make-a-copy-to-edit) outside the repository. Keep `starters/read` unchanged.
+
+Run the example once and keep its lockfile. The manifest already enables the client, the authorization server (AS) and the resource server that protects the note.
 
 Ask for two tokens in either order. Label the one for `files:read` as `view` and the one for `files:write` as `edit`. The policy checks both pairs before it approves either right. Only the server sets `allow_edit`.
 
@@ -52,7 +54,7 @@ impl Policy for Notes {
 }
 ```
 
-Append the [three tests](../compatibility/read_approval.rs) to `src/tests.rs`. Run `cargo test --locked guide_approval` in your first project. Look for `3 passed` and `0 failed`. The original program stays unchanged.
+Append the entire [file with the helper and three tests](../compatibility/read_approval.rs) to `src/tests.rs`. Run `cargo test --locked guide_approval` in your `first-read` copy. Look for `3 passed` and `0 failed`. The original program stays unchanged.
 
 | Server choice | What to check in the tests |
 | --- | --- |

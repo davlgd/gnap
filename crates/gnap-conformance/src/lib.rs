@@ -66,7 +66,7 @@ pub enum MessageKind {
     IntrospectionRequest,
     /// A token introspection response (RFC 9767 §3.3).
     IntrospectionResponse,
-    /// A resource server's error response (RFC 9767).
+    /// An error the authorization server returns to the resource server (RFC 9767 §3.5).
     RsErrorResponse,
     /// A resource-set registration request (RFC 9767 §3.4).
     ResourceRegistrationRequest,
@@ -91,15 +91,23 @@ pub struct Import {
     pub kind: MessageKind,
     /// The message body, exactly as captured.
     pub body: String,
-    /// The captured header fields, in order and with duplicates, if any were captured.
+    /// The captured headers, in order and with duplicates. For `token_exchange`,
+    /// use `None` even if the list is empty.
     pub headers: Option<Vec<(String, String)>>,
-    /// The captured `Content-Digest` field, checked against the exact body.
+    /// The captured `Content-Digest` value. Supply it separately from [`Self::headers`].
+    ///
+    /// For `as_discovery`, [`analyze`] checks only the 4096-byte limit on this field.
+    /// For `token_exchange`, both this field and [`Self::headers`] must be `None`.
+    /// For other kinds, [`analyze`] compares a supplied digest with the exact
+    /// UTF-8 bytes of [`Self::body`].
     pub content_digest: Option<String>,
-    /// Caller-declared comparison context for the RFC 9767 kinds only.
+    /// Optional comparison fields for `rs_discovery`, `introspection_response`
+    /// or `rs_error_response`. See [`RsContext`] for the fields each kind accepts.
     pub rs_context: Option<RsContext>,
-    /// Captured discovery context only. This value is never fetched.
+    /// The queried endpoint for `as_discovery` only. This URL is never fetched.
     pub queried_endpoint: Option<String>,
-    /// The captured HTTP status of a discovery response.
+    /// The captured HTTP status for `as_discovery` only. For `rs_error_response`,
+    /// put the status in [`RsContext::http_status`] instead.
     pub http_status: Option<u16>,
 }
 
@@ -128,9 +136,11 @@ pub struct Check {
     pub reference: &'static str,
     /// What to change, for a failed or undecided check. It never repeats the examined values.
     pub remediation: Option<&'static str>,
-    /// A check the oracle couldn't decide, as opposed to one it had nothing
-    /// to examine for: both are `NotTested` to the web view, which shows
-    /// their detail, and the command line tells them apart.
+    /// True when the check examined input but couldn't decide the outcome.
+    /// Both this case and a missing observation have status [`Status::NotTested`].
+    /// Rust callers can read this flag. The text output of `analyze` marks
+    /// undecided checks. The import JSON used by the workbench and
+    /// `analyze --json` omits the flag and reports `not_tested` for both.
     #[serde(skip)]
     pub undecided: bool,
 }
@@ -293,16 +303,16 @@ const RFC: &str = "https://www.rfc-editor.org/rfc/rfc9635.html";
 
 // Suggest just one repair. Only a fixed phrase leaves this function. Do not
 // copy a field value or a parser diagnostic into a downloadable report.
-fn shape_advice(input: &Import) -> (&'static str, &'static str) {
+fn shape_advice(input: &Import, unambiguous: bool) -> (&'static str, &'static str) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&input.body) else {
         return (
-            "The SDK cannot read this body as JSON.",
+            "The JSON reader couldn't check the whole message.",
             "Check the JSON syntax, nesting depth and number range.",
         );
     };
     // Value keeps a single entry per name. Do not select a repair from
     // its surviving fields when the original has conflicting copies.
-    if !rs_import::unambiguous(&input.body) {
+    if !unambiguous {
         return (
             "Repeated member names make the input ambiguous.",
             "Use each name only once per JSON object and check the message again.",
@@ -359,31 +369,44 @@ fn parse_check<T: serde::de::DeserializeOwned>(
 ) -> Option<T> {
     // Error Display implementations can contain submitted secrets. Deliberately
     // return stable diagnostics, never the supplied field value or parser text.
-    let parsed = serde_json::from_str(&input.body);
-    let mut shape = check(
-        "message-shape",
-        Some(parsed.is_ok()),
-        "The SDK can read this JSON as the selected message type.",
-        reference,
-    );
-    if parsed.is_err() {
-        let (detail, advice) = shape_advice(input);
-        shape.detail = detail;
-        shape.remediation = Some(advice);
-    }
+    // A typed map can discard repeated names. Check the original body before
+    // using any decoded field, including ones outside the ambiguous object.
+    let unambiguous = rs_import::unambiguous(&input.body);
+    let outcome = match serde_json::from_str(&input.body) {
+        Ok(message) if unambiguous => {
+            checks.push(check(
+                "message-shape",
+                Some(true),
+                "The SDK can read this JSON as the selected message type.",
+                reference,
+            ));
+            return Some(message);
+        }
+        // A reader limit can also prevent checking every name.
+        Ok(_) => None,
+        Err(_) => Some(false),
+    };
+    let (detail, advice) = shape_advice(input, unambiguous);
+    let mut shape = check("message-shape", outcome, detail, reference);
+    shape.undecided = outcome.is_none();
+    shape.remediation = Some(advice);
     checks.push(shape);
-    parsed.ok()
+    None
 }
 
 /// Checks one captured message, offline: it fetches nothing the message names.
 ///
 /// # Errors
 ///
-/// Refuses, with a reason that repeats none of the input, a message over
-/// [`MAX_MESSAGE`] bytes, more than 64 headers or an oversized one, a header
-/// with a line break, an oversized digest or discovery context, a discovery
-/// context on another kind of message, or an RFC 9767 context that doesn't
-/// apply to the message.
+/// The reason repeats none of the input. The body can contain up to
+/// [`MAX_MESSAGE`] bytes. Supply at most 64 headers with names up to 128
+/// bytes and values up to 4096 bytes. Neither may contain CR or LF.
+/// The digest and `queried_endpoint` each allow up to 4096 bytes.
+/// For a `token_exchange` pair, omit `headers` and `content_digest`.
+///
+/// Context fields must apply to the message kind. Each URL in `rs_context`
+/// must contain 1 through 4096 UTF-8 bytes. An HTTP status at the top
+/// level or in `rs_context` must be in the range 100 through 599.
 #[allow(
     clippy::too_many_lines,
     reason = "Each message kind is one arm, with its checks in the order the report gives them"
