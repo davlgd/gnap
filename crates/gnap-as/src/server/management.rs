@@ -43,11 +43,15 @@ impl<P: Policy, K: KeyResolver, S: Storage, N: Nonces, E: TokenEncoder>
             );
         };
 
-        // §6 requires a binding to authenticate the request. In the memory
-        // store, expiry alone leaves that binding intact. A successful DELETE
-        // removes it, so the AS cannot authenticate a newly signed retry.
-        // Return the same error for a missing binding and bad credentials
-        // on a live handle.
+        // Expiry alone preserves the in-memory binding. Grant revocation
+        // (§5.4), approval of a modification and retirement of a parent
+        // can remove it. A successful token DELETE also removes it.
+        // Without it, the AS cannot authenticate even a first DELETE (§6).
+        // This departs from the §6.2-S04 recommendation to accept DELETE
+        // after revocation by other means.
+        //
+        // A missing binding and a wrong management token on a live handle
+        // give the same error. Proof verification can report another cause.
         let snapshot = match self.storage.lookup(GrantSelector::Management(handle)) {
             Ok(Some(snapshot)) => snapshot,
             Ok(None) => return invalid_management_credentials(),

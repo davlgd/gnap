@@ -3356,8 +3356,8 @@ fn a_token_is_revoked_through_its_management_api() {
         "the client no longer holds it"
     );
 
-    // §6.2-S04 covers expiry or revocation by other means. After DELETE
-    // removes the binding, this store cannot authenticate a second DELETE.
+    // Here the token DELETE removed the binding. For a first token DELETE
+    // after grant revocation (§5.4 and §6.2-S04), see ongoing.rs.
     let again = signed_continuation(
         &signer,
         "DELETE",
