@@ -132,10 +132,30 @@ fn lifecycle_checks_the_list_before_requiring_an_origin() {
         );
     }
 
-    let one = serde_json::to_string(&[target()]).unwrap();
+    let named = Target {
+        name: "Équipe".into(),
+        ..target()
+    };
+    let one = serde_json::to_string(&[named]).unwrap();
     assert_eq!(
         startup_error(&one, ""),
         "GNAP_WORKBENCH_ORIGIN needs an absolute URL."
+    );
+
+    let exact = format!("{}{}", " ".repeat(16_384 - one.len()), one);
+    let enabled = parse(&exact, "https://workbench.example")
+        .unwrap()
+        .0
+        .expect("one valid target enables the lifecycle");
+    assert_eq!(enabled.targets.len(), 1);
+    assert_eq!(enabled.targets[0].name, "Équipe");
+
+    let extra = format!(" {exact}");
+    assert_eq!(extra.chars().count(), 16_384);
+    assert_eq!(extra.len(), 16_385);
+    assert_eq!(
+        startup_error(&extra, ""),
+        "GNAP_LIFECYCLE_TARGETS exceeds 16 KiB."
     );
 }
 
@@ -254,10 +274,12 @@ fn lifecycle_target_lists_require_six_string_fields() {
     assert_eq!(https_targets(&four).len(), 4);
     let too_many = serde_json::to_string(&vec![t; 5]).unwrap();
     assert!(config::parse(&too_many, "https://workbench.example").is_err());
-    assert_eq!(
-        target_error(&too_many),
-        "GNAP_LIFECYCLE_TARGETS accepts at most four targets."
-    );
+    for origin in ["", "https://workbench.example"] {
+        assert_eq!(
+            startup_error(&too_many, origin),
+            "GNAP_LIFECYCLE_TARGETS accepts at most four targets."
+        );
+    }
 }
 
 #[test]
