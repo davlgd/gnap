@@ -86,7 +86,8 @@ impl Probes {
     }
 
     fn target_url(raw: &str) -> Result<reqwest::Url, &'static str> {
-        let url = reqwest::Url::parse(raw).map_err(|_| "Invalid probe target URL")?;
+        let url = reqwest::Url::parse(raw)
+            .map_err(|_| "Use an absolute HTTPS URL with a host and a path.")?;
         if url.scheme() != "https"
             || url.host_str().is_none()
             || !url.username().is_empty()
@@ -106,7 +107,7 @@ impl Probes {
             host.parse::<IpAddr>().is_ok() || host.starts_with('[') || !host.contains('.')
         }) {
             return Err(
-                "Probe target requires a public DNS hostname, not an IP literal or single-label host",
+                "Use a public DNS hostname. IP addresses and single-label hosts aren't supported.",
             );
         }
         Ok(url)
@@ -641,13 +642,19 @@ mod tests {
         let valid = r#"["https://example.com/", "https://example.com/gnap", "https://example.com/Notes.v1"]"#;
         assert!(Probes::from_json(valid).is_ok());
         assert!(Probes::disabled().with_resource_targets(valid).is_ok());
-        assert_eq!(refusal("PRIVATE"), "Invalid probe target URL");
+        assert_eq!(
+            refusal("PRIVATE"),
+            "Use an absolute HTTPS URL with a host and a path."
+        );
         for target in [
             "https://localhost/gnap",
             "https://127.0.0.1/gnap",
             "https://[::1]/gnap",
         ] {
-            assert!(refusal(target).contains("public DNS hostname"));
+            assert_eq!(
+                refusal(target),
+                "Use a public DNS hostname. IP addresses and single-label hosts aren't supported."
+            );
         }
         for target in [
             "https://example.com:443/gnap",
