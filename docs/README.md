@@ -48,8 +48,6 @@ Compare [JOSE signatures and key rotation](jose-interop.md) between Rust and Nod
 
 See [which exchanges have an outside peer](profile-decisions.md#which-exchanges-have-an-outside-peer) and [what still needs a person](profile-decisions.md#what-the-examples-can-tell-you). The [direction inventory](direction-inventory.md) covers the six baseline comparisons.
 
-The [grant trials](grant-exchanges.md) with gnap.net and iya-sts simulated consent when they reached it. In the [introspection trials](resource-exchanges.md), Files returned 503 even when iya-sts reported an active token.
-
 ## Maintain the SDK
 
 [Run the checks](verification.md) and [review a change](contract-decisions.md) against callers of all twelve crates. Use the [profile decisions](profile-decisions.md) before extending a support claim.
@@ -57,8 +55,6 @@ The [grant trials](grant-exchanges.md) with gnap.net and iya-sts simulated conse
 [Application-driven development](ecosystem-development.md) shows how to turn integration problems into library improvements. The [release guide](releasing.md) covers package verification, publication and recovery.
 
 ## Support and evidence
-
-The [0.2.2 GNAP audit](gnap-audit/README.md) maps RFC requirements to roles, engineering tasks and proposed releases.
 
 The [support matrix](support-matrix.md) lists each capability with its state and limits. See the [proposed compatibility policy](compatibility.md) when planning an SDK upgrade.
 
