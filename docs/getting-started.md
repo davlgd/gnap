@@ -188,14 +188,6 @@ A token format doesn't replace the checks of the request proof, the rights, the 
 
 Follow the [upgrade guide](upgrading.md#upgrade-from-030-or-later) to align SDK versions and migrate detailed interaction starts.
 
-### Rehearse the upgrade
-
-[Check direct and facade imports](upgrading.md#rehearse-the-upgrade) and inspect the local CLI report.
-
 ### Keep the lockfile and previous data
 
 [Replay a migration](upgrading.md#keep-the-lockfile-and-previous-data) with saved requests, reports and grant checkpoints.
-
-### Rehearse a private candidate
-
-[Check the staged packages](upgrading.md#rehearse-a-private-candidate) against the published application's lockfile.
